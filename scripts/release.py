@@ -176,17 +176,14 @@ def ensure_notes(root: Path, new: str, dry: bool) -> str:
         path.write_text(
             f"# Argo v{new}\n\n{NOTES_TODO}\n\n"
             f"{draft_block}"
-            "## Highlights (English / TL;DR)\n\n"
+            "## English\n\n"
             "- **What's New**:\n"
             "- **Key Improvements**:\n"
             "- **Breaking Changes**:\n\n"
             "---\n\n"
-            f"# Argo v{new} 发布说明（中文）\n\n"
-            "**版本**：%s\n**定位**：\n\n---\n\n"
-            "## 这次更新有什么（通俗版）\n\n## 验证\n\n## 兼容性\n\n"
-            "## 社区广播模板（Broadcast Snippets）\n\n"
-            "**X / Twitter (280 chars)**:\n\n"
-            "**开发者群广播**:\n" % new,
+            "## 中文\n\n"
+            f"**版本**：{new}\n**定位**：\n\n"
+            "### 这次更新有什么\n\n### 验证\n\n### 兼容性\n",
             encoding="utf-8", newline="\n")
     n_commits = draft_info.get("commit_count", 0)
     suffix = f"，含 {n_commits} 笔提交草稿" if n_commits else ""

@@ -149,14 +149,14 @@ def _extract_notes_summary(notes_text: str) -> tuple[str, list[str], str]:
         loc = m_loc.group(1).strip()
 
     en_summary = ""
-    m_en = re.search(r"(?ms)^## Highlights.*?\n(.*?)(?=^---|\n# )", notes_text)
+    m_en = re.search(r"(?ms)^## (?:English|Highlights).*?\n(.*?)(?=^---|\n# )", notes_text)
     if m_en:
         bullets = [ln.strip("- ").strip() for ln in m_en.group(1).splitlines() if ln.strip().startswith("- ")]
         if bullets:
             en_summary = bullets[0][:180]
 
     zh_bullets: list[str] = []
-    m_zh = re.search(r"(?ms)^## 这次更新有什么.*?\n(.*?)(?=^## |\Z)", notes_text)
+    m_zh = re.search(r"(?ms)^##+ (?:这次更新有什么|中文).*?\n(.*?)(?=^## |\Z)", notes_text)
     if m_zh:
         for ln in m_zh.group(1).splitlines():
             s = ln.strip()
