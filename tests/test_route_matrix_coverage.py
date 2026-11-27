@@ -82,7 +82,7 @@ def _covered_domains() -> set[str]:
 
 
 def test_zero_case_domains_are_registered():
-    domains = {d["name"] for d in load_config()["domains"]}
+    domains = {d["name"] for d in load_config(include_local=False)["domains"]}
     zero = domains - _covered_domains()
     new = sorted(zero - _NO_CASE_DEBT)
     assert not new, (
@@ -97,6 +97,6 @@ def test_zero_case_domains_are_registered():
 
 
 def test_debt_entries_are_real_domains():
-    domains = {d["name"] for d in load_config()["domains"]}
+    domains = {d["name"] for d in load_config(include_local=False)["domains"]}
     unknown = sorted(_NO_CASE_DEBT - domains)
     assert not unknown, f"债务清单里的域已不存在: {unknown}"

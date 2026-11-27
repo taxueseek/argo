@@ -44,7 +44,7 @@ from route_domains import (  # noqa: E402
     _split_pattern_entry,
 )
 
-DOMAINS = [d for d in (load_config().get("domains") or []) if isinstance(d, dict)]
+DOMAINS = [d for d in (load_config(include_local=False).get("domains") or []) if isinstance(d, dict)]
 
 # 域声明允许出现的字段。**新增字段必须同时改这里与 route_domains 的模块 docstring**，
 # 否则字段会被静默忽略（读 config 的人以为它生效了）。

@@ -154,7 +154,7 @@ def _catalog_counts() -> tuple[str, str]:
 
 def _domains() -> list:
     from config import get_domains, load_config
-    return get_domains(load_config())
+    return get_domains(load_config(include_local=False))
 
 
 def _skill_version() -> str:

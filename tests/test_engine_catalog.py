@@ -49,12 +49,12 @@ def test_declared_totals_match_runtime():
     有没有被熔断」写进去——那样换个环境生成就会与磁盘不符，检查随机变红。
     """
     from config import load_config
-    cfg = load_config()
+    cfg = load_config(include_local=False)
     specs = {n: s for n, s in (cfg.get("engines") or {}).items()
              if isinstance(s, dict)}
     enabled = {n: s for n, s in specs.items() if s.get("enabled", True)}
     from engine_status import list_engines_detail
-    detail = {r["engine_id"]: r for r in list_engines_detail()}
+    detail = {r["engine_id"]: r for r in list_engines_detail(include_local=False)}
     usable = [n for n in enabled
               if not detail[n]["required_env"] and not detail[n]["requires"]]
     text = DOC.read_text(encoding="utf-8")
@@ -124,9 +124,10 @@ def test_dead_sources_are_zero_or_declared_explicit_only():
     from topic_research_profiles import list_profiles
     import research as _research
 
-    specs = get_engines(load_config(), routable_only=False)
+    public_cfg = load_config(include_local=False)
+    specs = get_engines(public_cfg, routable_only=False)
     reachable = set(GENERAL_FREE_FALLBACK) | {"local_search"}
-    for d in get_domains(load_config()):
+    for d in get_domains(public_cfg):
         reachable |= set(d.get("engines_combo") or [])
     for p in list_profiles():
         reachable |= set(p.get("engines") or [])
@@ -151,11 +152,12 @@ def test_explicit_only_not_also_auto_routed():
     from config import load_config, get_engines, get_domains
     from engine_policy import GENERAL_FREE_FALLBACK
 
-    specs = get_engines(load_config(), routable_only=False)
+    public_cfg = load_config(include_local=False)
+    specs = get_engines(public_cfg, routable_only=False)
     declared = {n for n, s in specs.items()
                 if isinstance(s, dict) and s.get("enabled", True) and s.get("explicit_only")}
     auto = set(GENERAL_FREE_FALLBACK)
-    for d in get_domains(load_config()):
+    for d in get_domains(public_cfg):
         auto |= set(d.get("engines_combo") or [])
     conflict = sorted(declared & auto)
     assert not conflict, f"既声明 explicit_only 又在自动路径上: {conflict}"
@@ -171,7 +173,7 @@ def test_disabled_engines_declare_reason():
     """
     from config import load_config
 
-    engines = load_config().get("engines") or {}
+    engines = load_config(include_local=False).get("engines") or {}
     silent = [name for name, spec in engines.items()
               if isinstance(spec, dict) and spec.get("enabled") is False
               and not str(spec.get("disabled_reason") or "").strip()]

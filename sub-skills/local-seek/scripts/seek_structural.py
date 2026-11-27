@@ -73,10 +73,37 @@ def truncate(text: str, n: int = 120) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+# 验身结果按 (可执行文件绝对路径, mtime_ns, size) 缓存：同一进程内只问一次 `--version`。
+_SG_VERIFIED: dict[tuple[str, int | None, int | None], bool] = {}
+
+
+def _is_ast_grep(path: str) -> bool:
+    """按 `--version` 验明正身，挡住同名的别的程序。
+
+    `sg` 在部分系统上属于 shadow（切换用户组），不认 `run -p` 且以非零码退出，
+    `_invoke_sg` 会静默跳过，导致 AST 路径恒空而标签照样写 `ast-grep`。
+    """
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = (path, None, None)
+    if key in _SG_VERIFIED:
+        return _SG_VERIFIED[key]
+    proc = _run([path, "--version"], timeout=5.0)
+    ok = bool(
+        proc is not None
+        and proc.returncode == 0
+        and "ast-grep" in (proc.stdout or "").lower()
+    )
+    _SG_VERIFIED[key] = ok
+    return ok
+
+
 def _resolve_sg() -> str | None:
     for name in _SG_CANDIDATES:
         p = shutil.which(name)
-        if p:
+        if p and _is_ast_grep(p):
             return p
     return None
 

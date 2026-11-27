@@ -187,7 +187,7 @@ def check_order_invariance(queries: list[str]) -> dict[str, Any]:
     from route import extract_features
     from route_domains import match_domains
 
-    domains = load_config().get("domains") or []
+    domains = load_config(include_local=False).get("domains") or []
     reversed_domains = list(reversed(domains))
     samples = queries or [
         "AAPL stock price", "华为 总部在哪", "Twitter X 上 热议 LLM",
