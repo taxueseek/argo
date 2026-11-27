@@ -388,6 +388,21 @@ class TestForeignSgOnPath(unittest.TestCase):
         self.assertEqual(len(hits), 1, hits)
         self.assertEqual(ss.describe_backend()["backend"], "rg-fallback")
 
+    def test_valid_ast_grep_is_selected_even_with_foreign_sg_and_reverified_on_change(self):
+        if os.name == "nt":
+            self.skipTest("POSIX sh stub test")
+        ast_bin = self.dir / "ast-grep"
+        ast_bin.write_text("#!/bin/sh\necho 'ast-grep 0.51.3'\n", encoding="utf-8")
+        ast_bin.chmod(0o755)
+        self.assertEqual(ss._resolve_sg(), str(ast_bin))
+        self.assertTrue(ss.sg_available())
+
+        # 同路径替换为非 ast-grep 内容（size 变化），不得命中陈旧缓存
+        ast_bin.write_text("#!/bin/sh\necho 'something else entirely' >&2\nexit 1\n", encoding="utf-8")
+        ast_bin.chmod(0o755)
+        self.assertIsNone(ss._resolve_sg())
+        self.assertFalse(ss.sg_available())
+
 
 if __name__ == "__main__":
     unittest.main()

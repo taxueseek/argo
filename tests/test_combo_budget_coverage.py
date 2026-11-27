@@ -131,7 +131,7 @@ _NARROW_TOP2_DEBT = {
 
 def _load_domains() -> list[dict]:
     from config import get_domains, load_config
-    return get_domains(load_config())
+    return get_domains(load_config(include_local=False))
 
 
 def _top2_of(domain: dict) -> list[str]:

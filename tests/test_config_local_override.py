@@ -174,6 +174,25 @@ def test_public_artifacts_read_domains_without_local(local_cfg):
     assert GC._count_truth()["domains"] == str(len(C.load_config(include_local=False)["domains"]))
 
 
+def test_local_empty_sections_and_non_dict_domains_are_ignored(local_cfg):
+    """空节（YAML 解析为 None）与非 dict 的 domains 项不得清空或污染公共容器。"""
+    before = _reload()
+    local_cfg.write_text(
+        "engines:\n"
+        "cache:\n"
+        "domains:\n"
+        "  - not_a_dict_entry\n"
+        "  - name: chinese_general\n"
+        "    primary: metaso\n",
+        encoding="utf-8")
+    after = _reload()
+    assert len(after["engines"]) == len(before["engines"])
+    assert after["cache"] == before["cache"]
+    assert len(after["domains"]) == len(before["domains"])
+    assert all(isinstance(d, dict) for d in after["domains"])
+    assert _domain(after, "chinese_general")["primary"] == "metaso"
+
+
 # ── 2. 失效判据认它 ──────────────────────────────────────────────────────────
 
 def test_local_file_change_invalidates_stamp(local_cfg, monkeypatch):

@@ -45,7 +45,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 def _domains() -> list[dict]:
     from config import load_config, get_domains
-    return [d for d in get_domains(load_config())
+    return [d for d in get_domains(load_config(include_local=False))
             if isinstance(d, dict) and (d.get("engines_combo") or [])]
 
 

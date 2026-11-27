@@ -301,7 +301,9 @@ def _merge_by_name(base: list[Any], override: list[Any]) -> list[Any]:
         item.get("name"): i for i, item in enumerate(out) if isinstance(item, dict)
     }
     for item in override:
-        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
         idx = pos_by_name.get(name) if name is not None else None
         if idx is None:
             if name is not None:
@@ -324,6 +326,8 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     """
     out = dict(base)
     for key, value in override.items():
+        if value is None and isinstance(out.get(key), (dict, list)):
+            continue
         if isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = _deep_merge(out[key], value)
         elif key in KEYED_LIST_KEYS and isinstance(value, list) and isinstance(out.get(key), list):
