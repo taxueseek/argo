@@ -55,6 +55,9 @@ OPEN_SECONDS = 60              # 熔断冷却
 EMPTY_NEGATIVE_TTL = 45        # 空结果负缓存（秒）
 ERROR_NEGATIVE_TTL = 30        # 错误负缓存（秒）
 HALF_OPEN_PROBE = True         # 冷却后允许一次探测
+# 半开探测独占窗口（秒）：engine_dispatch 将 half_open 探测超时收紧到 2s，
+# 10s 足以覆盖慢网探测并防惊群，避免被 early_stop 放弃后把引擎锁死 30s。
+HALF_OPEN_PROBE_WINDOW = 10
 # 限流/封锁类源站行为的指数冷却阶梯（秒）：不改变 closed 态、不累计 opens、不触发 auto_disabled，
 # 仅通过 cooldown_until 阻止同类 429/WAF 引擎每 60s 内无效空转。
 RATE_LIMIT_COOLDOWNS = (60, 300, 900)
@@ -229,6 +232,91 @@ class CircuitBreaker:
         distinct = {fp for fp, _ in recent if fp}
         return len(distinct) >= EMPTY_BREACH_MIN_QUERIES
 
+    def is_dispatchable(self, engine: str) -> bool:
+        """只读判断引擎当前是否具备调度资格（不推进状态、不抢占 half_open 探测槽）。
+
+        供路由与兜底候选筛选层使用，与真正发网络前的 allow() 职责分离：
+        此前候选层直接调 allow() 会提前写入 half_open_probe_at，导致紧随其后的
+        执行层 allow() 撞上自己写下的 half_open_probe_busy。
+        """
+        with self._lock:
+            self._fresh_locked()
+            st = self._engines.get(engine) or {}
+            state = st.get("state", engine_states.BREAKER_CLOSED)
+            now = time.time()
+            if state == engine_states.BREAKER_DISABLED:
+                disabled_at = float(st.get("disabled_at") or 0)
+                last_probe = float(st.get("reenable_probed_at") or 0)
+                return (max(disabled_at, last_probe) == 0
+                        or (now - max(disabled_at, last_probe)) >= DISABLE_COOLDOWN_SECONDS)
+            if state == engine_states.BREAKER_OPEN:
+                opened_at = float(st.get("opened_at") or 0)
+                return (now - opened_at) >= OPEN_SECONDS
+            if state == engine_states.BREAKER_HALF_OPEN:
+                probe_at = float(st.get("half_open_probe_at") or 0)
+                window = min(OPEN_SECONDS, HALF_OPEN_PROBE_WINDOW)
+                return not (probe_at > 0 and (now - probe_at) < window)
+            return float(st.get("cooldown_until") or 0) <= now
+
+    def try_reenable_disabled(self, engine: str) -> bool:
+        """路由层专用：尝试将冷却到期或指纹变化的 disabled 引擎翻转为 half_open/closed。
+
+        与 allow() 的关键区别：本方法只翻转状态，**不预占 half_open_probe_at**，
+        因为路由层当前并未发起网络探测；下一次真实执行层调用 allow() 时可立即探测，
+        避免翻转后立刻进入 half_open_probe_busy 冷却窗口。
+        """
+        with self._lock:
+            self._fresh_locked()
+            st = self._engines.get(engine) or {}
+            if st.get("state") != engine_states.BREAKER_DISABLED:
+                return False
+            saved_env_fp = st.get("env_fp")
+            if saved_env_fp:
+                cur_env_fp = _engine_env_fp_safe(engine)
+                if cur_env_fp and cur_env_fp != saved_env_fp:
+                    def _env_healed() -> None:
+                        fresh = self._engines.get(engine) or {}
+                        fresh.update({
+                            "state": engine_states.BREAKER_HALF_OPEN,
+                            "failures": 0, "opens": 0,
+                            "auth_streak": 0, "cooldown_streak": 0,
+                            "env_fp": cur_env_fp,
+                        })
+                        fresh.pop("half_open_probe_at", None)
+                        fresh.pop("auth_disabled", None)
+                        fresh.pop("key_fp", None)
+                        fresh.pop("cooldown_until", None)
+                        self._engines[engine] = fresh
+                    self._mutate_locked(_env_healed)
+                    return True
+            if st.get("auth_disabled") and "key_fp" in st:
+                cur = _engine_key_fp_safe(engine)
+                if cur and cur != st.get("key_fp", ""):
+                    def _key_healed() -> None:
+                        fresh = self._engines.get(engine) or {}
+                        fresh.update({"state": engine_states.BREAKER_CLOSED, "failures": 0,
+                                      "opens": 0, "auth_streak": 0, "last_ok": time.time()})
+                        fresh.pop("auth_disabled", None)
+                        fresh.pop("key_fp", None)
+                        self._engines[engine] = fresh
+                    self._mutate_locked(_key_healed)
+                    return True
+            disabled_at = float(st.get("disabled_at") or 0)
+            last_probe = float(st.get("reenable_probed_at") or 0)
+            if (max(disabled_at, last_probe) == 0
+                    or (time.time() - max(disabled_at, last_probe)) >= DISABLE_COOLDOWN_SECONDS):
+                def _flip() -> None:
+                    fresh = self._engines.get(engine) or {}
+                    if fresh.get("state") != engine_states.BREAKER_DISABLED:
+                        return
+                    fresh["state"] = engine_states.BREAKER_HALF_OPEN
+                    fresh["reenable_probed_at"] = time.time()
+                    fresh.pop("half_open_probe_at", None)
+                    self._engines[engine] = fresh
+                self._mutate_locked(_flip)
+                return True
+            return False
+
     def allow(self, engine: str) -> tuple[bool, str]:
         """是否允许调用该引擎。返回 (allowed, reason)。"""
         with self._lock:
@@ -301,7 +389,7 @@ class CircuitBreaker:
 
             if state == engine_states.BREAKER_HALF_OPEN:
                 probe_at = float(st.get("half_open_probe_at") or 0)
-                window = min(OPEN_SECONDS, 30)
+                window = min(OPEN_SECONDS, HALF_OPEN_PROBE_WINDOW)
                 if probe_at > 0 and (time.time() - probe_at) < window:
                     return False, "half_open_probe_busy"
                 claimed = [False]
@@ -514,6 +602,10 @@ class CircuitBreaker:
             # 记近期空结果，供基线破位判定（跨查询去重）
             if kind == engine_states.BREAKER_KIND_EMPTY:
                 st["empty_streak"] = int(st.get("empty_streak") or 0) + 1
+                # half_open 探测返回 empty 说明网络已通、只是该查询无结果：
+                # 释放 half_open_probe_at，避免后续不同查询撞 10s/30s half_open_probe_busy。
+                if st.get("state") == engine_states.BREAKER_HALF_OPEN:
+                    st.pop("half_open_probe_at", None)
                 fp = ""
                 if query:
                     import hashlib as _hl

@@ -426,12 +426,13 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             return eng, [], outcome, lat
 
         # 熔断
+        _allow_reason = ""
         if breaker is not None:
-            allowed, reason = breaker.allow(eng)
+            allowed, _allow_reason = breaker.allow(eng)
             if not allowed:
                 lat = int((_now() - t_eng) * 1000)
                 outcome = classify_outcome(eng, [], lat, _s.OUTCOME_SKIPPED_CIRCUIT_OPEN)
-                outcome["detail"] = reason
+                outcome["detail"] = _allow_reason
                 return eng, [], outcome, lat
             neg = breaker.get_negative(query, eng)
             if neg:
@@ -483,18 +484,13 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if _tighten:
             eng_to = _declared_timeout(eng)
             cap = 5.0 if early_min is not None else 6.0
-            # half_open 半开探测收紧到 2s：熔断器允许半开探测恢复，但探测应短促，
-            # 避免 6s 探测阻塞串行/并行主路径（慢源拖尾主因）。2026-08 修复。
-            if breaker is not None:
-                try:
-                    if breaker.status(eng).get("state") == _s.BREAKER_HALF_OPEN:
-                        cap = min(cap, 2.0)
-                except Exception as _exc:
-                    # 读失败按默认 cap 处理（fail-open），但必须留痕：
-                    # 静默回退曾让「探测收紧到 2s」的慢源修复失明
-                    import logging
-                    logging.getLogger("unified_search").debug(
-                        f"breaker.status({eng}) 读取失败，探测收紧未生效: {_exc!r}")
+            # half_open 半开探测收紧到 2s：直接复用 breaker.allow() 的 reason，
+            # 省去一次多余的 breaker.status() 加锁与 stat。
+            if _allow_reason in (
+                "half_open_probe", "half_open_reenable",
+                _s.BREAKER_HALF_OPEN, "env_fingerprint_changed",
+            ):
+                cap = min(cap, 2.0)
             if eng_to is not None and eng_to >= 8.0:
                 eff_to = min(float(timeout), cap)
             # 声明值 < 8s 的收紧由 engines.search 分发层统一执行
@@ -531,10 +527,13 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 _s.OUTCOME_NO_RESULTS, _s.OUTCOME_ERROR,
                 _s.OUTCOME_AUTH_FAILED):
             _text = f"{_note.get('reason', '')} {_note.get('detail', '')}".strip()
-            _mapped = _NOTE_STATUS.get(str(_note.get("category") or ""),
-                                       _s.OUTCOME_ERROR)
+            _note_cat = str(_note.get("category") or "")
+            _mapped = _NOTE_STATUS.get(_note_cat, _s.OUTCOME_ERROR)
+            # network 类归因与瞬时错误码统一走唯一真源 classify_error_status，
+            # 避免 connection-failed / http-5xx 退化为 error → unknown。
             if _mapped == _s.OUTCOME_ERROR and (
-                    "timeout" in _text.lower() or "timed out" in _text.lower()):
+                    _note_cat == _s.FAILURE_NETWORK
+                    or classify_error_status(_text) == _s.OUTCOME_TIMEOUT):
                 _mapped = _s.OUTCOME_TIMEOUT
             # auth 只在引擎确实无输出时升级：已有明确 error 时不改写（原语义）
             if not (_mapped == _s.OUTCOME_AUTH_FAILED

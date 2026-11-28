@@ -56,6 +56,8 @@ GRANDFATHERED: dict[str, tuple[int, str]] = {
     "scripts/http_client.py": (1035, "UA 轮换 + Cookie + 重试 + 主机节流共用一个会话对象"),
     "scripts/job.py": (1150, "招聘多平台聚合，各平台解析各成一段（数据表性质）"),
     "scripts/matrix_search_eval.py": (1311, "离线路由矩阵，用例表占多数；2026-11-17 收紧 -2：金标 blob 不再拼 engines_used/engine，删失效的 used 污染空循环"),
+    "sub-skills/local-seek/scripts/seek.py": (1931, "本机检索 CLI 入口与多引擎后端；2026-11-28 纳入体积棘轮（补齐 sub-skills 盲区）"),
+    "sub-skills/local-search/search_v3.py": (1118, "本地零成本聚合检索管线；2026-11-28 纳入体积棘轮（补齐 sub-skills 盲区）"),
 }
 
 
@@ -64,7 +66,16 @@ def _line_count(path: Path) -> int:
 
 
 def _python_files() -> list[Path]:
-    return sorted(p for p in SCRIPTS.glob("*.py") if p.is_file())
+    files = [p for p in SCRIPTS.glob("*.py") if p.is_file()]
+    sub_root = ROOT / "sub-skills"
+    if sub_root.is_dir():
+        for p in sub_root.rglob("*.py"):
+            if (p.is_file()
+                    and ".venv" not in p.parts
+                    and "__pycache__" not in p.parts
+                    and "tests" not in p.parts):
+                files.append(p)
+    return sorted(files)
 
 
 def test_no_file_exceeds_hard_limit_unless_grandfathered():

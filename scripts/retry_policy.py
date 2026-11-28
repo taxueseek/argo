@@ -32,14 +32,19 @@ _BLOCKED_ERROR_KEYWORDS = (
 )
 
 # 瞬时网络 / 连接 / DNS / TLS / 服务端 5xx 错误（与超时同属 transient/network，可重试）
+# 同步收录 engine_failure.py 产出的标准连字符错误码（connection-failed / http-5xx / http-408），
+# 避免同一故障在 engine_failure 归为 network、到了 retry_policy/output_transparency 退化为 unknown。
 _TRANSIENT_ERROR_KEYWORDS = (
-    "timeout", "timed out", "connection reset", "connection refused",
-    "connection aborted", "remote disconnected", "eof occurred",
-    "broken pipe", "urlopen error", "getaddrinfo", "name or service not known",
-    "nodename nor servname", "network is unreachable", "temporary failure",
+    "timeout", "timed out", "connection-failed", "connection reset",
+    "connection refused", "connection aborted", "remote disconnected",
+    "eof occurred", "broken pipe", "urlopen error", "getaddrinfo",
+    "name or service not known", "nodename nor servname",
+    "network is unreachable", "temporary failure", "未收到 http 响应",
     "ssl:", "certificate verify failed", "bad gateway", "service unavailable",
-    "gateway timeout", "internal server error", "http 500", "http 502",
-    "http 503", "http 504", " 500 ", " 502 ", " 503 ", " 504 ",
+    "gateway timeout", "internal server error",
+    "http-408", "http-500", "http-502", "http-503", "http-504",
+    "http 500", "http 502", "http 503", "http 504",
+    " 500 ", " 502 ", " 503 ", " 504 ",
 )
 
 # 确定性失败：源端状态，不是网络抖动。重试只是多烧一次调用并推迟切备选

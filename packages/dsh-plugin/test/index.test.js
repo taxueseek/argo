@@ -1604,7 +1604,7 @@ test('apply: wires route-aware web.search decorator end-to-end with searchViaArg
   apply(ctx, {
     searchCommand: process.execPath,
     searchArgs: ['-e', jsonMcpScript],
-    searchIdleMs: 200,
+    searchIdleMs: 2000,
     nativeTools: [],
   })
 

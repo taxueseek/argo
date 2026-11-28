@@ -114,7 +114,10 @@ def _breaker_blocked(engine_id: str) -> bool:
         # 自愈，锁内判冷却，零网络请求），本 combo 仍按 blocked 剔除（行为不变）；
         # 翻转后下次 status 读到 half_open 自然放行，真实调用走 allow() 正常探测。
         try:
-            breaker.allow(engine_id)
+            if hasattr(breaker, "try_reenable_disabled"):
+                breaker.try_reenable_disabled(engine_id)
+            else:
+                breaker.allow(engine_id)
         except Exception as _exc:  # 翻转失败不阻塞路由，但留痕（防再吞成静默）
             import logging
             logging.getLogger("unified_search").debug(

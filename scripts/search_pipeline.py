@@ -195,7 +195,9 @@ def _fallback_candidates(already: set[str], available: set[str],
             continue
         if breaker is not None:
             try:
-                allowed, _ = breaker.allow(name)
+                allowed = (breaker.is_dispatchable(name)
+                           if hasattr(breaker, "is_dispatchable")
+                           else breaker.allow(name)[0])
             except Exception:
                 allowed = True  # 熔断器自身故障不该阻断兜底
             if not allowed:
@@ -359,7 +361,9 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             e for e in ("anysearch", "local_bing")
             if e not in _done
             and e in set(available_engines())
-            and (breaker is None or breaker.allow(e)[0])
+            and (breaker is None or (
+                breaker.is_dispatchable(e) if hasattr(breaker, "is_dispatchable")
+                else breaker.allow(e)[0]))
         ]
         _extra_lists = []
         for _eng in _cands[:2]:

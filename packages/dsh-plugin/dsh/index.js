@@ -78,18 +78,8 @@ try {
   Schema = undefined
 }
 
-/**
- * 本插件版本：从自己的 package.json 读，**不写死字面量**。
- */
-function resolvePluginVersion() {
-  try {
-    const parsed = require('../package.json')
-    if (typeof parsed?.version === 'string' && parsed.version !== '') return parsed.version
-  } catch { /* 打包裁剪/权限异常：回退，不阻断插件加载 */ }
-  return RUNNER_PLUGIN_VERSION || '0.0.0-unknown'
-}
-
-const PLUGIN_VERSION = resolvePluginVersion()
+// 本插件版本：复用 runner.js 的单一真源（不重复读取 package.json）。
+const PLUGIN_VERSION = RUNNER_PLUGIN_VERSION || '0.0.0-unknown'
 
 export const name = 'wide-research'
 export const inject = ['tools', 'subagents', 'systemPrompt', 'web']
