@@ -276,12 +276,87 @@ def _recovery_engine_allowed(eng: str, tried_families: set[str]) -> bool:
     return fam in _RECOVERY_SAFE_FAMILIES or fam in tried_families
 
 
+def order_candidates_by_health(candidates: list[str], breaker: Any = None) -> list[str]:
+    """按熔断健康度过滤并重排候选：跳过不可调度源，将 suspected_stale 沉底。"""
+    if breaker is None or not candidates:
+        return list(candidates)
+    healthy: list[str] = []
+    stale: list[str] = []
+    for eng in candidates:
+        try:
+            allowed = (breaker.is_dispatchable(eng)
+                       if hasattr(breaker, "is_dispatchable")
+                       else breaker.allow(eng)[0])
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            allowed = True
+        if not allowed:
+            continue
+        is_stale = False
+        try:
+            if hasattr(breaker, "status"):
+                is_stale = bool((breaker.status(eng) or {}).get("suspected_stale"))
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            is_stale = False
+        (stale if is_stale else healthy).append(eng)
+    return healthy + stale
+
+
+def _dynamic_general_candidates(
+    enabled: set[str] | None,
+    mode: str,
+    lang: str,
+    score_fn: Any = None,
+) -> list[str]:
+    """构建并动态排序通用恢复候选池（适配不同用户的已配置 API 与本机自适应分）。"""
+    base = list(_GENERAL_FREE_COMBO)
+    if not base:
+        return []
+    # 未显式传入 enabled 时不臆测可用 API，保持静态保底顺序（兼容离线单测与最小调用）
+    if enabled is None:
+        return base
+    pool = list(base)
+    if enabled:
+        try:
+            from config import get_engines
+            specs = get_engines() or {}
+        except (ImportError, OSError, RuntimeError, ValueError):
+            specs = {}
+        free_only = mode in ("fast", "budget")
+        for eng in sorted(enabled):
+            if eng in pool:
+                continue
+            spec = specs.get(eng) or {}
+            if spec.get("explicit_only"):
+                continue
+            cost = str(spec.get("cost_tier") or "free").lower()
+            if free_only and cost != "free":
+                continue
+            if not free_only and cost == "paid":
+                continue
+            if _engine_family(eng) == "web_general":
+                pool.append(eng)
+    try:
+        from source_selection import rank_general_candidates
+        ranked = rank_general_candidates(
+            pool, enabled=enabled, mode=mode, lang=lang, score_fn=score_fn
+        )
+        if ranked:
+            seen = set(ranked)
+            return ranked + [e for e in pool if e not in seen]
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+        return pool
+    return pool
+
+
 def pick_alternative_engines(tried: list[str], engines_fallback: list[str] | None,
                              enabled: set[str] | None = None,
-                             max_n: int = 2, mode: str = "auto") -> list[str]:
+                             max_n: int = 2, mode: str = "auto",
+                             lang: str = "", breaker: Any = None,
+                             score_fn: Any = None) -> list[str]:
     """L3：挑选未尝试过的备选引擎。
 
-    优先通用免费组合（anysearch/ddg/bing/wiki），再同族垂直，再路由 fallback。
+    通用池按「先验 × 本机自适应分 × 语言适配 × 熔断健康度」动态排序，自动吸纳
+    用户已配置的通用 API（fast/budget 仅免费源）；随后补同族垂直与路由 fallback。
     禁止 code/行情/快讯等与查询域无关的垂直源污染结果。
     """
     tried_set = set(tried)
@@ -298,8 +373,21 @@ def pick_alternative_engines(tried: list[str], engines_fallback: list[str] | Non
         picks.append(eng)
         return len(picks) >= max_n
 
-    # 1) 通用免费源优先（避免 fallback 全量 enabled 把 pypi/npm 排到前面）
-    for eng in _GENERAL_FREE_COMBO:
+    # 0) 路由显式声明的域级安全通用 fallback（健康过滤后优先尊重域路由意图）
+    if engines_fallback:
+        explicit_general = [
+            e for e in engines_fallback if _engine_family(e) == "web_general"
+        ]
+        for eng in order_candidates_by_health(explicit_general, breaker=breaker):
+            if _try_add(eng):
+                return picks
+
+    # 1) 通用源动态优先（适配各用户 API 组合 + 自适应分 + 熔断健康沉底）
+    general_pool = order_candidates_by_health(
+        _dynamic_general_candidates(enabled, mode=mode, lang=lang, score_fn=score_fn),
+        breaker=breaker,
+    )
+    for eng in general_pool:
         if _try_add(eng):
             return picks
 
@@ -318,12 +406,12 @@ def pick_alternative_engines(tried: list[str], engines_fallback: list[str] | Non
                     _same_fam.append(_e)
     except Exception:
         pass
-    for eng in _same_fam:
+    for eng in order_candidates_by_health(_same_fam, breaker=breaker):
         if _engine_family(eng) in tried_families and _try_add(eng):
             return picks
 
-    # 3) 其余安全 fallback（仍过 family 检查）
-    for eng in engines_fallback or []:
+    # 3) 其余安全 fallback（仍过 family 检查与熔断健康过滤）
+    for eng in order_candidates_by_health(list(engines_fallback or []), breaker=breaker):
         if _try_add(eng):
             return picks
     return picks
@@ -437,7 +525,8 @@ def build_recovery_plan(query: str, tried_engines: list[str],
                         engines_fallback: list[str] | None = None,
                         enabled: set[str] | None = None,
                         mode: str = "auto",
-                        max_level: str | None = None) -> list[RecoveryStep]:
+                        max_level: str | None = None,
+                        breaker: Any = None) -> list[RecoveryStep]:
     """构造有序恢复步骤（L1→L5）。
 
     Args:
@@ -477,7 +566,10 @@ def build_recovery_plan(query: str, tried_engines: list[str],
     structured_steps = [
         rq for rq in structured_relax_steps(query, max_steps=4) if rq != query
     ]
-    alt = pick_alternative_engines(tried_engines, engines_fallback, enabled, mode=mode)
+    alt = pick_alternative_engines(
+        tried_engines, engines_fallback, enabled,
+        mode=mode, lang=primary_lang, breaker=breaker,
+    )
 
     if structured_steps:
         for rq in structured_steps:
@@ -511,9 +603,10 @@ def build_recovery_plan(query: str, tried_engines: list[str],
         # 非拉丁 / 中文 → 通用英源补搜
         cross_q, cross_engines = cross_lang_query(query, primary_lang=primary_lang)
         if cross_engines:
+            cross_list = order_candidates_by_health(cross_engines.split(","), breaker=breaker) or cross_engines.split(",")
             steps.append(RecoveryStep(
                 level=engine_states.RECOVERY_LEVEL_L4, strategy="cross_lang",
-                query=cross_q or query, engines=cross_engines.split(","),
+                query=cross_q or query, engines=cross_list,
                 reason="跨语言回退：非英文主语言用通用源补搜"))
         # 中英基线反向：英文查询 + 偏好含 zh → 中文源补搜
         base_q, base_engines_s = baseline_cross_query(
@@ -521,6 +614,7 @@ def build_recovery_plan(query: str, tried_engines: list[str],
         if base_engines_s:
             eng_list = [e for e in base_engines_s.split(",")
                         if enabled is None or e in enabled]
+            eng_list = order_candidates_by_health(eng_list, breaker=breaker)
             if not eng_list:
                 eng_list = base_engines_s.split(",")
             steps.append(RecoveryStep(
@@ -532,7 +626,7 @@ def build_recovery_plan(query: str, tried_engines: list[str],
         if trans and trans.lower() != query.lower():
             trans_engines = pick_alternative_engines(
                 [], engines_fallback,
-                enabled, max_n=2, mode=mode) or ["duckduckgo", "wikipedia"]
+                enabled, max_n=2, mode=mode, lang="en", breaker=breaker) or ["duckduckgo", "wikipedia"]
             steps.append(RecoveryStep(
                 level=engine_states.RECOVERY_LEVEL_L4, strategy="translate", query=trans,
                 engines=trans_engines, reason="中英互译启发式重试"))
@@ -595,7 +689,8 @@ def run_recovery(query: str, tried_engines: list[str],
                  engines_fallback: list[str] | None = None,
                  enabled: set[str] | None = None,
                  mode: str = "auto",
-                 max_level: str | None = None) -> tuple[list[dict[str, Any]], RecoveryResult]:
+                 max_level: str | None = None,
+                 breaker: Any = None) -> tuple[list[dict[str, Any]], RecoveryResult]:
     """执行恢复决策树，返回 (结果列表, 结构化 RecoveryResult)。
 
     executor(query, engines) 必须返回结果 list（可空），不得抛异常。
@@ -605,7 +700,8 @@ def run_recovery(query: str, tried_engines: list[str],
     """
     result = RecoveryResult(triggered=True, final_query=query)
     plan = build_recovery_plan(
-        query, tried_engines, engines_fallback, enabled, mode, max_level=max_level)
+        query, tried_engines, engines_fallback, enabled, mode,
+        max_level=max_level, breaker=breaker)
 
     if not plan:
         result.note = "无可用恢复策略"

@@ -116,10 +116,16 @@ def run_pipeline_recovery(
                     return value
             return []
 
+        try:
+            from circuit_breaker import get_breaker
+            _rec_breaker = get_breaker()
+        except OPT_IMPORT + SHAPE_BENIGN + (OSError, RuntimeError):
+            _rec_breaker = None
+
         rec_results, rec_result = run_recovery(
             query, tried, _recovery_executor,
             engines_fallback=fallback_engines, enabled=enabled_set, mode=mode,
-            max_level=rec_level,
+            max_level=rec_level, breaker=_rec_breaker,
         )
         recovery_info = rec_result.to_dict()
 

@@ -182,30 +182,22 @@ _FALLBACK_ENGINES: tuple[str, ...] = (
 
 
 def _fallback_candidates(already: set[str], available: set[str],
-                         breaker: Any = None) -> list[str]:
-    """噪声门清空结果后的兜底引擎：跳过已试过的、不可用的、被熔断的。
-
-    与 D6（macro_data 域）的候选筛选同构，抽成函数是为了让「兜底只补搜、
-    不复活被丢弃结果」这条契约有地方可测——两处各写一份筛选逻辑时，
-    其中一处漏掉 breaker 判断就会变成绕过熔断。
-    """
-    out: list[str] = []
-    for name in _FALLBACK_ENGINES:
-        if name in already or name not in available:
-            continue
-        if breaker is not None:
-            try:
-                allowed = (breaker.is_dispatchable(name)
-                           if hasattr(breaker, "is_dispatchable")
-                           else breaker.allow(name)[0])
-            except Exception:
-                allowed = True  # 熔断器自身故障不该阻断兜底
-            if not allowed:
-                continue
-        out.append(name)
-        if len(out) >= 2:  # 上界：一次搜索最多补两个，避免拖成长任务
-            break
-    return out
+                         breaker: Any = None, mode: str = "auto",
+                         lang: str = "") -> list[str]:
+    """噪声门清空结果后的兜底引擎：动态排序通用池，跳过已试/不可用/熔断源，沉底破位源。"""
+    try:
+        from general_pool import ranked_general
+        pool = ranked_general(available, mode=mode, lang=lang)
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+        pool = []
+    ordered = pool + [e for e in _FALLBACK_ENGINES if e not in pool]
+    cands = [e for e in ordered if e not in already and e in available]
+    try:
+        from recovery import order_candidates_by_health
+        cands = order_candidates_by_health(cands, breaker=breaker)
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+        return cands[:2]
+    return cands[:2]
 
 
 def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
@@ -316,6 +308,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
                 already=set(raw_results.keys()),
                 available=set(available_engines()),
                 breaker=breaker,
+                mode=mode,
             )
             for _eng in _fb:
                 _e2, _res2, _out2, _lat2 = _run_one(_eng)
