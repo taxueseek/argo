@@ -231,6 +231,56 @@ class TestCli(unittest.TestCase):
             self.assertIn("high_uncertainty", [w["id"] for w in out["quality_gate_results"]["warnings"]])
             self.assertEqual(out["caveats"], ["c1", "c2", "c3"])
 
+    def test_render_report_includes_cap_and_unresolved(self):
+        sources = [{"key": "S1", "title": "T", "url": "https://x.com", "source_type": "web",
+                    "claim": "c", "confidence": "high", "limitations": ""}]
+        text = render_report(
+            "Q", "sum", "body", sources, [],
+            conclusion_cap="medium",
+            caveats=["源 A 与源 B 数值冲突"],
+            unanswered=["2026 Q4 数据尚未披露"],
+        )
+        self.assertIn("Conclusion cap: `medium`", text)
+        self.assertIn("## Unresolved", text)
+        self.assertIn("### Caveats & conflicts", text)
+        self.assertIn("源 A 与源 B 数值冲突", text)
+        self.assertIn("### Unanswered questions", text)
+        self.assertIn("2026 Q4 数据尚未披露", text)
+
+    def test_merge_cli_pointer_only_compacts_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            (tracks_dir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "s",
+                "sources": [{"title": "A", "url": "https://x.com", "claim": "c" * 400, "confidence": "high"}],
+                "findings": ["f" * 400],
+            }), encoding="utf-8")
+            synth = Path(tmp) / "synthesis.json"
+            synth.write_text(json.dumps({
+                "answer": "长正文 " + ("x" * 2000) + " [S1]",
+                "executive_summary": "两句总纲。",
+                "caveats": ["限制 1"],
+                "unanswered_questions": ["缺口 1"],
+            }), encoding="utf-8")
+            proc_inline = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--synthesis", str(synth), "--write-report"],
+                capture_output=True, text=True, timeout=60)
+            proc_ptr = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--synthesis", str(synth), "--pointer-only"],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc_ptr.returncode, 0, proc_ptr.stderr)
+            out_ptr = json.loads(proc_ptr.stdout)
+            self.assertEqual(out_ptr["delivery_mode"], "pointer")
+            self.assertEqual(out_ptr["unresolved_count"], 2)
+            self.assertNotIn("report", out_ptr)
+            self.assertNotIn("sources", out_ptr)
+            self.assertTrue(Path(out_ptr["report_path"]).exists())
+            self.assertIn("## Unresolved", Path(out_ptr["report_path"]).read_text(encoding="utf-8"))
+            self.assertLess(len(proc_ptr.stdout), len(proc_inline.stdout) * 0.4)
+
 
 if __name__ == "__main__":
     unittest.main()

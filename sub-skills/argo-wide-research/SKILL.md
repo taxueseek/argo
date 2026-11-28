@@ -6,65 +6,26 @@ description: 多轨并行深度研究与取证编排。当问题需要多视角�
 
 # Argo Wide Research — 多轨编排取证
 
-把一个复杂问题拆成互补轨道，并行派 worker 取证，汇总成带来源账本与质量门的综合报告。产出是**可核验的研究件**，不是判断稿。
+将复杂问题拆为互补轨道并行取证，汇总成带来源账本、未决区与质量门的综合报告。
 
-## 与另两条通道的分工
+## 通道分工
 
-- 日常一问 → `argo search`（单发）
-- 单代理取证 → `argo research`（扩词/工作包 → dossier）
-- 多视角、跨语言、要引用账本 → 本技能（多 worker 编排）
+- 日常一问 → `argo search`
+- 单代理取证 → `argo research`（扩词或工作包 → dossier）
+- 多视角、跨语言、需引用账本 → 本技能（多轨编排）
 
-## 编排流程
+## 五条核心护栏
 
-### 1. 规划轨道
+1. **摸底定轨**：问题陌生时先跑一次 `argo search` 定边界，再拆互补不重叠轨道（按证据类型、语言市场或利益相关方），存在前置依赖写 `depends_on`。轨数、并发与信源上限单源见 `references/research-protocol.md`。
+2. **选对管道**：DSH 宿主直调 `wide_research` 工具（带 `toolFilter` 硬白名单）；其余宿主走 `scripts/wide_research.py stage/merge` 确定性管道，worker 仅调 `argo search`、`argo fetch` 与读文件，禁止递归套娃。
+3. **一手核验与预算折返**：每轨优先一手来源，SERP 跳转链（`baidu/s`、`sogou/link`）须解析正文再入账，仅 `http(s)` URL 进账本。单轨逼近步数或时间预算时立即交回已核验部分结果与 `gaps`，禁止空转重试。
+4. **门禁封顶与未决显式化**：收齐轨道后由门禁自动封顶结论强度（无来源或全轨失败 → `low`；存在警告、单源孤证或未解矛盾 → `medium`；多轨交叉印证且无警告 → `high`）。所有冲突与缺失数据必须写入 `## Unresolved`，禁止强行弥合。
+5. **指针式交付**：顶部 `Executive summary` 限 2 句总纲加 `conclusion_cap`。报告落盘后优先指针回传（`wide_research.py merge --write-report --pointer-only` 或 DSH 默认 `delivery_mode=pointer`），主对话只输出文件路径、总纲与关键未决项，避免长报告挤占上下文。
 
-轨道之间**互补不重叠**，每轨一个独立视角。常用拆法：
-
-- **按证据类型**：一手来源 / 量化数据 / 争议观点与反驳
-- **按语言市场**：中文源轨 / 英文源轨（跨语言问题必拆，中文结论须有英文源交叉或标注单源）
-- **按利益相关方**：官方口径 / 第三方评测 / 用户侧反馈
-
-轨道可带 `depends_on` 声明依赖（被依赖轨进入后续阶段再跑），无依赖的默认并行。
-
-### 2. 派发与执行（数字单源 protocol.md）
-
-- DSH 宿主：直接走 `wide_research` 工具（runner 已固化 worker 白名单：只调 argo 原子命令 + 读文件，不会递归套娃）。
-- 其余宿主：走 `scripts/wide_research.py stage/merge` 确定性管道（URL 归一去重、整轨门禁、conclusion_cap），worker 用通用/只读子代理并显式约束其只调 `argo search`、`argo fetch` 与读文件工具。
-- 人工编排仅作两管都不可用时的兜底。轨道数、并发 worker 数、每轨信源上限一律以 `references/research-protocol.md` 为准，本文不复述（防止 skill、协议与 DSH runner 三方数字漂移）。
-
-给 worker 的输入三件：轨道描述（要什么证据）、约束（禁止只报叙事不报来源）、返回格式（见下）。
-
-### 3. worker 返回结构（逐轨收齐）
-
-每轨按此结构收：
+## Worker 返回结构（逐轨收齐）
 
 ```
-trackId: 轨道 id
-summary: 该轨发现的一句话概括
-findings: 具体发现（每条带证据强度）
-sources: 来源账本（仅 http(s) URL 入账；每条含 url + 用途）
-disagreements: 与其他信息冲突之处（没有写空）
-gaps: 该轨没查到/没覆盖的
+trackId / summary / findings[] / sources[{title,url,source_type,claim,excerpt,confidence,limitations}] / disagreements[] / gaps[]
 ```
 
-### 4. 来源账本规则
-
-- 仅 `http(s)` URL 入账，非 http(s) 链接一律不进账本
-- 同一 URL 在多轨重复出现只记一次，标注覆盖轨
-- SERP 跳转链（baidu/s、sogou/link）不算来源，须由 worker 先解析成正文 URL
-
-### 5. 综合报告
-
-结构：`executiveSummary`（一段）→ `report`（按主题不按轨道组织，轨道只是取证维度）→ `tracks`（各轨发现附录）→ `sources`（合并账本）→ `caveats`（局限）→ `unansweredQuestions`（没答上的）→ `warnings`。
-
-## 质量门（结论封顶）
-
-收齐全部轨道后自检，按三档封顶结论强度：
-
-| 检查 | 判定 |
-|---|---|
-| 账本无可用来源 / 无轨完成 / 全轨失败（任一） | `passed=false`，结论封顶 **low**，只许陈述「未能取证」 |
-| 有来源但存在警告（单源孤证、轨道间矛盾未消解、跨语言无交叉） | 结论封顶 **medium**，逐条声明不确定性 |
-| 账本充分、多轨交叉印证、无未消解矛盾 | 结论封顶 **high**，可下明确结论 |
-
-`passed=false` 或 medium 以下时**必须降级表述**：先核验账本来源再下结论，未经核验的推断标注「推断」。宁缺毋滥。
+综合报告按主题组织，结构固定：`Executive summary`（2 句 + cap）→ 主题正文（`[S1]` 行内引用）→ `Unresolved`（冲突与未答问题）→ `Evidence ledger` → `Execution warnings`。

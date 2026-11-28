@@ -307,16 +307,32 @@ def evaluate_gates(
     return {"passed": not failures, "conclusion_cap": cap, "failures": failures, "warnings": warnings}
 
 
-def render_report(question: str, summary: str, answer: str,
-                  sources: list[dict[str, Any]], warnings: list[str]) -> str:
-    """对齐插件 renderReport 的报告骨架。"""
+def render_report(
+    question: str,
+    summary: str,
+    answer: str,
+    sources: list[dict[str, Any]],
+    warnings: list[str],
+    *,
+    conclusion_cap: str = "",
+    caveats: list[str] | None = None,
+    unanswered: list[str] | None = None,
+) -> str:
+    """对齐插件 renderReport 的报告骨架（含顶层结论封顶与显式 Unresolved 区）。"""
     bibliography = "\n".join(f"- [{s['key']}] {s['title']} — {s['url']}" for s in sources) \
         or "- No valid source entries were returned."
+    unresolved_parts: list[str] = []
+    if caveats:
+        unresolved_parts.append("### Caveats & conflicts\n" + "\n".join(f"- {c}" for c in caveats))
+    if unanswered:
+        unresolved_parts.append("### Unanswered questions\n" + "\n".join(f"- {u}" for u in unanswered))
+    unresolved_block = ("\n\n## Unresolved\n" + "\n\n".join(unresolved_parts)) if unresolved_parts else ""
     warning_block = ""
     if warnings:
         warning_block = "\n\n## Execution warnings\n" + "\n".join(f"- {w}" for w in warnings)
-    return (f"# Wide Research Report\n\n## Executive summary\n{summary}\n\n"
-            f"{answer}\n\n## Evidence ledger\n{bibliography}{warning_block}")
+    cap_line = f"Conclusion cap: `{conclusion_cap}`\n\n" if conclusion_cap else ""
+    return (f"# Wide Research Report\n\n## Executive summary\n{cap_line}{summary}\n\n"
+            f"{answer}{unresolved_block}\n\n## Evidence ledger\n{bibliography}{warning_block}")
 
 
 def persist_report(run_dir: Path, question: str, text: str) -> str:
@@ -386,9 +402,11 @@ def cmd_merge(args: argparse.Namespace) -> int:
 
     gates = evaluate_gates(sources, ledger, caveats, unanswered)
     warnings = [w["detail"] for w in gates["warnings"]]
+    pointer_only = bool(getattr(args, "pointer_only", False))
+    write_report = bool(args.write_report or pointer_only)
     report = ""
     report_path = None
-    if args.write_report:
+    if write_report:
         if not answer:
             # 没有综合正文时，报告至少承载账本与警告，供人工/后续核验。
             answer = "\n\n".join(
@@ -396,17 +414,43 @@ def cmd_merge(args: argparse.Namespace) -> int:
                 + ("".join(f"\n- {f}" for f in row["findings"]))
                 for row in ledger if not row["error"]
             )
-        report = render_report(args.question or "Wide Research", summary, answer, sources, warnings)
+        report = render_report(
+            args.question or "Wide Research",
+            summary,
+            answer,
+            sources,
+            warnings,
+            conclusion_cap=gates["conclusion_cap"],
+            caveats=caveats,
+            unanswered=unanswered,
+        )
         report_path = persist_report(run_dir, args.question or "wide-research", report)
+
+    stats = {
+        "plannedTracks": len(ledger),
+        "completedTracks": sum(1 for r in ledger if not r["error"]),
+        "failedTracks": sum(1 for r in ledger if r["error"]),
+        "sourceCount": len(sources),
+    }
+    if pointer_only and report_path:
+        print(dumps({
+            "question": args.question or "",
+            "delivery_mode": "pointer",
+            "executive_summary": summary,
+            "conclusion_cap": gates["conclusion_cap"],
+            "passed": gates["passed"],
+            "stats": stats,
+            "unresolved_count": len(caveats) + len(unanswered),
+            "warnings": warnings,
+            "quality_gate_results": gates,
+            "report_path": report_path,
+        }))
+        return 0
 
     print(dumps({
         "question": args.question or "",
-        "stats": {
-            "plannedTracks": len(ledger),
-            "completedTracks": sum(1 for r in ledger if not r["error"]),
-            "failedTracks": sum(1 for r in ledger if r["error"]),
-            "sourceCount": len(sources),
-        },
+        "delivery_mode": "inline",
+        "stats": stats,
         "sources": sources,
         "ledger": ledger,
         "caveats": caveats,
@@ -439,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--caveats", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--unanswered", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--write-report", action="store_true", help="报告落盘 <run-dir>/<ts>-<slug>.md")
+    p_merge.add_argument("--pointer-only", action="store_true", help="落盘报告并仅向 stdout 返回极简指针（省主会话上下文）")
     p_merge.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     p_merge.set_defaults(func=cmd_merge)
 

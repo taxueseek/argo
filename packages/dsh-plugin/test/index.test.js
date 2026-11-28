@@ -1623,3 +1623,24 @@ test('apply: wires route-aware web.search decorator end-to-end with searchViaArg
   await disposeSharedMcp()
 })
 
+test('renderReport: renders conclusionCap and explicit Unresolved block', async () => {
+  const { renderReport } = await import('../dsh/wide-research.js')
+  const md = renderReport(
+    'Two-sentence top-line summary.',
+    'Body [S1]',
+    [{ key: 'S1', title: 'Primary', url: 'https://example.com' }],
+    ['partial failure'],
+    {
+      conclusionCap: 'medium',
+      caveats: ['Source A conflicts with Source B'],
+      unansweredQuestions: ['Q4 numbers not yet released'],
+    },
+  )
+  assert.match(md, /Conclusion cap: `medium`/)
+  assert.match(md, /## Unresolved/)
+  assert.match(md, /### Caveats & conflicts/)
+  assert.match(md, /Source A conflicts with Source B/)
+  assert.match(md, /### Unanswered questions/)
+  assert.match(md, /Q4 numbers not yet released/)
+})
+

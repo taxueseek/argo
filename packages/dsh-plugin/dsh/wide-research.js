@@ -440,12 +440,19 @@ export async function boundedMap(items, concurrency, mapper) {
   return results
 }
 
-export function renderReport(summary, answer, sources, warnings) {
+export function renderReport(summary, answer, sources, warnings, options = {}) {
   const bibliography = sources.length
     ? sources.map(source => `- [${source.key}] ${source.title} — ${source.url}`).join('\n')
     : '- No valid source entries were returned.'
+  const caveats = Array.isArray(options.caveats) ? options.caveats.filter(Boolean) : []
+  const unanswered = Array.isArray(options.unansweredQuestions) ? options.unansweredQuestions.filter(Boolean) : []
+  const unresolvedParts = []
+  if (caveats.length) unresolvedParts.push(`### Caveats & conflicts\n${caveats.map(item => `- ${item}`).join('\n')}`)
+  if (unanswered.length) unresolvedParts.push(`### Unanswered questions\n${unanswered.map(item => `- ${item}`).join('\n')}`)
+  const unresolvedBlock = unresolvedParts.length ? `\n\n## Unresolved\n${unresolvedParts.join('\n\n')}` : ''
   const warningBlock = warnings.length ? `\n\n## Execution warnings\n${warnings.map(warning => `- ${warning}`).join('\n')}` : ''
-  return `# Wide Research Report\n\n## Executive summary\n${summary}\n\n${answer}\n\n## Evidence ledger\n${bibliography}${warningBlock}`
+  const capLine = options.conclusionCap ? `Conclusion cap: \`${options.conclusionCap}\`\n\n` : ''
+  return `# Wide Research Report\n\n## Executive summary\n${capLine}${summary}\n\n${answer}${unresolvedBlock}\n\n## Evidence ledger\n${bibliography}${warningBlock}`
 }
 
 export function evaluateGates(output) {
@@ -649,6 +656,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
         include_local: { type: 'boolean', description: 'worker 搜索时并入本机文件命中（argo_search include_local，默认 false）。' },
         max_workers: { type: 'number', description: 'Requested concurrent workers. Defaults to the configured default and is capped by the configured maximum.' },
         response_language: { type: 'string', description: 'Language for the final report. Defaults to the question language.' },
+        delivery_mode: { type: 'string', enum: ['pointer', 'inline'], description: '报告回传形态：pointer（默认，落盘后仅回传指针以省上下文）或 inline（工具结果内联全文）。' },
       },
       required: ['question'],
     },
@@ -661,10 +669,11 @@ export function createWideResearchTool(ctx, config, options = {}) {
         const sourceCount = value.sources?.length ?? 0
         const stats = value.stats ?? {}
         const gate = value.quality_gate_results ?? {}
+        const unresolvedCount = (value.caveats?.length ?? 0) + (value.unansweredQuestions?.length ?? 0)
         const summary = [
-          `研究完成：${value.executiveSummary}`,
-          `— ${stats.completedTracks ?? 0}/${stats.plannedTracks ?? 0} 条轨道完成，${sourceCount} 个信源；质量门禁 passed=${gate.passed}`,
-          `— 完整报告已写入 ${value.reportPath}（约 ${Math.round((value.report ?? '').length / 4)} tokens），需要细节时用 read 工具读取该文件`,
+          `研究完成（cap=${gate.conclusion_cap ?? 'unknown'}）：${value.executiveSummary}`,
+          `— ${stats.completedTracks ?? 0}/${stats.plannedTracks ?? 0} 条轨道完成，${sourceCount} 个信源，未决项 ${unresolvedCount} 条；质量门禁 passed=${gate.passed}`,
+          `— 完整报告已写入 ${value.reportPath}，需要细节时用 read 工具读取该文件`,
         ].join('\n')
         return [{ type: 'text', text: summary }]
       },
@@ -816,6 +825,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
       const synthesisPrompt = [
         'You are the synthesis stage of an evidence-first Wide Research workflow.',
         'Write a rigorous final report using only the supplied research ledger. Do not invent facts, sources, URLs, or citations.',
+        'Keep executiveSummary to 2 crisp sentences stating the top-line finding and main boundary.',
         'Use Markdown headings and attribute evidence with source keys such as [S1]. Separate established evidence from inference.',
         'Reconcile disagreement when evidence conflicts. List uncertainty and unanswered questions instead of overclaiming.',
         `Write the report in: ${language}`,
@@ -871,9 +881,18 @@ export function createWideResearchTool(ctx, config, options = {}) {
           recomputeExpected,
         }),
       }
-      output.report = renderReport(output.executiveSummary, synthesis.answer, sources, warnings)
+      const fullReport = renderReport(output.executiveSummary, synthesis.answer, sources, warnings, {
+        conclusionCap: output.quality_gate_results.conclusion_cap,
+        caveats: output.caveats,
+        unansweredQuestions: output.unansweredQuestions,
+      })
+      const deliveryMode = args.delivery_mode === 'inline' ? 'inline' : 'pointer'
+      output.report = fullReport
       try {
-        output.reportPath = await persistReport(config.reportDir, question, output.report)
+        output.reportPath = await persistReport(config.reportDir, question, fullReport)
+        if (deliveryMode === 'pointer') {
+          output.report = `Report persisted to ${output.reportPath} (cap=${output.quality_gate_results.conclusion_cap}, sources=${sources.length}, unresolved=${output.caveats.length + output.unansweredQuestions.length}).`
+        }
       } catch (err) {
         delete output.reportPath
       }
