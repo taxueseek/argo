@@ -107,6 +107,32 @@ def test_coverage_stall_tracker_and_gates_integration():
     assert any(w["id"] == "coverage_stalled" for w in gate_res["warnings"])
 
 
+def test_coverage_stall_tracker_state_roundtrip():
+    """export/restore 后跨进程续算：seen 集与停滞计数都必须保留。"""
+    tracker = research_gates.CoverageStallTracker(max_stalled_rounds=2)
+    tracker.observe_round(opened_urls=["https://a.com"], covered_slots=["wp1:price"])
+    blob = json.loads(json.dumps(tracker.export_state()))
+    restored = research_gates.CoverageStallTracker(max_stalled_rounds=2)
+    restored.restore_state(blob)
+    # 恢复后同一 URL 不再算新增 → 停滞计数照常推进到阈值
+    r2 = restored.observe_round(opened_urls=["https://a.com"])
+    assert r2["stalled_rounds"] == 1
+    assert r2["stop_recommended"] is False
+    r3 = restored.observe_round(opened_urls=["https://a.com"])
+    assert r3["stalled_rounds"] == 2
+    assert r3["stop_recommended"] is True
+
+
+def test_coverage_stall_tracker_restore_tolerates_garbage():
+    """状态文件损坏时按缺省续算，不得抛异常阻塞 merge。"""
+    restored = research_gates.CoverageStallTracker(max_stalled_rounds=1)
+    restored.restore_state({"stalled_rounds": "x", "seen_opened": [42], "stopped": True})
+    state = restored.export_state()
+    assert state["seen_opened"] == ["42"]
+    assert state["stalled_rounds"] == 0
+    assert state["stopped"] is True
+
+
 def test_isolated_smoke_pass_reject_and_lookup(tmp_path):
     good_spec = {
         "id": "demo_good",

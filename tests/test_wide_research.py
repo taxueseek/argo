@@ -232,6 +232,79 @@ class TestCli(unittest.TestCase):
             self.assertIn("high_uncertainty", [w["id"] for w in out["quality_gate_results"]["warnings"]])
             self.assertEqual(out["caveats"], ["c1", "c2", "c3"])
 
+    def test_merge_cli_stall_warning_on_zero_progress_followup(self):
+        """补漏轮零新增 → coverage_stalled 警告 + cap 降档（2026-11-28 接线回归）。"""
+        def _write_track(tracks_dir: Path, tid: str, url: str, finding: str) -> None:
+            (tracks_dir / f"{tid}.json").write_text(json.dumps({
+                "track_id": tid, "summary": "s",
+                "sources": [{"title": "A", "url": url, "claim": "c", "confidence": "high"}],
+                "findings": [finding], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            _write_track(tracks_dir, "t1", "https://x.com/a", "finding-1")
+            tracks = json.dumps([{"id": "t1", "title": "T1", "question": "q1"}])
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks, "--question", "Q"],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            first = json.loads(proc.stdout)
+            self.assertNotIn("coverage_stalled",
+                             [w["id"] for w in first["quality_gate_results"]["warnings"]])
+            self.assertEqual(first["stall_state"]["stalled_rounds"], 0)
+            self.assertTrue((Path(tmp) / "stall_state.json").exists())
+
+            # 补漏轮：新轨但来源 URL 与 findings 全部重复 → 零新增 → 停滞
+            _write_track(tracks_dir, "t2", "https://x.com/a/", "finding-1")
+            tracks2 = json.dumps([{"id": "t1", "title": "T1", "question": "q1"},
+                                  {"id": "t2", "title": "T2", "question": "q2"}])
+            proc2 = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks2, "--question", "Q"],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc2.returncode, 0, proc2.stderr)
+            second = json.loads(proc2.stdout)
+            self.assertIn("coverage_stalled",
+                          [w["id"] for w in second["quality_gate_results"]["warnings"]])
+            self.assertEqual(second["stall_state"]["stalled_rounds"], 1)
+            self.assertTrue(second["stall_state"]["stop_recommended"])
+            self.assertEqual(second["quality_gate_results"]["conclusion_cap"], "medium")
+
+    def test_merge_cli_no_stall_when_followup_adds_new_evidence(self):
+        """补漏轮有新来源/新 findings → 不触发停滞。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            (tracks_dir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "s",
+                "sources": [{"title": "A", "url": "https://x.com/a", "claim": "c", "confidence": "high"}],
+                "findings": ["finding-1"], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+            tracks = json.dumps([{"id": "t1", "title": "T1", "question": "q1"}])
+            subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks, "--question", "Q"],
+                capture_output=True, text=True, timeout=60)
+            (tracks_dir / "t2.json").write_text(json.dumps({
+                "track_id": "t2", "summary": "s2",
+                "sources": [{"title": "B", "url": "https://y.com/b", "claim": "c2", "confidence": "high"}],
+                "findings": ["finding-2"], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+            tracks2 = json.dumps([{"id": "t1", "title": "T1", "question": "q1"},
+                                  {"id": "t2", "title": "T2", "question": "q2"}])
+            proc2 = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks2, "--question", "Q"],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc2.returncode, 0, proc2.stderr)
+            out = json.loads(proc2.stdout)
+            self.assertNotIn("coverage_stalled",
+                             [w["id"] for w in out["quality_gate_results"]["warnings"]])
+            self.assertEqual(out["stall_state"]["stalled_rounds"], 0)
+
     def test_render_report_includes_cap_and_unresolved(self):
         sources = [{"key": "S1", "title": "T", "url": "https://x.com", "source_type": "web",
                     "claim": "c", "confidence": "high", "limitations": ""}]

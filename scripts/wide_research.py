@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
+from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
 
 MAX_SOURCES_PER_TRACK = 8
@@ -481,6 +482,43 @@ def cmd_merge(args: argparse.Namespace) -> int:
         unanswered = _parse_lines(args.unanswered)
 
     gates = evaluate_gates(sources, ledger, caveats, unanswered)
+
+    # 覆盖停滞传感器接线（波次收尾 = 每次 merge 记一轮）：经 run_dir 状态文件
+    # 跨轮续算，gate 本体（evaluate_gates/evaluate_dossier_gates）零改动。
+    # 典型编排里 follow-up 只有补漏一轮，故阈值取 1——补漏轮零新增证据即
+    # 建议停止扩展检索。
+    # 进展判据映射（对齐传感器「重复不算进展」铁律）：opened=账本来源 URL、
+    # facts=findings。刻意不含完成轨 id：补漏轨是新 id 但复述旧证据时，
+    # 轨号增长不等于覆盖增长，判停滞必须只看证据增量。
+    stall_path = run_dir / "stall_state.json"
+    tracker = CoverageStallTracker(max_stalled_rounds=1)
+    if stall_path.exists():
+        try:
+            tracker.restore_state(json.loads(stall_path.read_text(encoding="utf-8")))
+        except (json.JSONDecodeError, OSError) as exc:
+            print(f"wide_research: 停滞状态文件不可读，按新传感器续算: {exc}", file=sys.stderr)
+    stall_state = tracker.observe_round(
+        opened_urls=[s.get("url") for s in sources if s.get("url")],
+        grounded_facts=[f for row in ledger for f in row["findings"]],
+    )
+    try:
+        stall_path.write_text(json.dumps(tracker.export_state(), ensure_ascii=False),
+                              encoding="utf-8")
+    except OSError as exc:
+        print(f"wide_research: 停滞状态写盘失败（本轮不跨轮续算）: {exc}", file=sys.stderr)
+    if stall_state.get("stop_recommended") and any(not row["error"] for row in ledger):
+        # 全失败轨（零完成轨）不报停滞：那已是 no_completed_tracks 失败闸的
+        # 领域，报「停止扩展」会误导编排器跳过对失败轨的补漏重试。
+        gates["warnings"].append({
+            "id": "coverage_stalled",
+            "detail": (
+                "研究覆盖连续停滞（本轮零新增来源/findings），"
+                "建议停止扩展检索并基于现有已验证证据收尾汇总"
+            ),
+        })
+        if not gates["failures"]:
+            gates["conclusion_cap"] = engine_states.CONCLUSION_CAP_MEDIUM
+
     warnings = [w["detail"] for w in gates["warnings"]]
     pointer_only = bool(getattr(args, "pointer_only", False))
     write_report = bool(args.write_report or pointer_only)
@@ -523,6 +561,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
             "unresolved_count": len(caveats) + len(unanswered),
             "warnings": warnings,
             "quality_gate_results": gates,
+            "stall_state": stall_state,
             "report_path": report_path,
         }))
         return 0
@@ -537,6 +576,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
         "unanswered_questions": unanswered,
         "warnings": warnings,
         "quality_gate_results": gates,
+        "stall_state": stall_state,
         "report": report,
         "report_path": report_path,
     }))

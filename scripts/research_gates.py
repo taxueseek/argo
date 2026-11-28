@@ -358,3 +358,29 @@ class CoverageStallTracker:
             "total_slots": len(self._seen_slots),
             "total_facts": len(self._seen_facts),
         }
+
+    def export_state(self) -> dict[str, Any]:
+        """导出可 JSON 持久化的传感器状态（跨进程轮次续算用）。"""
+        return {
+            "seen_opened": sorted(self._seen_opened),
+            "seen_slots": sorted(self._seen_slots),
+            "seen_facts": sorted(self._seen_facts),
+            "stalled_rounds": self._stalled_rounds,
+            "stopped": self._stopped,
+            "max_stalled_rounds": self._max_stalled_rounds,
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """从 export_state 的产物恢复传感器状态；非法字段按缺省处理。"""
+        self._seen_opened = {str(u) for u in (state.get("seen_opened") or [])}
+        self._seen_slots = {str(s) for s in (state.get("seen_slots") or [])}
+        self._seen_facts = {str(f) for f in (state.get("seen_facts") or [])}
+        try:
+            self._stalled_rounds = max(0, int(state.get("stalled_rounds") or 0))
+        except (TypeError, ValueError):
+            self._stalled_rounds = 0
+        self._stopped = bool(state.get("stopped"))
+        try:
+            self._max_stalled_rounds = max(0, int(state.get("max_stalled_rounds")))
+        except (TypeError, ValueError):
+            self._max_stalled_rounds = max(0, int(self._max_stalled_rounds))
