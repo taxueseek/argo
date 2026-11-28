@@ -324,17 +324,19 @@ def _invoke_sg(patterns: list[tuple[tuple[str, ...], str]], root, excludes,
 
 
 def _dedup_rows(rows: list[tuple[str, int, str]]) -> list[tuple[str, int, str]]:
-    """跨 pattern 去重：同一文件、同一首标识符的命中只留第一条。
+    """跨 pattern 去重：同一文件、同一节点的命中只留第一条。
 
     一条规则的多个 AST pattern 会同时命中同一节点（实测 `async def g():`
     被 `def $NAME...` 与 `async def $NAME...` 各命中一次），且 AST 的首行文本
-    不含前导修饰符，与 rg 的表述不同——故按 (文件, 首标识符) 去重。
+    不含前导修饰符，与 rg 的表述不同——同一节点的起止行相同，故按
+    (文件, 起始行) 去重。首标识符不能当键：`except:` / `return err` 这类
+    模式的首标识符恒为关键字，同文件多行命中会被整体折叠成一条
+    （2026-11-28 实测：同文件 3 个 `except:` 只剩 1 条）。
     """
     seen: set = set()
     out: list[tuple[str, int, str]] = []
     for fp, ln, txt in rows:
-        token = _first_token(txt)
-        key = (os.path.abspath(os.path.expanduser(fp)), token if token else ln)
+        key = (os.path.abspath(os.path.expanduser(fp)), ln)
         if key in seen or not txt.strip():
             continue
         seen.add(key)
@@ -419,12 +421,6 @@ def _dedup_key(fp: str, ln: int, txt: str):
     if not sig:
         return None
     return (os.path.abspath(os.path.expanduser(fp)), sig)
-
-
-def _first_token(txt: str) -> str:
-    """片段里的第一个标识符词（小写），供 AST 侧跨 pattern 去重使用。"""
-    m = re.search(r"[A-Za-z_][A-Za-z0-9_]*", txt or "")
-    return m.group(0).lower() if m else ""
 
 
 def structural_search_ast(rule: dict[str, Any], path, excludes, max_results,

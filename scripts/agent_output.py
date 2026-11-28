@@ -101,9 +101,13 @@ def _emit_kv(prefix: str, key: str, val: Any, base_indent: int, out: list[str]) 
             out.append(f"{prefix}{k_str}: []")
             return
         if all(_is_scalar(x) for x in val) and len(val) <= 6:
-            inline = ", ".join(_format_scalar(x) for x in val)
-            if len(inline) <= 72:
-                out.append(f"{prefix}{k_str}: [{inline}]")
+            parts = [_format_scalar(x) for x in val]
+            # 流式上下文里 `,` 是分隔符、`[]{}` 是容器记号：任一项含这些记号
+            # 必须退块状，否则 ['hello,world'] 内联后会被下游 yaml 解析拆成
+            # 两项（实测静默损坏）。块状 plain scalar 允许串中逗号，无需引号。
+            if len(", ".join(parts)) <= 72 and not any(
+                    ch in part for part in parts for ch in ",[]{}"):
+                out.append(f"{prefix}{k_str}: [{', '.join(parts)}]")
                 return
         out.append(f"{prefix}{k_str}:")
         _dump_lines(val, base_indent + 2, out)

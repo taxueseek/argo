@@ -47,6 +47,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import sys
 from collections import Counter
 
 _CJK_RUN = r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+"
@@ -55,6 +56,9 @@ _RUN_RE = re.compile(r"[A-Za-z0-9]+|" + _CJK_RUN)
 # camelCase 与字母数字边界细分：小写段、数字段、驼峰大写段
 _CAMEL_RE = re.compile(r"[a-z]+|[0-9]+|[A-Z](?=[a-z])[a-z]*|[A-Z]+(?![a-z])")
 _CJK_ONLY_RE = re.compile("^" + _CJK_RUN + "$")
+
+# 最近一次 PageRank 失败原因（诊断/测试断言用；成功或未触发时为 None）
+last_graph_error: str | None = None
 
 # BM25 常数（与 local-search/bm25.py 同口径：Okapi k1=1.5 b=0.75）
 _K1 = 1.5
@@ -454,13 +458,20 @@ def rank_rows(rows: list[tuple[str, int, str]], raw_query: str,
                 scores[idx] /= (1.0 + 0.35 * (rank_in_file - 1))
 
     # P0/P1 RRF 多路融合：内容 BM25F+ 排名 + AST 符号引用图 PageRank 中心性排名
+    global last_graph_error
     if use_rrf and len(by_fp) >= 2:
         if graph_scores is None and os.environ.get("ARGO_SEEK_GRAPH_PAGERANK", "1") != "0":
             try:
                 import seek_graph
                 graph_scores = seek_graph.rank_files_by_pagerank(list(by_fp.keys()))
-            except Exception:
+            except Exception as exc:
+                # 回退必须可见（裸吞同型教训）：重排质量回归时要从输出区分
+                # 「图排序生效/失败回退」。stderr 一次警告 + 模块级
+                # last_graph_error 供诊断与测试断言；不改输出契约。
                 graph_scores = None
+                last_graph_error = f"{type(exc).__name__}: {exc}"
+                print(f"[seek_rank] graph pagerank 失败回退: {last_graph_error}",
+                      file=sys.stderr)
         if graph_scores and any(v > 0.0 for v in graph_scores.values()):
             content_rank = sorted(
                 range(n_rows),

@@ -105,6 +105,24 @@ def test_yaml_compact_preserves_facets_when_local_exists():
     assert compacted["facets"]["local_count"] == 1
 
 
+def test_yaml_inline_list_escapes_to_block_on_flow_unsafe_items():
+    """流记号项必须退块状：内联后逗号项会被拆成两项（2026-11-28 回归）。
+
+    实测 `['hello,world', 'b', 'c']` 旧实现内联为
+    `[hello,world, b, c]`，yaml.safe_load 解析出 4 个元素且无报错。
+    """
+    data = {
+        "tags": ["hello,world", "b", "c"],
+        "pat": ["a[0]", "x"],
+        "ok": ["p", "q"],
+    }
+    text = agent_output.dumps_yaml_compact(data)
+    parsed = yaml.safe_load(text)
+    assert parsed["tags"] == ["hello,world", "b", "c"]
+    assert parsed["pat"] == ["a[0]", "x"]
+    assert parsed["ok"] == ["p", "q"]  # 流安全项仍走内联省 Token
+
+
 @pytest.mark.parametrize(
     "argv",
     [

@@ -205,6 +205,19 @@ class TestDedupAcrossPaths(unittest.TestCase):
         ])
         self.assertEqual(len(rows), 1)
 
+    def test_ast_side_dedup_keeps_same_token_different_lines(self):
+        """同文件多行命中首标识符同为关键字时不得折叠——2026-11-28 回归。
+
+        `except:`/`return err` 这类模式的首标识符恒为关键字，旧键
+        (文件, 首标识符) 会把同文件 3 个 `except:` 折叠成 1 条。
+        """
+        rows = [
+            ("/tmp/z.py", 2, "except:"),
+            ("/tmp/z.py", 5, "except:"),
+            ("/tmp/z.py", 9, "except:"),
+        ]
+        self.assertEqual(len(ss._dedup_rows(rows)), 3)
+
 
 class TestFallbackChain(unittest.TestCase):
     """降级链：缺 ast-grep 时整条走 rg，且结果与升级前等价。"""

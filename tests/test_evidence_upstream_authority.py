@@ -74,6 +74,24 @@ class UpstreamAuthorityPassthroughTest(unittest.TestCase):
         self.assertLessEqual(c["selection"], 0.15)
         self.assertEqual(c["authority"]["upstream_level"], 4)
 
+    def test_non_level_values_not_passed_through(self):
+        """非 0-4 档值不得透传（2026-11-28 归一口径，与 rank_signals 同判据）。
+
+        spec output_map 里混有计数与字符串：fxtwitter 的 likes（512）、
+        openalex 的 cited_by_count、sciverse 的场馆名——原样透传会让消费方
+        看到 upstream_level=512 类脏值。连续小数（如 0.6）与 rank_signals
+        同判：int 截断为档 0 后合法透传，两层口径保持一致。
+        """
+        for dirty in (512, "likes", "NeurIPS", -1, "5x"):
+            report = compute_credibility([_item(upstream_authority=dirty)], "示例查询")
+            auth = report["results"][0]["credibility"]["authority"]
+            self.assertNotIn("upstream_level", auth, f"脏值 {dirty!r} 被透传")
+        # 边界与截断：字符串档位、浮点档位、连续小数归一后合法
+        for ok, want in (("3", 3), (4.0, 4), (0.6, 0)):
+            report = compute_credibility([_item(upstream_authority=ok)], "示例查询")
+            auth = report["results"][0]["credibility"]["authority"]
+            self.assertEqual(auth.get("upstream_level"), want, f"{ok!r} 归一不符")
+
 
 if __name__ == "__main__":
     unittest.main()

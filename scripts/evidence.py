@@ -701,12 +701,20 @@ def compute_credibility(
         # item_upstream_authority）原样挂到 credibility.authority.upstream_level，
         # 供取证侧与研报引用；不参与 selection/final 计算——上游档只补充
         # 上下文，不替代本仓基于 URL/域名的评分。无上游档则不加键（不编造）。
+        # 只透传 0-4 离散档（与 rank_signals.authority_level 同判据）：spec
+        # output_map 里混有 likes/cited_by_count 等计数与场馆字符串，原样
+        # 透传会让消费方看到 upstream_level=512 类脏值。
         _upstream = r.get("upstream_authority")
         if _upstream is None or _upstream == "":
             _upstream = r.get("authority_level")
         if _upstream is not None and _upstream != "":
-            auth = dict(auth)
-            auth["upstream_level"] = _upstream
+            try:
+                _lv = int(float(str(_upstream).strip()))
+                if 0 <= _lv <= 4:
+                    auth = dict(auth)
+                    auth["upstream_level"] = _lv
+            except (TypeError, ValueError):
+                pass
         fresh = score_freshness(r, query_time)
         density = score_evidence_density(snippet, title)
 
