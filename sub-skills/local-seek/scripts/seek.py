@@ -1540,6 +1540,7 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
                     help="一跳附带命中行所属函数/类/章节的起止行边界与签名（省去再调 --outline）")
     ap.add_argument("--structural", action="store_true",
                     help="结构搜索：按语义检索（裸except/空catch/装饰函数/函数定义等）")
+    ap.add_argument("--multihop", action="store_true", help="本地 FTS5 两跳桥接多跳检索")
     ap.add_argument("--git-log", action="store_true",
                     help="输出文件的最近提交历史（文件路径为位置参数）")
     ap.add_argument("--git-blame", default="", metavar="N",
@@ -1555,16 +1556,12 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
 
     # 互斥动作模式 Fail-Fast 校验（避免位置参数在「查询词」与「文件路径」间静默误判）
     _active_modes: list[str] = []
-    if args.outline or args.lines or args.symbol_body:
-        _active_modes.append("精读模式(--outline/--lines/--symbol-body)")
-    if args.git_log or args.git_blame:
-        _active_modes.append("历史模式(--git-log/--git-blame)")
-    if args.structural:
-        _active_modes.append("结构搜索(--structural)")
-    if args.filename:
-        _active_modes.append("文件名搜索(--filename)")
-    if args.spotlight:
-        _active_modes.append("Spotlight(--spotlight)")
+    if args.outline or args.lines or args.symbol_body: _active_modes.append("精读模式(--outline/--lines/--symbol-body)")
+    if args.git_log or args.git_blame: _active_modes.append("历史模式(--git-log/--git-blame)")
+    if args.structural: _active_modes.append("结构搜索(--structural)")
+    if args.multihop: _active_modes.append("多跳检索(--multihop)")
+    if args.filename: _active_modes.append("文件名搜索(--filename)")
+    if args.spotlight: _active_modes.append("Spotlight(--spotlight)")
     if len(_active_modes) > 1:
         return f"local-seek: 动作模式互斥（{' 与 '.join(_active_modes)} 不能同时指定）", 2
     if (args.outline or args.lines or args.symbol_body) and (args.count or args.context):
@@ -1638,6 +1635,9 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
         return format_output(results, _backend, "structural",
                              args.path, elapsed, args.query, len(results)), 0
 
+    if args.multihop:
+        import seek_multihop
+        return seek_multihop.run_cli(args, ap)
     if not args.query:
         return ap.format_help(), 0
 

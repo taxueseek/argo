@@ -20,7 +20,12 @@ sys.path.insert(0, SCRIPT_DIR)
 
 from search import super_search, rrf_merge, deduplicate_by_url
 from research_strategy import resolve_route_strategy, should_use_local_first
-from research_expand import expand_query, decompose_query, _deduplicate_sub_queries
+from research_expand import (
+    expand_query,
+    decompose_query,
+    _deduplicate_sub_queries,
+    build_bridge_sub_queries,
+)
 from research_dossier import (
     detect_cross_references,
     build_dossier,
@@ -536,7 +541,8 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
                   allow_recompute: bool = False,
                   broaden: bool = False,
                   cross_lingual_trace: bool = False,
-                  straggler_grace_s: float = 5.0) -> dict[str, Any]:
+                  straggler_grace_s: float = 5.0,
+                  adaptive_hop: bool = False) -> dict[str, Any]:
     """执行取证。有工作包则按依赖分阶段；否则扩词检索。产出 dossier。"""
     import time as _time
     _deadline = _time.time() + timeout * 3
@@ -588,6 +594,54 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
             route_strategy=route_strategy,
             straggler_grace_s=straggler_grace_s,
         )
+
+    # ── 证据驱动两跳桥接扩词（方案一：SAG2 §3.1 句级桥接激活，零外部模型依赖）──
+    bridge_hop_info: dict[str, Any] | None = None
+    if adaptive_hop and not packages and _time.time() < _deadline and collection.get("merged_results"):
+        existing_qs = {sq["query"] for sq in sub_queries}
+        bridge_subs, bridge_terms = build_bridge_sub_queries(
+            original_query,
+            collection["merged_results"],
+            max_sub=2,
+            existing_queries=existing_qs,
+        )
+        added_count = 0
+        if bridge_subs:
+            hop_collection = collect_sources(
+                bridge_subs, max_results, timeout, depth, mode,
+                engines_priority=engines_priority or None,
+                profile=profile,
+                budget=budget,
+                route_strategy=route_strategy,
+                straggler_grace_s=straggler_grace_s,
+            )
+            collection["sub_results"].extend(hop_collection["sub_results"])
+            sub_queries.extend(bridge_subs)
+            added_count = len(hop_collection.get("merged_results", []))
+            result_lists = [sr["results"] for sr in collection["sub_results"] if sr.get("results")]
+            from search_rank import rrf_merge as _hop_rrf_merge, local_five_dim_rerank
+            if len(result_lists) > 1:
+                merged_hop = _hop_rrf_merge(result_lists)[:max_results * 3]
+            elif result_lists:
+                merged_hop = result_lists[0]
+            else:
+                merged_hop = []
+            if merged_hop and bridge_terms:
+                ctx_terms = [t["term"] for t in bridge_terms if t.get("term")]
+                merged_hop = local_five_dim_rerank(
+                    original_query, merged_hop,
+                    domain=(profile or {}).get("key") or "general",
+                    top_n=max_results * 3,
+                    context_terms=ctx_terms,
+                )
+            collection["merged_results"] = merged_hop
+        bridge_hop_info = {
+            "enabled": True,
+            "triggered": bool(bridge_subs),
+            "bridge_terms": bridge_terms,
+            "sub_queries_added": [sq["query"] for sq in bridge_subs],
+            "added_results": added_count,
+        }
 
     # ── 跨语言长程搜索与溯源链路（Cross-Lingual Long-Range Trace & Pivot）──
     trace_report: dict[str, Any] | None = None
@@ -713,6 +767,8 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
         plan_info, rewrite_result,
     )
     _attach_evidence_loop(report, collection)
+    if bridge_hop_info is not None:
+        report["bridge_hop"] = bridge_hop_info
     if trace_report is not None:
         report["cross_lingual_trace"] = trace_report
     report["quality_gate_results"] = evaluate_dossier_gates(report)

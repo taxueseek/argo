@@ -48,6 +48,10 @@ def main() -> None:
         "--broaden", action="store_true",
         help="第一轮来源不足 15 个时自动追加英文/学术方向补充搜索",
     )
+    parser.add_argument(
+        "--adaptive-hop", action="store_true",
+        help="从首轮高置信证据中激活桥接词并执行第 2 跳补充检索（零外部模型依赖）",
+    )
     parser.add_argument("--platforms", type=str, default=None, help="社交平台，逗号分隔")
     parser.add_argument(
         "--topic",
@@ -223,6 +227,7 @@ def main() -> None:
             allow_recompute=args.allow_recompute,
             broaden=args.broaden,
             straggler_grace_s=args.straggler_grace,
+            adaptive_hop=args.adaptive_hop,
         )
 
     if profile_applied:

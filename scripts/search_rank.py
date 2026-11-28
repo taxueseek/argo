@@ -645,7 +645,8 @@ def _consensus_prior(results: list[dict[str, Any]]) -> list[float]:
     return priors
 
 def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
-                          domain: str = "general", top_n: int = 10
+                          domain: str = "general", top_n: int = 10,
+                          context_terms: list[str] | tuple[str, ...] | set[str] | None = None
                           ) -> list[dict[str, Any]]:
     """本地五维精排（无 Bocha Key / fallback 时保底）。
 
@@ -700,6 +701,9 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
     # 单字集合——故按开关形态分别构造，保证逃生门「逐位回到旧行为」成立。
     query_tokens = (set(_tokens(query)) if not _relevance_v2_enabled()
                     else set(_relevance_units(query)))
+    ctx_raw = " ".join(str(t) for t in context_terms if t) if context_terms else ""
+    ctx_tokens = ((set(_tokens(ctx_raw)) if not _relevance_v2_enabled()
+                   else set(_relevance_units(ctx_raw))) - query_tokens) if ctx_raw else set()
     floors = _domain_score_floors().get(domain, {})
 
     # 来源侧惩罚（域级集中 + 跨域同质），均为 _static4 的乘子（≤1），在
@@ -715,6 +719,8 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
         url = r.get("url", "") or ""
         source = r.get("source", "") or ""
         relevance = _score_relevance(query_tokens, title, snippet)
+        if ctx_tokens:
+            relevance = min(1.0, relevance + 0.35 * _score_relevance(ctx_tokens, title, snippet))
         # 域级源保底分（答案型源：书目/行情/汇率/官方公告），声明在
         # config.yaml 各域 score_floors——排序代码对源类型无知
         for _src, fl in floors.items():

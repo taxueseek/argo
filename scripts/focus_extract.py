@@ -149,11 +149,15 @@ def _fit_to_budget(keep: list[int], blocks: list[str],
 
 
 def focus_extract(content: str, query: str, top_k: int = 5,
-                  budget: int = 0) -> str:
+                  budget: int = 0,
+                  context_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+                  context_weight: float = 0.6) -> str:
     """BM25 聚焦提取：从长文本提取与查询最相关的段落。纯 Python，无依赖。
 
     budget > 0 时在选块阶段即按相关度装入预算，避免高相关块在后续按
     max_chars 截断时被砍掉（见 _fit_to_budget）。
+    context_terms 非空时按衰减权重 context_weight 注入上一跳已确认实体/桥接词，
+    提升跨段指代与多跳证据召回；为空时与原版逐位等价。
     """
     # 空查询或短文本直接返回原文
     if not query or not content or not content.strip():
@@ -166,6 +170,10 @@ def focus_extract(content: str, query: str, top_k: int = 5,
     qterms = set(_tokens(query))
     if not qterms:
         return content
+    cterms: set[str] = set()
+    if context_terms:
+        ctx_raw = " ".join(str(t) for t in context_terms if t)
+        cterms = set(_tokens(ctx_raw)) - qterms
 
     block_tokens = [_tokens(bl) for bl in blocks]
     n = len(blocks)
@@ -201,6 +209,11 @@ def focus_extract(content: str, query: str, top_k: int = 5,
             f = tf.get(term)
             if f:
                 s += idf(term) * (f * (_K1 + 1)) / (f + denom_len)
+        if cterms and context_weight > 0:
+            for term in cterms:
+                f = tf.get(term)
+                if f:
+                    s += context_weight * idf(term) * (f * (_K1 + 1)) / (f + denom_len)
         return s
 
     scores = [score(i) for i in range(n)]
@@ -271,7 +284,8 @@ def focus_fetch_chars(max_chars: int, query: str | None) -> int:
 
 
 def apply_focus(result: dict, query: str, top_k: int = 5,
-                max_chars: int | None = None) -> dict:
+                max_chars: int | None = None,
+                context_terms: list[str] | tuple[str, ...] | set[str] | None = None) -> dict:
     """把 BM25 聚焦提取应用到抓取结果——CLI 与 MCP 共用的单一入口。
 
     背景：`--focus` / `focus` 这个能力同时暴露在 CLI（`argo fetch URL --focus`）
@@ -297,7 +311,8 @@ def apply_focus(result: dict, query: str, top_k: int = 5,
             f"Pass focus='' for the full page.]"
         ) + 2
         budget = max(max_chars - header_len, 0)
-    focused = focus_extract(original, query, top_k=top_k, budget=budget)
+    focused = focus_extract(original, query, top_k=top_k, budget=budget,
+                            context_terms=context_terms)
     result["focus_query"] = query
     # 正文为空（只剩头部提示行）时退回全文并如实标注未生效——交出空正文
     # 比不聚焦更糟，且不能让调用方以为省到了 token。
