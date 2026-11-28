@@ -159,6 +159,17 @@ def _at_or_over_budget(cost_used: float, budget: float) -> bool:
 _BALANCE_QUOTA_COOLDOWN_S = 3600
 _DEFAULT_QUOTA_COOLDOWN_S = 86400
 
+# 余额类连续失败退避（2026-11-28）：第 N 次连续标记冷却 = 1h × 2^(N-1)，
+# 上限 24h（退避到日粒度即与「每日首查惰性探测」同一节奏，充值后最坏等
+# 一个冷却周期；quota reset / 换 Key 立即恢复）。
+_BALANCE_STREAK_CAP = 6
+
+
+def _balance_cooldown_for(streak: int) -> int:
+    """余额类第 N 次连续失败的冷却秒数（mark 与测试共用同一口径）。"""
+    return min(_BALANCE_QUOTA_COOLDOWN_S * (2 ** (max(int(streak), 1) - 1)),
+               _DEFAULT_QUOTA_COOLDOWN_S)
+
 
 def _quota_cooldown_seconds(category: str | None, reason: str,
                             period: str | None) -> int:
@@ -530,7 +541,11 @@ class QuotaManager:
 
         `category`（如 quota_exhausted）与 `reason` 一起决定冷却时长：余额不足
         类（402 insufficient balance）与月度预算周期解耦、固定短冷却，避免一次
-        欠费把引擎锁死 30 天（issue #42）。
+        欠费把引擎锁死 30 天（issue #42）。余额类另带逐级退避（2026-11-28）：
+        固定 1h 意味着欠费源每小时到期、下次路由命中就再烧一次 403（bocha
+        14 天实测 14/14 全败）——连续失败把冷却从 1h 逐级翻倍到上限 24h；
+        充值后最坏等一个冷却周期，`quota reset` 或换 Key 立即恢复（reset
+        同时清零退避计数）。
         """
         key_fp = self._engine_key_fp(engine)
         with self._lock:
@@ -542,16 +557,35 @@ class QuotaManager:
                 profile = self._profiles.get(engine, {})
                 p = period or profile.get("period") or "day"
                 seconds = _quota_cooldown_seconds(category, reason, p)
+                now = time.time()
+                if (category == engine_states.FAILURE_QUOTA_EXHAUSTED
+                        and _looks_like_balance_error(reason)):
+                    # 连续计数存引擎级旁路键而非标记内：标记到期会被
+                    # _refresh_remote_state_locked 自愈清除，计数放标记里
+                    # 每次都归零，永远升不了级。
+                    # 连续窗口 = 上档冷却的 2 倍：到期后例行探测再失败才升档，
+                    # 隔了多个周期（如中间恢复过）则重新起步。
+                    prev_streak = max(0, int(st.get("_balance_streak") or 0))
+                    prev_marked = float(st.get("_balance_marked_at") or 0)
+                    if prev_marked and \
+                            now - prev_marked <= 2 * _balance_cooldown_for(prev_streak):
+                        streak = min(prev_streak + 1, _BALANCE_STREAK_CAP)
+                    else:
+                        streak = 1
+                    seconds = _balance_cooldown_for(streak)
+                    st["_balance_streak"] = streak
+                    st["_balance_marked_at"] = now
                 st["remote_exhausted"] = {
-                    "until": time.time() + seconds,
+                    "until": now + seconds,
                     "reason": (reason or "")[:200],
-                    "marked_at": time.time(),
+                    "marked_at": now,
                     "key_fp": key_fp,
                 }
             self._mutate_locked(_apply)
 
     def clear_remote_exhausted(self, engine: str) -> bool:
-        """手动清除远端耗尽标记（充值后提前恢复）。"""
+        """手动清除远端耗尽标记（充值后提前恢复）。同时清零余额类退避计数：
+        reset 的语义是「从头再来」，退避计数留着会让下次失败直接跳高档位。"""
         cleared = False
         with self._lock:
             def _apply() -> None:
@@ -559,6 +593,8 @@ class QuotaManager:
                 st = self._state.get(engine)
                 if st and "remote_exhausted" in st:
                     st.pop("remote_exhausted", None)
+                    st.pop("_balance_streak", None)
+                    st.pop("_balance_marked_at", None)
                     cleared = True
             # 锁内重读：不清也可能命中（他进程已清），故只在真删掉时写盘
             with argo_paths.file_lock(_state_path()):

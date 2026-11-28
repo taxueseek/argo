@@ -903,6 +903,11 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
                 "recovered": bool(recovery_info.get("recovered")) if recovery_info else False,
                 "early_stopped": bool(early_stopped),
                 "depth": depth, "mode": mode, "domain": domain,
+                # 观测补字段（2026-11-28）：max_results 是缓存键维度之一，
+                # skip_cache 旁路（watch 快照/评测夹具）是「同键应命中却未命中」
+                # 的主体——缺这两个字段，命中率审计只能靠代理键近似。
+                "max_results": max_results,
+                "skip_cache": bool(skip_cache),
             })
         except SHAPE_BENIGN:
             pass

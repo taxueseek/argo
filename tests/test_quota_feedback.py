@@ -33,8 +33,28 @@ def _fresh_manager() -> QuotaManager:
     return mgr
 
 
+class _FakeClock:
+    """受控时钟：mark 的连续窗口判定读 quota.time.time()，补丁它即可确定性推进。"""
+
+    def __init__(self, start: float) -> None:
+        self.t = float(start)
+
+    def time(self) -> float:
+        return self.t
+
+    def advance(self, seconds: float) -> None:
+        self.t += float(seconds)
+
+
 class TestRemoteQuotaStateMachine(unittest.TestCase):
     """标记 / 排除 / 周期自愈 / 提前恢复。"""
+
+    def setUp(self):
+        # mark 走 _mutate_locked 每次从盘上重读状态：隔离目录里的 quota.json
+        # 跨用例存活，余额类退避的旁路键（_balance_streak）会串用例。
+        # 每个用例开始前清盘，保证阶梯从 streak=1 起步。
+        import quota as _quota_mod
+        Path(_quota_mod._state_path()).unlink(missing_ok=True)
 
     def test_mark_exclude_heal_cycle(self):
         mgr = _fresh_manager()
@@ -66,6 +86,77 @@ class TestRemoteQuotaStateMachine(unittest.TestCase):
         self.assertTrue(mgr.clear_remote_exhausted("byted"))
         self.assertFalse(mgr.is_remote_exhausted("byted"))
         self.assertFalse(mgr.clear_remote_exhausted("byted"), "重复清除返回 False")
+
+    def test_balance_cooldown_escalates_on_consecutive_marks(self):
+        """余额类连续失败逐级退避：1h→2h→4h（2026-11-28）。
+
+        固定 1h 冷却下欠费源每小时到期再烧一次 403（bocha 14 天 14/14 全败）。
+        连续窗口 = 上档冷却的 2 倍。写路径每次从盘上重读状态（跨进程安全），
+        故用受控时钟推进时间模拟「到期后再探测再失败」，不手改内存态。
+        """
+        mgr = _fresh_manager()
+        reason = "You do not have enough money or package quota"
+        clock = _FakeClock(1_000_000.0)
+        with patch("quota.time", clock):
+            mgr.mark_remote_exhausted("bocha", reason=reason, category="quota_exhausted")
+            mark = mgr._state["bocha"]["remote_exhausted"]
+            self.assertAlmostEqual(mark["until"] - mark["marked_at"], 3600, delta=2)
+            self.assertEqual(mgr._state["bocha"]["_balance_streak"], 1)
+
+            clock.advance(3601)  # 到期后例行探测再失败（窗口 2×1h 内）
+            mgr.mark_remote_exhausted("bocha", reason=reason, category="quota_exhausted")
+            mark = mgr._state["bocha"]["remote_exhausted"]
+            self.assertAlmostEqual(mark["until"] - mark["marked_at"], 7200, delta=2)
+
+            clock.advance(7201)
+            mgr.mark_remote_exhausted("bocha", reason=reason, category="quota_exhausted")
+            mark = mgr._state["bocha"]["remote_exhausted"]
+            self.assertAlmostEqual(mark["until"] - mark["marked_at"], 14400, delta=2)
+
+    def test_balance_cooldown_ladder_reaches_24h_cap(self):
+        """阶梯逐级翻倍到封顶：1h→2h→4h→8h→16h→24h（不再更高）。"""
+        mgr = _fresh_manager()
+        reason = "402 insufficient balance"
+        ladder = [3600, 7200, 14400, 28800, 57600, 86400, 86400]
+        clock = _FakeClock(1_000_000.0)
+        with patch("quota.time", clock):
+            prev = 0
+            for expected in ladder:
+                if prev:
+                    clock.advance(prev + 1)  # 上档到期后例行探测再失败（窗口内）
+                mgr.mark_remote_exhausted("bocha", reason=reason, category="quota_exhausted")
+                mark = mgr._state["bocha"]["remote_exhausted"]
+                self.assertAlmostEqual(mark["until"] - mark["marked_at"], expected, delta=2)
+                prev = expected
+
+    def test_balance_cooldown_window_reset(self):
+        """连续窗口外（如中间恢复过、隔天再失败）重新起步，不带旧档。"""
+        mgr = _fresh_manager()
+        reason = "402 insufficient balance"
+        clock = _FakeClock(1_000_000.0)
+        with patch("quota.time", clock):
+            mgr.mark_remote_exhausted("bocha", reason=reason, category="quota_exhausted")
+            self.assertEqual(mgr._state["bocha"]["_balance_streak"], 1)
+            clock.advance(2 * 86400)  # 远超窗口：引擎多日未被路由到
+            mgr.mark_remote_exhausted("bocha", reason=reason, category="quota_exhausted")
+            self.assertEqual(mgr._state["bocha"]["_balance_streak"], 1)
+            mark = mgr._state["bocha"]["remote_exhausted"]
+            self.assertAlmostEqual(mark["until"] - mark["marked_at"], 3600, delta=2)
+
+    def test_quota_reset_clears_balance_streak(self):
+        """quota reset 语义是从头再来：退避计数一并清零。"""
+        mgr = _fresh_manager()
+        mgr.mark_remote_exhausted("bocha", reason="insufficient balance",
+                                  category="quota_exhausted")
+        self.assertEqual(mgr._state["bocha"]["_balance_streak"], 1)
+        self.assertTrue(mgr.clear_remote_exhausted("bocha"))
+        self.assertNotIn("_balance_streak", mgr._state["bocha"])
+        self.assertNotIn("_balance_marked_at", mgr._state["bocha"])
+        # reset 后再次失败从 1h 起步，不跳档
+        mgr.mark_remote_exhausted("bocha", reason="insufficient balance",
+                                  category="quota_exhausted")
+        mark = mgr._state["bocha"]["remote_exhausted"]
+        self.assertAlmostEqual(mark["until"] - mark["marked_at"], 3600, delta=2)
 
     def test_healthy_engine_not_flagged(self):
         mgr = _fresh_manager()
