@@ -265,3 +265,66 @@ class TestResearchCliArgparse:
         """None 输入返回 None。"""
         from research_cli import _load_work_packages
         assert _load_work_packages(None) is None
+
+    def test_run_bounded_quorum_straggler_cutoff(self, monkeypatch):
+        """达到 75% 法定人数后，滞后任务在宽限窗到期被截断，不再拖满总预算。"""
+        import threading
+        import time
+        from bounded_run import run_bounded
+
+        # 多线程并发场景按 _measure.py 约定固定走真实时钟
+        monkeypatch.setenv("ARGO_TEST_CLOCK", "real")
+        blocker = threading.Event()
+
+        def _work(idx: int) -> int:
+            if idx == 3:
+                blocker.wait(timeout=5.0)
+            return idx
+
+        try:
+            t0 = time.monotonic()
+            finished, unfinished = run_bounded(
+                [0, 1, 2, 3], _work, wait_s=2.0, max_workers=4,
+                quorum_ratio=0.75, straggler_grace_s=0.06, poll=0.01,
+            )
+            elapsed = time.monotonic() - t0
+            assert len(finished) == 3
+            assert unfinished == [3]
+            assert elapsed < 0.8
+        finally:
+            blocker.set()
+
+    def test_pointer_only_persists_full_dossier_and_compacts_stdout(self, tmp_path, monkeypatch, capsys):
+        """--pointer-only 落盘完整 dossier.json 且 stdout 仅输出紧凑指针。"""
+        import json
+        import sys
+        import research
+        import research_cli
+
+        fake_report = {
+            "kind": "dossier",
+            "query": "SQLite WAL",
+            "conclusion_cap": "high",
+            "elapsed_ms": 1200,
+            "citations": [{"title": f"Src {i}", "url": f"https://example.com/{i}", "snippet": "x" * 500} for i in range(6)],
+            "key_findings": [{"aspect": "并发", "top_result": {"title": "WAL Doc", "url": "https://sqlite.org/wal.html"}}],
+            "gaps": ["缺少 Windows NFS 实测"],
+            "sub_results": [{"sub_query": "q1", "results": [1]}, {"sub_query": "q2", "status": "cancelled_straggler", "results": []}],
+            "quality_gate_results": {"passed": True, "conclusion_cap": "high", "failures": [], "warnings": []},
+        }
+        monkeypatch.setattr(research, "deep_research", lambda *a, **kw: dict(fake_report))
+        monkeypatch.setattr(
+            sys, "argv",
+            ["research_cli.py", "SQLite WAL", "--pointer-only", "--archive-dir", str(tmp_path), "--no-auto-topic"],
+        )
+        research_cli.main()
+        stdout = capsys.readouterr().out
+        ptr = json.loads(stdout)
+        assert ptr["kind"] == "dossier_pointer"
+        assert ptr["delivery_mode"] == "pointer"
+        assert ptr["stats"]["straggler_cutoffs"] == 1
+        assert ptr["unresolved"] == ["缺少 Windows NFS 实测"]
+        dossier_file = tmp_path / "dossier.json"
+        persisted = json.loads(open(ptr["dossier_path"], encoding="utf-8").read())
+        assert len(persisted["citations"]) == 6
+        assert len(stdout) < len(json.dumps(persisted, ensure_ascii=False)) * 0.5

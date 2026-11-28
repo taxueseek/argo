@@ -39,6 +39,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import threading
 import time
 from typing import Any, Callable, Generic, TypeVar
@@ -82,6 +83,8 @@ def run_bounded(
     enough: Callable[[list[tuple[I, Any]]], bool] | None = None,
     stagger_s: float = 0.0,
     poll: float = 0.01,
+    quorum_ratio: float | None = None,
+    straggler_grace_s: float | None = None,
 ) -> tuple[list[tuple[I, Any]], list[I]]:
     """并发执行 ``worker(item)``，总等待不超过 ``wait_s`` 秒。
 
@@ -110,6 +113,14 @@ def run_bounded(
     deadline = t0 + max(0.0, float(wait_s))
     last_start: float | None = None
     done_evt = threading.Event()
+    total_items = len(items)
+    quorum_target = (
+        math.ceil(total_items * min(1.0, max(0.5, float(quorum_ratio))))
+        if (quorum_ratio is not None and straggler_grace_s is not None
+            and float(straggler_grace_s) > 0 and total_items >= 2)
+        else None
+    )
+    quorum_armed = False
 
     def _start(item: I) -> None:
         holder: dict = {}
@@ -158,6 +169,11 @@ def run_bounded(
         # 2) 收成。注意不能因为收到结果就 `continue`：那会跳过本轮的
         #    enough 判定与到点判定，把「够了就收工」变成「等下一个任务也回来」。
         _harvest()
+        # 2.5) 法定人数长尾收紧：达到 quorum_target 后，给滞后任务固定宽限窗
+        if (quorum_target is not None and not quorum_armed
+                and len(finished) >= quorum_target and (queue or running)):
+            quorum_armed = True
+            deadline = min(deadline, clock() + float(straggler_grace_s))
         # 3) 够了就提前收工：排队中的任务不再启动（它们是主动放弃，不是超时）
         if enough is not None and enough(finished):
             queue.clear()

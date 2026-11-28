@@ -57,6 +57,17 @@ def main() -> None:
     )
     parser.add_argument("--no-auto-topic", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--pointer-only",
+        action="store_true",
+        help="将完整 dossier 落盘并仅向 stdout 返回极简指针 JSON（省主会话上下文）",
+    )
+    parser.add_argument(
+        "--straggler-grace",
+        type=float,
+        default=5.0,
+        help="子查询达 75%% 法定人数后对滞后项的宽限秒数（默认 5.0，0 禁用）",
+    )
     parser.add_argument("--no-archive", action="store_true")
     parser.add_argument("--archive-dir", type=str, default=None)
     parser.add_argument("--archive-tag", default=None)
@@ -89,7 +100,7 @@ def main() -> None:
              "让上次得到的结论也能被搜到",
     )
     args = parser.parse_args()
-    do_archive = not args.no_archive
+    do_archive = (not args.no_archive) or bool(args.pointer_only)
 
     if args.search_archive:
         try:
@@ -211,6 +222,7 @@ def main() -> None:
             work_packages=work_packages,
             allow_recompute=args.allow_recompute,
             broaden=args.broaden,
+            straggler_grace_s=args.straggler_grace,
         )
 
     if profile_applied:
@@ -385,7 +397,52 @@ def main() -> None:
         except Exception as e:
             print(f"  [archive error] {type(e).__name__}: {e}", file=sys.stderr)
 
-    if args.json:
+    if args.pointer_only:
+        from pathlib import Path
+        import tempfile
+        archive_meta = report.get("archive") or {}
+        run_dir = archive_meta.get("run_dir")
+        if run_dir:
+            dossier_dir = Path(run_dir)
+            dossier_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            dossier_dir = Path(tempfile.mkdtemp(prefix="argo-dossier-"))
+        dossier_path = dossier_dir / "dossier.json"
+        dossier_path.write_text(dumps(report), encoding="utf-8")
+        gates = report.get("quality_gate_results") or {}
+        sub_results = report.get("sub_results") or []
+        stragglers = sum(1 for sr in sub_results if isinstance(sr, dict) and sr.get("status") == "cancelled_straggler")
+        top_findings = []
+        for block in (report.get("key_findings") or [])[:5]:
+            if isinstance(block, dict):
+                top = block.get("top_result") or {}
+                top_findings.append({
+                    "aspect": block.get("aspect") or "",
+                    "title": top.get("title") or "",
+                    "url": top.get("url") or "",
+                })
+        unresolved = list(report.get("gaps") or [])[:8]
+        pointer = {
+            "kind": "dossier_pointer",
+            "delivery_mode": "pointer",
+            "query": report.get("query") or args.query,
+            "conclusion_cap": report.get("conclusion_cap") or gates.get("conclusion_cap") or "medium",
+            "passed": gates.get("passed", True),
+            "stats": {
+                "sub_queries": len(sub_results) or len(report.get("sub_queries") or []),
+                "sources": len(report.get("citations") or report.get("sources") or []),
+                "gaps": len(report.get("gaps") or []),
+                "straggler_cutoffs": stragglers,
+                "elapsed_ms": report.get("elapsed_ms", 0),
+            },
+            "top_findings": top_findings,
+            "unresolved": unresolved,
+            "quality_gate_results": gates,
+            "dossier_path": str(dossier_path),
+            "archive_dir": str(dossier_dir),
+        }
+        print(dumps(pointer))
+    elif args.json:
         print(dumps(report))
     else:
         if profile_applied:

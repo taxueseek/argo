@@ -88,7 +88,8 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
                     engines_priority: list[str] | None = None,
                     profile: dict[str, Any] | None = None,
                     budget: int | None = None,
-                    route_strategy: str | None = None) -> dict[str, Any]:
+                    route_strategy: str | None = None,
+                    straggler_grace_s: float = 5.0) -> dict[str, Any]:
     """对每个子查询并行执行搜索，返回聚合结果。"""
     all_results = []
     engines_used = set()
@@ -213,14 +214,22 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
             fail["package_id"] = sq["package_id"]
         return fail
 
-    # 总时限 timeout*2+5 秒：到点就用已完成的子查询继续，没完成的记失败占位，
-    # 不再被卡住的子查询拖住——原先 with ThreadPoolExecutor 退出时会 join 全部慢
-    # 线程，as_completed 的超时形同虚设，单个卡住的子查询能拖垮整次研究。
+    # 总时限 timeout*2+5 秒；达到 75% 法定人数后若启用 straggler_grace_s，
+    # 对滞后子查询收紧宽限窗，消除单条慢查询拖垮整轮研究。
+    import math
     items = list(enumerate(active_queries))
     bound_s = timeout * 2 + 5
+    grace = max(0.0, float(straggler_grace_s or 0.0))
     finished, unfinished = run_bounded(
         items, lambda pair: _search_one(pair[1], pair[0]),
-        bound_s, max_workers=min(len(items), 4))
+        bound_s, max_workers=min(len(items), 4),
+        quorum_ratio=0.75 if grace > 0 else None,
+        straggler_grace_s=grace if grace > 0 else None,
+    )
+    quorum_reached = (
+        grace > 0 and len(items) >= 2
+        and len(finished) >= math.ceil(len(items) * 0.75)
+    )
     for (_i, sq), value in finished:
         if isinstance(value, TaskError):
             sub_results.append(_fail_sub(sq, str(value.exc)))
@@ -229,7 +238,12 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
         all_results.extend(value["results"])
         engines_used.update(value["engines_used"])
     for _i, sq in unfinished:
-        sub_results.append(_fail_sub(sq, f"timeout (>{bound_s:.0f}s)"))
+        if quorum_reached:
+            fail = _fail_sub(sq, f"cancelled_straggler (grace {grace:.1f}s)")
+            fail["status"] = "cancelled_straggler"
+            sub_results.append(fail)
+        else:
+            sub_results.append(_fail_sub(sq, f"timeout (>{bound_s:.0f}s)"))
 
     result_lists = [sr["results"] for sr in sub_results if sr["results"]]
     if len(result_lists) > 1:
@@ -363,6 +377,7 @@ def _collect_work_packages(
     profile: dict[str, Any] | None,
     budget: int | None,
     route_strategy: str | None,
+    straggler_grace_s: float = 5.0,
 ) -> tuple[dict[str, Any], list[list[str]], list[str]]:
     stages, warnings = stage_work_packages(packages)
     remaining = budget
@@ -386,6 +401,7 @@ def _collect_work_packages(
             profile=profile,
             budget=None,
             route_strategy=route_strategy,
+            straggler_grace_s=straggler_grace_s,
         )
         parts.append(part)
         if exhausted:
@@ -519,7 +535,8 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
                   work_packages: Any = None,
                   allow_recompute: bool = False,
                   broaden: bool = False,
-                  cross_lingual_trace: bool = False) -> dict[str, Any]:
+                  cross_lingual_trace: bool = False,
+                  straggler_grace_s: float = 5.0) -> dict[str, Any]:
     """执行取证。有工作包则按依赖分阶段；否则扩词检索。产出 dossier。"""
     import time as _time
     _deadline = _time.time() + timeout * 3
@@ -558,6 +575,7 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
         collection, stage_ids, package_warnings = _collect_work_packages(
             packages, max_results, timeout, depth, mode,
             engines_priority or None, profile, budget, route_strategy,
+            straggler_grace_s=straggler_grace_s,
         )
         sub_queries = packages_to_sub_queries(packages)
     else:
@@ -568,6 +586,7 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
             profile=profile,
             budget=budget,
             route_strategy=route_strategy,
+            straggler_grace_s=straggler_grace_s,
         )
 
     # ── 跨语言长程搜索与溯源链路（Cross-Lingual Long-Range Trace & Pivot）──
