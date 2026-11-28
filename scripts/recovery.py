@@ -621,11 +621,12 @@ def build_recovery_plan(query: str, tried_engines: list[str],
                 level=engine_states.RECOVERY_LEVEL_L4, strategy="baseline_zh",
                 query=base_q or query, engines=eng_list,
                 reason="中英基线：英文主查询零结果，偏好含 zh 时补中文源"))
-        # 中英互译启发式（有英文 token / 同义表映射时）
+        # 中英互译启发式（有英文 token / 同义表映射时）：查询已转为英文，
+        # 不传原中文域 engines_fallback，让 lang="en" 动态池直接选英文适配源。
         trans = translate_heuristic(query)
         if trans and trans.lower() != query.lower():
             trans_engines = pick_alternative_engines(
-                [], engines_fallback,
+                [], None,
                 enabled, max_n=2, mode=mode, lang="en", breaker=breaker) or ["duckduckgo", "wikipedia"]
             steps.append(RecoveryStep(
                 level=engine_states.RECOVERY_LEVEL_L4, strategy="translate", query=trans,

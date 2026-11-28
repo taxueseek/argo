@@ -128,3 +128,19 @@ def test_fallback_candidates_use_dynamic_order_and_demote_stale():
     )
     assert "anysearch" not in cands
     assert cands[0] == "parallel_free", f"expected healthy dynamic candidate first, got {cands}"
+
+
+def test_l4_translate_uses_english_dynamic_pool_not_cn_domain_fallback():
+    """中文为主的中英混合查询进入 L4 translate（英文抽词）时，应选英文适配源而非原中文域 fallback。"""
+    plan = recovery.build_recovery_plan(
+        "如何用 SQLite WAL 模式做并发优化",
+        tried_engines=["octen", "yuanbao"],
+        engines_fallback=["byted", "anysearch"],
+        enabled={"octen", "yuanbao", "byted", "anysearch", "parallel_free", "exa"},
+        mode="auto",
+    )
+    trans_steps = [s for s in plan if s.level == "L4" and s.strategy == "translate"]
+    assert trans_steps, "expected L4 translate step for mixed query"
+    assert "byted" not in trans_steps[0].engines, (
+        f"L4 English translate step should not be hijacked by CN fallback: {trans_steps[0].engines}"
+    )
