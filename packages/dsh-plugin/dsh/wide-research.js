@@ -390,6 +390,10 @@ export function providerSupportsStructured(provider) {
 export async function startStructured(ctx, providerName, parent, signal, label,
                                       prompt, schema, maxTokens, toolFilter,
                                       onChild, extraAgentOptions = undefined) {
+  // extraAgentOptions 并入 agentOptions 透传宿主。当前 dsh-tool-subagent 的
+  // agentOptions zod schema 只认 provider/model/reasoningEffort/maxTokens，
+  // maxSteps 会被静默剥离（2026-11-28 实测 0.2.3）——步数预算目前仅由
+  // worker prompt 层约束；保留传参是为了宿主将来支持时零改动生效。
   const agentOptions = extraAgentOptions ? { maxTokens, ...extraAgentOptions } : { maxTokens }
   const base = {
     prompt: text(prompt),
@@ -657,7 +661,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
         recompute: { type: 'string', description: '可复算契约 JSON 对象：{"script":"...","expect":"0.23左右","budget":{"timeout_s":30,"max_mem_mb":512}}。在编排器侧受限执行，验证重算数值。' },
         include_local: { type: 'boolean', description: 'worker 搜索时并入本机文件命中（argo_search include_local，默认 false）。' },
         max_workers: { type: 'number', description: 'Requested concurrent workers. Defaults to the configured default and is capped by the configured maximum.' },
-        worker_max_steps: { type: 'number', description: '单 worker 工具调用步数硬预算（默认 10，范围 3-20）；临近上限时折返交回已核验部分结果与 gaps。' },
+        worker_max_steps: { type: 'number', description: '单 worker 工具调用步数预算（默认 10，范围 3-20）；以 worker prompt 严格约束下发（宿主 agentOptions 目前不消费 maxSteps 键），临近上限时折返交回已核验部分结果与 gaps。' },
         straggler_grace_ms: { type: 'number', description: '同阶段达到 75% 法定人数后对滞后轨的宽限毫秒数（默认 15000，0 表示禁用长尾剪枝）。' },
         high_stakes: { type: 'boolean', description: '高后果或量化密集研究时设为 true，综合前派生独立复核子代理对关键数字与主张做一手核验。' },
         response_language: { type: 'string', description: 'Language for the final report. Defaults to the question language.' },
