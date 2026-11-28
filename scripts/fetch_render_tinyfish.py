@@ -112,6 +112,6 @@ def fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict:
         return _result(url, success=False,
                        error=(err_msg or "tinyfish empty content")[:_MAX_ERR_CHARS])
 
-    content = text[:max_chars]
-    return _result(url, success=True, content=content,
-                   title=item.get("title") or "")
+    from fulltext_store import finalize_delivery
+    out = _result(url, success=True, content=text, title=item.get("title") or "")
+    return finalize_delivery(url, out, max_chars)

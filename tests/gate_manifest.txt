@@ -45,6 +45,7 @@ tests/test_env_binding_gate.py
 tests/test_env_declaration_consistency.py
 tests/test_envsync_anysearch_0907.py
 tests/test_explicit_only_gate.py
+tests/test_fetch_contract_gate.py
 tests/test_fetch_zhihu_answer.py
 tests/test_followup_fixes.py
 tests/test_gate_manifest.py

@@ -118,15 +118,16 @@ def fetch_x_article(url: str, max_chars: int = 8000,
         content = reconstruct_draftjs(blocks, entity_map)
         if not content.strip():
             return None
-        return {
+        from fulltext_store import finalize_delivery
+        return finalize_delivery(url, {
             "url": url,
-            "content": content[:max_chars],
+            "content": content,
             "title": _extract_title(content),
-            "length": min(len(content), max_chars),
+            "length": len(content),
             "success": True,
             "error": None,
             "fetch_method": engine_states.FETCH_X_ARTICLE,
-        }
+        }, max_chars)
     except Exception:
         return None
 

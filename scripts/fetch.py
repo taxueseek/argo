@@ -84,10 +84,14 @@ def fetch_page(url: str, max_chars: int = 3000, timeout: int = 8,
         extractor._blocks.sort(key=lambda x: x[0], reverse=True)
         content = "\n\n".join(text for _, text in extractor._blocks[:8])
 
+        from fulltext_store import slice_text
+        delivered = slice_text(content, max_chars)
         result = {
             "url": url,
-            "content": content[:max_chars],
-            "length": len(content),
+            "content": delivered,
+            "length": len(delivered),
+            "full_length": len(content),
+            "truncated": len(content) > len(delivered),
             "success": True,
         }
         if raw:

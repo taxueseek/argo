@@ -97,9 +97,10 @@ def _jsrun_challenge_fetch(url: str, html: str, max_chars: int = 8000,
                         timeout=timeout,
                     )
                     if resp.status_code == 200 and len(resp.text.strip()) >= 100:
-                        return {
+                        from fulltext_store import finalize_delivery
+                        return finalize_delivery(url, {
                             "url": url,
-                            "content": resp.text[:max_chars],
+                            "content": resp.text,
                             "html": "",
                             "title": "",
                             "length": len(resp.text),
@@ -107,7 +108,7 @@ def _jsrun_challenge_fetch(url: str, html: str, max_chars: int = 8000,
                             "error": None,
                             "fetch_method": engine_states.FETCH_JSRUN_CHALLENGE,
                             "jsrun_cookie": cookie[:100],
-                        }
+                        }, max_chars)
                     last_err = f"HTTP {resp.status_code}, {len(resp.text)} 字节"
                 except Exception as e:
                     last_err = str(e)[:200]

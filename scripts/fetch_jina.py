@@ -52,12 +52,9 @@ def fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict | None:
             "X-Respond-With": "markdown",
             # 远端渲染等待上限对齐本级超时（官方上限 180s），避免默认值白等
             "X-Timeout": str(int(min(max(timeout, 1.0), 180.0))),
-            # 输出 token 预算：超预算会被 Jina 以 409 BudgetExceededError
-            # 拒绝（2026-11-17 实测：8000 字符的 openai 页实际需 5806 token，
-            # 比例约 0.73 token/字符，含 Title/URL/Published 等 frontmatter）。
-            # 按 max_chars * 1.5 留余量，下限 1024 防短页被误拒。
-            "X-Token-Budget": str(max(1024, int(max_chars * 1.5))),
         }
+        if max_chars and max_chars > 0:
+            headers["X-Token-Budget"] = str(max(1024, int(max_chars * 1.5)))
         api_key = get_env("ARGO_JINA_API_KEY").strip()
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
@@ -79,10 +76,11 @@ def fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict | None:
         raw = raw.split("Markdown Content:", 1)[1].lstrip()
     if not fetch_v3._looks_like_markdown(raw):
         return None
+    from fulltext_store import finalize_delivery
     result = fetch_v3._make_result(url, "", max_chars,
                                    engine_states.FETCH_JINA_READER)
-    result["content"] = raw[:max_chars]
-    result["length"] = len(result["content"])
+    result["content"] = raw
+    finalize_delivery(url, result, max_chars)
     result["title"] = title
     # 额度可见化：Reader 响应头带 x-ratelimit-*（RPM 档）与 x-usage-tokens
     # （本次消耗）。10M 免费 token 是共享钱包，落进结果便于观测消耗。

@@ -1025,10 +1025,10 @@ def _parallel_mcp_fetch(url: str, max_chars: int = 8000,
     # full_content=true → 整页 markdown；缺省（上游变更/未开启）退回 excerpts 拼接
     raw = str(item.get("full_content") or "") or "\n\n".join(
         str(e) for e in (item.get("excerpts") or []))
+    from fulltext_store import finalize_delivery
     result = _make_result(url, "", max_chars, engine_states.FETCH_PARALLEL_MCP)
-    result["content"] = raw[:max_chars]
-    result["length"] = len(result["content"])
-    result["title"] = str(item.get("title") or "")[:200]
+    result["content"] = raw
+    finalize_delivery(url, result, max_chars)["title"] = str(item.get("title") or "")[:200]
     if mcp_err:
         result["parallel_mcp_note"] = mcp_err
     return result
@@ -1349,8 +1349,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 # 缓存内容可能比本次 max_chars 更长 → 截断
                 out = {k: v for k, v in hit.items() if not str(k).startswith("_")}
                 content = out.get("content") or ""
-                if max_chars and len(content) > max_chars:
-                    out["content"] = content[:max_chars]
+                if max_chars and max_chars > 0 and len(content) > max_chars:
+                    out["content"] = _cut(content, max_chars)
                     out["length"] = len(out["content"])
                 # 评分口径变了 → 条目里的旧分不再成立，就地重算。
                 # 正文仍在条目里（它才是贵的那部分），为一个公式改动去重新

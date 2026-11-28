@@ -60,14 +60,19 @@ def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0,
         title = cdp.get_title()
         final_url = cdp.get_url() or url
 
+        from fulltext_store import slice_text
+        delivered = slice_text(text or "", max_chars)
+        html_limit = (max_chars * 2) if (max_chars and max_chars > 0) else 0
         # 单份基座 + 登录态分支补充（acbd34a 曾改双抄，2026-11-20 审计还原）；
         # 显式 0 分等哨兵教训：基座字段逐个手抄两份必然漂移
         result = {
             "url": final_url,
-            "content": text[:max_chars] if text else "",
-            "html": html[:max_chars * 2] if html else "",
+            "content": delivered,
+            "html": slice_text(html or "", html_limit),
             "title": title or "",
-            "length": len(text) if text else 0,
+            "length": len(delivered),
+            "full_length": len(text) if text else 0,
+            "truncated": bool(text) and len(text) > len(delivered),
             "success": bool(text),
             "error": None if text else "empty content",
             "fetch_method": engine_states.FETCH_CHROME_CDP,

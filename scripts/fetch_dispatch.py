@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import engine_states
+from fulltext_store import finalize_delivery, slice_text
 
 _TWEET_URL_RE = re.compile(
     r"^https?://(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com)/[^/]+/status/\d+",
@@ -58,31 +59,6 @@ def classify_specialized_url(url: str) -> str | None:
     return None
 
 
-def _slice_content(text: str, max_chars: int) -> str:
-    """按 max_chars 裁剪交付视图；max_chars <= 0 表示不裁剪（--full 全文语义）。"""
-    if not text:
-        return ""
-    if max_chars is None or max_chars <= 0:
-        return text
-    return text[:max_chars]
-
-
-def _archive_specialized_fulltext(url: str, full_content: str, delivered: str, out: dict[str, Any]) -> None:
-    """专用提取器正文超终端窗口（2000 字）或被裁剪时写入本地全文存档，供 --offset/--full 零延迟复用。"""
-    full_len = len(full_content)
-    out["full_length"] = full_len
-    out["truncated"] = full_len > len(delivered)
-    if full_len <= 2000 and not out["truncated"]:
-        return
-    try:
-        from fulltext_store import save as _save_fulltext
-        path = _save_fulltext(url, full_content, "text")
-        if path:
-            out["full_text_path"] = path
-    except Exception:
-        pass
-
-
 def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
     try:
         from wechat_article import fetch_wechat_article
@@ -91,13 +67,12 @@ def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
         wx = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     if wx and wx.get("ok"):
         full_content = wx.get("content") or ""
-        content = _slice_content(full_content, max_chars)
         out: dict[str, Any] = {
             "url": url,
             "title": wx.get("title") or "",
-            "content": content,
+            "content": full_content,
             "html": "",
-            "length": len(content),
+            "length": len(full_content),
             "success": True,
             "fetch_method": engine_states.FETCH_WECHAT + str(
                 wx.get("fetch_method") or engine_states.FETCH_HTTP_DIRECT
@@ -114,8 +89,7 @@ def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
             out["attempts"] = wx["attempts"]
         if wx.get("note"):
             out["note"] = wx["note"]
-        _archive_specialized_fulltext(url, full_content, content, out)
-        return out
+        return finalize_delivery(url, out, max_chars)
     fail: dict[str, Any] = {
         "url": url,
         "title": "",
@@ -144,20 +118,20 @@ def _dispatch_tweet(url: str, max_chars: int, timeout: float) -> dict[str, Any] 
         rendered = tweet_mod._render_text(status_id, "status", bundle)
         main_post = bundle.get("main") or {}
         author = tweet_mod._author_handle(main_post)
-        content = _slice_content(rendered or "", max_chars)
-        if not content.strip():
+        full_text = rendered or ""
+        if not full_text.strip():
             return None
-        return {
+        return finalize_delivery(url, {
             "url": url,
             "title": f"X 帖子 @{author} ({status_id})" if author else f"X 帖子 ({status_id})",
-            "content": content,
+            "content": full_text,
             "html": "",
-            "length": len(content),
+            "length": len(full_text),
             "success": True,
             "fetch_method": engine_states.FETCH_X_ARTICLE,
             "author": author,
             "dispatch_handler": "tweet",
-        }
+        }, max_chars)
     except Exception:
         return None
 
@@ -186,19 +160,19 @@ def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
             lines.append(f"- PDF: {meta['pdf_url']}")
         if abstract:
             lines.extend(["", "## Abstract", abstract])
-        content = _slice_content("\n".join(lines), max_chars)
-        return {
+        full_text = "\n".join(lines)
+        return finalize_delivery(url, {
             "url": url,
             "title": str(meta["title"]),
-            "content": content,
+            "content": full_text,
             "html": "",
-            "length": len(content),
+            "length": len(full_text),
             "success": True,
             "fetch_method": engine_states.FETCH_HTTP,
             "author": authors,
             "publish_time": str(meta.get("published") or ""),
             "dispatch_handler": "paper",
-        }
+        }, max_chars)
     except Exception:
         return None
 
@@ -228,8 +202,8 @@ def _dispatch_pdf(url: str, max_chars: int) -> dict[str, Any] | None:
                 "fetch_method": engine_states.FETCH_PDF_FAILED,
                 "dispatch_handler": "pdf",
             }
-        content = _slice_content(str(res.get("content") or ""), max_chars)
-        if not content.strip():
+        full_text = str(res.get("content") or "")
+        if not full_text.strip():
             return {
                 "url": url,
                 "title": str(res.get("title") or ""),
@@ -241,17 +215,17 @@ def _dispatch_pdf(url: str, max_chars: int) -> dict[str, Any] | None:
                 "fetch_method": engine_states.FETCH_PDF_FAILED,
                 "dispatch_handler": "pdf",
             }
-        return {
+        return finalize_delivery(url, {
             "url": url,
             "title": str(res.get("title") or url.rsplit("/", 1)[-1]),
-            "content": content,
+            "content": full_text,
             "html": "",
-            "length": len(content),
+            "length": len(full_text),
             "success": True,
             "fetch_method": engine_states.FETCH_HTTP,
             "pages": res.get("pages"),
             "dispatch_handler": "pdf",
-        }
+        }, max_chars)
     except Exception as exc:
         return {
             "url": url,

@@ -208,3 +208,42 @@ def _reconcile_index() -> None:
     except Exception:
         pass
 
+
+def slice_text(text: str, max_chars: int | None) -> str:
+    """按 max_chars 裁剪文本；None 或 <= 0 表示不裁剪（--full / --offset 全文语义）。"""
+    if not text:
+        return ""
+    if max_chars is None or max_chars <= 0:
+        return text
+    return text[:max_chars]
+
+
+def finalize_delivery(
+    url: str,
+    result: dict,
+    max_chars: int | None,
+    *,
+    display_threshold: int = 2000,
+) -> dict:
+    """单一交付与存档收口点：统一安全裁剪、长度契约与 >2000 字/截断自动存档（幂等）。"""
+    if not isinstance(result, dict) or not result.get("success"):
+        return result
+    raw = result.get("content")
+    if not isinstance(raw, str) or not raw:
+        return result
+    full_len = max(int(result.get("full_length") or 0), len(raw))
+    delivered = slice_text(raw, max_chars)
+    truncated = bool(result.get("truncated")) or (full_len > len(delivered))
+    result["content"] = delivered
+    result["length"] = len(delivered)
+    result["full_length"] = full_len
+    result["truncated"] = truncated
+    if not result.get("full_text_path") and (truncated or len(raw) > display_threshold):
+        try:
+            path = save(url, raw, "text")
+            if path:
+                result["full_text_path"] = path
+        except Exception:
+            pass
+    return result
+
