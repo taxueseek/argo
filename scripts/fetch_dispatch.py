@@ -58,6 +58,31 @@ def classify_specialized_url(url: str) -> str | None:
     return None
 
 
+def _slice_content(text: str, max_chars: int) -> str:
+    """按 max_chars 裁剪交付视图；max_chars <= 0 表示不裁剪（--full 全文语义）。"""
+    if not text:
+        return ""
+    if max_chars is None or max_chars <= 0:
+        return text
+    return text[:max_chars]
+
+
+def _archive_specialized_fulltext(url: str, full_content: str, delivered: str, out: dict[str, Any]) -> None:
+    """专用提取器正文超终端窗口（2000 字）或被裁剪时写入本地全文存档，供 --offset/--full 零延迟复用。"""
+    full_len = len(full_content)
+    out["full_length"] = full_len
+    out["truncated"] = full_len > len(delivered)
+    if full_len <= 2000 and not out["truncated"]:
+        return
+    try:
+        from fulltext_store import save as _save_fulltext
+        path = _save_fulltext(url, full_content, "text")
+        if path:
+            out["full_text_path"] = path
+    except Exception:
+        pass
+
+
 def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
     try:
         from wechat_article import fetch_wechat_article
@@ -65,22 +90,33 @@ def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
     except Exception as exc:
         wx = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     if wx and wx.get("ok"):
-        content = (wx.get("content") or "")[:max_chars]
-        return {
+        full_content = wx.get("content") or ""
+        content = _slice_content(full_content, max_chars)
+        out: dict[str, Any] = {
             "url": url,
             "title": wx.get("title") or "",
             "content": content,
             "html": "",
-            "length": int(wx.get("char_count") or len(content)),
+            "length": len(content),
             "success": True,
             "fetch_method": engine_states.FETCH_WECHAT + str(
                 wx.get("fetch_method") or engine_states.FETCH_HTTP_DIRECT
             ),
             "author": wx.get("author") or "",
             "publish_time": wx.get("publish_time") or "",
+            "is_fulltext": bool(wx.get("is_fulltext", True)),
             "dispatch_handler": "wechat",
         }
-    return {
+        if wx.get("images"):
+            out["images"] = wx["images"]
+            out["image_count"] = len(wx["images"])
+        if wx.get("attempts"):
+            out["attempts"] = wx["attempts"]
+        if wx.get("note"):
+            out["note"] = wx["note"]
+        _archive_specialized_fulltext(url, full_content, content, out)
+        return out
+    fail: dict[str, Any] = {
         "url": url,
         "title": "",
         "content": "",
@@ -92,6 +128,9 @@ def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
         "fetch_method": engine_states.FETCH_WECHAT_FAILED,
         "dispatch_handler": "wechat",
     }
+    if isinstance(wx, dict) and wx.get("attempts"):
+        fail["attempts"] = wx["attempts"]
+    return fail
 
 
 def _dispatch_tweet(url: str, max_chars: int, timeout: float) -> dict[str, Any] | None:
@@ -105,7 +144,7 @@ def _dispatch_tweet(url: str, max_chars: int, timeout: float) -> dict[str, Any] 
         rendered = tweet_mod._render_text(status_id, "status", bundle)
         main_post = bundle.get("main") or {}
         author = tweet_mod._author_handle(main_post)
-        content = (rendered or "")[:max_chars]
+        content = _slice_content(rendered or "", max_chars)
         if not content.strip():
             return None
         return {
@@ -147,7 +186,7 @@ def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
             lines.append(f"- PDF: {meta['pdf_url']}")
         if abstract:
             lines.extend(["", "## Abstract", abstract])
-        content = "\n".join(lines)[:max_chars]
+        content = _slice_content("\n".join(lines), max_chars)
         return {
             "url": url,
             "title": str(meta["title"]),
@@ -189,7 +228,7 @@ def _dispatch_pdf(url: str, max_chars: int) -> dict[str, Any] | None:
                 "fetch_method": engine_states.FETCH_PDF_FAILED,
                 "dispatch_handler": "pdf",
             }
-        content = str(res.get("content") or "")[:max_chars]
+        content = _slice_content(str(res.get("content") or ""), max_chars)
         if not content.strip():
             return {
                 "url": url,

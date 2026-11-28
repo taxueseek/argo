@@ -850,7 +850,7 @@ def _archive_truncated(url: str, text: str, delivered: str, kind: str,
         extra["truncated"] = cut
     else:
         extra[f"{kind}_truncated"] = cut
-    if not cut:
+    if not (cut or (primary and kind == "text" and text and len(text) > 2000)):
         return
     try:
         from fulltext_store import save as _save_fulltext

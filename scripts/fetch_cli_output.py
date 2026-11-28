@@ -19,10 +19,17 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str,
         summary["content"] = r["content"]
     # 截断必须可见：只给 8,000 字却不说明「还有多少没给」，调用方会当全文用
     for k in ("truncated", "full_length", "full_text_path", "total_length",
-              "offset", "full_source", "final_url",
+              "offset", "full_source", "final_url", "is_fulltext", "note",
+              "image_count", "attempts",
               "login_state_used", "cache_eligible"):
         if k in r:
             summary[k] = r[k]
+    delivered = r.get("content", "") or ""
+    show_all = bool(full) or bool(limit and limit > 0)
+    shown = delivered if show_all else delivered[:_DISPLAY_CHARS]
+    if not json_only and delivered:
+        summary["content_length"] = r.get("full_length") or r.get("total_length") or len(delivered)
+        summary["displayed_length"] = len(shown)
     if "content_type" in r and "next_offset" in r:
         summary.update({k: r[k] for k in ("status", "content_type", "next_offset")})
         if json_only:
@@ -44,32 +51,22 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str,
         if focus_requested:
             print(f"\n[focus] query={focus!r} applied={bool(r.get('focus_applied'))} "
                   f"chars={pre_focus_len} → {r.get('length', 0)}")
+        if r.get("is_fulltext") is False:
+            print("\n[non-fulltext] 当前为搜索兜底摘要，非原文全文。")
         print(f"\n--- CONTENT ({r['length']} chars) ---")
-        # 默认档保持 2000 字显示上限（护住 agent 上下文），但显式 --full /
-        # --limit 时必须按调用方要求显示完整交付窗口：此前这行硬编码
-        # [:2000]，与 --limit 的语义（本次输出字符数上限，0 表示不限）冲突，
-        # 且表头写的是交付长度，于是「说 8000 字、只给 2000 字、不说明还剩
-        # 多少」——调用方会把截断正文当全文用（证据核验场景尤其危险）。
-        delivered = r.get("content", "") or ""
-        show_all = bool(full) or bool(limit and limit > 0)
-        shown = delivered if show_all else delivered[:_DISPLAY_CHARS]
         print(shown)
         if len(shown) < len(delivered):
-            # 两个字段是不同代码路径写的同一事实：fetch_v3 路径给 full_length，
-            # _full_view 路径给 total_length，故这里按可用者兜底。
             full_len = r.get("full_length") or r.get("total_length") or len(delivered)
+            remaining = max(0, full_len - (int(r.get("offset") or 0) + len(shown)))
+            archive_hint = f"；完整存档：{r['full_text_path']}" if r.get("full_text_path") else ""
             if focus_requested:
-                # --focus 之后 content 是重排后的段落抽取，不再是正文的连续窗口，
-                # 按「本页起点 + 本页长度」推 --offset 会指向无关区间。宁可不给
-                # 翻页建议，也不能给错的。
-                print(f"\n[truncated] 已显示 {len(shown)}/{len(delivered)} 字"
-                      f"（页面全文 {full_len} 字）。当前为 --focus 抽取结果，"
+                print(f"\n[truncated] 终端展示截断：已显示 {len(shown)}/{len(delivered)} 字"
+                      f"（页面全文 {full_len} 字{archive_hint}）。当前为 --focus 抽取结果，"
                       f"非正文连续窗口；要完整正文请用 --full")
             else:
-                # --offset 是相对正文全文的绝对偏移（见 _full_view），所以下一页
-                # 要从「本页起点 + 本页长度」继续，否则已翻过页的调用方会原地打转。
                 next_offset = int(r.get("offset") or 0) + len(shown)
-                print(f"\n[truncated] 已显示 {len(shown)}/{len(delivered)} 字"
-                      f"（页面全文 {full_len} 字）。"
+                print(f"\n[truncated] 终端展示截断（完整正文已取回，非抓取失败）："
+                      f"已显示 {len(shown)}/{len(delivered)} 字，剩余约 {remaining} 字"
+                      f"（页面全文 {full_len} 字{archive_hint}）。"
                       f"继续读：--offset {next_offset} --limit {_DISPLAY_CHARS}；"
                       f"全文：--full")

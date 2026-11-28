@@ -144,7 +144,8 @@ def _sogou_fallback(url: str) -> dict:
             "images": [],
             "content": best.get("snippet", ""),
             "fetch_method": engine_states.FETCH_SOGOU_FALLBACK,
-            "note": "通过搜狗搜索间接获取，内容可能不完整",
+            "is_fulltext": False,
+            "note": "通过搜狗搜索间接获取，仅摘要非全文",
         }
     except Exception as e:
         return {"ok": False, "error": f"搜狗兜底异常: {e}"}
@@ -192,33 +193,78 @@ def _has_content(result: dict) -> bool:
     return True
 
 
+def _classify_failure(result: dict, channel: str) -> str:
+    """将单通道失败归一为可读原因，区分短壳页、微信提示页与环境/网络错误。"""
+    if not result:
+        return f"{channel}: 空响应"
+    if result.get("error"):
+        return str(result["error"])
+    content = (result.get("content") or "").strip()
+    head = content[:20]
+    for marker in _WECHAT_ERROR_MARKERS:
+        if marker in head:
+            return f"微信提示页（{marker}）"
+    if not content:
+        return "http_short_shell（HTTP 200 但缺少正文容器）" if channel == "http_direct" else "正文为空"
+    if len(content) < 60 and not (result.get("title") or "").strip() and not result.get("images"):
+        return f"短壳页面（仅 {len(content)} 字且无标题/图片）"
+    return "未通过正文有效性检查"
+
+
 def fetch_wechat_article(url: str) -> dict:
     """多级降级链主函数。"""
     if not re.match(r"https?://mp\.weixin\.qq\.com/", url):
-        return {"ok": False, "error": "仅支持 mp.weixin.qq.com 链接"}
+        return {"ok": False, "error": "仅支持 mp.weixin.qq.com 链接", "attempts": []}
+
+    attempts: list[dict] = []
 
     # 通道1: HTTP 直取（快速失败）
     result = _http_fetch(url, timeout=5)
     if _has_content(result):
         result["fetch_method"] = engine_states.FETCH_HTTP_DIRECT
+        result["is_fulltext"] = True
         result.setdefault("char_count", len(result.get("content") or ""))
+        result["attempts"] = [{"channel": engine_states.FETCH_HTTP_DIRECT, "ok": True}]
         return result
+    attempts.append({
+        "channel": engine_states.FETCH_HTTP_DIRECT,
+        "ok": False,
+        "reason": _classify_failure(result, "http_direct"),
+    })
 
     # 通道2: Chrome CDP 浏览器
     result = _cdp_fetch(url, timeout=15)
     if _has_content(result):
+        result["is_fulltext"] = True
+        attempts.append({"channel": engine_states.FETCH_CHROME_CDP, "ok": True})
+        result["attempts"] = attempts
         return result
+    attempts.append({
+        "channel": engine_states.FETCH_CHROME_CDP,
+        "ok": False,
+        "reason": _classify_failure(result, "chrome_cdp"),
+    })
 
     # 通道3: 搜狗搜索兜底
     result = _sogou_fallback(url)
     if _has_content(result):
+        result["is_fulltext"] = False
+        attempts.append({"channel": engine_states.FETCH_SOGOU_FALLBACK, "ok": True})
+        result["attempts"] = attempts
         return result
+    attempts.append({
+        "channel": engine_states.FETCH_SOGOU_FALLBACK,
+        "ok": False,
+        "reason": _classify_failure(result, "sogou_fallback"),
+    })
 
-    # 全部失败
+    # 全部失败：透明暴露各通道具体原因
+    detail = "; ".join(f"{a['channel']}: {a['reason']}" for a in attempts)
     return {
         "ok": False,
-        "error": "所有通道均失败。建议：1) 稍后重试 2) 用浏览器手动打开",
+        "error": f"所有通道均失败 [{detail}]。建议：1) 稍后重试 2) 用浏览器手动打开",
         "url": url,
+        "attempts": attempts,
     }
 
 

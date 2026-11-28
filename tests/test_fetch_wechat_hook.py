@@ -154,3 +154,99 @@ def test_non_wechat_url_never_hits_wx_chain(wx_stub, offline_http):
 def test_wechat_url_matches_host_and_path(url, expected):
     """判定看 host+path：代理 URL、query 里夹带的微信链接不分流。"""
     assert fetch_v3._is_wechat_article_url(url) is expected
+
+
+def test_wechat_full_mode_max_chars_zero_returns_full_content(monkeypatch, tmp_path):
+    """回归：max_chars=0（--full / --offset 重抓）绝不可因 [:0] 切片返回空正文。"""
+    import wechat_article
+    monkeypatch.setenv("ARGO_FULLTEXT_DIR", str(tmp_path))
+    body = "甲" * 2000 + "乙" * 2000 + "丙" * 882
+    monkeypatch.setattr(wechat_article, "fetch_wechat_article", lambda url: {
+        "ok": True, "url": url, "title": "长文测试", "author": "测试号",
+        "publish_time": "2026-11-28", "char_count": len(body),
+        "images": ["https://mmbiz.qpic.cn/1", "https://mmbiz.qpic.cn/2"],
+        "content": body, "fetch_method": "http_direct", "is_fulltext": True,
+    })
+    out = fetch_v3.fetch_v3(WX_URL, max_chars=0, skip_cache=True)
+    assert out["success"] is True
+    assert len(out["content"]) == 4882
+    assert out["full_length"] == 4882
+    assert out["image_count"] == 2
+    assert out["full_text_path"]
+
+
+def test_wechat_archives_over_2000_and_offset_reuses_archive(monkeypatch, tmp_path):
+    """首次抓取 4882 字微信文章自动落盘存档；后续 --offset 翻页直接复用存档、零重抓。"""
+    import types
+    import wechat_article
+    monkeypatch.setenv("ARGO_FULLTEXT_DIR", str(tmp_path))
+    calls = []
+    body = "A" * 2000 + "B" * 2000 + "C" * 882
+
+    def fake_wx(url):
+        calls.append(url)
+        return {
+            "ok": True, "url": url, "title": "长文", "author": "号主",
+            "char_count": len(body), "images": [], "content": body,
+            "fetch_method": "http_direct", "is_fulltext": True,
+        }
+
+    monkeypatch.setattr(wechat_article, "fetch_wechat_article", fake_wx)
+    first = fetch_v3.fetch_v3(WX_URL, max_chars=8000, skip_cache=True)
+    assert first["success"] is True
+    assert first["full_length"] == 4882
+    assert first["full_text_path"]
+    assert len(calls) == 1
+
+    # 翻页读取第 2000..4000 字：必须命中本地存档，不再触发网络抓取
+    args = types.SimpleNamespace(offset=2000, limit=2000, timeout=5.0, browser=False, no_fallback=True)
+    page2 = fetch_v3._full_view(WX_URL, args)
+    assert page2["full_source"] == "archive"
+    assert page2["content"] == "B" * 2000
+    assert page2["total_length"] == 4882
+    assert len(calls) == 1  # 未再次请求微信
+
+
+def test_wechat_channel_attempts_and_sogou_non_fulltext(monkeypatch):
+    """短壳 HTTP + CDP 失败时记录各通道原因；搜狗兜底显式标 is_fulltext=False。"""
+    import wechat_article
+    monkeypatch.setattr(wechat_article, "_http_fetch", lambda url, timeout=5: {"ok": True, "content": "", "title": ""})
+    monkeypatch.setattr(wechat_article, "_cdp_fetch", lambda url, timeout=15: {"ok": False, "error": "Chrome 未启动"})
+    monkeypatch.setattr(wechat_article, "_sogou_fallback", lambda url: {
+        "ok": True, "url": url, "title": "摘要标题", "content": "这是一段超过六十字符的搜狗搜索摘要内容用于验证非全文标记是否透传。" * 2,
+        "char_count": 72, "images": [], "fetch_method": "sogou_fallback", "is_fulltext": False,
+    })
+    res = wechat_article.fetch_wechat_article(WX_URL)
+    assert res["ok"] is True
+    assert res["is_fulltext"] is False
+    assert len(res["attempts"]) == 3
+    assert "http_short_shell" in res["attempts"][0]["reason"]
+    assert "Chrome 未启动" in res["attempts"][1]["reason"]
+
+    # 三通道全败时错误信息透传具体原因
+    monkeypatch.setattr(wechat_article, "_sogou_fallback", lambda url: {"ok": False, "error": "搜狗无结果"})
+    fail = wechat_article.fetch_wechat_article(WX_URL)
+    assert fail["ok"] is False
+    assert "http_short_shell" in fail["error"]
+    assert "Chrome 未启动" in fail["error"]
+    assert "搜狗无结果" in fail["error"]
+
+
+def test_fetch_cli_output_shows_displayed_archive_and_non_fulltext(capsys):
+    """终端截断提示区分展示长度与全文长度，并标注存档路径与非全文兜底。"""
+    import json
+    from fetch_cli_output import print_result
+    r = {
+        "success": True, "fetch_method": "wechat:http_direct", "dispatch_handler": "wechat",
+        "length": 4882, "full_length": 4882, "full_text_path": "/tmp/fake.txt",
+        "url": WX_URL, "title": "测试文章", "content": "字" * 4882, "is_fulltext": False,
+    }
+    print_result(r, json_only=False, include_links=False, focus="", pre_focus_len=0, full=False, limit=0)
+    out = capsys.readouterr().out
+    first_line = json.loads(out.splitlines()[0])
+    assert first_line["content_length"] == 4882
+    assert first_line["displayed_length"] == 2000
+    assert first_line["is_fulltext"] is False
+    assert "[non-fulltext]" in out
+    assert "终端展示截断" in out
+    assert "/tmp/fake.txt" in out
