@@ -27,6 +27,7 @@ from wide_research import (  # noqa: E402
     normalize_track_result,
     normalize_tracks,
     persist_report,
+    plan_followup,
     render_report,
     stage_tracks,
 )
@@ -280,6 +281,45 @@ class TestCli(unittest.TestCase):
             self.assertTrue(Path(out_ptr["report_path"]).exists())
             self.assertIn("## Unresolved", Path(out_ptr["report_path"]).read_text(encoding="utf-8"))
             self.assertLess(len(proc_ptr.stdout), len(proc_inline.stdout) * 0.4)
+
+    def test_straggler_cutoff_gate_and_followup_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            (tracks_dir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "ok",
+                "sources": [{"title": "A", "url": "https://x.com", "claim": "c", "confidence": "high"}],
+                "gaps": ["缺少 2026 年官方基准数据"],
+            }), encoding="utf-8")
+            (tracks_dir / "t2.json").write_text(json.dumps({
+                "track_id": "t2", "status": "cancelled_straggler",
+                "error": "cancelled_straggler: exceeded quorum grace window",
+            }), encoding="utf-8")
+            tracks = json.dumps([
+                {"id": "t1", "title": "官方数据", "question": "q1"},
+                {"id": "t2", "title": "海外对比", "question": "q2"},
+            ])
+            proc_merge = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc_merge.returncode, 0, proc_merge.stderr)
+            out_m = json.loads(proc_merge.stdout)
+            warn_ids = [w["id"] for w in out_m["quality_gate_results"]["warnings"]]
+            self.assertIn("straggler_cutoff", warn_ids)
+            self.assertEqual(out_m["quality_gate_results"]["conclusion_cap"], "medium")
+
+            proc_fu = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "followup",
+                 "--run-dir", tmp, "--tracks", tracks, "--max-tracks", "2"],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc_fu.returncode, 0, proc_fu.stderr)
+            out_fu = json.loads(proc_fu.stdout)
+            self.assertTrue(out_fu["triggered"])
+            self.assertEqual([t["id"] for t in out_fu["follow_up_tracks"]], ["t2-followup", "t1-gap"])
+
+            # 无失败且无 gaps 时不触发补漏
+            self.assertEqual(plan_followup([{"track_id": "t1", "error": None, "gaps": []}]), [])
 
 
 if __name__ == "__main__":

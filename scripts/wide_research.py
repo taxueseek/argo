@@ -194,14 +194,25 @@ def normalize_track_result(raw: Any, track_id: str) -> dict[str, Any]:
         source = normalize_source(item)
         if source:
             sources.append(source)
+    error = _clip(record.get("error"), 800) or None
+    raw_status = str(record.get("status") or "").strip().lower()
+    if raw_status == "cancelled_straggler":
+        status = "cancelled_straggler"
+        if not error:
+            error = "cancelled_straggler: exceeded quorum grace window"
+    elif error:
+        status = "failed"
+    else:
+        status = "completed"
     return {
         "track_id": track_id,
+        "status": status,
         "summary": _clip(record.get("summary"), CLIP["summary"], "No usable summary returned."),
         "findings": [_clip(f, CLIP["finding"]) for f in (record.get("findings") or [])[:MAX_FINDINGS_PER_TRACK]],
         "sources": sources,
         "disagreements": [_clip(d, CLIP["disagreement"]) for d in (record.get("disagreements") or [])[:MAX_DISAGREEMENTS]],
         "gaps": [_clip(g, CLIP["gap"]) for g in (record.get("gaps") or [])[:MAX_GAPS]],
-        "error": _clip(record.get("error"), 800) or None,
+        "error": error,
     }
 
 
@@ -253,6 +264,7 @@ def build_ledger(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], l
             keys.append(key)
         ledger.append({
             "track_id": result["track_id"],
+            "status": result.get("status") or ("failed" if result["error"] else "completed"),
             "summary": result["summary"],
             "findings": result["findings"],
             "source_keys": keys,
@@ -261,6 +273,68 @@ def build_ledger(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], l
             "error": result["error"],
         })
     return sources, ledger
+
+
+def plan_followup(
+    ledger: list[dict[str, Any]],
+    tracks: list[dict[str, Any]] | None = None,
+    max_tracks: int = 2,
+) -> list[dict[str, Any]]:
+    """门禁驱动的单轮靶向补漏规划（对齐 JS buildFollowUpPlan）。"""
+    limit = max(0, int(max_tracks))
+    if limit == 0 or not ledger:
+        return []
+    by_id = {t["id"]: t for t in (tracks or [])}
+    follow_ups: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for row in ledger:
+        if len(follow_ups) >= limit:
+            break
+        if not row.get("error"):
+            continue
+        tid = row["track_id"]
+        fid = f"{tid}-followup"
+        if fid in seen:
+            continue
+        seen.add(fid)
+        base = by_id.get(tid, {})
+        title = base.get("title") or tid
+        question = base.get("question") or f"Retry research track {tid}"
+        follow_ups.append({
+            "id": fid,
+            "title": f"补漏：{title}",
+            "question": question,
+            "rationale": f"Targeted retry after track failure ({str(row['error'])[:120]}).",
+            "depends_on": [],
+        })
+
+    for row in ledger:
+        if len(follow_ups) >= limit:
+            break
+        gaps = row.get("gaps") or []
+        if not gaps:
+            continue
+        top_gap = str(gaps[0]).strip()
+        if not top_gap:
+            continue
+        tid = row["track_id"]
+        fid = f"{tid}-gap"
+        if fid in seen:
+            continue
+        seen.add(fid)
+        base = by_id.get(tid, {})
+        title = base.get("title") or tid
+        question = base.get("question") or tid
+        follow_ups.append({
+            "id": fid,
+            "title": f"缺口补证：{title}",
+            "question": f"{question} — 重点核实缺口：{top_gap}",
+            "rationale": f"Targeted follow-up for reported evidence gap: {top_gap[:180]}",
+            "depends_on": [],
+        })
+
+    return follow_ups
 
 
 def evaluate_gates(
@@ -283,6 +357,12 @@ def evaluate_gates(
         warnings.append({
             "id": "partial_track_failure",
             "detail": f"{len(failed)} of {len(ledger)} track(s) failed; report covers completed tracks only.",
+        })
+    stragglers = [row for row in ledger if row.get("status") == "cancelled_straggler"]
+    if stragglers:
+        warnings.append({
+            "id": "straggler_cutoff",
+            "detail": f"{len(stragglers)} straggler track(s) cancelled after quorum grace window.",
         })
     if sources and all(s["confidence"] != "high" for s in sources):
         warnings.append({"id": "no_high_confidence_sources",
@@ -463,6 +543,22 @@ def cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_followup(args: argparse.Namespace) -> int:
+    tracks = normalize_tracks(args.tracks, 9) if args.tracks else []
+    run_dir = Path(args.run_dir).expanduser()
+    results = load_track_results(run_dir, tracks or None)
+    sources, ledger = build_ledger(results)
+    gates = evaluate_gates(sources, ledger, [], [])
+    follow_ups = plan_followup(ledger, tracks, args.max_tracks)
+    print(dumps({
+        "follow_up_tracks": follow_ups,
+        "triggered": bool(follow_ups),
+        "conclusion_cap": gates["conclusion_cap"],
+        "warnings": [w["id"] for w in gates["warnings"]],
+    }))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wide_research", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -486,6 +582,13 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--pointer-only", action="store_true", help="落盘报告并仅向 stdout 返回极简指针（省主会话上下文）")
     p_merge.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     p_merge.set_defaults(func=cmd_merge)
+
+    p_fu = sub.add_parser("followup", help="基于已落盘轨道产出与门禁，生成最多 1 轮靶向补漏轨道")
+    p_fu.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）")
+    p_fu.add_argument("--tracks", default="", help="原轨道 JSON，用于恢复标题与问题")
+    p_fu.add_argument("--max-tracks", type=int, default=2, help="最多补漏轨道数（默认 2）")
+    p_fu.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
+    p_fu.set_defaults(func=cmd_followup)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

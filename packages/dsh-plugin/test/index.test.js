@@ -1644,3 +1644,47 @@ test('renderReport: renders conclusionCap and explicit Unresolved block', async 
   assert.match(md, /Q4 numbers not yet released/)
 })
 
+test('quorumBoundedMap: cuts off stalled straggler after quorum grace window', async () => {
+  const { quorumBoundedMap } = await import('../dsh/wide-research-scheduler.js')
+  const tracks = [
+    { id: 't1', title: 'T1' },
+    { id: 't2', title: 'T2' },
+    { id: 't3', title: 'T3' },
+    { id: 't4', title: 'T4-slow' },
+  ]
+  const started = Date.now()
+  const outcomes = await quorumBoundedMap(
+    tracks,
+    4,
+    async (track, _idx, signal) => {
+      if (track.id === 't4') {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 5000)
+          signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+        })
+        if (signal.aborted) throw new Error('aborted')
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 15))
+      }
+      return { track, status: 'completed', result: { summary: 'ok' } }
+    },
+    { graceMs: 40, quorumRatio: 0.75 },
+  )
+  const elapsed = Date.now() - started
+  assert.ok(elapsed < 1000, `expected fast quorum cutoff, got ${elapsed}ms`)
+  assert.equal(outcomes.filter(o => o.status === 'completed').length, 3)
+  assert.equal(outcomes[3].status, 'cancelled_straggler')
+  assert.match(outcomes[3].error, /cancelled_straggler/)
+})
+
+test('buildFollowUpPlan: prioritizes failed tracks then reported gaps, empty when clean', async () => {
+  const { buildFollowUpPlan } = await import('../dsh/wide-research-scheduler.js')
+  const clean = buildFollowUpPlan([{ track: { id: 'a', title: 'A', question: 'qa' }, result: { gaps: [] } }])
+  assert.deepEqual(clean, [])
+  const plan = buildFollowUpPlan([
+    { track: { id: 'a', title: 'A', question: 'qa' }, result: { gaps: ['missing Q4'] } },
+    { track: { id: 'b', title: 'B', question: 'qb' }, error: 'cancelled_straggler' },
+  ], 2)
+  assert.deepEqual(plan.map(t => t.id), ['b-followup', 'a-gap'])
+})
+
