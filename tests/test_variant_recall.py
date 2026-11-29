@@ -16,14 +16,17 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 
 # 状态隔离必须早于 import 任何 argo 模块（与 ranking_eval 同范式）
 os.environ.setdefault("ARGO_STATE_DIR", tempfile.mkdtemp(prefix="argo-variant-test-"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 
+import engine_states  # noqa: E402
 from search_pipeline import _SearchRequest  # noqa: E402
 from variant_recall import (  # noqa: E402
+    responded_engines,
     should_variant_recall,
     variant_recall_wave,
 )
@@ -141,3 +144,72 @@ def test_variant_recall_pool_includes_structural():
 
     variant_recall_wave(_mk_req(retrieval_query="Rust error[E0499] compile"), fake)
     assert "E0499" in calls, calls  # 结构信号变体进入召回
+
+
+# ── 4. 主波全灭不补 / 只补应答引擎 / 波预算不越界（2026-11-30）────────────────
+# 实测：代理节点失效，路由引擎全部超时后变体波仍直调同一批引擎各 5s，
+# 占单次搜索 18.3s 里的 10s（55%）；且它按设计绕开熔断，冷却中的引擎照样被调。
+
+def _outcome(eng: str, status: str) -> dict:
+    return {"engine": eng, "status": status}
+
+
+def test_responded_engines_keeps_only_answered_in_order():
+    outcomes = [
+        _outcome("nvd", engine_states.OUTCOME_TIMEOUT),
+        _outcome("anysearch", engine_states.OUTCOME_OK),
+        _outcome("cisa_alerts", engine_states.OUTCOME_SKIPPED_CIRCUIT_OPEN),
+        _outcome("wikipedia", engine_states.OUTCOME_NO_RESULTS),
+        _outcome("feed", engine_states.OUTCOME_PARTIAL),
+        {"status": engine_states.OUTCOME_OK},                      # 缺 engine：忽略
+        _outcome("anysearch", engine_states.OUTCOME_OK),           # 重复：去重
+    ]
+    order = ["nvd", "anysearch", "cisa_alerts", "wikipedia", "feed"]
+    assert responded_engines(outcomes, order) == ["anysearch", "wikipedia", "feed"]
+    assert responded_engines(outcomes) == ["anysearch", "wikipedia", "feed"]
+    assert responded_engines([], ["anysearch"]) == []
+
+
+def test_gate_skips_when_no_engine_responded():
+    # 结果少是因为引擎一个都没应答（超时/拒派），不是问法召回不够
+    assert should_variant_recall(_mk_req(), [], 5, ok_engines=[]) is False
+    # 有引擎应答（哪怕回空）就照常补
+    assert should_variant_recall(_mk_req(), [], 5, ok_engines=["anysearch"]) is True
+    # 调用方没给结局表：保持原判据
+    assert should_variant_recall(_mk_req(), [], 5, ok_engines=None) is True
+
+
+def test_wave_only_calls_responded_engines():
+    calls: list[str] = []
+
+    def fake(q, eng, **kw):
+        calls.append(eng)
+        return [{"title": "t", "url": f"https://x/{len(calls)}"}]
+
+    # anysearch 刚超时：只打 local_bing
+    extra = variant_recall_wave(_mk_req(), fake, ok_engines=["local_bing"])
+    assert extra and calls and set(calls) == {"local_bing"}, calls
+    # 全灭：一次都不调
+    calls.clear()
+    assert variant_recall_wave(_mk_req(), fake, ok_engines=[]) == []
+    assert calls == []
+
+
+def test_wave_never_exceeds_its_budget(monkeypatch):
+    import variant_recall as vr
+    monkeypatch.setattr(vr, "_WAVE_BUDGET_S", 0.32)
+    seen_timeouts: list[float] = []
+
+    def slow(q, eng, **kw):
+        seen_timeouts.append(float(kw["timeout"]))
+        # 模拟「用到多少超时就耗多久」的慢引擎
+        time.sleep(min(0.15, float(kw["timeout"])))
+        return [{"title": "t", "url": f"https://x/{len(seen_timeouts)}"}]
+
+    t = time.monotonic()
+    extra = variant_recall_wave(_mk_req(), slow)
+    wall = time.monotonic() - t
+    assert extra and 1 <= len(seen_timeouts) <= 4
+    # 单次调用超时不得大于波预算剩余量；整波墙钟不得越过预算
+    assert all(to <= 0.32 + 1e-6 for to in seen_timeouts), seen_timeouts
+    assert wall <= 0.32 + 0.08, f"波预算 0.32s，实际 {wall:.3f}s"

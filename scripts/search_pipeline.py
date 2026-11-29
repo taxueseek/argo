@@ -52,7 +52,7 @@ def _log(message: str) -> None:
 from bounded_run import run_bounded
 from cache_guard import attempt_cache_write, should_record_adaptive
 from engine_env import env_flag
-from variant_recall import augment_with_variants
+from variant_recall import augment_with_variants, responded_engines
 from phrase_filter import apply_phrase_filter, extract_phrases
 from except_sets import OPT_IMPORT, SHAPE_BENIGN, STATE_BENIGN
 from postprocess_signals import apply_tfidf_polish, detect_number_conflict
@@ -326,8 +326,9 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             _lg2.getLogger("unified_search.search").debug(f"噪声门兜底跳过: {_e2}")
 
     # ── multi-query 变体召回波（Step 1，本体在 variant_recall.py）───────────
-    # 主 query 召回不足时用变体补召回，rrf_merge 按多 query 共识加权；隔离 + 失败安全。
-    clean_lists, _variant_recalled = augment_with_variants(req, engine_search, clean_lists, max_results)
+    # 只补主波应答过的引擎，全灭则不触发（2026-11-30 实测：引擎全超时后仍被直调，占 55% 墙钟）。
+    clean_lists, _variant_recalled = augment_with_variants(
+        req, engine_search, clean_lists, max_results, ok_engines=responded_engines(engine_outcomes, engines))
 
     if len(clean_lists) > 1:
         merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion)

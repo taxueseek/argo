@@ -16,8 +16,13 @@
   - skip_cache=True：变体结果不读不写缓存，避免缓存键维度膨胀；
   - 失败安全：单条变体/单引擎异常整体吞掉，绝不影响主 query 结果。
 
+正因为绕开了熔断，调用方必须把主波**应答过**的引擎传进来（ok_engines，
+见 responded_engines）：主波超时或被熔断拒派的引擎不再吃变体调用；一个都没
+应答时整波不触发——那是「引擎不可用」，换词重打没用，切源归恢复链。
+
 成本受控（多 query 时收敛引擎数是通行做法）：最轻量预算档 mode=fast|budget
-不触发；仅主 query 召回不足才补；最多 2 变体 × combo 前 2 引擎，超时收紧到 ≤6s。
+不触发；仅主 query 召回不足才补；最多 2 变体 × combo 前 2 个应答引擎，单次
+超时收紧到 ≤6s 且不越过波预算剩余量，整波墙钟不超过 _WAVE_BUDGET_S。
 
 为何独立成模块：search_pipeline.py 受 1000 行门禁约束（见 test_module_size_gate），
 新增召回机制应拆出而非塞进融合管线。本模块**不** import search_pipeline（避免循环），
@@ -29,21 +34,65 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import engine_states
+
 _VARIANT_MAX_QUERIES = 2
 _VARIANT_MAX_ENGINES = 2
 _VARIANT_TIMEOUT_CAP_S = 6.0
 # 波级总预算（秒）：per-call 超时盖不住 2×2 串行累计（最坏 4×6s=24s），而主调度
 # 的 auto 预算不含这段追加——必须自设总闸。超线即停，已拿到的部分照常并入。
 _WAVE_BUDGET_S = 8.0
+# 剩余预算低于这个数就不再起新调用：一次 HTTP 留不到 0.1s 只会多一条注定的超时。
+# 真正兜住墙钟的是「单次调用超时 = min(原超时, 剩余预算)」，这里只省掉尾部空转。
+_WAVE_MIN_CALL_S = 0.1
+
+# 主波「真的应答过」的结局：交出了结果，或明确回了空。超时 / 连接失败 / 被
+# 熔断或配额拒派（skipped-*）都不在内——它们说明的是引擎此刻不可用。
+_RESPONDED_OUTCOMES = frozenset({
+    engine_states.OUTCOME_OK,
+    engine_states.OUTCOME_OK_CACHED,
+    engine_states.OUTCOME_PARTIAL,
+    engine_states.OUTCOME_NO_RESULTS,
+    engine_states.OUTCOME_NO_RESULTS_CACHED,
+})
 
 
-def should_variant_recall(req: Any, clean_lists: list, max_results: int) -> bool:
+def responded_engines(engine_outcomes: Any, order: Any = None) -> list[str]:
+    """主波里真的应答过的引擎（变体召回只补它们）。
+
+    order 给了就按它排序并只保留其中的引擎（req.engines：本波实际跑的组合）；
+    没给就按结局表出现顺序去重。outcome 缺 engine / status 的条目忽略。
+    """
+    seen: list[str] = []
+    for o in engine_outcomes or ():
+        if not isinstance(o, dict):
+            continue
+        eng = o.get("engine")
+        if not eng or eng in seen:
+            continue
+        if str(o.get("status") or "") in _RESPONDED_OUTCOMES:
+            seen.append(eng)
+    if order is None:
+        return seen
+    allowed = set(seen)
+    return [e for e in order if e in allowed]
+
+
+def should_variant_recall(req: Any, clean_lists: list, max_results: int,
+                          ok_engines: Any = None) -> bool:
     """是否触发 multi-query 变体召回波。
 
     两条硬边界（抽成纯函数供回归门直接锁）：
       - 最轻量预算档 mode=fast|budget 不触发——时延可预期优先；
       - 仅主 query 召回不足（clean_lists 结果总数 < max_results）才补——结果
         够就零成本不动，不够才用变体补召回。
+
+    ok_engines（主波应答过的引擎，见 responded_engines）给了且为空时同样不触发：
+    结果少不是因为「这个问法召回不够」，而是引擎一个都没应答——全部超时、
+    连接失败或被熔断拒派。换词重打同一批引擎不会有用，切源是恢复链的职责
+    （2026-11-30 实测：代理节点失效，3 个路由引擎全灭后变体波仍直调
+    nvd / anysearch 各 5s，占单次搜索 18.3s 里的 10s，且绕过了熔断冷却）。
+    None 表示调用方没有结局表，保持原判据。
 
     刻意**不**按 depth=fast 拦截：默认调用是 mode=auto + depth=fast，而 auto 有
     10s 总预算（远宽于 mode=fast 的 6s），足以容纳「召回不足才补」的少量变体
@@ -67,14 +116,23 @@ def should_variant_recall(req: Any, clean_lists: list, max_results: int) -> bool
         m = dec.get("early_stop_min_results")
         if isinstance(m, int) and 0 < m <= max_results:
             need = m
-    return sum(len(c) for c in clean_lists) < need
+    if sum(len(c) for c in clean_lists) >= need:
+        return False
+    if ok_engines is not None and not ok_engines:
+        return False
+    return True
 
 
-def variant_recall_wave(req: Any, engine_search: Any) -> list[list[dict[str, Any]]]:
+def variant_recall_wave(req: Any, engine_search: Any,
+                        ok_engines: Any = None) -> list[list[dict[str, Any]]]:
     """主 query 召回不足时的 multi-query 补充波；返回要追加的 ranked lists。
 
     返回空列表表示「无需补或无处补」，调用方直接沿用主 query 的 clean_lists。
     单条变体/单引擎异常整体吞掉（失败安全），不向上抛。
+
+    ok_engines 给了就只打其中排在 combo 最前的引擎：主波超时 / 被拒派的引擎
+    不再吃变体调用。本函数按设计不走熔断，所以这道过滤是唯一能挡住
+    「冷却中的引擎被变体波直调」的地方。
     """
     try:
         from query_enhance import retrieval_variants
@@ -96,8 +154,12 @@ def variant_recall_wave(req: Any, engine_search: Any) -> list[list[dict[str, Any
             variants.append(v)
     if not variants:
         return []
-    engines = (req.engines[:_VARIANT_MAX_ENGINES] if len(req.engines) > _VARIANT_MAX_ENGINES
-               else list(req.engines))
+    eng_pool = list(req.engines)
+    if ok_engines is not None:
+        allowed = set(ok_engines)
+        eng_pool = [e for e in eng_pool if e in allowed]
+    engines = (eng_pool[:_VARIANT_MAX_ENGINES] if len(eng_pool) > _VARIANT_MAX_ENGINES
+               else eng_pool)
     if not engines:
         return []
     try:
@@ -117,14 +179,15 @@ def variant_recall_wave(req: Any, engine_search: Any) -> list[list[dict[str, Any
         dom_kwargs["sub_domain"] = _sd
     extra: list[list[dict[str, Any]]] = []
     for v in variants[:_VARIANT_MAX_QUERIES]:
-        if _time.monotonic() > deadline:
-            break
         for eng in engines:
-            if _time.monotonic() > deadline:
+            left = deadline - _time.monotonic()
+            if left < _WAVE_MIN_CALL_S:
                 break
             try:
+                # 单次调用不得越过波预算：此前预算只在两次调用之间检查，
+                # 一次 6s 的调用可以在第 7.9s 起跑，8s 的闸实际放到 14s。
                 res = engine_search(
-                    v, eng, n=req.max_results, timeout=timeout,
+                    v, eng, n=req.max_results, timeout=min(timeout, left),
                     depth=req.depth, mode=req.mode,
                     since=req.since_iso, until=req.until_iso, skip_cache=True,
                     **dom_kwargs,
@@ -171,16 +234,18 @@ def structural_variants(query: str, max_n: int = _VARIANT_MAX_QUERIES) -> list[s
 
 
 def augment_with_variants(req: Any, engine_search: Any, clean_lists: list,
-                          max_results: int) -> tuple[list, int]:
+                          max_results: int,
+                          ok_engines: Any = None) -> tuple[list, int]:
     """按 gate 决定是否补变体召回；返回 (clean_lists, 变体补回条数)。
 
     失败安全：任何异常都原样返回入参 clean_lists，绝不影响主 query 融合。
     补回条数单列：变体条目不进漏斗 returned 口径，调用方拿它做观测补账。
+    ok_engines：主波应答过的引擎（responded_engines 的产物），见 gate 与 wave。
     """
-    if not should_variant_recall(req, clean_lists, max_results):
+    if not should_variant_recall(req, clean_lists, max_results, ok_engines=ok_engines):
         return clean_lists, 0
     try:
-        extra = variant_recall_wave(req, engine_search)
+        extra = variant_recall_wave(req, engine_search, ok_engines=ok_engines)
     except Exception:
         return clean_lists, 0
     if not extra:
