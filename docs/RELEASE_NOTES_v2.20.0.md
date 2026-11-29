@@ -1,9 +1,5 @@
 # Argo v2.20.0
 
-<!-- release-todo -->
-<!-- 发布前：以 `git log v2.19.0..HEAD --oneline` 逐条核对补入截止发版的后续提交，删除上方 release-todo 标记，再跑 `python3 scripts/release.py check` 与 `sync`。
-结构说明：本文件是 CHANGELOG 与五语 README「最近更新」段的单源——sync 提取规则为：五语标题 = Highlights 首条 bullet 前 80 字符（四份非中文 README 均用英文摘要）；中文标题 = 「**定位**」行前 80 字符（须为完整句）；CHANGELOG 关键变更 = 「这次更新有什么」前 6 条顶级 bullet。改结构前先跑 release_audit._extract_notes_summary 验证提取效果。 -->
-
 ## Highlights (English / TL;DR)
 
 - **Reliability over expansion: zero new sources, honest reporting end to end** — availability and recovery, quota economics, privacy hardening; truncation, failures, and empty results are now reported as such, never silently degraded.
