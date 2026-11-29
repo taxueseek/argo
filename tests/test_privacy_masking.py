@@ -76,3 +76,39 @@ def test_mask_never_returns_plaintext_for_any_length(tmp_path, monkeypatch):
     for v in ("abc", "abcdefgh", FAKE_KEY):
         m = _mask_secret(v)
         assert v not in m, f"短值 {v!r} 被回显"
+
+
+def test_secret_guard_does_not_corrupt_non_secret_argo_env(monkeypatch):
+    """非密钥类的 ARGO_* 配置（如模式、目录）不得被当作密钥误脱敏正文。"""
+    import secret_guard
+
+    monkeypatch.setenv("ARGO_TEST_NONSECRET_MODE", "comprehensive")
+    monkeypatch.setenv("ARGO_TEST_FAKE_API_KEY", FAKE_KEY)
+    text = f"This comprehensive report leaked {FAKE_KEY} via http://alice:topsecret99@proxy.test:8080/a"
+    redacted = secret_guard.redact_text(text)
+    assert "comprehensive" in redacted, "普通 ARGO_* 配置误杀正文"
+    assert FAKE_KEY not in redacted, "真实 ARGO_*_API_KEY 未脱敏"
+    assert "topsecret99" not in redacted, "URL Basic Auth 密码未脱敏"
+    assert "http://alice:[REDACTED]@proxy.test:8080/a" in redacted
+
+
+def test_seek_multihop_skips_sensitive_files_and_sets_0600(tmp_path, monkeypatch):
+    """seek_multihop 即使开启 dots=True 也必须硬拦截 .env / 私钥文件，且 DB 权限收敛为 0600。"""
+    monkeypatch.syspath_prepend(str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+    import seek_multihop as smh
+
+    (tmp_path / ".env").write_text(f"API_KEY={FAKE_KEY}\n", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("SECRET=should_never_index_12345\n", encoding="utf-8")
+    (tmp_path / "id_rsa").write_text("dummy_ssh_key_material_do_not_index\n", encoding="utf-8")
+    (tmp_path / "cert.pem").write_text("dummy_pem_cert_material_do_not_index\n", encoding="utf-8")
+    (tmp_path / "doc.md").write_text("普通研究笔记，用于验证多跳索引正常工作。", encoding="utf-8")
+
+    db_file = tmp_path / "cache" / "mh.db"
+    meta = smh.sync_index(tmp_path, db_path=db_file, dots=True)
+    assert meta["indexed_files"] == 1
+    if os.name == "posix":
+        assert (db_file.stat().st_mode & 0o777) == 0o600
+        assert (db_file.parent.stat().st_mode & 0o777) == 0o700
+    raw_db = db_file.read_bytes()
+    assert FAKE_KEY.encode() not in raw_db
+    assert b"should_never_index_12345" not in raw_db

@@ -282,6 +282,51 @@ class TestExecutionFeedback(unittest.TestCase):
         self.assertNotIn("_balance_streak", mgr._state["bocha"])
         self.assertNotIn("_balance_key_fp", mgr._state["bocha"])
 
+    def test_balance_backoff_not_truncated_at_1h_and_reason_redacted(self):
+        """第 2/3 档余额退避在 1h+1s 不得被 _mark_expired 截断，且 reason 落盘前须脱敏。"""
+        import quota
+        mgr = _fresh_manager()
+        base = 10000.0
+        # 构造第 3 档（4h = 14400s）标记
+        mark_4h = {
+            "until": base + 14400.0,
+            "reason": "402 insufficient balance",
+            "marked_at": base,
+            "key_fp": "",
+        }
+        self.assertFalse(
+            quota.QuotaManager._mark_expired("bocha", mark_4h, base + 3601.0),
+            "4h 退避档在 1h+1s 不应被硬编码 1h 截断",
+        )
+        self.assertTrue(
+            quota.QuotaManager._mark_expired("bocha", mark_4h, base + 14401.0),
+            "超过 until 后应正常过期",
+        )
+        # 旧版 30 天余额标记仍按 1h 冷却自愈
+        legacy_30d = {
+            "until": base + 30 * 86400,
+            "reason": "402 insufficient balance",
+            "marked_at": base,
+            "key_fp": "",
+        }
+        self.assertTrue(
+            quota.QuotaManager._mark_expired("bocha", legacy_30d, base + 3601.0),
+            "旧版超长余额标记应在 1h 冷却窗自愈",
+        )
+
+        # reason 含上游回显密钥时落盘前须脱敏
+        import os
+        fake_key = "sk-quota-leak-test-9876543210abcdef"
+        with patch.dict(os.environ, {"ARGO_BOCHA_API_KEY": fake_key}):
+            mgr.mark_remote_exhausted(
+                "bocha",
+                f"402 insufficient balance for key={fake_key}",
+                category="quota_exhausted",
+            )
+        saved_reason = mgr._state["bocha"]["remote_exhausted"]["reason"]
+        self.assertNotIn(fake_key, saved_reason)
+        self.assertIn("[REDACTED_API_KEY]", saved_reason)
+
 
 if __name__ == "__main__":
     unittest.main()

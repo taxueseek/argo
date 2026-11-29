@@ -518,8 +518,12 @@ class QuotaManager:
         if not isinstance(mark, dict) or now >= float(mark.get("until") or 0):
             return True
         marked_at = float(mark.get("marked_at") or 0)
+        until = float(mark.get("until") or 0)
         if marked_at > 0 and _looks_like_balance_error(str(mark.get("reason") or "")):
-            if now >= marked_at + _BALANCE_QUOTA_COOLDOWN_S:
+            # 仅对旧版按月周期落盘的异常超长余额标记（>24h）按 1h 冷却自愈；
+            # 新版逐级退避标记（1h→2h→…→24h，until - marked_at <= 24h）按 until 到期。
+            if (until - marked_at) > _DEFAULT_QUOTA_COOLDOWN_S and \
+                    now >= marked_at + _BALANCE_QUOTA_COOLDOWN_S:
                 return True
         saved_fp = mark.get("key_fp")
         if saved_fp:
@@ -579,9 +583,16 @@ class QuotaManager:
                     st["_balance_streak"] = streak
                     st["_balance_marked_at"] = now
                     st["_balance_key_fp"] = key_fp
+                safe_reason = reason or ""
+                if safe_reason:
+                    try:
+                        from secret_guard import redact_text
+                        safe_reason = redact_text(safe_reason)
+                    except ImportError:
+                        pass
                 st["remote_exhausted"] = {
                     "until": now + seconds,
-                    "reason": (reason or "")[:200],
+                    "reason": safe_reason[:200],
                     "marked_at": now,
                     "key_fp": key_fp,
                 }

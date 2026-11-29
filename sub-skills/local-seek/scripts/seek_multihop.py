@@ -21,7 +21,6 @@ from typing import Any
 
 import seek_fts
 
-_CACHE_SUBDIR = Path.home() / ".cache" / "argo" / "local_seek_multihop"
 _MAX_PASSAGE_LINES = 18
 _MAX_PASSAGE_CHARS = 1600
 _MIN_PASSAGE_CHARS = 8
@@ -51,14 +50,53 @@ _EN_TERM_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_.-]{1,}\b")
 _ZH_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 
 
+_SENSITIVE_FILENAMES = frozenset({
+    ".env", ".netrc", ".npmrc", ".pypirc", ".htpasswd", ".pgpass",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "credentials",
+})
+_SENSITIVE_EXTS = frozenset({
+    ".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx", ".env",
+})
+
+
+def _is_sensitive_file(fp: Path) -> bool:
+    """硬拦截密钥/凭证文件，禁止写入本地明文 FTS5 缓存（即便 --dot 开启）。"""
+    name = fp.name.lower()
+    if name in _SENSITIVE_FILENAMES or name.startswith(".env."):
+        return True
+    if fp.suffix.lower() in _SENSITIVE_EXTS:
+        return True
+    return False
+
+
+def _cache_subdir() -> Path:
+    custom = os.environ.get("ARGO_CACHE_DIR", "").strip()
+    if custom:
+        return Path(custom).expanduser() / "local_seek_multihop"
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg:
+        return Path(xdg).expanduser() / "argo" / "local_seek_multihop"
+    return Path.home() / ".cache" / "argo" / "local_seek_multihop"
+
+
 def _default_db_path(root_abs: str) -> Path:
     digest = hashlib.sha256(root_abs.encode("utf-8")).hexdigest()[:16]
-    return _CACHE_SUBDIR / f"mh-{digest}.db"
+    return _cache_subdir() / f"mh-{digest}.db"
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(db_path.parent, 0o700)
+        except OSError:
+            pass
     con = sqlite3.connect(str(db_path), timeout=8.0)
+    if os.name == "posix" and db_path.exists():
+        try:
+            os.chmod(db_path, 0o600)
+        except OSError:
+            pass
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
     con.execute("PRAGMA busy_timeout=8000")
@@ -130,6 +168,8 @@ def _walk_files(root: Path, exts: set[str] | None, dots: bool) -> list[Path]:
             if not dots and fn.startswith("."):
                 continue
             fp = Path(dirpath) / fn
+            if _is_sensitive_file(fp):
+                continue
             ext = fp.suffix.lower()
             if exts:
                 if ext.lstrip(".") not in exts and ext not in exts:

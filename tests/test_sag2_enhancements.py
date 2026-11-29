@@ -305,3 +305,22 @@ def test_seek_rank_graph_error_warns_once_and_clears_on_recovery(monkeypatch, ca
     monkeypatch.setattr(seek_graph, "rank_files_by_pagerank", lambda files: {f: 0.5 for f in files})
     seek_rank.rank_rows(rows, "alpha", use_rrf=True)
     assert seek_rank.last_graph_error is None
+
+
+def test_bridge_sub_queries_used_terms_aligned_after_dedup(monkeypatch):
+    """去重剔除中间候选时，返回的 used_terms 必须与保留的 sub_queries 精确对齐。"""
+    import research_expand as rexp
+
+    monkeypatch.setattr(
+        rexp,
+        "activate_bridge_terms",
+        lambda q, s, max_terms=4: [
+            {"term": "TermA", "priority": 3.0},
+            {"term": "TermB", "priority": 2.0},
+            {"term": "TermC", "priority": 1.0},
+        ],
+    )
+    monkeypatch.setattr(rexp, "_deduplicate_sub_queries", lambda cands: [cands[0], cands[2]])
+    subs, used = rexp.build_bridge_sub_queries("anchor query", [{"title": "x", "snippet": "y"}], max_sub=3)
+    assert [s["query"] for s in subs] == ["anchor query TermA", "anchor query TermC"]
+    assert [u["term"] for u in used] == ["TermA", "TermC"]

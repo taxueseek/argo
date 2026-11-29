@@ -381,7 +381,7 @@ def build_bridge_sub_queries(
     existing.add(query.strip().lower())
 
     candidates: list[dict[str, str]] = []
-    used_terms: list[dict[str, Any]] = []
+    term_by_query: dict[str, dict[str, Any]] = {}
     for item in activated:
         term = item["term"]
         sub_q = f"{anchor} {term}".strip()
@@ -393,9 +393,10 @@ def build_bridge_sub_queries(
             "intent": f"证据链两跳扩展：{term}",
             "strategy": "bridge_hop",
         })
-        used_terms.append(item)
+        term_by_query[sub_q] = item
         if len(candidates) >= max_sub:
             break
 
-    deduped = _deduplicate_sub_queries(candidates)
-    return deduped[:max_sub], used_terms[:len(deduped)]
+    deduped = _deduplicate_sub_queries(candidates)[:max_sub]
+    used_terms = [term_by_query[sq["query"]] for sq in deduped if sq["query"] in term_by_query]
+    return deduped, used_terms
