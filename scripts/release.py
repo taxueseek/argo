@@ -209,6 +209,7 @@ def content_problems(root: Path, ver: str) -> list[str]:
         if not re.search(rf"(?m)^v{re.escape(ver)}", text):
             problems.append(f"{rel}: 能力段缺以 v{ver} 开头的新段落")
     problems.extend(release_audit.scan_release_leakage(root, ver, README_LANGS))
+    problems.extend(release_audit.check_external_credits_in_notes(root, ver))
     return problems
 
 

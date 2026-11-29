@@ -16,6 +16,11 @@ from typing import Any
 
 # 历史已发布版本（<= 2.18.0）的既有文案保留原样，不溯及既往
 _LEGACY_MAX_VER = (2, 18, 0)
+# 外部贡献致谢门禁起点（<= 2.19.0 历史已发布版本不溯及既往）
+_CREDITS_LEGACY_MAX_VER = (2, 19, 0)
+_DEFAULT_MAINTAINERS = frozenset({"taxueseek"})
+_CO_AUTHOR_RE = re.compile(r"(?im)^(?:Co-authored-by|Thanks-to|Reported-by|Credit):\s*([^<\r\n]+?)(?:\s*<[^>]*>)?\s*$")
+_PR_ISSUE_REF_RE = re.compile(r"(?i)\b(PR|Issue)\s*#(\d+)\b")
 
 _PATH_LEAK_RE = re.compile(
     r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|"
@@ -59,13 +64,63 @@ def _classify_commit(subj: str) -> str:
     return "公网搜索与 CLI"
 
 
+def collect_external_credits(
+    root: Path,
+    *,
+    maintainers: frozenset[str] | set[str] = _DEFAULT_MAINTAINERS,
+) -> dict[str, Any]:
+    """扫描自上一公开 tag 以来采纳的外部贡献者与 PR/Issue 编号，防发版遗漏署名与致谢。
+
+    识别来源（MECE 覆盖）：
+      1. 非维护者 Author；
+      2. Commit trailer：`Co-authored-by:`、`Thanks-to:`、`Reported-by:`、`Credit:`；
+      3. Commit 标题/正文中的 `PR #N` / `Issue #N` 编号。
+    """
+    tag = _latest_tag(root)
+    rev_range = f"{tag}..HEAD" if tag else "HEAD~15..HEAD"
+    r = _git(root, "log", rev_range, "--no-merges", "--pretty=format:%an%x1f%B%x1e")
+    if r.returncode != 0 or not r.stdout.strip():
+        return {"base_tag": tag, "contributors": [], "refs": []}
+
+    maint_low = {m.strip().lower() for m in maintainers if m.strip()}
+    contributors: list[str] = []
+    seen_c: set[str] = set()
+    refs: list[str] = []
+    seen_r: set[str] = set()
+
+    def _add_contributor(raw_name: str) -> None:
+        name = raw_name.strip().lstrip("@").strip()
+        low = name.lower()
+        if not name or low in maint_low or low in seen_c:
+            return
+        seen_c.add(low)
+        contributors.append(name)
+
+    for rec in r.stdout.split("\x1e"):
+        if "\x1f" not in rec:
+            continue
+        author, body = rec.split("\x1f", 1)
+        _add_contributor(author)
+        for m in _CO_AUTHOR_RE.finditer(body):
+            _add_contributor(m.group(1))
+        for m in _PR_ISSUE_REF_RE.finditer(body):
+            ref = f"{m.group(1).upper() if m.group(1).lower() == 'pr' else 'Issue'} #{m.group(2)}"
+            key = ref.lower()
+            if key not in seen_r:
+                seen_r.add(key)
+                refs.append(ref)
+
+    return {"base_tag": tag, "contributors": contributors, "refs": refs}
+
+
 def collect_commits_since_last_tag(root: Path) -> dict[str, Any]:
     """收集自上一公开 tag 以来的提交清单并按领域归类（供草稿生成与覆盖度账本）。"""
     tag = _latest_tag(root)
     rev_range = f"{tag}..HEAD" if tag else "HEAD~15..HEAD"
     r = _git(root, "log", rev_range, "--no-merges", "--pretty=format:%h|%s")
+    credits = collect_external_credits(root)
     if r.returncode != 0 or not r.stdout.strip():
-        return {"base_tag": tag, "commit_count": 0, "groups": {}}
+        return {"base_tag": tag, "commit_count": 0, "groups": {}, "external_credits": credits}
     groups: dict[str, list[str]] = {}
     count = 0
     for line in r.stdout.splitlines():
@@ -78,11 +133,11 @@ def collect_commits_since_last_tag(root: Path) -> dict[str, Any]:
         cat = _classify_commit(subj)
         groups.setdefault(cat, []).append(f"{sha} {subj}")
         count += 1
-    return {"base_tag": tag, "commit_count": count, "groups": groups}
+    return {"base_tag": tag, "commit_count": count, "groups": groups, "external_credits": credits}
 
 
 def render_commit_draft(info: dict[str, Any]) -> str:
-    """将收集到的提交格式化为发布说明草稿清单（提示改写为实测收益）。"""
+    """将收集到的提交格式化为发布说明草稿清单（提示改写为实测收益与外部致谢）。"""
     if not info.get("commit_count"):
         return ""
     base = info.get("base_tag") or "近期提交"
@@ -90,12 +145,46 @@ def render_commit_draft(info: dict[str, Any]) -> str:
         f"<!-- 草稿清单（基于 {base}..HEAD 共 {info['commit_count']} 笔提交）："
         "请改写为面向用户的实测收益与开启方式，勿保留内部脚本路径或算法细节 -->",
     ]
+    credits = info.get("external_credits") or {}
+    contribs = credits.get("contributors") or []
+    refs = credits.get("refs") or []
+    if contribs or refs:
+        c_str = ", ".join(f"@{c}" for c in contribs) if contribs else "（待核对）"
+        r_str = ", ".join(refs) if refs else "无"
+        lines.append(
+            f"<!-- [外部贡献与致谢] 本周期检测到外部贡献者：{c_str}；关联：{r_str}。"
+            "请务必在正文中保留致谢（Acknowledgments / 致谢）并核对署名！ -->"
+        )
     for cat, items in (info.get("groups") or {}).items():
         lines.append(f"<!-- [{cat}]")
         for it in items:
             lines.append(f"  - {it}")
         lines.append("-->")
     return "\n".join(lines) + "\n\n"
+
+
+def check_external_credits_in_notes(root: Path, ver: str) -> list[str]:
+    """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。"""
+    if _ver_tuple(ver) <= _CREDITS_LEGACY_MAX_VER:
+        return []
+    notes = root / f"docs/RELEASE_NOTES_v{ver}.md"
+    if not notes.is_file():
+        return []
+    credits = collect_external_credits(root)
+    contributors = credits.get("contributors") or []
+    if not contributors:
+        return []
+    # 只检查可见正文（剥除 HTML 注释，避免草稿注释里的名字被误判为已致谢）
+    raw_text = notes.read_text(encoding="utf-8")
+    visible = re.sub(r"<!--.*?-->", "", raw_text, flags=re.S).lower()
+    missing = [c for c in contributors if c.lower() not in visible]
+    if not missing:
+        return []
+    who = ", ".join(f"@{c}" for c in missing)
+    return [
+        f"docs/RELEASE_NOTES_v{ver}.md: 缺少外部贡献者致谢（{who}），"
+        "请在发布说明正文中补齐致谢后再发版"
+    ]
 
 
 def scan_text_leakage(text: str, rel: str) -> list[str]:
@@ -264,6 +353,7 @@ def build_check_report(
             "base_tag": cov["base_tag"],
             "commits_since_tag": cov["commit_count"],
             "groups": {k: len(v) for k, v in cov["groups"].items()},
+            "external_credits": cov.get("external_credits") or {"contributors": [], "refs": []},
         },
         "gates": {
             "catalog_ok": catalog_ok,

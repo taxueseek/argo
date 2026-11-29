@@ -96,3 +96,50 @@ def test_check_json_report_on_real_repo(capsys):
     assert report["coverage"]["commits_since_tag"] >= 0
     assert "gates" in report
     assert rc in (0, 1)
+
+
+def test_external_credits_draft_and_release_notes_gate(tmp_path, monkeypatch):
+    """外部贡献者（Co-authored-by/Thanks-to/Author）必须出现在草稿与发版门禁中。"""
+    fake_credits = {
+        "base_tag": "v2.19.0",
+        "contributors": ["antonio-amore-akiki", "OMSociety"],
+        "refs": ["PR #59", "PR #57"],
+    }
+    draft = release_audit.render_commit_draft({
+        "base_tag": "v2.19.0",
+        "commit_count": 2,
+        "groups": {"公网搜索与 CLI": ["7fdacfb fix(research): ..."]},
+        "external_credits": fake_credits,
+    })
+    assert "@antonio-amore-akiki" in draft
+    assert "@OMSociety" in draft
+    assert "PR #59" in draft
+
+    # 仅写在 HTML 注释里不算致谢，正文缺失必须拦截
+    (tmp_path / "docs").mkdir()
+    notes_file = tmp_path / "docs/RELEASE_NOTES_v2.20.0.md"
+    notes_file.write_text(
+        "<!-- @antonio-amore-akiki @OMSociety -->\n# Argo v2.20.0\n\n## Highlights\n- Bug fixes\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(release_audit, "collect_external_credits", lambda _r: fake_credits)
+    missing = release_audit.check_external_credits_in_notes(tmp_path, "2.20.0")
+    assert len(missing) == 1
+    assert "@antonio-amore-akiki" in missing[0] and "@OMSociety" in missing[0]
+
+    # 正文补齐致谢后放行
+    notes_file.write_text(
+        "# Argo v2.20.0\n\n## Acknowledgments\n- Thanks to @antonio-amore-akiki (PR #59) and @OMSociety (PR #57).\n",
+        encoding="utf-8",
+    )
+    assert release_audit.check_external_credits_in_notes(tmp_path, "2.20.0") == []
+
+    # 历史版本 <= 2.19.0 不溯及既往
+    assert release_audit.check_external_credits_in_notes(tmp_path, "2.19.0") == []
+
+
+def test_real_repo_collect_external_credits_finds_pr59_coauthor():
+    """真实仓库 v2.19.0..HEAD 应自动识别出 PR #59 的 Co-authored-by 贡献者。"""
+    credits = release_audit.collect_external_credits(release.ROOT)
+    assert "antonio-amore-akiki" in credits["contributors"]
+    assert "PR #59" in credits["refs"]
