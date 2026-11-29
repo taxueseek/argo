@@ -170,9 +170,22 @@ def is_available(name: str) -> bool:
     """
     try:
         from circuit_breaker import get_breaker
-        allowed, _ = get_breaker().allow(name)
-        if not allowed:
-            return False
+        _bk = get_breaker()
+        # 判定层必须只读裁决：allow() 会把 open 翻成 half_open 并抢占探测槽
+        # （写 half_open_probe_at）。route_combo 对 local_* 引擎的健康过滤走本
+        # 函数——若在这里调 allow()，紧随其后的执行层 allow() 撞上自己写下的
+        # half_open_probe_busy，探测永远发不出去（2026-11-29 实测本机
+        # local_openstreetmap/local_bing 卡 half_open 10~19 天的同型残留，
+        # 53c5349 只收了 route_combo 主过滤，此处漏网）。与 recovery /
+        # search_pipeline / route_combo 同口径：有 is_dispatchable() 用它，
+        # 旧版 breaker 回落 allow()。
+        if hasattr(_bk, "is_dispatchable"):
+            if not _bk.is_dispatchable(name):
+                return False
+        else:
+            allowed, _ = _bk.allow(name)
+            if not allowed:
+                return False
     except Exception:
         pass
     registry = get_registry()

@@ -292,6 +292,24 @@ class TestRouteDoesNotStealHalfOpenProbe(unittest.TestCase):
             self.assertNotIn("wikidata", combo)
             self.assertEqual(combo, ["baidu_baike"])
 
+    def test_local_health_filter_does_not_steal_probe_slot(self):
+        """local_* 健康过滤（health_check.is_available）也必须只读裁决。
+
+        route_combo 对 local_* 引擎走 health_check.is_available，其内部曾调
+        breaker.allow()——同样抢 half_open 探测槽。53c5349 只收了
+        _get_engines_combo 主过滤，这条前置过滤漏网（本机 local_openstreetmap /
+        local_bing 卡 half_open 10~19 天的同型残留）。回归锁：路由过滤后，
+        执行层 allow() 仍必须拿到探测槽。
+        """
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            breaker = self._open_breaker(tmp, "local_testsvc")
+            combo = self._combo_keeps_engine(breaker, "local_testsvc")
+            # 冷却已过的 open 引擎保留在 combo（探测资格不丢）
+            self.assertIn("local_testsvc", combo)
+            # 执行层 allow() 必须拿到探测槽，而不是撞健康过滤写下的 busy
+            self.assertEqual(breaker.allow("local_testsvc"), (True, "half_open_probe"))
+
 
 class TestLoginHint(unittest.TestCase):
     """P0-4：登录态意图标注。"""
