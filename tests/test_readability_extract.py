@@ -331,5 +331,177 @@ class TestReadabilityExtract(unittest.TestCase):
         self.assertEqual([p for _, p in ranked], parts)
 
 
+def _p(label: str, repeat: int = 3) -> str:
+    return f"<p>段落{label} " + "这里是一段足够长的正文内容用来凑长度，" * repeat + "结束。</p>"
+
+
+def _pre(label: str) -> str:
+    return (f'<div class="highlight"><pre><code class="language-python">'
+            f'def {label}():\n    return "{label}"\n</code></pre></div>')
+
+
+def _section(title: str, n_paras: int, n_codes: int) -> str:
+    body = "".join(_p(f"{title}{j}") for j in range(n_paras))
+    body += "".join(_pre(f"f_{title}_{j}") for j in range(n_codes))
+    return f'<section id="{title}"><h2>{title}</h2>{body}</section>'
+
+
+def _docs_html(long_paras: int = 40) -> str:
+    """文档页：一长节 + 若干短节（代码块在更深的容器里）+ 侧栏 + 页脚。"""
+    main = _section("LongSection", long_paras, 2)
+    rest = _section("ShortA", 1, 2) + _section("ShortB", 2, 1) + _section("ShortD", 1, 0)
+    side = ('<div class="sidebar"><h3>On this page</h3>'
+            + "".join(f'<li><a href="#s{i}">Section {i} link</a></li>' for i in range(12))
+            + "</div>")
+    return (f"<html><head><title>Docs</title></head><body><nav>"
+            f'<a href="/a">Home page link</a></nav><article>{main}{rest}</article>'
+            f"{side}<footer><p>Copyright 2026 Example Corp. All rights reserved.</p></footer>"
+            "</body></html>")
+
+
+class TestArticleSpanCompletion(unittest.TestCase):
+    """正文范围补全：分组得分 sum/√n 随段数增长，0.6×最高分阈值等于「只有最长
+    的几节才算正文」。实测 PEP 8 丢 38/41 节与全部代码块、Python 3.14 what's new
+    丢前 9%、阮一峰一篇教程只留三分之一——且 full_length 照报，毫无痕迹。"""
+
+    def test_code_blocks_and_short_sections_survive(self):
+        content, _ = extract_readability(_docs_html(), max_chars=0)
+        for key in ("def f_LongSection_0", "def f_ShortA_0", "def f_ShortA_1",
+                    "def f_ShortB_0", "## ShortA", "## ShortB", "## ShortD",
+                    "段落ShortD0"):
+            self.assertIn(key, content, f"文档正文被丢：{key}")
+        self.assertLess(content.index("## ShortA"), content.index("## ShortB"))
+        self.assertLess(content.index("## ShortB"), content.index("## ShortD"))
+
+    def test_sidebar_and_footer_still_excluded(self):
+        content, _ = extract_readability(_docs_html(), max_chars=0)
+        self.assertNotIn("Section 11 link", content)
+        self.assertNotIn("On this page", content, "尾部孤立标题（侧栏小标题）被并入")
+        self.assertNotIn("Copyright 2026", content)
+        self.assertNotIn("Home page link", content)
+
+    def test_trailing_copyright_line_outside_footer_tag_excluded(self):
+        """页脚没用 <footer> 标签（div.footer）：尾部的孤立版权短句不并入。"""
+        html = (f"<html><body><article>{_p('正文', 8)}{_p('第二段', 8)}</article>"
+                '<div class="footer"><p>© 2026 Example Inc. All rights reserved.</p></div>'
+                "</body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("段落正文", content)
+        self.assertNotIn("Example Inc.", content)
+
+    def test_comment_section_stops_trailing_extension(self):
+        """评论区：标题命中 trailer 词即停，其后未自成核心的评论段落不并入。
+
+        已知限制（与修复前一致）：评论区若有 ≥2 段干净文本，它自己就够得上
+        核心组阈值，仍会保留——此时标题一并保留，至少标明这段是评论。
+        """
+        html = (f"<html><body><article><h1>一篇技术文章的标题</h1>{_p('甲', 6)}{_p('乙', 6)}"
+                f"{_p('丙', 6)}</article><section id='comments'><h2>Comments (12)</h2>"
+                f"<div class='comment'>{_p('评论一', 4)}</div></section></body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("段落甲", content)
+        self.assertNotIn("Comments (12)", content)
+        self.assertNotIn("段落评论一", content, "评论区被并入正文")
+
+    def test_leading_extension_stops_at_nav_barrier(self):
+        """正文之前隔着导航（被跳过区域）：更上面的干净短文（cookie 横幅）不并入。"""
+        html = (f"<html><body><div class='cookie'><p>本站使用 cookie 以改善浏览体验，"
+                f"继续浏览即表示你同意我们关于隐私的相关约定与条款说明内容。</p></div>"
+                f"<nav><a href='/a'>首页导航链接一</a><a href='/b'>首页导航链接二</a>"
+                f"<a href='/c'>首页导航链接三</a></nav>"
+                f"<article><h1>文章标题在此处</h1>{_p('正文', 6)}{_p('第二段', 6)}</article>"
+                "</body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("文章标题在此处", content, "正文自己的标题应保留")
+        self.assertIn("段落正文", content)
+        self.assertNotIn("cookie", content, "导航之上的横幅被并入正文")
+
+    def test_lead_paragraph_above_skipped_toc_kept(self):
+        """MDN 式页面：导语在小节之外的容器里，之后紧接一个被跳过的目录（带搜索框）。"""
+        lead = ("本章介绍 JavaScript 的基本概念，说明它能做什么、不能做什么，"
+                "以及它在网页里扮演的角色，帮助读者在继续阅读后续各章之前先建立整体认识。")
+        html = (f"<html><head><title>Introduction - JavaScript | MDN</title></head><body>"
+                f"<main><section><h1>Introduction</h1>"
+                f"<section><p>{lead}</p></section>"
+                f"<form class='toc'><input name='q' placeholder='Filter'><label for='q'>目录</label></form>"
+                f"<section><h2>Prerequisites</h2>{_p('前置', 4)}{_p('第二段', 4)}</section>"
+                f"<section><h2>Hello world</h2>{_p('示例', 4)}{_pre('f_hello')}</section>"
+                f"</section></main></body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("本章介绍", content, "标题之下的导语被跳过的目录挡在外面")
+        self.assertIn("## Prerequisites", content)
+        self.assertNotIn("Filter", content, "目录本身不应并入")
+
+    def test_long_banner_above_nav_same_depth_excluded(self):
+        """横幅够长、深度又与正文段落相同时，仍因「不在标题之下」被排除。"""
+        banner = ("我们使用 cookie 来改善你的浏览体验、分析站点流量并为你推荐更相关的内容，"
+                  "继续浏览即表示你同意我们按照隐私政策使用这些信息，你可以随时在设置中更改偏好。")
+        html = (f"<html><head><title>Article page</title></head><body><div class='wrap'>"
+                f"<div class='cookie'><h2>We value your privacy</h2><p>{banner}</p></div>"
+                f"<nav><a href='/a'>首页导航链接一</a><a href='/b'>首页导航链接二</a>"
+                f"<a href='/c'>首页导航链接三</a></nav>"
+                f"<article class='body'><h1>文章标题在此处</h1>{_p('正文', 6)}{_p('第二段', 6)}</article>"
+                "</div></body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertNotIn("cookie", content, "导航之上的横幅被并入正文")
+        self.assertNotIn("privacy", content)
+        self.assertIn("段落正文", content)
+
+    def test_header_metadata_below_title_kept(self):
+        """PEP 式页面：<h1> 之下的头信息（Author / Status）与首节之间隔着一行纯链接，仍保留。"""
+        html = (f"<html><head><title>PEP 8 – Style Guide</title></head><body><article>"
+                f"<h1>PEP 8 – Style Guide for Python Code</h1>"
+                f"<dl><dt>Author:</dt><dd>Guido van Rossum, Barry Warsaw, Nick Coghlan</dd>"
+                f"<dt>Status:</dt><dd>Active</dd><dt>Type:</dt><dd>Process</dd></dl>"
+                f"<p class='skip'><a href='#source'>Show the plain text source of this document</a></p>"
+                f"<section><h2>Introduction</h2>{_p('简介', 3)}{_p('第二段', 3)}</section>"
+                f"<section><h2>Code lay-out</h2>{_p('布局', 20)}</section>"
+                f"</article></body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("Guido van Rossum", content, "主标题之下的头信息被丢")
+        self.assertIn("Active", content)
+        self.assertNotIn("Show Source", content)
+
+    def test_short_meta_line_does_not_end_leading_extension(self):
+        """正文之上的孤立短句自己不并入，但更上面的文章开头照常补回。"""
+        html = (f"<html><head><title>What's new</title></head><body><article>"
+                f"<section><h2>Summary</h2>{_p('概述', 3)}{_p('第二节', 3)}</section>"
+                f"<section><h2>Deferred</h2>{_p('延迟', 3)}{_pre('f_ann')}</section>"
+                f"<p><a href='/pep'>See PEP 649 for more detail.</a></p>"
+                f"<section><h2>Core</h2>{_p('核心', 20)}{_p('核心二', 20)}</section>"
+                f"</article></body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("## Summary", content, "短句之上的小节被整段丢掉")
+        self.assertIn("## Deferred", content)
+        self.assertNotIn("See PEP 649", content, "孤立短句自己不并入")
+
+    def test_pure_link_group_stops_extension(self):
+        """尾部标签云（纯链接块）之后的干净内容不并入。"""
+        html = (f"<html><body><article>{_p('正文', 6)}{_p('第二段', 6)}"
+                f"<p><a href='/t1'>标签一</a> <a href='/t2'>标签二</a> <a href='/t3'>标签三</a></p>"
+                f"</article><div class='promo'><p>订阅我们的 newsletters 可以每周收到"
+                f"精选文章推荐与深度技术解读内容完全免费欢迎订阅试试看。</p></div>"
+                "</body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("段落正文", content)
+        self.assertNotIn("标签一", content)
+        self.assertNotIn("newsletters", content, "标签云之后的内容被并入")
+
+    def test_heading_wrapped_in_link_is_kept(self):
+        """docutils 主题把标题整段包在 <a class="toc-backref"> 里，不能当纯链接块丢弃。"""
+        html = (f"<html><body><article>{_p('正文', 6)}{_p('第二段', 6)}"
+                f"<h2><a class=\"toc-backref\" href=\"#naming\" role=\"doc-backlink\">Naming Conventions</a></h2>"
+                f"{_p('第三段', 6)}</article></body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertIn("## [Naming Conventions](#naming)", content)
+
+    def test_no_core_page_still_returns_empty(self):
+        """补全只在有核心组时生效：整页无正文仍返回空。"""
+        html = ("<html><body>" + "".join(f"<li><a href='/x{i}'>纯链接导航项{i}</a></li>"
+                                          for i in range(10)) + "</body></html>")
+        content, _ = extract_readability(html, max_chars=0)
+        self.assertEqual(content, "")
+
+
 if __name__ == "__main__":
     unittest.main()
