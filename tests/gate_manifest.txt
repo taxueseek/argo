@@ -38,6 +38,7 @@ tests/test_dependency_source_gate.py
 tests/test_deterministic_failure_gate.py
 tests/test_dsh_plugin_env_gate.py
 tests/test_ego_auth_cooldown.py
+tests/test_engine_budget.py
 tests/test_engine_catalog.py
 tests/test_engine_fingerprint_health.py
 tests/test_engine_states.py

@@ -14,7 +14,7 @@ import urllib.request
 from typing import Any
 
 from engine_env import get_env
-
+from engine_budget import sleep as _budget_sleep  # 引擎内退避吃调用方预算，越过即截断
 from engines_base import safe_search, _run, _resolve, _get_path, _coerce_field, _http_get_raw, http_open, rank_score, UA
 
 logger = logging.getLogger("unified_search.engines")
@@ -591,7 +591,7 @@ def _build_em_flow_engine(spec: dict[str, Any]) -> Any:
                 break
             except Exception as e:
                 logger.warning(f"北向资金失败(重试): {e}")
-                time.sleep(0.3)
+                _budget_sleep(0.3)
         if data is None:
             return []
         try:
@@ -641,7 +641,7 @@ def _build_em_flow_engine(spec: dict[str, Any]) -> Any:
                 break
             except Exception as e:
                 logger.warning(f"板块资金流失败(重试): {e}")
-                time.sleep(0.3)
+                _budget_sleep(0.3)
         if data is None:
             return []
         try:
@@ -693,7 +693,7 @@ def _build_em_flow_engine(spec: dict[str, Any]) -> Any:
                 break
             except Exception as e:
                 logger.warning(f"个股资金流失败(重试): {e}")
-                time.sleep(0.3)
+                _budget_sleep(0.3)
         if data is None:
             return []
         try:
@@ -1840,7 +1840,7 @@ def _build_flk_law_engine(spec: dict[str, Any]) -> Any:
                 break
             except Exception as e:
                 if attempt == 0:
-                    time.sleep(4)
+                    _budget_sleep(4)
                     continue
                 logger.warning(f"flk 引擎失败: {e}")
                 return []

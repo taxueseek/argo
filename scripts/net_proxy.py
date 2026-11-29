@@ -246,6 +246,17 @@ def open_url(req: Any, timeout: float = 10.0):
 
     if isinstance(req, str):
         req = urllib.request.Request(req)
+    # 整次引擎调用的预算闸（engine_budget，引擎调用链在 engines.search 绑定）：
+    # 调用方给的 timeout 是「每次请求」的上限，扇出/重试型构建器会把它乘上
+    # 请求数（实测 thesportsdb 2s 预算发出 30 个请求、授予等待合计 60s）。这里
+    # 按剩余预算夹紧；预算已尽抛 BudgetExhausted（TimeoutError 子类，走既有的
+    # 超时归因路径）。未绑定预算的调用（fetch / research / 测试直调 builder）
+    # 是 no-op，行为零变化。
+    try:
+        from engine_budget import clamp_timeout
+        timeout = clamp_timeout(timeout, "")
+    except ImportError:  # pragma: no cover - 模块缺失时退回原行为
+        pass
     url = getattr(req, "full_url", "") or ""
     try:
         # include_standard_env=False：urlopen 原生认标准环境变量，这里只补

@@ -298,18 +298,27 @@ def main() -> int:
                                         "judged", "none"],
                     default="consensus")
     ap.add_argument("--judge", help="人工标注文件（--labels judged 时必填）")
-    ap.add_argument("--map", help="把标注集的 id 映射到录制数据的 id，"
-                                 "形如 'judged_id:record_id,judged2:record2'")
     ap.add_argument("--oracle", help="engine-agreement 口径的参照引擎")
     ap.add_argument("-k", type=int, default=10)
     ap.add_argument("--b-values", default="0.0,0.3,0.5,0.75",
                     help="reranker 层的长度归一化扫描")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--case", help="只看某条，打印前后对照")
+    ap.add_argument("--case", help="只看某条（query 子串匹配），打印覆盖率与 "
+                                   "BM25 两种算法的 top-k 前后对照")
     args = ap.parse_args()
 
     path = Path(args.data) if args.data else DEFAULT_DATA
     cases = _load(path)
+    if args.case:
+        # 单条对照（人眼 spot check 用）：同一批真实候选，只换相关性算子。
+        # 上面的 --labels none 口径正是为此设计——只报位次变动，不做质量结论。
+        needle = args.case.strip().lower()
+        cases = [c for c in cases
+                 if needle in str(c.get("query", "")).lower()
+                 or needle == str(c.get("id", "")).lower()]
+        if not cases:
+            print(f"没有匹配 --case 的录制用例：{args.case}", file=sys.stderr)
+            return 2
     if not cases:
         print(f"没有可用数据：{path}", file=sys.stderr)
         return 2
@@ -368,6 +377,35 @@ def main() -> int:
                    key=lambda r: r["ndcg"], default=None)
         if base and best:
             print(f"\n  最佳：{best['variant']}  ΔnDCG={best['ndcg'] - base['ndcg']:+.4f}")
+        if args.case:
+            # 前后对照表：coverage_only vs bm25_b0.3 的 top-k 位次差异（人眼复核）
+            for case in cases:
+                lists = _engine_lists(case)
+                if not lists:
+                    continue
+                pool = _dedupe_pool(lists)
+                prev = os.environ.get("ARGO_RELEVANCE_BM25")
+                try:
+                    os.environ["ARGO_RELEVANCE_BM25"] = "0"
+                    before = _urls(_rerank(case["query"], pool,
+                                           case.get("domain", "general")))[:args.k]
+                    os.environ["ARGO_RELEVANCE_BM25"] = "1"
+                    after = _urls(_rerank(case["query"], pool,
+                                          case.get("domain", "general")))[:args.k]
+                finally:
+                    if prev is None:
+                        os.environ.pop("ARGO_RELEVANCE_BM25", None)
+                    else:
+                        os.environ["ARGO_RELEVANCE_BM25"] = prev
+                print(f"\n== 单条对照 {case['id']}：{case['query']} ==")
+                print(f"{'#':>3}  {'coverage_only':<60} {'bm25':<60}")
+                for i in range(max(len(before), len(after))):
+                    b = before[i] if i < len(before) else "-"
+                    a = after[i] if i < len(after) else "-"
+                    mark = " " if b == a else "*"
+                    print(f"{i + 1:>3}{mark} {b[:58]:<60} {a[:58]:<60}")
+                print("  * 后缀标记=该位次换了 URL；位次变动不等于质量变化，"
+                      "需人工判断（口径边界见文件头注）")
     return 0
 
 

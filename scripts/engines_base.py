@@ -149,8 +149,8 @@ def safe_search(fn: Callable) -> Callable:
         name = fn.__name__.replace("_engine", "").strip("_")
         try:
             return fn(*args, **kwargs)
-        except subprocess.TimeoutExpired:
-            _get_logger().warning(f"引擎 {name} 超时")
+        except (subprocess.TimeoutExpired, TimeoutError) as e:
+            _get_logger().warning(f"引擎 {name} 超时: {e}")
         except FileNotFoundError as e:
             _get_logger().warning(f"引擎 {name} 命令不存在: {e}")
         except (urllib.error.URLError, urllib.error.HTTPError) as e:

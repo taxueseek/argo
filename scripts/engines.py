@@ -818,6 +818,28 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
 
     def _execute() -> list[dict[str, Any]]:
         t0 = time.time()
+        # 整次调用的墙钟预算闸（engine_budget）：call_to 是「每次 HTTP」的超时，
+        # 扇出型构建器会把预算乘上请求数（实测 thesportsdb 2s 预算发 30 个请求、
+        # 授予等待合计 60s）。出口在 http_open 按剩余量夹紧，此处只绑定截止时间。
+        try:
+            from engine_budget import bind_budget
+            _budget = bind_budget(call_to)
+        except ImportError:  # pragma: no cover - 模块缺失时不阻断引擎调用
+            _budget = contextlib.nullcontext()
+        with _budget:
+            results = _call_engine(fn, query, eff_n, call_to, depth, mode, kwargs,
+                                   engine)
+        elapsed = time.time() - t0
+        if results and isinstance(results, list):
+            for r in results:
+                if isinstance(r, dict) and "error" not in r:
+                    r["_engine"] = engine
+                    r["_elapsed"] = round(elapsed, 3)
+        return results if isinstance(results, list) else []
+
+    def _call_engine(fn, query, eff_n, call_to, depth, mode, kwargs,
+                     engine) -> list[dict[str, Any]]:
+        """单次引擎函数调用（含签名回退），失败返回空列表。"""
         try:
             results = fn(query, eff_n, call_to, depth=depth, mode=mode, **kwargs)
         except Exception as e:
@@ -847,12 +869,6 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
             else:
                 logger.error(f"引擎 {engine} 异常: {type(e).__name__}: {e}")
                 results = []
-        elapsed = time.time() - t0
-        if results and isinstance(results, list):
-            for r in results:
-                if isinstance(r, dict) and "error" not in r:
-                    r["_engine"] = engine
-                    r["_elapsed"] = round(elapsed, 3)
         return results if isinstance(results, list) else []
 
     try:

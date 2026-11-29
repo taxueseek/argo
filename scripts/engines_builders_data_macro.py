@@ -21,6 +21,8 @@ from engines_base import (
     safe_search, _run, _resolve, _get_path, _coerce_field, _detect_anti_bot,
     http_open, rank_score,
 )
+# 引擎内退避等待吃调用方预算（engine_budget.sleep：越过剩余预算即截断）
+from engine_budget import sleep as _budget_sleep
 
 logger = logging.getLogger("unified_search.engines")
 
@@ -345,7 +347,7 @@ def _build_worldbank_engine(spec: dict[str, Any]) -> Any:
                 break
             except Exception as e:
                 logger.warning(f"世界银行数据失败(重试): {e}")
-                time.sleep(0.3)
+                _budget_sleep(0.3)
         if data is None:
             return []
         if not isinstance(data, list) or len(data) < 2:

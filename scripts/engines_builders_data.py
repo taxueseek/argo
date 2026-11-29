@@ -23,6 +23,8 @@ from engines_base import (
     safe_search, _run, _resolve, _get_path, _coerce_field, _detect_anti_bot,
     http_open,
 )
+# 引擎内退避等待吃调用方预算（engine_budget.sleep：越过剩余预算即截断）
+from engine_budget import sleep as _budget_sleep
 
 logger = logging.getLogger("unified_search.engines")
 
@@ -821,7 +823,7 @@ def _build_marginalia_engine(spec: dict[str, Any]) -> Any:
             return []
         gate = re.search(r'href="(/search\?query=[^"]*sst=[^"]+)"', page)
         if gate:
-            time.sleep(2.2)
+            _budget_sleep(2.2)
             try:
                 with http_open(urllib.request.Request(
                         base + gate.group(1).replace("&amp;", "&"),
