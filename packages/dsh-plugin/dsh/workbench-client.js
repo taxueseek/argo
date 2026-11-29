@@ -886,7 +886,7 @@ export function mountArgoWorkbench(ctx, react) {
         h('path', { d: 'M16.5 16.5 21 21' }),
         h('path', { d: 'M11 7.2 13.8 13.8 11 12.3 8.2 13.8 11 7.2Z', fill: '#ea580c', stroke: 'none' })),
     )),
-    ctx.slots.inject('global', () => ctx.slots.register({ name: 'global', key: 'argo-workbench-pill' }, SelectionPill)),
+    ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'argo-workbench-pill' }, SelectionPill)),
   ]
 
   return () => {
