@@ -182,7 +182,7 @@ def _json_read(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as e:
         raise ValueError(f"配置非法 JSON（未修改）: {path}: {e}") from e
     if not isinstance(data, dict):
@@ -241,7 +241,7 @@ def _toml_block(client: dict[str, Any], entry: dict[str, Any]) -> str:
 def _inject_toml(client: dict[str, Any], entry: dict[str, Any]) -> str:
     """TOML 客户端注入：行级 append section。已存在则报错（不覆盖，避免破坏）。"""
     path = _resolve(_client_config_path(client))
-    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     servers_key = client["servers_key"]
     marker = f"[{servers_key}.{ENTRY_NAME}]"
     if marker in existing:
@@ -259,7 +259,7 @@ def _remove_toml(client: dict[str, Any]) -> str | None:
     path = _resolve(_client_config_path(client))
     if not path.exists():
         return None
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
     servers_key = client["servers_key"]
     marker = f"[{servers_key}.{ENTRY_NAME}]"
     if marker not in text:
@@ -289,7 +289,7 @@ def _entry_present(client: dict[str, Any]) -> bool:
         return False
     fmt = client.get("format", "json")
     if fmt == "toml":
-        return f"[{client['servers_key']}.{ENTRY_NAME}]" in path.read_text(encoding="utf-8")
+        return f"[{client['servers_key']}.{ENTRY_NAME}]" in path.read_text(encoding="utf-8-sig")
     try:
         config = _json_read(path)
     except ValueError:

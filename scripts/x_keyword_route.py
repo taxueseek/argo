@@ -7,6 +7,7 @@ import subprocess
 import time
 
 import engine_states as st
+from except_sets import PROC_BENIGN, STATE_BENIGN
 
 X_ENGINES = frozenset({"twitter", "twitter_cli", "fxtwitter"})
 
@@ -80,7 +81,7 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
             rows = _call(name, query, n, channel_timeout, since, until)
         except FileNotFoundError as exc:
             rows = [{"error": str(exc), "error_kind": st.PLUGIN_UNAVAILABLE}]
-        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        except STATE_BENIGN + PROC_BENIGN as exc:
             rows = (
                 [{"error": f"{name}: {type(exc).__name__}"}]
                 if isinstance(exc, subprocess.TimeoutExpired)

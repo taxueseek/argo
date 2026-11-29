@@ -85,6 +85,31 @@ class TestJsonInjectRemove(TestMcpSetupBase):
 
 
 class TestTomlInjectRemove(TestMcpSetupBase):
+    def test_toml_bom_config_roundtrip(self):
+        """带 BOM 的 TOML 配置（Windows 记事本产物）注入/移除/存在判断不被 BOM 卡死。
+
+        与密钥 envfile 的 BOM 剥离（utf-8-sig）同族：无 BOM 文件逐字节等价，
+        带 BOM 文件剥头后 marker 判断与重写恢复正常，写回归一无 BOM。
+        """
+        cfg = Path(self.tmp) / ".codex" / "config.toml"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text("# 手写注释\nmodel = \"gpt-5\"\n", encoding="utf-8-sig")
+        client = {"id": "codex", "config_path": ".codex/config.toml",
+                  "servers_key": "mcp_servers", "format": "toml"}
+        entry = {"command": "python3", "args": ["mcp_server.py"], "env": {}}
+
+        self.assertFalse(ms._entry_present(client), "BOM 文件存在判断应剥 BOM 后生效")
+        new = ms._inject_toml(client, entry)
+        ms.atomic_write(cfg, new, secret=False)
+        self.assertTrue(ms._entry_present(client))
+        self.assertIn("# 手写注释", new)
+        self.assertIn("[mcp_servers.argo]", new)
+
+        removed = ms._remove_toml(client)
+        assert removed is not None
+        self.assertIn("# 手写注释", removed)
+        self.assertNotIn("[mcp_servers.argo]", removed)
+
     def test_toml_preserves_comment_and_appends_block(self):
         cfg = Path(self.tmp) / ".codex" / "config.toml"
         cfg.parent.mkdir(parents=True)

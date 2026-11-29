@@ -54,11 +54,6 @@ _SECRET_NAME_SUFFIXES = (
 _SECRET_NAME_SUBSTRS = (
     "API_KEY", "ACCESS_KEY", "SECRET_KEY", "PRIVATE_KEY", "AUTH_TOKEN",
 )
-_NON_SECRET_CONFIG_SUFFIXES = (
-    "_DIR", "_FILE", "_PATH", "_MODE", "_ENABLED", "_ENABLE", "_DISABLE",
-    "_TIMEOUT", "_HOST", "_PORT", "_LEVEL", "_FORMAT", "_LANG", "_LOCALE",
-    "_PROFILE",
-)
 
 
 def _is_secret_env_name(name: str) -> bool:
@@ -82,15 +77,14 @@ def get_active_secrets() -> set[str]:
             if len(stripped) >= 8 and stripped.lower() not in _WHITELIST:
                 secrets.add(stripped)
 
-    # 2. envfile 存储的密钥（排除显式路径/开关类非密钥配置项）
+    # 2. envfile 存储的密钥（与进程 env 分支同口径：只收密钥类命名。
+    #    KNOWN_ENV_ALIASES 全表键名均带密钥后缀，严格化不漏真密钥；
+    #    宽松收集曾把 ARGO_CONTACT_EMAIL 这类长值误当密钥，mailto= 正文被误杀）
     try:
         from engine_env import _envfile_load
         file_env = _envfile_load()
         for k, v in file_env.items():
-            if not v:
-                continue
-            k_upper = k.upper()
-            if not _is_secret_env_name(k) and k_upper.endswith(_NON_SECRET_CONFIG_SUFFIXES):
+            if not v or not _is_secret_env_name(k):
                 continue
             stripped = v.strip()
             if len(stripped) >= 8 and stripped.lower() not in _WHITELIST:

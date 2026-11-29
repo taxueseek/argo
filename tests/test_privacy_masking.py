@@ -112,3 +112,28 @@ def test_seek_multihop_skips_sensitive_files_and_sets_0600(tmp_path, monkeypatch
     raw_db = db_file.read_bytes()
     assert FAKE_KEY.encode() not in raw_db
     assert b"should_never_index_12345" not in raw_db
+
+
+def test_envfile_collection_only_secret_names(tmp_path, monkeypatch):
+    """envfile 分支与进程 env 分支同口径：只收密钥类命名。
+
+    此前宽松收集（仅排除 _DIR/_MODE 等配置后缀），非密钥名长值被当密钥
+    误入集合，mailto= 正文里的联系邮箱被误杀成 [REDACTED_API_KEY]。
+    """
+    envfile = tmp_path / "env"
+    envfile.write_text(
+        "ARGO_CONTACT_EMAIL=researcher.taxue@example.org\n"
+        f"BOCHA_API_KEY={FAKE_KEY}\n"
+        "ARGO_NOTE=a very long free-form note value that is not a secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ARGO_ENV_FILE", str(envfile))
+    import secret_guard
+
+    secrets = secret_guard.get_active_secrets()
+    assert FAKE_KEY in secrets, "真密钥未从 envfile 收集"
+    assert "researcher.taxue@example.org" not in secrets, "联系邮箱误入密钥集合"
+    assert "a very long free-form note value that is not a secret" not in secrets
+
+    redacted = secret_guard.redact_text("请发邮件到 researcher.taxue@example.org 咨询")
+    assert "researcher.taxue@example.org" in redacted, "正文邮箱被误脱敏"

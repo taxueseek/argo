@@ -222,9 +222,14 @@ class TestSuperSearchGates(unittest.TestCase):
         self.assertFalse(r.get("requires_confirmation"))
 
     def test_known_url_allows_twitter_syndication_engine(self):
-        """显式指定 twitter_syndication 时，推文 URL 不被 known-url handoff 拦截。"""
+        """显式指定 twitter_syndication 时，推文 URL 不被 known-url handoff 拦截。
+
+        读推文链路走 twitter_single_read._request → fxtwitter_api.http_get
+        （返回 (raw, code) 元组），mock 必须打在该入口；曾误 mock engines_base
+        ._http_get_raw，mock 失效后测试依赖真网络，离线必红、有网假绿。
+        """
         import json
-        import engines_base
+        import twitter_single_read
         from unittest.mock import patch
         payload = json.dumps({
             "__typename": "Tweet",
@@ -233,7 +238,7 @@ class TestSuperSearchGates(unittest.TestCase):
             "created_at": "2006-03-21T20:50:14.000Z",
             "id_str": "20",
         })
-        with patch.object(engines_base, "_http_get_raw", return_value=payload):
+        with patch.object(twitter_single_read, "http_get", return_value=(payload, 200)):
             r = super_search(
                 "https://x.com/jack/status/20",
                 engine="twitter_syndication",

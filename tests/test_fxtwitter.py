@@ -172,6 +172,19 @@ class TestXKeywordRoute(unittest.TestCase):
         self.assertEqual(result["engine_outcomes"][0]["results_count"], 0)
         self.assertIn("503", result["errors"][0])
 
+    def test_timeout_and_shape_errors_become_error_rows(self):
+        """子进程超时与形状类异常走 STATE_BENIGN + PROC_BENIGN 降级为 error row，不穿透。"""
+        import subprocess
+
+        result = self.run_route([
+            subprocess.TimeoutExpired(cmd="x", timeout=5),
+            KeyError("bad row shape"),
+            [self.row],
+        ])
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["engines_used"], ["fxtwitter", "twitter_cli", "twitter"])
+        self.assertTrue(result["errors"])
+
     def test_strict_fallback_checks_fields_and_exclusive_end(self):
         result = self.run_route([[{"error": "not installed", "error_kind": "unavailable"}],
                                  [{**self.row, "source": "other"},
