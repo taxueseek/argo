@@ -34,6 +34,8 @@
 > **Part of the [taxueseek](https://github.com/taxueseek) skill suite**: [plainspoken-writing](https://github.com/taxueseek/plainspoken-writing) (AI-tone removal) · [session-digger](https://github.com/taxueseek/session-digger) (cross-agent memory) · [taxue-invest](https://github.com/taxueseek/taxue-invest) (investment research) · [taxueskills](https://github.com/taxueseek/taxueskills) (decision framework) · [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style) (illustration styles) · [ime-lexicon](https://github.com/taxueseek/ime-lexicon) (IME lexicon toolkit).
 >
 > **DeepSeek Harness (DSH) plugins**: [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) (plugin upgrade checker) · [dsh-files](https://github.com/taxueseek/dsh-files) (folder upload &amp; document parsing) · [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan) (visual creation) · [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard) (pre-install audit).
+>
+> **Antigravity plugin**: [agy-tune](https://github.com/taxueseek/agy-tune) (anti-context-bloat &amp; ~4.5 ms slice guard; pairs with Argo's compact outputs).
 
 **Argo** is an open-source **local + web search**, web-fetch, and evidence-verification engine **purpose-built for AI agents**. It runs out of the box inside **XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH)**, and any CLI / MCP / Skill host—routing across **hundreds of web sources** in **18 languages** plus **local files &amp; code (`local-seek`)**, falling back to keyless engines when API keys are absent, and verifying facts from full page text.
 
@@ -206,6 +208,12 @@ The built-in **Argo Workbench** provides a browser UI with 5 modes (Web Search, 
     </td>
   </tr>
 </table>
+
+### Antigravity + `agy-tune` Synergy
+
+When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively with [agy-tune](https://github.com/taxueseek/agy-tune) to keep long research and coding sessions fast and token-lean from both ends:
+- **Upstream compression (Argo)**: `argo search --yaml` trims web payloads by **39.8%–46.7%** with lossless citations, `local-seek --block` returns exact function/section line ranges in one hop (**-47.5% latency**), and `--pointer-only` keeps full dossiers on disk.
+- **Runtime guard (`agy-tune`)**: enforces targeted slice reads via a ~4.5 ms native `read_file` guard hook and Desktop allowlist routing, cutting peak multi-file investigation context by **44.8%** in A/B benchmarks—turning search, reading, and verification into one low-latency, low-token workflow.
 
 ---
 

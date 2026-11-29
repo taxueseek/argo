@@ -34,6 +34,8 @@
 > **属于 [taxueseek](https://github.com/taxueseek) 技能系列**：[plainspoken-writing](https://github.com/taxueseek/plainspoken-writing)（白描去 AI 味）· [session-digger](https://github.com/taxueseek/session-digger)（跨工具记忆库）· [taxue-invest](https://github.com/taxueseek/taxue-invest)（投资研究）· [taxueskills](https://github.com/taxueseek/taxueskills)（踏雪决策系统）· [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style)（创意插画风格）· [ime-lexicon](https://github.com/taxueseek/ime-lexicon)（输入法词库工具）。
 >
 > **DeepSeek Harness（DSH）生态插件**：[plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt)（插件升级适配）· [dsh-files](https://github.com/taxueseek/dsh-files)（文件夹上传与文档解析）· [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan)（一体化 AI 画师）· [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard)（安装前安全体检）。
+>
+> **Antigravity 生态插件**：[agy-tune](https://github.com/taxueseek/agy-tune)（上下文防膨胀与约 4.5 ms 切片守卫，与 Argo 紧凑输出端到端协同）。
 
 **Argo（阿尔戈）** 是**专为 AI Agent 搜索打造**的开源工具，同时具备**本地搜索与联网搜索**双能力。开箱即运行于 **小豆（XiaoDou）、Grok bot、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）** 及任意支持 CLI / MCP / Skill 的 Agent 环境，把「**本地代码与文档检索（`local-seek`）、免费免 Key 兜底、主流 AI 搜索聚合、公众号/知乎/小红书直达检索，以及原文抓取与可信度核验**」融进同一套接口，覆盖 18 种语言与近百个常见领域。
 
@@ -203,6 +205,12 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
     </td>
   </tr>
 </table>
+
+### Antigravity 与 `agy-tune` 协同优化
+
+在 **Antigravity**（CLI 与桌面端）中运行时，Argo 可与 [agy-tune](https://github.com/taxueseek/agy-tune) 形成「源头减负 + 运行期防膨胀」协同：
+- **检索与输出源头减负（Argo）**：`argo search --yaml` 保留全部证据链接的同时将载荷再压缩 **39.8%–46.7%**，`local-seek --block` 一跳直达函数或章节边界（耗时降 **47.5%**），`--pointer-only` 将完整报告落盘仅回传紧凑指针。
+- **文件读取与会话运行期守卫（`agy-tune`）**：通过先定位后切片规则与约 4.5 ms 原生 `read_file` 守卫拦截整文件误读，同题 A/B 实测将宽范围多文件排查峰值上下文再降 **44.8%**，让搜索、读码与核验全程保持低 Token 与低延迟。
 
 ---
 

@@ -23,7 +23,7 @@
 
 > **taxueseek スキルシリーズ**（検索・ディープリサーチ担当）：[plainspoken-writing](https://github.com/taxueseek/plainspoken-writing) 77★ · [session-digger](https://github.com/taxueseek/session-digger) 34★ · [taxue-invest](https://github.com/taxueseek/taxue-invest) 30★ · [taxueskills](https://github.com/taxueseek/taxueskills) 25★ · [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style) 19★ · [ime-lexicon](https://github.com/taxueseek/ime-lexicon) 16★ | **DSH プラグイン**：[plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) 48★ · [dsh-files](https://github.com/taxueseek/dsh-files) 44★ · [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan) 3★ · [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard) 2★
 >
-> DSH プラグイン（`@taxueseek/argo-dsh`）は [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) により最新の DeepSeek Harness 互換性と防御的コード品質を継続的に最適化しています。
+> DSH プラグイン（`@taxueseek/argo-dsh`）は [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) により最新の DeepSeek Harness 互換性と防御的コード品質を継続的に最適化しています。また **Antigravity** 環境では [agy-tune](https://github.com/taxueseek/agy-tune)（約 4.5 ms の `read_file` ガード・コンテキスト膨張防止プラグイン）と連携し、検索からファイル参照まで一貫して低トークン・高速に動作します。
 
 **Argo（アルゴ）** は **AI エージェント検索に特化して設計された**オープンソースの**ローカル検索＋Web 検索**・本文取得・エビデンス検証ツールです。**XiaoDou（小豆）・Grok bot・Claude Code・Codex・Cursor・WorkBuddy・Antigravity・DeepSeek Harness（DSH）** などのエージェント環境ですぐに動作し、**有料 API キー不要**でローカルファイル／コード検索（`local-seek`）と 18 言語の Web 一次ソース検索を単一インターフェースで提供します。
 
@@ -81,6 +81,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 - **AI 検索統合**：キー不要チャネル（`tavily_free`、`parallel_free`、`anysearch`）に加え、**DeepSeek Search**・**Tencent Yuanbao (混元)**・**Metaso**・**Bocha**・**Tavily**・**Exa** などの主要 AI 検索を単一インターフェースで統合ルーティング。
 - **19 個の MCP ツール**（`argo_search`、`argo_fetch`、`argo_research`、`argo_evidence`、`argo_local_search` など）、3 つの独立 Skill（`argo`、`argo-wide-research`、`local-seek`）および内部パイプライン（`local-search`、`ego-search`、`js-run`）を搭載。
 - **DSH プラグイン**（`dsh plugin --profile web add argo-search`）は 18 個のネイティブツール・35 個の挙動スイッチ・並列リサーチを提供（詳細は [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)）。
+- **Antigravity + `agy-tune` 連携**：Argo の圧縮出力（`--yaml` で 39.8%–46.7% 削減、`local-seek --block` で 1 ホップ境界取得）と [agy-tune](https://github.com/taxueseek/agy-tune) の実行時ガード（ピークコンテキスト 44.8% 削減）を組み合わせ、長時間の調査・開発セッションでもコンテキスト膨張を抑えます。
 - 詳細ドキュメント：[docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 | バージョン | 主な変更点 |

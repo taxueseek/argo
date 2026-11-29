@@ -23,7 +23,7 @@
 
 > **Serie de skills taxueseek** (búsqueda e investigación profunda): [plainspoken-writing](https://github.com/taxueseek/plainspoken-writing) 77★ · [session-digger](https://github.com/taxueseek/session-digger) 34★ · [taxue-invest](https://github.com/taxueseek/taxue-invest) 30★ · [taxueskills](https://github.com/taxueseek/taxueskills) 25★ · [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style) 19★ · [ime-lexicon](https://github.com/taxueseek/ime-lexicon) 16★ | **Plugins DSH**: [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) 48★ · [dsh-files](https://github.com/taxueseek/dsh-files) 44★ · [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan) 3★ · [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard) 2★
 >
-> El plugin DSH (`@taxueseek/argo-dsh`) se adapta y optimiza continuamente para las últimas versiones de DeepSeek Harness mediante [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt).
+> El plugin DSH (`@taxueseek/argo-dsh`) se adapta y optimiza continuamente para las últimas versiones de DeepSeek Harness mediante [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt). En **Antigravity**, Argo se complementa además con [agy-tune](https://github.com/taxueseek/agy-tune) (reglas anti-inflación de contexto y guardia nativo de `read_file` en ~4.5 ms) para mantener flujos de búsqueda y lectura con mínimo consumo de tokens.
 
 **Argo** es un motor de código abierto de **búsqueda local + web**, extracción de páginas y verificación de evidencia **diseñado específicamente para agentes de IA**. Funciona listo para usar en **XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH)** y cualquier entorno CLI / MCP / Skill, combinando búsqueda local de archivos y código (`local-seek`) con enrutamiento web en **18 idiomas** sin necesidad de claves API de pago.
 
@@ -81,6 +81,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 - **Agregación de Búsqueda IA**: combina canales gratuitos sin clave (`tavily_free`, `parallel_free`, `anysearch`) con **DeepSeek Search**, **Tencent Yuanbao (Hunyuan)**, **Metaso**, **Bocha**, **Tavily** y **Exa** bajo un mismo enrutador.
 - **19 herramientas MCP** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, etc.), 3 Skills independientes (`argo`, `argo-wide-research`, `local-seek`) y módulos internos (`local-search`, `ego-search`, `js-run`).
 - **Plugin DSH** (`dsh plugin --profile web add argo-search`) con 18 herramientas nativas, 35 interruptores de comportamiento y orquestación paralela ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
+- **Sinergia Antigravity + `agy-tune`**: combina las salidas compactas de Argo (`--yaml` -39.8% a -46.7%, `local-seek --block` en 1 salto) con el guardia en tiempo de ejecución de [agy-tune](https://github.com/taxueseek/agy-tune) (-44.8% de contexto pico) para sesiones largas rápidas y económicas.
 - Documentación completa: [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 | Versión | Novedades |

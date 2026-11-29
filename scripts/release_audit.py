@@ -187,6 +187,8 @@ def check_readme_positioning_highlights(
             missing.append("local-seek(本地搜索)")
         if "--schema" not in low:
             missing.append("--schema(Agent自描述)")
+        if "agy-tune" not in low:
+            missing.append("agy-tune(Antigravity协同)")
         if missing:
             problems.append(
                 f"{rel}: 顶部定位区缺少核心卖点锚点（{', '.join(missing)}），请保持五语同步"
