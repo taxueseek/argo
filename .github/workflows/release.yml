@@ -20,7 +20,11 @@ jobs:
     name: Build and Publish Release
     runs-on: ubuntu-latest
     steps:
+      # fetch-depth: 0 让致谢门禁（上一 tag..HEAD 的外部贡献识别）在 CI 里真跑，
+      # 浅检出会把 v2.19.0..HEAD 全部落空、把发布链打成假红（v2.20.0 实证）。
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: "3.14"

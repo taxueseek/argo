@@ -6,6 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -139,8 +141,18 @@ def test_external_credits_draft_and_release_notes_gate(tmp_path, monkeypatch):
 
 
 def test_real_repo_collect_external_credits_finds_pr59_coauthor():
-    """真实仓库 v2.19.0..HEAD 应自动识别出 PR #59 的 Co-authored-by 贡献者。"""
-    credits = release_audit.collect_external_credits(release.ROOT)
+    """真实仓库 v2.19.0..HEAD 应自动识别出 PR #59 的 Co-authored-by 贡献者。
+
+    base_tag 显式钉住 v2.19.0：默认的「最新 tag..HEAD」在 tag 打出后塌缩为空，
+    断言会随发版状态假红。浅检出（CI 默认 fetch-depth=1，无 tag）取不到跨 tag
+    历史时跳过；正式发版工作流已在 checkout 打开 fetch-depth: 0，门禁在 CI 真跑。
+    """
+    probe = release_audit._git(
+        release.ROOT, "log", "v2.19.0..HEAD", "--oneline", "-1"
+    )
+    if probe.returncode != 0:
+        pytest.skip("git 跨 tag 历史不可达（浅检出）：v2.19.0..HEAD")
+    credits = release_audit.collect_external_credits(release.ROOT, base_tag="v2.19.0")
     assert "antonio-amore-akiki" in credits["contributors"]
     assert "PR #59" in credits["refs"]
 

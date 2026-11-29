@@ -67,6 +67,7 @@ def _classify_commit(subj: str) -> str:
 def collect_external_credits(
     root: Path,
     *,
+    base_tag: str | None = None,
     maintainers: frozenset[str] | set[str] = _DEFAULT_MAINTAINERS,
 ) -> dict[str, Any]:
     """扫描自上一公开 tag 以来采纳的外部贡献者与 PR/Issue 编号，防发版遗漏署名与致谢。
@@ -75,8 +76,11 @@ def collect_external_credits(
       1. 非维护者 Author；
       2. Commit trailer：`Co-authored-by:`、`Thanks-to:`、`Reported-by:`、`Credit:`；
       3. Commit 标题/正文中的 `PR #N` / `Issue #N` 编号。
+
+    base_tag 显式钉住起始 tag（默认取最新 tag）。测试必须显式传参：tag 打出后
+    「最新 tag..HEAD」塌缩为空区间，依赖隐式最新 tag 的断言会在发版后假红。
     """
-    tag = _latest_tag(root)
+    tag = base_tag if base_tag is not None else _latest_tag(root)
     rev_range = f"{tag}..HEAD" if tag else "HEAD~15..HEAD"
     r = _git(root, "log", rev_range, "--no-merges", "--pretty=format:%an%x1f%B%x1e")
     if r.returncode != 0 or not r.stdout.strip():
