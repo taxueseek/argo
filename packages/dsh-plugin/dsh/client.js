@@ -15,6 +15,10 @@ window.__ModuleLoader__.load({
 
     const NS = 'wide-research';
     const SECTION_ID = 'argo';
+    // 插件页详情区的贡献只对自己这一个 bundle 生效：第三方插件不进官方插件组
+    const PACKAGE_NAME = '@taxueseek/argo-dsh';
+    const ownSubject = (s) => s !== null && typeof s === 'object' && (s.kind === 'bundle' || s.kind === 'row')
+      && s.pkg !== null && typeof s.pkg === 'object' && s.pkg.name === PACKAGE_NAME;
 
     // 双语字典：[zh, en] 单源表，避免两份拷贝各自漂移
     const I18N = {
@@ -27,8 +31,6 @@ window.__ModuleLoader__.load({
       refused: ['宿主拒绝写入（可能只读或字段不可热更新）', 'Host refused the write (read-only or not live-editable)'],
       save: ['保存', 'Save'],
       saving: ['保存中…', 'Saving…'],
-      on: ['开', 'on'],
-      off: ['关', 'off'],
       showMore: ['显示更多', 'Show more'],
       showLess: ['收起', 'Show less'],
       tabAccess: ['接入', 'Access'],
@@ -38,6 +40,14 @@ window.__ModuleLoader__.load({
       tabAdvanced: ['高级', 'Advanced'],
       tabDashboard: ['看板', 'Dashboard'],
       tabEngines: ['引擎', 'Engines'],
+      uiTitle: ['界面', 'Interface'],
+      uiHint: ['这两项只改客户端界面，不影响搜索与抓取。改动即时生效，不需要重启。', 'These two switches only change the client interface; search and fetch are unaffected. Changes apply immediately, no restart.'],
+      pillLabel: ['选中文字时显示「Argo 分析」浮层', 'Show the “Argo Analyze” pill on text selection'],
+      pillHint: ['在页面任意处选中 4–200 个字符后，浮动按钮出现在选区下方；点击后把选中文字送进工作台。', 'Selecting 4–200 characters anywhere on a page shows a floating button under the selection; clicking it sends the text to the workbench.'],
+      sidebarLabel: ['左侧栏显示「Argo 搜索」图标', 'Show the “Argo Search” icon in the sidebar'],
+      sidebarHint: ['关闭后左侧栏不再出现该图标，工作台仍可用下面的按钮或划词浮层打开。', 'When off, the icon leaves the sidebar; the workbench stays reachable through the button below or the selection pill.'],
+      openWorkbenchLabel: ['打开搜索工作台', 'Open the workbench'],
+      openWorkbenchHint: ['工作台是独立面板，侧栏图标只是它的入口之一。', 'The workbench is its own panel; the sidebar icon is only one way in.'],
       dashboardTitle: ['运行监控与健康态看板', 'Runtime Monitoring & Health Dashboard'],
       routeHealthTitle: ['路由观测', 'Routing telemetry'],
       routeHealthHint: ['最近的路由决策与引擎状态（宿主提供时显示）。', 'Recent routing decisions and engine status (when provided by the host).'],
@@ -60,7 +70,6 @@ window.__ModuleLoader__.load({
       matrixKeyless: ['免密层可用', 'Keyless Ready'],
       matrixPending: ['待配密钥', 'Key Required'],
       searchFilterPlaceholder: ['输入关键词快速筛选...', 'Filter by keyword or engine...'],
-      summary: ['Argo · web_search {search} · web_fetch {fetch} · 原生工具 {tools} 个 · 研究 {workers}/{max}', 'Argo · web_search {search} · web_fetch {fetch} · {tools} native tools · research {workers}/{max}'],
       accessTitle: ['接入方式', 'Access'],
       searchSeam: ['宿主 web_search 走 argo', 'Route host web_search to argo'],
       searchSeamHint: ['关闭后 web_search 回到宿主默认搜索后端（web 行 searchProvider）。', 'When off, web_search falls back to the host provider configured on the web row.'],
@@ -487,7 +496,6 @@ window.__ModuleLoader__.load({
       };
 
       useEffect(() => {
-        if (props.view === 'summary') return undefined;
         void refreshCredentials();
         const offs = [];
         if (props.remote && typeof props.remote.$on === 'function') {
@@ -497,7 +505,7 @@ window.__ModuleLoader__.load({
           if (typeof offRoute === 'function') offs.push(offRoute);
         }
         return () => { for (const off of offs) off(); };
-      }, [props.view, props.remote]);
+      }, [props.remote]);
 
       const edit = (key, text) => { dirty.current.add(key); setDraft((p) => ({ ...p, [key]: text })); };
       const report = (ok, text) => { setError(!ok); setMessage(text); };
@@ -670,14 +678,6 @@ window.__ModuleLoader__.load({
         return ok;
       });
 
-      if (props.view === 'summary') {
-        return t('summary')
-          .replace('{search}', value.searchProviderEnabled !== false ? t('on') : t('off'))
-          .replace('{fetch}', value.fetchProviderEnabled !== false ? t('on') : t('off'))
-          .replace('{tools}', String(asArray(value.nativeTools).length))
-          .replace('{workers}', String(asNumber(value.defaultWorkers, DEFAULTS.defaultWorkers)))
-          .replace('{max}', String(asNumber(value.maxWorkers, DEFAULTS.maxWorkers)));
-      }
       if (!ready) {
         return h('div', { style: S.wrap }, [
           h('h2', { key: 't', style: S.title }, t('title')),
@@ -911,6 +911,14 @@ window.__ModuleLoader__.load({
       }
 
       if (tab === 'research') panel.push(h(Card, { key: 'research', title: t('researchTitle') }, [...renderGroup('research'), saveBtn('research')]));
+      if (tab === 'advanced') panel.push(h(Card, { key: 'ui', title: t('uiTitle'), hint: t('uiHint') }, [
+        h(Switch, { key: 'pill', checked: value.selectionPill !== false, disabled, label: t('pillLabel'), hint: t('pillHint'), onChange: (n) => { void setField('selectionPill', n); } }),
+        h(Switch, { key: 'side', checked: value.sidebarEntry !== false, disabled, label: t('sidebarLabel'), hint: t('sidebarHint'), onChange: (n) => { void setField('sidebarEntry', n); } }),
+        h('div', { key: 'open', style: S.row }, [
+          h('div', { key: 'txt', style: { minWidth: 0 } }, [h('div', { key: 'l', style: S.label }, t('openWorkbenchLabel')), h('div', { key: 'h', style: S.sub }, t('openWorkbenchHint'))]),
+          h('button', { key: 'b', type: 'button', style: S.btn, onClick: () => { try { if (props.openWorkbench) props.openWorkbench(); } catch { /* 布局服务不可用 */ } } }, t('openWorkbenchLabel')),
+        ]),
+      ]));
       if (tab === 'advanced') panel.push(h(Card, { key: 'adv', title: t('advancedTitle') }, [
         ...renderGroup('advanced'), saveBtn('advanced'), h('div', { key: 'div', style: S.divider }),
         h('div', { key: 'struct', style: col(4) }, [h('span', { key: 'l', style: S.label }, t('structural')), h('span', { key: 'h', style: S.sub }, t('structuralHint')), h('span', { key: 'm', style: S.sub }, t('mcpHint'))]),
@@ -956,12 +964,18 @@ window.__ModuleLoader__.load({
       const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined);
       const credentials = ctx.remote ? ctx.remote.credentials : undefined;
       const label = () => (locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'Argo Search' : 'Argo 搜索');
-      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale });
+      const injected = () => ({
+        hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops),
+        credentials, remote: ctx.remote, locale,
+        openWorkbench: () => { try { ctx.get?.('layout')?.selectPanel?.('argo-workbench'); } catch { /* 布局服务不可用 */ } },
+      });
 
       ctx.effect(() => ctx.configForms.whileServed([NS], () => {
         const offs = [
           ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: SECTION_ID, order: 26, label, inject: injected }, SafeArgoPanel)),
-          ctx.slots.inject('plugins.item', () => ctx.slots.register({ name: 'plugins.item', id: SECTION_ID, order: 50, label, inject: injected }, SafeArgoPanel)),
+          ctx.slots.inject('plugins.detail.section', () => ctx.slots.register(
+            { name: 'plugins.detail.section', id: SECTION_ID, order: 100, label, inject: injected },
+            (p) => (ownSubject(p && p.subject) ? h(SafeArgoPanel, p) : null))),
         ];
         return () => { for (const off of offs) if (typeof off === 'function') off(); };
       }), 'argo-dsh: settings page');

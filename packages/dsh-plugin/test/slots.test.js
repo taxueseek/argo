@@ -36,7 +36,7 @@ const SLOTS_IN_USE = new Map([
   ['sidebar.panellist', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-sidebar' }],
   ['shell.overlay', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-layout' }],
   ['settings.section', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-settings' }],
-  ['plugins.item', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-plugin-manager' }],
+  ['plugins.detail.section', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-plugin-manager' }],
 ])
 
 const OPTION_BY_KIND = { list: 'id', keyed: 'key' }
@@ -106,3 +106,32 @@ test('划词浮层挂在 shell.overlay 且带 id', () => {
     'shell.overlay 是 list 槽位，条目 id 固定为 argo-workbench-pill',
   )
 })
+
+test('界面开关由配置驱动：侧栏图标在 sidebarEntry 为真时才注册，浮层读 selectionPill', () => {
+  // 两个开关住在宿主配置里（index.js 的 Config / runner.js 的 DEFAULTS），客户端只读
+  // 快照。侧栏图标一旦被无条件注册，配置里的开关就形同虚设——这条用例盯的就是那种
+  // 退步：注册必须落在读开关的 syncSidebar 里，并订阅配置变化。
+  const file = join(DSH_DIR, 'workbench-client.js')
+  const text = readFileSync(file, 'utf8')
+  const at = (needle) => {
+    const index = text.indexOf(needle)
+    assert.ok(index >= 0, `workbench-client.js 里找不到：${needle}`)
+    return index
+  }
+
+  const sidebarSwitch = at("readSwitch(ctx, 'sidebarEntry', true)")
+  const sidebarRegister = at("name: 'sidebar.panellist'")
+  assert.ok(
+    sidebarSwitch < sidebarRegister,
+    'sidebar.panellist 的注册必须在读 sidebarEntry 的 syncSidebar 之内，不能无条件注册',
+  )
+  assert.ok(
+    at('form.subscribe(syncSidebar)') > sidebarRegister,
+    '必须在配置变化时重新判定侧栏图标，否则开关要重启才生效',
+  )
+  assert.ok(
+    at("readSwitch(ctx, 'selectionPill', true)") < at('window.getSelection'),
+    '划词浮层要先读 selectionPill 再决定是否显示',
+  )
+})
+

@@ -101,11 +101,11 @@ test('client bundle: registers both settings seats for the wide-research namespa
   assert.equal(served, 1)
   assert.deepEqual(
     registered.map((entry) => entry.options.name).sort(),
-    ['plugins.item', 'settings.section'],
+    ['plugins.detail.section', 'settings.section'],
   )
   for (const entry of registered) {
     assert.equal(entry.options.id, 'argo')
-    assert.equal(entry.options.order, entry.options.name === 'settings.section' ? 26 : 50)
+    assert.equal(entry.options.order, entry.options.name === 'settings.section' ? 26 : 100)
     assert.equal(typeof entry.component, 'function')
     const injected = entry.options.inject()
     assert.equal(injected.hooks.argoForm, form)
@@ -262,11 +262,6 @@ test('ArgoPanel renders every tab without undefined references', () => {
     const tree = mod.ArgoPanel(props)
     assert.ok(tree && tree.type === 'div', `${tab} 应渲染出面板根节点`)
   }
-  // 摘要视图（plugins.item 卡片的一行摘要）
-  reset()
-  hooks.length = 0
-  assert.equal(typeof mod.ArgoPanel({ ...props, view: 'summary' }), 'string')
-
   // 引擎 tab 真实产出：七个分组卡 + 输入控件（防「渲染不抛错但内容是空」）
   reset()
   hooks.length = 0
@@ -449,11 +444,10 @@ test('SafeArgoPanel wraps ArgoPanel in an ErrorBoundary that isolates render fai
   assert.match(String(fallback.children[0]), /boom/)
 })
 
-test('plugins.item honours view=summary vs view=page and label follows locale (issue #56)', () => {
-  // 回归 issue #56：DSH 0.2.3 详情页头部用 view=summary、正文用 view=page 渲染同一
-  // plugins.item 槽位。旧实现 PluginSummaryItem 强行覆写 view='summary'，导致正文
-  // 配置区空白且摘要重复显示两次。必须通过实际注册进 slots 的组件入口验证，而不是绕过
-  // 注册直接调 mod.ArgoPanel。
+test('plugins.detail.section renders only for this bundle and label follows locale', () => {
+  // 插件页的「官方插件」组只收官方插件（plugins.item）。第三方插件把配置卡塞进去
+  // 会被归到官方分类（用户可见的分类错误），因此改挂详情区，并只对自己这一个
+  // bundle 的 subject 渲染，别的插件页不出现空壳。
   const definition = loadBundle()
   const { react, hooks, reset } = statefulReact()
   const mod = definition.factory((id) => {
@@ -494,14 +488,14 @@ test('plugins.item honours view=summary vs view=page and label follows locale (i
   }
   mod.apply(ctx)
 
-  const itemEntry = registered.get('plugins.item')
+  const detailEntry = registered.get('plugins.detail.section')
   const sectionEntry = registered.get('settings.section')
-  assert.ok(itemEntry && sectionEntry)
+  assert.ok(detailEntry && sectionEntry)
+  assert.equal(registered.get('plugins.item'), undefined, '第三方插件不得再注册 plugins.item')
 
-  // label 跟随宿主语言切换
-  assert.equal(itemEntry.options.label(), 'Argo 搜索')
+  assert.equal(detailEntry.options.label(), 'Argo 搜索')
   activeLocale = 'en'
-  assert.equal(itemEntry.options.label(), 'Argo Search')
+  assert.equal(detailEntry.options.label(), 'Argo Search')
   assert.equal(sectionEntry.options.label(), 'Argo Search')
   activeLocale = 'zh'
 
@@ -514,7 +508,6 @@ test('plugins.item honours view=summary vs view=page and label follows locale (i
     locale: ctx.locale,
   }
 
-  // 迷你渲染：展开 SafeArgoPanel -> ArgoPanel
   const renderEntry = (entry, extraProps) => {
     reset()
     hooks.length = 0
@@ -529,20 +522,85 @@ test('plugins.item honours view=summary vs view=page and label follows locale (i
     return node
   }
 
-  // view=summary -> 单行字符串摘要
-  const summaryOut = renderEntry(itemEntry, { view: 'summary' })
-  assert.equal(typeof summaryOut, 'string')
-  assert.match(summaryOut, /Argo · web_search/)
+  const ownBundle = { kind: 'bundle', pkg: { name: '@taxueseek/argo-dsh' } }
+  const ownRow = { kind: 'row', pkg: { name: '@taxueseek/argo-dsh' }, row: { id: 'workbench' } }
+  for (const subject of [ownBundle, ownRow]) {
+    const out = renderEntry(detailEntry, { subject })
+    assert.equal(typeof out, 'object', `本单位 ${subject.kind} 页应渲染完整配置面板`)
+    assert.equal(out.type, 'div')
+  }
 
-  // view=page -> 完整配置面板（div，绝不能退化成字符串摘要）
-  const pageOut = renderEntry(itemEntry, { view: 'page' })
-  assert.equal(typeof pageOut, 'object')
-  assert.equal(pageOut.type, 'div', 'plugins.item 在 view=page 下必须渲染完整配置面板')
+  const foreign = [
+    { kind: 'bundle', pkg: { name: '@deepseek-ai/dsh-something-else' } },
+    { kind: 'item', id: 'argo' },
+    { kind: 'row', pkg: { name: 'other' }, row: { id: 'x' } },
+  ]
+  for (const subject of foreign) {
+    assert.equal(renderEntry(detailEntry, { subject }), null, `非本单位 ${subject.kind} 页不得渲染`)
+  }
+  assert.equal(renderEntry(detailEntry, {}), null, '没有 subject 时不得渲染')
 
-  // settings.section（无 view）-> 完整配置面板
   const sectionOut = renderEntry(sectionEntry, {})
   assert.equal(typeof sectionOut, 'object')
   assert.equal(sectionOut.type, 'div')
+})
+
+test('advanced tab exposes the pill and sidebar switches and writes them through set()', () => {
+  // 两个界面开关存在宿主配置里（selectionPill / sidebarEntry），设置页只是入口：
+  // 关掉侧栏图标后工作台入口只剩浮层与本页按钮，所以开关必须在始终可达的配置页上。
+  const definition = loadBundle()
+  const { react, hooks, reset } = statefulReact()
+  const mod = definition.factory((id) => {
+    if (id === 'react') return react
+    throw new Error(`unexpected require: ${id}`)
+  })
+
+  const writes = []
+  const props = {
+    useArgoForm: (select) => select({
+      status: 'ready',
+      writable: true,
+      value: { nativeTools: ['argo_search'], keyRefs: [], argoEnv: [], selectionPill: true, sidebarEntry: false },
+    }),
+    set: async (field, next) => { writes.push([field, next]); return true },
+    mutate: async () => true,
+    credentials: { describe: async () => ({ ok: true, value: {} }) },
+    remote: { $on: () => () => {} },
+    locale: { getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} },
+  }
+
+  reset()
+  hooks.length = 0
+  hooks[1] = 'advanced'
+  const flat = []
+  const walk = (node) => {
+    if (node === null || node === undefined) return
+    if (Array.isArray(node)) { node.forEach(walk); return }
+    if (typeof node !== 'object') return
+    if (typeof node.type === 'function') {
+      const childProps = { ...node.props }
+      if (node.children && node.children.length > 0) {
+        childProps.children = node.children.length === 1 ? node.children[0] : node.children
+      }
+      walk(node.type(childProps))
+      return
+    }
+    flat.push(node)
+    ;(node.children || []).forEach(walk)
+  }
+  walk(mod.ArgoPanel(props))
+
+  const boxes = flat.filter((node) => node.type === 'input' && node.props && node.props.type === 'checkbox')
+  const pill = boxes.find((node) => node.props['aria-label'] === '选中文字时显示「Argo 分析」浮层')
+  const sidebar = boxes.find((node) => node.props['aria-label'] === '左侧栏显示「Argo 搜索」图标')
+  assert.ok(pill, '高级页必须有划词浮层开关')
+  assert.ok(sidebar, '高级页必须有侧栏图标开关')
+  assert.equal(pill.props.checked, true)
+  assert.equal(sidebar.props.checked, false, '关掉的开关要按配置显示为关')
+
+  pill.props.onChange({ target: { checked: false } })
+  sidebar.props.onChange({ target: { checked: true } })
+  assert.deepEqual(writes, [['selectionPill', false], ['sidebarEntry', true]])
 })
 
 test('engines tab saveEnvGroup persists edits and clears draft without ReferenceError', async () => {
@@ -660,9 +718,9 @@ test('keys tab does not leak raw keySource i18n key for unknown hyphenated sourc
   assert.ok(!texts.some((s) => s.includes('keySourceCustomVault')), '未知连字符 source 不应泄漏原始 i18n key')
 })
 
-test('ArgoPanel in English locale leaks zero CJK characters across all 7 tabs and summary', () => {
-  // 多语言机械门禁：切到 en 后，7 个页签（含 routeHealth 有样本态）与 summary 视图
-  // 不得残留硬编码中文，避免双语字典维护漏项。
+test('ArgoPanel in English locale leaks zero CJK characters across all 7 tabs', () => {
+  // 多语言机械门禁：切到 en 后，7 个页签（含 routeHealth 有样本态）不得残留硬编码中文，
+  // 避免双语字典维护漏项。
   const definition = loadBundle()
   const { react, hooks, reset } = statefulReact()
   const mod = definition.factory((id) => {
@@ -715,10 +773,6 @@ test('ArgoPanel in English locale leaks zero CJK characters across all 7 tabs an
     const cjk = [...new Set(collectTexts(mod.ArgoPanel(props)).filter((s) => /[\u4e00-\u9fff]/.test(s)))]
     if (cjk.length > 0) leaks.push(`${tab}: ${cjk.join(' | ')}`)
   }
-  reset()
-  hooks.length = 0
-  const sumEn = mod.ArgoPanel({ ...props, view: 'summary' })
-  if (/[\u4e00-\u9fff]/.test(String(sumEn))) leaks.push(`summary: ${sumEn}`)
   assert.deepEqual(leaks, [], `英文模式下仍残留硬编码中文：\n${leaks.join('\n')}`)
 })
 
