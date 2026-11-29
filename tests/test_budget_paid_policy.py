@@ -265,3 +265,47 @@ def test_general_hedge_position_and_defer(monkeypatch):
     assert paid_policy.insert_hedge(
         ["yuanbao", "anysearch"], "general_search", "auto",
         enabled={"tinyfish"}, lang="zh") == ["yuanbao", "anysearch"]
+
+
+def test_paid_gates_require_key_present(isolated, monkeypatch):
+    """付费两道门（域对冲 + 通用池）无 key 必须拒绝（2026-11-29 源头修复回归）。
+
+    根因：missing_env_for 不带 spec 时看不到 spec 声明的 required_env——
+    deepseek_search 不在 KNOWN_ENV_ALIASES，paid 门曾判「key 就绪」把它
+    插进 combo 第二位（探针实测）。源头修复：spec=None 时自取注册表侧表。
+    """
+    monkeypatch.setenv("ARGO_ENV_FILE", str(isolated / "empty.env"))
+    (isolated / "empty.env").write_text("", encoding="utf-8")
+    import engine_env
+    engine_env.reset_envfile_cache()
+    assert engine_env.missing_env_for("deepseek_search") == ["DEEPSEEK_API_KEY"]
+    assert paid_policy._key_ready("deepseek_search") is False
+    assert paid_policy.hedge_for(
+        "english_tech", mode="auto",
+        enabled={"deepseek_search", "anysearch"}, lang="en") == []
+    from source_selection import _paid_candidate_allowed
+    assert _paid_candidate_allowed("deepseek_search", "auto") is False
+
+
+def test_paid_gates_pass_with_key(isolated, monkeypatch):
+    """key 在场时付费门照常放行——修复不得误伤有额度用户。"""
+    monkeypatch.setenv("ARGO_ENV_FILE", str(isolated / "keys.env"))
+    (isolated / "keys.env").write_text("DEEPSEEK_API_KEY=sk-test-balance\n",
+                                       encoding="utf-8")
+    import engine_env
+    engine_env.reset_envfile_cache()
+    assert engine_env.missing_env_for("deepseek_search") == []
+    assert paid_policy._key_ready("deepseek_search") is True
+    assert paid_policy.hedge_for(
+        "english_tech", mode="auto",
+        enabled={"deepseek_search", "anysearch"}, lang="en") == ["deepseek_search"]
+
+
+def test_octen_prior_aligned_with_ab_evidence():
+    """octen 先验对齐 2026-10-21 A/B（8:0 全胜、p90 6313→835ms），不再垫底。
+
+    梳理实锤：0.10 垫底档让恢复链动态池把主路由第 1 位的源排到最后。
+    余额耗尽由配额层标记 + 自适应降权兜底，不靠先验压死。
+    """
+    from source_selection import GENERAL_PRIORS, DEFAULT_PRIOR
+    assert GENERAL_PRIORS["octen"] >= DEFAULT_PRIOR

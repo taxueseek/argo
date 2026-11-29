@@ -511,7 +511,21 @@ def required_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list
 
 
 def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[str]:
-    """返回缺失的环境变量（用候选链检查：任一候选有值即视为满足）。"""
+    """返回缺失的环境变量（用候选链检查：任一候选有值即视为满足）。
+
+    spec 未传时自取注册表侧表（get_engine_spec）：spec 声明的 required_env
+    只存在侧表里，不带 spec 的调用方（paid_policy._key_ready /
+    engine_dispatch 的缺失检测）此前全部看不到它——deepseek_search 因此
+    在无 key 时被 paid 门判「key 就绪」插进 combo 第二位（2026-11-29 探针
+    实锤）。search.py 的「UNKNOWN 裸名兜底」与 cache_guard 的「未设置」
+    文本兜底都是这个盲区的下游补丁。
+    """
+    if spec is None:
+        try:
+            from engines import get_engine_spec
+            spec = get_engine_spec(engine_id)
+        except Exception:
+            spec = None
     spec = spec or {}
     if engine_id in OPTIONAL_ENV_ENGINES and not spec.get("require_api_key"):
         return []

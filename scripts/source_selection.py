@@ -68,7 +68,12 @@ GENERAL_PRIORS: dict[str, float] = {
     # 实测 4/4 零结果或不是通用搜索源：留在池里只作解释，排序垫底
     "local_baidu": 0.10,
     "wikipedia": 0.10,
-    "octen": 0.10,
+    # 2026-10-21 A/B（engine_policy 同源数据）：octen 对 anysearch 交错
+    # 8:0 全胜、p90 6313→835ms——有 key 有余额时是通用池最快源，先验对齐
+    # 到第一梯队。此前误放 0.10 垫底档，恢复链动态池把它排到最后，与主
+    # 路由第 1 位矛盾（2026-11-29 梳理发现）。余额耗尽由配额层标记 +
+    # 自适应分降权兜底，不靠先验压死。
+    "octen": 0.92,
 }
 DEFAULT_PRIOR = 0.50
 
@@ -231,14 +236,25 @@ def _paid_search_enabled() -> bool:
 
 
 def _paid_candidate_allowed(engine: str, mode: str) -> bool:
-    """付费候选的准入：白名单 + 非 fast/budget + 开关开 + 预算未耗尽。
+    """付费候选的准入：白名单 + 非 fast/budget + 开关开 + key 在 + 预算未耗尽。
 
     与 paid_policy 的 `_paid_hedge_ready` 同一套门槛，只是位置不同：这里
-    进通用池，那里插域 combo 第二位。花钱的事一律 fail-closed。
+    进通用池，那里插域 combo 第二位。花钱的事一律 fail-closed。key 在
+    （missing_env_for 含 spec 自取，2026-11-29 源头修复）也是同一套门槛的
+    一项——无 key 的付费源插进 combo 只会烧一个必败槽位。
     """
     if engine not in PAID_GENERAL_CANDIDATES or mode in ("fast", "budget"):
         return False
     if not _paid_search_enabled():
+        return False
+    try:
+        from engine_env import missing_env_for
+        if missing_env_for(engine):
+            return False
+    except Exception as e:
+        import logging
+        logging.getLogger("unified_search").debug(
+            f"引擎 key 检查异常按禁止处理: {type(e).__name__}")
         return False
     try:
         from engine_env import is_engine_allowed_by_env
