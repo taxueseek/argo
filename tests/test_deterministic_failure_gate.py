@@ -322,6 +322,16 @@ def test_recovery_plan_falls_back_when_all_engines_failed():
     assert steps and any(s.engines == ["bocha"] for s in steps), \
         "L1 步骤在全失败时丢失 fail-open 回退"
 
+    # 但只要恢复链存在其他健康步骤（如 L3/L4），全军覆没的 L1/L2 步骤应被剔除，
+    # 不得靠单步 fail-open 把确定性失败的 bocha 重新塞回恢复计划。
+    steps_with_alt = build_recovery_plan(
+        "请问 Python 异步框架 的 最新 推荐 如何", ["bocha"],
+        engines_fallback=[], enabled={"bocha", "duckduckgo", "wikipedia"},
+        mode="auto", breaker=br)
+    assert steps_with_alt
+    for s in steps_with_alt:
+        assert "bocha" not in s.engines, f"{s.level}/{s.strategy} 不应回退重试已耗尽的 bocha"
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 3. 活网评测：引擎名不是答案证据

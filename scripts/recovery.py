@@ -314,16 +314,10 @@ def order_candidates_by_health(candidates: list[str], breaker: Any = None) -> li
     return healthy + stale
 
 
-def _retryable_engines(engines: list[str], breaker: Any, mode: str) -> list[str]:
-    """剔除本 run 已确定性失败的引擎（quota 耗尽 / 熔断 open），全空回退原表。
-
-    实测（2026-11-29）：bocha 欠费 403 与 octen 超时被 L1/L2 步骤原样重试，
-    单次搜索浪费 10-20s——403 不会因换词恢复，timeout 不会因去停用词恢复。
-    quota/熔断读取失败按可用处理（fail-open 保持原行为），故 L1/L2/L4 的
-    引擎列表构建后统一过一遍。
-    """
+def _filter_retryable_engines(engines: list[str], breaker: Any, mode: str) -> list[str]:
+    """返回仍具备重试价值的引擎（剔除 quota 耗尽 / 熔断不可派发），不做空表回退。"""
     if not engines:
-        return engines
+        return []
     out: list[str] = []
     for eng in engines:
         try:
@@ -340,7 +334,20 @@ def _retryable_engines(engines: list[str], breaker: Any, mode: str) -> list[str]
             allowed = True
         if allowed:
             out.append(eng)
-    return out or list(engines)
+    return out
+
+
+def _retryable_engines(engines: list[str], breaker: Any, mode: str) -> list[str]:
+    """剔除本 run 已确定性失败的引擎（quota 耗尽 / 熔断 open），全空回退原表。
+
+    实测（2026-11-29）：bocha 欠费 403 与 octen 超时被 L1/L2 步骤原样重试，
+    单次搜索浪费 10-20s——403 不会因换词恢复，timeout 不会因去停用词恢复。
+    quota/熔断读取失败按可用处理（fail-open 保持原行为），故 L1/L2/L4 的
+    引擎列表构建后统一过一遍。
+    """
+    if not engines:
+        return engines
+    return _filter_retryable_engines(engines, breaker=breaker, mode=mode) or list(engines)
 
 
 def _dynamic_general_candidates(
@@ -696,9 +703,27 @@ def build_recovery_plan(query: str, tried_engines: list[str],
         steps = filtered
 
     # 步骤级健康过滤：本 run 已 quota 耗尽 / 熔断 open 的引擎对改写重试无意义
-    #（详见 _retryable_engines），L1/L2/L4 的引擎列表在此统一收口。
-    for _step in steps:
-        _step.engines = _retryable_engines(_step.engines, breaker=breaker, mode=mode)
+    #（详见 _retryable_engines）。若存在健康的同语种步骤（L1/L2/L3），则剔除
+    # 全部引擎均已确定性失败的无效步骤，避免 L1/L2 靠单步 fail-open 把必败
+    # 引擎再打一遍；若无健康同语种步骤，则每步按 _retryable_engines fail-open。
+    filtered_pairs = [
+        (_step, _filter_retryable_engines(_step.engines, breaker=breaker, mode=mode))
+        for _step in steps
+    ]
+    has_healthy_primary = any(
+        alive and _step.level != engine_states.RECOVERY_LEVEL_L4
+        for _step, alive in filtered_pairs
+    )
+    if has_healthy_primary:
+        out_steps: list[RecoveryStep] = []
+        for _step, alive in filtered_pairs:
+            if alive:
+                _step.engines = alive
+                out_steps.append(_step)
+        return out_steps
+
+    for _step, alive in filtered_pairs:
+        _step.engines = alive or list(_step.engines)
 
     return steps
 

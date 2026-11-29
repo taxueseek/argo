@@ -242,6 +242,40 @@ class CircuitBreaker:
         distinct = {fp for fp, _ in recent if fp}
         return len(distinct) >= EMPTY_BREACH_MIN_QUERIES
 
+    @staticmethod
+    def _can_self_heal_locked(st: dict[str, Any], engine: str, now: float) -> bool:
+        """只读判断引擎是否满足指纹自愈条件（env_fp 变更或 auth_disabled 换 Key）。
+
+        与 allow() 的自愈判据保持单一口径，供 is_dispatchable() 提前放行，
+        避免用户换代理或换 API Key 后仍被路由/恢复层按旧 cooldown_until 拦死。
+        """
+        state = st.get("state", engine_states.BREAKER_CLOSED)
+        if (state in (engine_states.BREAKER_DISABLED, engine_states.BREAKER_OPEN)
+                or float(st.get("cooldown_until") or 0) > now):
+            saved_env_fp = st.get("env_fp")
+            if saved_env_fp:
+                cur_env_fp = _engine_env_fp_safe(engine)
+                if cur_env_fp and cur_env_fp != saved_env_fp:
+                    return True
+        if state == engine_states.BREAKER_DISABLED and st.get("auth_disabled") and "key_fp" in st:
+            cur_key_fp = _engine_key_fp_safe(engine)
+            if cur_key_fp and cur_key_fp != st.get("key_fp", ""):
+                return True
+        return False
+
+    @staticmethod
+    def _sanitize_attribution(attribution: dict[str, Any] | None) -> dict[str, Any] | None:
+        """归因落盘前过 secret_guard，防止上游报错回显密钥明文写入 circuit_breaker.json。"""
+        if not attribution:
+            return None
+        raw = dict(attribution)
+        try:
+            from secret_guard import redact_data
+            cleaned = redact_data(raw)
+            return cleaned if isinstance(cleaned, dict) else raw
+        except ImportError:
+            return raw
+
     def is_dispatchable(self, engine: str) -> bool:
         """只读判断引擎当前是否具备调度资格（不推进状态、不抢占 half_open 探测槽）。
 
@@ -254,6 +288,9 @@ class CircuitBreaker:
             st = self._engines.get(engine) or {}
             state = st.get("state", engine_states.BREAKER_CLOSED)
             now = time.time()
+            # 自愈优先于一切冷却：环境或凭证指纹已变更时立即放行进执行层触发 allow() 自愈。
+            if self._can_self_heal_locked(st, engine, now):
+                return True
             # 探测间隔阶梯（cooldown_until）对 open/half_open/disabled 态生效：
             # 此前只有 closed 态查它，open 态 OPEN_SECONDS(60s) 一过就放行，
             # recovery 层绕过阶梯反复真探测（实测 2026-11-29，单测当时是
@@ -313,9 +350,11 @@ class CircuitBreaker:
                     def _key_healed() -> None:
                         fresh = self._engines.get(engine) or {}
                         fresh.update({"state": engine_states.BREAKER_CLOSED, "failures": 0,
-                                      "opens": 0, "auth_streak": 0, "last_ok": time.time()})
+                                      "opens": 0, "auth_streak": 0, "cooldown_streak": 0,
+                                      "last_ok": time.time()})
                         fresh.pop("auth_disabled", None)
                         fresh.pop("key_fp", None)
+                        fresh.pop("cooldown_until", None)
                         self._engines[engine] = fresh
                     self._mutate_locked(_key_healed)
                     return True
@@ -371,30 +410,32 @@ class CircuitBreaker:
                         self._mutate_locked(_env_healed)
                         return True, "env_fingerprint_changed"
 
+            # auth 禁用的换 key 自愈优先于一切冷却计时器（包括残留 cooldown_until）：
+            # 401/403 的恢复方式是「修好凭证」，配新 key 立即放行并清零残留冷却。
+            if (state == engine_states.BREAKER_DISABLED
+                    and st.get("auth_disabled") and "key_fp" in st):
+                cur = _engine_key_fp_safe(engine)
+                if cur and cur != st.get("key_fp", ""):
+                    def _key_healed() -> None:
+                        fresh = self._engines.get(engine) or {}
+                        fresh.update({"state": engine_states.BREAKER_CLOSED, "failures": 0,
+                                      "opens": 0, "auth_streak": 0, "cooldown_streak": 0})
+                        fresh.pop("auth_disabled", None)
+                        fresh.pop("key_fp", None)
+                        fresh.pop("cooldown_until", None)
+                        fresh["last_ok"] = time.time()
+                        self._engines[engine] = fresh
+                    self._mutate_locked(_key_healed)
+                    return True, "auth_key_changed"
+
             # 探测间隔阶梯对 open/half_open/disabled 态生效（与 is_dispatchable
-            # 同口径）：env 自愈优先于阶梯（指纹变化即清 cooldown_until 放行）；
+            # 同口径）：env 与 auth key 自愈均优先于阶梯；
             # closed 态走尾部 soft_remain 分支，reason 带剩余秒数。
             if state != engine_states.BREAKER_CLOSED and \
                     float(st.get("cooldown_until") or 0) > time.time():
                 return False, "cooldown_ladder"
 
             if state == engine_states.BREAKER_DISABLED:
-                # auth 禁用的换 key 自愈：401/403 的恢复方式是「修好凭证」，
-                # 而配 key 是离散事件——指纹变了就说明修好了，立即放行，
-                # 不用等 1h 冷却（与 quota 的 key_fp 自愈同一思路）。
-                if st.get("auth_disabled") and "key_fp" in st:
-                    cur = _engine_key_fp_safe(engine)
-                    if cur and cur != st.get("key_fp", ""):
-                        def _key_healed() -> None:
-                            fresh = self._engines.get(engine) or {}
-                            fresh.update({"state": engine_states.BREAKER_CLOSED, "failures": 0,
-                                          "opens": 0, "auth_streak": 0})
-                            fresh.pop("auth_disabled", None)
-                            fresh.pop("key_fp", None)
-                            fresh["last_ok"] = time.time()
-                            self._engines[engine] = fresh
-                        self._mutate_locked(_key_healed)
-                        return True, "auth_key_changed"
                 disabled_at = float(st.get("disabled_at") or 0)
                 last_probe = float(st.get("reenable_probed_at") or 0)
                 if max(disabled_at, last_probe) == 0 or \
@@ -639,9 +680,10 @@ class CircuitBreaker:
             env_fp = _engine_env_fp_safe(engine)
             if env_fp:
                 st["env_fp"] = env_fp
-            if attribution:
-                st["last_attribution"] = dict(attribution)
-            self._apply_flat_observation(st, attribution)
+            safe_attr = self._sanitize_attribution(attribution)
+            if safe_attr:
+                st["last_attribution"] = safe_attr
+            self._apply_flat_observation(st, safe_attr)
             # empty（无结果）与 blocked（被拦截）都是查询级/源站级信号，不驱动
             # open 熔断：否则「空结果→open 60s→half_open→再 open」无效 churn，
             # 还占主位阻塞 6s。仅 error/timeout 驱动稳定 state 切换（空结果由
@@ -728,13 +770,14 @@ class CircuitBreaker:
         是唯一写归因的入口，导致 quota-exhausted 分支为了让配额接管而丢弃
         归因，博查 403 套餐额度不足永远显示 ready——P1 的原始动机场景。
         """
-        if not attribution:
+        safe_attr = self._sanitize_attribution(attribution)
+        if not safe_attr:
             return
 
         def _m() -> None:
             st = self._engines.get(engine) or {"failures": 0, "state": engine_states.BREAKER_CLOSED}
-            st["last_attribution"] = dict(attribution)
-            self._apply_flat_observation(st, attribution)
+            st["last_attribution"] = safe_attr
+            self._apply_flat_observation(st, safe_attr)
             self._engines[engine] = st
 
         self._mutate_locked(_m)

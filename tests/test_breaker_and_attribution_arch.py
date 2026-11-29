@@ -209,3 +209,52 @@ def test_probe_success_resets_ladder(tmp_path):
     st = cb.status("octen")
     assert int(st.get("opens") or 0) == 0
     assert cb.is_dispatchable("octen") is True, "探测成功后阶梯未解除"
+
+
+def test_self_heal_overrides_cooldown_ladder_in_dispatchable_and_allow(tmp_path, monkeypatch):
+    """环境/凭证指纹变更必须在路由层 is_dispatchable 与执行层 allow 同时穿透冷却阶梯，并清零残留冷却。"""
+    import time
+    cb = circuit_breaker.CircuitBreaker(str(tmp_path / "cb.json"))
+    now = time.time()
+
+    # 1. open + 6h 阶梯，切代理（env_fp 变更）→ is_dispatchable 必须立即返回 True
+    cb._engines["octen"] = {
+        "state": engine_states.BREAKER_OPEN,
+        "opened_at": now - 10,
+        "opens": 5,
+        "cooldown_until": now + 21600,
+        "env_fp": "old_env_fp",
+    }
+    monkeypatch.setattr(circuit_breaker, "_engine_env_fp_safe", lambda _e: "new_env_fp")
+    assert cb.is_dispatchable("octen") is True, "env_fp 变更时 is_dispatchable 不应被阶梯拦死"
+    ok, reason = cb.allow("octen")
+    assert ok is True and reason == "env_fingerprint_changed"
+
+    # 2. auth_disabled 带残留 cooldown_until，换 API Key → 不得被 cooldown_ladder 截胡，且自愈后清零冷却
+    cb._engines["bocha"] = {
+        "state": engine_states.BREAKER_DISABLED,
+        "disabled_at": now - 10,
+        "auth_disabled": True,
+        "key_fp": "old_key_fp",
+        "cooldown_until": now + 3600,
+    }
+    monkeypatch.setattr(circuit_breaker, "_engine_env_fp_safe", lambda _e: "")
+    monkeypatch.setattr(circuit_breaker, "_engine_key_fp_safe", lambda _e: "new_key_fp")
+    assert cb.is_dispatchable("bocha") is True, "换 Key 后 is_dispatchable 必须放行"
+    ok2, reason2 = cb.allow("bocha")
+    assert ok2 is True and reason2 == "auth_key_changed"
+    # 自愈后残留 cooldown_until 已清除，后续调用不被 rate_limit_cooldown 挡住
+    ok3, reason3 = cb.allow("bocha")
+    assert ok3 is True and reason3 == engine_states.BREAKER_CLOSED
+
+
+def test_breaker_attribution_redacts_secrets_before_disk(tmp_path, monkeypatch):
+    """record_failure 与 record_note 写盘前必须脱敏 attribution 中的密钥明文。"""
+    fake_key = "sk-breaker-guard-test-1234567890abcdef"
+    monkeypatch.setenv("ARGO_BOCHA_API_KEY", fake_key)
+    cb_file = tmp_path / "cb.json"
+    cb = circuit_breaker.CircuitBreaker(str(cb_file))
+    cb.record_note("bocha", attribution={"category": "auth", "reason": f"http-401 key={fake_key}"})
+    raw = cb_file.read_text(encoding="utf-8")
+    assert fake_key not in raw, "circuit_breaker.json 明文落盘了 API Key"
+    assert "[REDACTED_API_KEY]" in raw
