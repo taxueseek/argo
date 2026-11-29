@@ -433,17 +433,30 @@ def build_dossier(
     for sr in sub_results:
         results = sr.get("results") or []
         engines = {r.get("source") for r in results if r.get("source")}
-        coverage_map.append({
+        cm_item: dict[str, Any] = {
             "dimension": sr.get("intent", ""),
             "sub_query": sr.get("sub_query") or sr.get("query") or "",
             "status": coverage_status(sr),
             "result_count": len(results),
             "engine_count": len(engines),
             "package_id": sr.get("package_id"),
-        })
+        }
+        raw_err = sr.get("error")
+        if raw_err:
+            err_txt = " ".join(str(raw_err).split())
+            try:
+                from secret_guard import redact_text
+                err_txt = redact_text(err_txt)
+            except ImportError:
+                pass
+            cm_item["error"] = err_txt[:80]
+        coverage_map.append(cm_item)
 
     blind_spots = [
-        {"dimension": cm["dimension"], "reason": "无结果"}
+        {
+            "dimension": cm["dimension"],
+            "reason": f"失败（{cm['error']}）" if cm.get("error") else "无结果",
+        }
         for cm in coverage_map
         if cm["status"] == engine_states.COVERAGE_NOT_COVERED
     ]

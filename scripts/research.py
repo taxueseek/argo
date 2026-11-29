@@ -184,6 +184,17 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
             # 的 fetch_required 恒为 False。
             "domain": result.get("domain") or "",
         }
+        if not out["results"]:
+            raw_errs = result.get("errors")
+            if raw_errs:
+                if isinstance(raw_errs, dict):
+                    parts = [f"{k}: {v}" for k, v in raw_errs.items() if v]
+                elif isinstance(raw_errs, (list, tuple)):
+                    parts = [str(e) for e in raw_errs if e]
+                else:
+                    parts = [str(raw_errs)]
+                if parts:
+                    out["error"] = "; ".join(parts[:3])
         if sq.get("package_id"):
             out["package_id"] = sq["package_id"]
         return out
@@ -269,6 +280,19 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
     }
 
 
+def _format_gap_error(raw: Any, limit: int = 80) -> str:
+    """将子查询错误收敛为单行脱敏摘要，防止多行异常破坏报告或泄露凭据。"""
+    text = " ".join(str(raw or "").split())
+    if not text:
+        return ""
+    try:
+        from secret_guard import redact_text
+        text = redact_text(text)
+    except ImportError:
+        pass
+    return text[:limit]
+
+
 def identify_gaps(sub_results: list[dict[str, Any]], query: str) -> list[str]:
     """识别搜索结果中的知识缺口。"""
     import re
@@ -276,7 +300,13 @@ def identify_gaps(sub_results: list[dict[str, Any]], query: str) -> list[str]:
     gaps = []
     for sr in sub_results:
         if not sr["results"]:
-            gaps.append(f"子查询「{sr['intent']}」无结果：{sr['sub_query'][:40]}")
+            # 区分「执行失败（超时/早停/异常/引擎全挂）」与「正常搜完无结果」，
+            # 避免把截断或故障误读成该主题无资料（PR #59 + 同型收口）。
+            err = _format_gap_error(sr.get("error"))
+            if err:
+                gaps.append(f"子查询「{sr['intent']}」失败（{err}）：{sr['sub_query'][:40]}")
+            else:
+                gaps.append(f"子查询「{sr['intent']}」无结果：{sr['sub_query'][:40]}")
         elif len(sr["results"]) < 2:
             gaps.append(f"子查询「{sr['intent']}」结果稀少（仅 {len(sr['results'])} 条）")
 

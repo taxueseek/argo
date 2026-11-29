@@ -328,3 +328,79 @@ class TestResearchCliArgparse:
         persisted = json.loads(open(ptr["dossier_path"], encoding="utf-8").read())
         assert len(persisted["citations"]) == 6
         assert len(stdout) < len(json.dumps(persisted, ensure_ascii=False)) * 0.5
+
+    def test_failed_subquery_named_as_failed_in_gaps_and_blind_spots(self, monkeypatch):
+        """超时/异常/内部引擎全失败的子查询在 gaps 与 blind_spots 中必须标为失败且脱敏，不误报无结果（PR #59）。"""
+        import research
+        import research_dossier
+
+        fake_key = "sk-research-gap-secret-1234567890abcd"
+        monkeypatch.setenv("ARGO_TEST_GAP_API_KEY", fake_key)
+
+        # 1. identify_gaps：区分失败（带错误）与真无结果，且脱敏+折叠多行
+        subs = [
+            {
+                "sub_query": "mcp gateway",
+                "intent": "gateway",
+                "strategy": "s",
+                "results": [],
+                "engines_used": [],
+                "error": f"timeout (>15s)\nupstream key={fake_key}",
+                "elapsed_ms": 0,
+            },
+            {
+                "sub_query": "mcp proxy",
+                "intent": "proxy",
+                "strategy": "s",
+                "results": [],
+                "engines_used": [],
+                "elapsed_ms": 0,
+            },
+        ]
+        gaps = research.identify_gaps(subs, "mcp gateway")
+        gw_gaps = [g for g in gaps if "gateway" in g]
+        px_gaps = [g for g in gaps if "proxy" in g]
+        assert gw_gaps and "失败" in gw_gaps[0] and "timeout (>15s)" in gw_gaps[0]
+        assert "无结果" not in gw_gaps[0]
+        assert fake_key not in gw_gaps[0] and "[REDACTED_API_KEY]" in gw_gaps[0]
+        assert "\n" not in gw_gaps[0]
+        assert px_gaps and "无结果" in px_gaps[0]
+
+        # 2. collect_sources：super_search 正常返回空结果 + errors 时也要透传到 error
+        def _fake_super_search(q, **_kw):
+            if "fail" in q:
+                return {"results": [], "engines_used": [], "errors": ["bocha: HTTP 403 quota"]}
+            return {"results": [], "engines_used": ["duckduckgo"], "errors": []}
+
+        monkeypatch.setattr(research, "super_search", _fake_super_search)
+        col = research.collect_sources(
+            [
+                {"query": "fail topic", "intent": "故障维度", "strategy": "general"},
+                {"query": "empty topic", "intent": "空结果维度", "strategy": "general"},
+            ],
+            max_results=3,
+            timeout=5,
+            straggler_grace_s=0.0,
+        )
+        col_gaps = research.identify_gaps(col["sub_results"], "fail topic")
+        assert any("故障维度" in g and "失败" in g and "bocha: HTTP 403" in g for g in col_gaps)
+        assert any("空结果维度" in g and "无结果" in g for g in col_gaps)
+
+        # 3. build_dossier：blind_spots 与 gaps 同源，失败维度不标「无结果」
+        dossier = research_dossier.build_dossier(
+            "mcp gateway",
+            {
+                "sub_results": subs,
+                "merged_results": [],
+                "engines_used": [],
+                "total_results": 0,
+                "elapsed_ms": 10,
+            },
+            gaps,
+            {},
+            mode="auto",
+        )
+        bs_by_dim = {b["dimension"]: b["reason"] for b in dossier["blind_spots"]}
+        assert bs_by_dim["gateway"].startswith("失败（")
+        assert fake_key not in bs_by_dim["gateway"]
+        assert bs_by_dim["proxy"] == "无结果"
