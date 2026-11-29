@@ -157,6 +157,41 @@ def test_real_repo_collect_external_credits_finds_pr59_coauthor():
     assert "PR #59" in credits["refs"]
 
 
+def test_notes_template_conformance_blocks_old_structure():
+    """v2.20.0 起发布说明只认双语新模板：旧结构标记（广播段/Highlights/中文 H1）必须拦截。"""
+    assert release_audit.check_notes_template_conformance(release.ROOT, "2.20.0") == []
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        docs = root / "docs"
+        docs.mkdir()
+        notes = docs / "RELEASE_NOTES_v2.21.0.md"
+        old_style = (
+            "# Argo v2.21.0\n\n## Highlights (English / TL;DR)\n\n- x\n\n---\n\n"
+            "# Argo v2.21.0 发布说明（中文）\n\n**版本**：2.21.0\n\n"
+            "## 这次更新有什么（通俗版）\n\n- y\n\n"
+            "## 社区广播模板（Broadcast Snippets）\n\n**X / Twitter (280 chars)**:\n"
+        )
+        notes.write_text(old_style, encoding="utf-8")
+        hits = release_audit.check_notes_template_conformance(root, "2.21.0")
+        assert any("Broadcast Snippets" in h for h in hits)
+        assert any("社区广播模板" in h for h in hits)
+        assert any("Highlights (English / TL;DR)" in h for h in hits)
+        assert any("发布说明（中文）" in h for h in hits)
+        assert any("缺「## English」分区" in h for h in hits)
+        assert any("缺「## 中文」分区" in h for h in hits)
+
+        notes.write_text(
+            "# Argo v2.21.0\n\n## English\n\n- x\n\n---\n\n"
+            "## 中文\n\n**版本**：2.21.0\n\n### 这次更新有什么\n\n- y\n",
+            encoding="utf-8",
+        )
+        assert release_audit.check_notes_template_conformance(root, "2.21.0") == []
+
+        notes.write_text("# Argo v2.21.0\n\n随便写的历史草稿，无任何模板分区\n", encoding="utf-8")
+        assert len(release_audit.check_notes_template_conformance(root, "2.21.0")) == 2
+
+
 def test_five_language_readmes_keep_agent_positioning_highlights(tmp_path):
     """五语 README 顶部必须保留小豆/Grok bot、本地+联网搜索与 Agent 友好定位，缺失即被发版门禁拦截。"""
     assert release_audit.check_readme_positioning_highlights(

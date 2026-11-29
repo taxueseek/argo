@@ -200,6 +200,45 @@ def check_readme_positioning_highlights(
     return problems
 
 
+# 双语新模板（RELEASING.md §双语发布说明规范，v2.20.0 起）：只保留 ## English 与
+# ## 中文 两个分区，中文子节为 ###。旧结构标记出现在当版发布说明即拦截。
+_NOTES_REQUIRED_SECTIONS = ("## English", "## 中文")
+_NOTES_LEGACY_MARKERS = (
+    "社区广播模板",
+    "Broadcast Snippets",
+    "Highlights (English / TL;DR)",
+    "发布说明（中文）",
+)
+
+
+def check_notes_template_conformance(root: Path, ver: str) -> list[str]:
+    """发布说明模板一致性守卫：当版 notes 必须是双语新结构，旧模板标记一律拦截。
+
+    v2.20.0 实证：手写草稿沿用 v2.19.0 旧结构（Highlights 旧标题/中文 H1/广播段），
+    bump 见 notes 已存在即跳过骨架生成，_extract_notes_summary 向后兼容放行，
+    旧模板（含内部广播段）静默发上 GitHub Release。此检查堵住该路径。
+    """
+    path = root / f"docs/RELEASE_NOTES_v{ver}.md"
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    problems: list[str] = []
+    for marker in _NOTES_LEGACY_MARKERS:
+        if marker in text:
+            problems.append(
+                f"docs/RELEASE_NOTES_v{ver}.md: 含旧模板标记「{marker}」——"
+                "新模板只保留 ## English 与 ## 中文 两个分区（见 docs/RELEASING.md），"
+                "广播段等内部宣发模板不随 Release 发布"
+            )
+    for section in _NOTES_REQUIRED_SECTIONS:
+        if not re.search(rf"(?m)^{re.escape(section)}\s*$", text):
+            problems.append(
+                f"docs/RELEASE_NOTES_v{ver}.md: 缺「{section}」分区"
+                "（双语新模板，骨架由 release.py bump 自动生成）"
+            )
+    return problems
+
+
 def check_external_credits_in_notes(root: Path, ver: str) -> list[str]:
     """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。"""
     if _ver_tuple(ver) <= _CREDITS_LEGACY_MAX_VER:
