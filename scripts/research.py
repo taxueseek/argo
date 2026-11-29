@@ -257,7 +257,12 @@ def identify_gaps(sub_results: list[dict[str, Any]], query: str) -> list[str]:
     gaps = []
     for sr in sub_results:
         if not sr["results"]:
-            gaps.append(f"子查询「{sr['intent']}」无结果：{sr['sub_query'][:40]}")
+            # A sub-query that failed (a timeout placeholder from _fail_sub, a raised search) is a failure, not an empty
+            # answer: its error text reaches the gap line, so a cut call never reads as a topic with no results.
+            if sr.get("error"):
+                gaps.append(f"子查询「{sr['intent']}」失败（{str(sr['error'])[:80]}）：{sr['sub_query'][:40]}")
+            else:
+                gaps.append(f"子查询「{sr['intent']}」无结果：{sr['sub_query'][:40]}")
         elif len(sr["results"]) < 2:
             gaps.append(f"子查询「{sr['intent']}」结果稀少（仅 {len(sr['results'])} 条）")
 
