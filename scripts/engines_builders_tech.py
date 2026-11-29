@@ -17,7 +17,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from engines_base import (safe_search, _run, _resolve, _get_path, _coerce_field, rank_score, UA,
-                          _http_get_raw, mcp_error_of as _mcp_error_of, http_open, _note_http_failure)
+                          _http_get_raw, mcp_error_of as _mcp_error_of, http_open, _note_http_failure, note_failure)
 from engine_env import get_env
 
 from engines_http import lazy_logger
@@ -395,7 +395,7 @@ def _build_wechat_sogou_engine(spec: dict[str, Any]) -> Any:
     无需登录，无需 API key，纯 HTML 解析。
     """
     timeout = spec.get("timeout", 10)
-    engine_name = spec.get("_name", "")
+    engine_name = spec.get("_name") or "wechat_sogou"
     resolve_state = {"fails": 0, "cooldown_until": 0.0}
 
     def _resolve_results(results: list[dict[str, Any]], to: float,
@@ -432,9 +432,8 @@ def _build_wechat_sogou_engine(spec: dict[str, Any]) -> Any:
 
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        import urllib.parse as up
         to = _timeout or timeout
-        url = f"https://weixin.sogou.com/weixin?type=2&query={up.quote(query)}&ie=utf8"
+        url = f"https://weixin.sogou.com/weixin?type=2&query={urllib.parse.quote(query)}&ie=utf8"
         headers = {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -442,48 +441,37 @@ def _build_wechat_sogou_engine(spec: dict[str, Any]) -> Any:
         }
         req = urllib.request.Request(url, headers=headers)
         try:
-            with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp:
-                html = resp.read().decode("utf-8")
-                # 复用搜索响应的 Set-Cookie（SNUID/SUV）：中间链跳转带上可降风控
-                _set_cookies = (resp.headers.get_all("Set-Cookie")
-                                if hasattr(resp, "headers") else None)
+            with http_open(req, timeout=to, engine=engine_name) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+                hdrs = getattr(resp, "headers", None)
+                ctype = hdrs.get("Content-Type", "") if hasattr(hdrs, "get") else ""
+                _set_cookies = hdrs.get_all("Set-Cookie") if hasattr(hdrs, "get_all") else None
+            # 服务端反爬空壳（HTTP 200 + 0 字节 text/plain）：
+            # 必须上报 blocked 归因进入软冷却，不得静默伪装成「该查询无结果」。
+            if not html.strip():
+                note_failure(engine_name, "blocked", "empty-anti-bot-shell",
+                             f"http-200 0B {ctype}".strip(), status=200)
+                return []
             cookie = "; ".join(c.split(";")[0] for c in _set_cookies) if _set_cookies else ""
             results = []
-            li_pattern = re.compile(
-                r'<li\s+id="sogou_vr_11002601_box_\d+"[^>]*>(.*?)</li>', re.DOTALL
-            )
+            li_pattern = re.compile(r'<li\s+id="sogou_vr_11002601_box_\d+"[^>]*>(.*?)</li>', re.DOTALL)
             for li in li_pattern.findall(html)[:n]:
-                title_match = re.search(
-                    r'<h3[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', li, re.DOTALL
-                )
+                title_match = re.search(r'<h3[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', li, re.DOTALL)
                 if not title_match:
                     continue
                 href = title_match.group(1).replace("&amp;", "&")
-                title = re.sub(r"<[^>]+>", "", title_match.group(2)).strip()
-                title = title.replace("<!--red_beg-->", "").replace("<!--red_end-->", "")
-
-                summary_match = re.search(
-                    r'<p[^>]*class="txt-info"[^>]*>(.*?)</p>', li, re.DOTALL
-                )
-                summary = re.sub(r"<[^>]+>", "", summary_match.group(1)).strip() if summary_match else ""
-                summary = summary.replace("<!--red_beg-->", "").replace("<!--red_end-->", "")
-
-                account_match = re.search(
-                    r'<span[^>]*class="all-time-y2"[^>]*>(.*?)</span>', li, re.DOTALL
-                )
+                title = re.sub(r"<[^>]+>", "", title_match.group(2)).strip().replace("<!--red_beg-->", "").replace("<!--red_end-->", "")
+                summary_match = re.search(r'<p[^>]*class="txt-info"[^>]*>(.*?)</p>', li, re.DOTALL)
+                summary = re.sub(r"<[^>]+>", "", summary_match.group(1)).strip().replace("<!--red_beg-->", "").replace("<!--red_end-->", "") if summary_match else ""
+                account_match = re.search(r'<span[^>]*class="all-time-y2"[^>]*>(.*?)</span>', li, re.DOTALL)
                 account = re.sub(r"<[^>]+>", "", account_match.group(1)).strip() if account_match else ""
-
-                # 发布时间：结果条内嵌 script 写入 document.write(timeConvert('10位unix秒'))
                 time_match = re.search(r"timeConvert\('?(\d{10})'?\)", li)
                 published_at = ""
                 if time_match:
                     try:
-                        published_at = datetime.fromtimestamp(
-                            int(time_match.group(1))
-                        ).astimezone().isoformat(timespec="seconds")
+                        published_at = datetime.fromtimestamp(int(time_match.group(1))).astimezone().isoformat(timespec="seconds")
                     except (ValueError, OSError):
                         published_at = ""
-
                 result = {
                     "title": title[:80],
                     "url": "https://weixin.sogou.com" + href if href.startswith("/") else href,
@@ -496,14 +484,20 @@ def _build_wechat_sogou_engine(spec: dict[str, Any]) -> Any:
                 results.append(result)
             if results:
                 if str(kwargs.get("mode", "auto")) == "fast":
-                    # fast：省时延跳过解析，统一显式标注未解析
                     for r in results:
                         if _sogou_is_intermediate(r.get("url", "")):
                             r["url_resolved"] = False
                 else:
                     _resolve_results(results, to, cookie)
+            elif any(m in html.lower() for m in ("antispider", "请输入验证码", "访问过于频繁", "seccode")):
+                note_failure(engine_name, "blocked", "anti-bot-page", url, status=200)
             return results
+        except urllib.error.HTTPError as e:
+            _note_http_failure(engine_name, e.code, url)
+            logger.warning(f"搜狗微信搜索失败: HTTP {e.code}")
+            return []
         except Exception as e:
+            note_failure(engine_name, "network", type(e).__name__, str(e))
             logger.warning(f"搜狗微信搜索失败: {e}")
             return []
     return _engine

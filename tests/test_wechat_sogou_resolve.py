@@ -221,6 +221,56 @@ class TestSogouLinkResolution(unittest.TestCase):
         self.assertIn("%20", req_url, f"请求 URL 应把空格编码为 %20: {req_url}")
         self.assertNotIn(" ", req_url)
 
+    def test_empty_shell_and_antispider_reported_as_blocked(self) -> None:
+        """服务端返回 HTTP 200 + 0 字节反爬空壳或验证码页时，必须上报 blocked 归因而非静默无结果。"""
+        import urllib.error
+        from engines_base import pop_failure_note
+
+        eng = _build_wechat_sogou_engine({"_name": "wechat_sogou", "timeout": 5})
+
+        # 1. HTTP 200 + 0 字节 text/plain 空壳
+        class _EmptyShellResp(_Resp):
+            def __init__(self) -> None:
+                super().__init__(body=b"")
+                self.headers = {"Content-Type": "text/plain"}
+
+        pop_failure_note("wechat_sogou")
+        with patch.object(engines_builders_tech, "http_open", lambda *a, **kw: _EmptyShellResp()):
+            self.assertEqual(eng("人工智能", n=5), [])
+        note = pop_failure_note("wechat_sogou")
+        self.assertIsNotNone(note)
+        self.assertEqual(note["category"], "blocked")
+        self.assertEqual(note["reason"], "empty-anti-bot-shell")
+        self.assertEqual(note["status"], 200)
+
+        # 2. 搜狗验证码拦截页
+        with patch.object(
+            engines_builders_tech, "http_open",
+            lambda *a, **kw: _Resp(body="<html><body>访问过于频繁，请输入验证码 antispider</body></html>".encode("utf-8")),
+        ):
+            self.assertEqual(eng("人工智能", n=5), [])
+        note2 = pop_failure_note("wechat_sogou")
+        self.assertIsNotNone(note2)
+        self.assertEqual(note2["category"], "blocked")
+        self.assertEqual(note2["reason"], "anti-bot-page")
+
+        # 3. 正常空结果 HTML 页不得误报 blocked
+        with patch.object(
+            engines_builders_tech, "http_open",
+            lambda *a, **kw: _Resp(body=b"<html><body><div class='no-result'>no match</div></body></html>"),
+        ):
+            self.assertEqual(eng("极冷门词", n=5), [])
+        self.assertIsNone(pop_failure_note("wechat_sogou"))
+
+        # 4. 网络异常上报归因而非静默无结果
+        def _boom(*_a, **_kw):
+            raise urllib.error.URLError("connection reset")
+
+        with patch.object(engines_builders_tech, "http_open", _boom):
+            self.assertEqual(eng("人工智能", n=5), [])
+        note4 = pop_failure_note("wechat_sogou")
+        self.assertIsNotNone(note4)
+
 
 if __name__ == "__main__":
     unittest.main()
