@@ -271,6 +271,9 @@ def evaluate_dossier_gates(dossier: dict[str, Any]) -> dict[str, Any]:
                 ),
             })
 
+    from research_control import apply_search_control_gates
+    apply_search_control_gates(dossier, failures, warnings)
+
     if failures:
         cap = engine_states.CONCLUSION_CAP_LOW
     elif warnings:
@@ -284,6 +287,10 @@ def evaluate_dossier_gates(dossier: dict[str, Any]) -> dict[str, Any]:
         "failures": failures,
         "warnings": warnings,
     }
+    for failure in failures:
+        if failure.get("conclusion_label") == "未知":
+            out["conclusion_label"] = "未知"
+            break
     stall = dossier.get("stall_state")
     if isinstance(stall, dict) and stall.get("stop_recommended"):
         out["stop_recommended"] = True

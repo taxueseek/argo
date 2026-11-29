@@ -19,9 +19,9 @@ argo template ai_model_release --dry-run      # 只看展开后的命令与查�
 
 ## 随包模板
 
-源自宝玉（[@dotey](https://x.com/dotey)）《X AI 资讯检索》方法论，全部走
+X 资讯模板源自宝玉（[@dotey](https://x.com/dotey)）《X AI 资讯检索》方法论，走
 `command: x-search`（X 原生搜索），查询统一带 `-is:retweet`（去转发）与
-`lang:`（语言）。
+`lang:`（语言）。一手来源模板走 `command: search`。
 
 | 分组 | id | 说明 |
 |------|----|------|
@@ -35,9 +35,12 @@ argo template ai_model_release --dry-run      # 只看展开后的命令与查�
 | AI 爆料 | `ai_leak` | 爆料 / 泄露 / 即将发布 |
 | AI 中文 | `ai_zh` | 中文 AI 资讯（发布 / 开源 / 上线） |
 | 示例 | `ai_media_tools` | 语音/视频/媒体类 AI 工具发布（自定义方向样例） |
+| 一手来源 | `primary_pdf` | 一手 PDF，排除常见转述站。主题用 `--add`，时间窗另加 `--since` |
+| 一手来源 | `primary_regulation_cn` | 中国监管与标准 PDF（gov.cn / 证监会 / 央行 / 市监） |
+| 一手来源 | `primary_regulation_us` | 美国监管原文 PDF（SEC / Federal Register / govinfo） |
 
 热度筛选：加 `--sort top` 走 X 的 Top 榜（默认 `latest` 最新）；或拿到结果后
-按 `social_meta.likes/reposts` 排序。
+按 `social_meta.likes/reposts` 排序。一手模板不带 X 语法；`--since` 由 `argo search` 解释，不写进 query。
 
 ## 加自己的模板（零代码）
 

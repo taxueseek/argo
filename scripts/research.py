@@ -402,6 +402,17 @@ def _expand_sub_queries(
     return _deduplicate_sub_queries(sub_queries[:num_sub_queries])
 
 
+def _hits_by_package(part: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for sr in part.get("sub_results") or []:
+        pid = str(sr.get("package_id") or "")
+        bucket = grouped.setdefault(pid, [])
+        for hit in sr.get("results") or []:
+            if isinstance(hit, dict):
+                bucket.append(hit)
+    return grouped
+
+
 def _collect_work_packages(
     packages: list[dict[str, Any]],
     max_results: int,
@@ -414,23 +425,63 @@ def _collect_work_packages(
     route_strategy: str | None,
     straggler_grace_s: float = 5.0,
 ) -> tuple[dict[str, Any], list[list[str]], list[str]]:
+    """按阶段取证。budget 仍是包个数上限；search_budget 是包内检索步数。
+
+    阶段之间只在三条条件下停：两家独立一手一致、步数用尽且无一手、只剩转述。
+    """
+    from research_control import (
+        decide_stop,
+        ensure_counter_package,
+        package_outcome,
+        package_search_plan,
+        skipped_outcome,
+    )
+
+    packages = ensure_counter_package(packages)
     stages, warnings = stage_work_packages(packages)
+    source_grades = (profile or {}).get("source_grades") if profile else None
     remaining = budget
     parts: list[dict[str, Any]] = []
     exhausted = False
     stage_ids: list[list[str]] = []
+    outcomes: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    accumulated: list[dict[str, Any]] = []
+    stop_reason = ""
+    skipped_ids: list[str] = []
+
+    def _record_skipped(pending: list[dict[str, Any]], reason: str) -> None:
+        for pkg in pending:
+            pid = pkg["id"]
+            if pid in seen:
+                continue
+            seen.add(pid)
+            outcomes.append(skipped_outcome(pkg, reason))
+            skipped_ids.append(pid)
+
     for stage in stages:
+        if stop_reason:
+            _record_skipped(stage, stop_reason)
+            continue
         if remaining is not None and remaining <= 0:
             exhausted = True
-            break
+            _record_skipped(stage, "package_budget")
+            continue
         take = stage if remaining is None else stage[:remaining]
+        left_out = [] if remaining is None else stage[len(take):]
         if remaining is not None:
             remaining -= len(take)
-            if len(take) < len(stage):
+            if left_out:
                 exhausted = True
-        stage_ids.append([p["id"] for p in take])
+        queries: list[dict[str, str]] = []
+        plans: list[tuple[dict[str, Any], list[dict[str, str]], bool]] = []
+        for pkg in take:
+            executed, truncated = package_search_plan(pkg)
+            plans.append((pkg, executed, truncated))
+            queries.extend(executed)
+        stage_ids.append([pkg["id"] for pkg in take])
         part = collect_sources(
-            packages_to_sub_queries(take),
+            queries,
             max_results, timeout, depth, mode,
             engines_priority=engines_priority,
             profile=profile,
@@ -439,8 +490,18 @@ def _collect_work_packages(
             straggler_grace_s=straggler_grace_s,
         )
         parts.append(part)
-        if exhausted:
-            break
+        grouped = _hits_by_package(part)
+        for pkg, executed, truncated in plans:
+            outcome = package_outcome(
+                pkg, executed, truncated, grouped.get(pkg["id"], []), source_grades,
+            )
+            outcomes.append(outcome)
+            seen.add(pkg["id"])
+            accumulated.extend(grouped.get(pkg["id"], []))
+        if left_out:
+            _record_skipped(left_out, "package_budget")
+        ran = [item for item in outcomes if item.get("execution") == "ran"]
+        stop_reason = decide_stop(accumulated, ran, source_grades) or stop_reason
     collection = merge_collections(parts, max_results) if parts else {
         "merged_results": [], "sub_results": [], "engines_used": [],
         "total_results": 0, "elapsed_ms": 0,
@@ -449,6 +510,12 @@ def _collect_work_packages(
     if exhausted:
         collection["budget_exhausted"] = True
         collection["budget_limit"] = budget
+    collection["work_packages_effective"] = packages
+    collection["search_control"] = {
+        "stop_reason": stop_reason,
+        "skipped_package_ids": skipped_ids,
+        "packages": outcomes,
+    }
     return collection, stage_ids, warnings
 
 
@@ -613,7 +680,17 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
             engines_priority or None, profile, budget, route_strategy,
             straggler_grace_s=straggler_grace_s,
         )
-        sub_queries = packages_to_sub_queries(packages)
+        packages = collection.get("work_packages_effective") or packages
+        sub_queries = [
+            {
+                "query": sr.get("sub_query") or "",
+                "intent": sr.get("intent") or "",
+                "strategy": sr.get("strategy") or "work_package",
+            }
+            for sr in (collection.get("sub_results") or [])
+        ]
+        if not sub_queries:
+            sub_queries = packages_to_sub_queries(packages)
     else:
         sub_queries = _expand_sub_queries(query, num_sub_queries, profile)
         collection = collect_sources(
@@ -772,6 +849,8 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
     if packages:
         report["work_packages"] = packages
         report["work_package_stages"] = stage_ids
+        if collection.get("search_control"):
+            report["search_control"] = collection["search_control"]
         if package_warnings:
             report["work_package_warnings"] = package_warnings
     else:

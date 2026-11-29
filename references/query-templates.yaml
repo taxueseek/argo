@@ -106,6 +106,33 @@ templates:
     note: 这是「按使用者方向调整」的样例，替换关键词即可变成你自己的方向。
     query: '("text to speech" OR TTS OR "video editing" OR "speech to text") AI (release OR open) -is:retweet lang:en'
 
+  # ── 一手来源（command: search）──────────────────────────────────────────
+  # 主题用 argo template <id> --add 追加。时间窗另加 --since，不写进 query。
+  # 这些模板不替换研究包里的原查询；聚合页与营销页不算交叉验证。
+  primary_pdf:
+    description: 一手 PDF，排除常见转述站
+    category: 一手来源
+    command: search
+    tags: [primary, pdf]
+    note: 主题用 --add 追加。时间窗另加 --since。聚合页与营销页不算交叉验证。
+    query: 'filetype:pdf -site:zhihu.com -site:baidu.com -site:csdn.net -site:medium.com -site:sohu.com -site:toutiao.com -site:wikipedia.org'
+
+  primary_regulation_cn:
+    description: 中国监管与标准 PDF
+    category: 一手来源
+    command: search
+    tags: [primary, regulation, cn]
+    note: 主题用 --add 追加。时间窗另加 --since。
+    query: '(site:gov.cn OR site:csrc.gov.cn OR site:pbc.gov.cn OR site:samr.gov.cn) filetype:pdf'
+
+  primary_regulation_us:
+    description: 美国监管原文 PDF
+    category: 一手来源
+    command: search
+    tags: [primary, regulation, us]
+    note: 主题用 --add 追加。时间窗另加 --since。
+    query: '(site:sec.gov OR site:federalregister.gov OR site:govinfo.gov) filetype:pdf'
+
 # ── X 原生搜索语法速查（供改 query 时参考）─────────────────────────────────
 #   去转发         -is:retweet
 #   语言           lang:en / lang:zh

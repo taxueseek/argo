@@ -467,3 +467,393 @@ class TestCrossVerificationConflicts(unittest.TestCase):
         got = self._conflicts([("a", "https://www.gov.cn/a"),
                                ("b", "https://docs.python.org/3/")])
         self.assertEqual(got, [], "全权威来源不应报冲突")
+
+
+_PRIMARY = [
+    {
+        "title": "SEC filing",
+        "url": "https://www.sec.gov/Archives/example-a",
+        "source": "sec.gov",
+        "snippet": "sulfide route filing",
+        "stance": "support",
+    },
+    {
+        "title": "Federal Register",
+        "url": "https://www.federalregister.gov/documents/example-b",
+        "source": "federalregister.gov",
+        "snippet": "oxide route notice",
+        "stance": "support",
+    },
+]
+
+
+def _collection(sub_queries, results):
+    return {
+        "merged_results": results,
+        "sub_results": [{
+            "sub_query": sq["query"],
+            "intent": sq.get("intent") or "",
+            "strategy": sq.get("strategy") or "work_package",
+            "results": results,
+            "package_id": sq.get("package_id"),
+            "engines_used": [],
+        } for sq in sub_queries],
+        "engines_used": [],
+        "total_results": len(results),
+        "elapsed_ms": 1,
+        "budget_exhausted": False,
+        "budget_limit": None,
+    }
+
+
+class TestSearchControl(unittest.TestCase):
+    """方案一：比较题后置反证、步数预算失败、三条停止条件。"""
+
+    def _run(self, packages, results, sleep_s=0.0):
+        import time
+        from research import deep_research
+
+        stats = {"calls": 0, "waves": 0, "wave_s": 0.0, "queries": []}
+
+        def fake(sub_queries, *args, **kwargs):
+            stats["waves"] += 1
+            stats["calls"] += len(sub_queries)
+            stats["queries"].extend(sq["query"] for sq in sub_queries)
+            t0 = time.perf_counter()
+            if sleep_s:
+                time.sleep(sleep_s)
+            stats["wave_s"] += time.perf_counter() - t0
+            produced = results(sub_queries) if callable(results) else results
+            return _collection(sub_queries, produced)
+
+        with patch("research.collect_sources", side_effect=fake):
+            report = deep_research(
+                "方案一桩测",
+                num_sub_queries=4,
+                max_results=3,
+                timeout=2,
+                depth="fast",
+                mode="fast",
+                work_packages=packages,
+            )
+        return report, stats
+
+    def _failures(self, report):
+        return [f["id"] for f in report["quality_gate_results"]["failures"]]
+
+    def _warnings(self, report):
+        return [w["id"] for w in report["quality_gate_results"]["warnings"]]
+
+    def test_parse_kind_role_and_budget(self):
+        from research_work_packages import parse_work_packages
+
+        pkgs = parse_work_packages([{
+            "id": "claim",
+            "question": "A 对比 B",
+            "question_kind": "comparison",
+            "role": "claim",
+            "search_budget": 8,
+        }])
+        self.assertEqual(pkgs[0]["question_kind"], "comparison")
+        self.assertEqual(pkgs[0]["role"], "claim")
+        self.assertEqual(pkgs[0]["search_budget"], 8)
+        self.assertEqual(pkgs[0]["extra_queries"], [])
+
+        low = parse_work_packages([{"question": "q", "search_budget": 0}])
+        high = parse_work_packages([{"question": "q", "search_budget": 99}])
+        self.assertEqual(low[0]["search_budget"], 1)
+        self.assertEqual(high[0]["search_budget"], 12)
+        with self.assertRaises(ValueError):
+            parse_work_packages([{"question": "q", "search_budget": "many"}])
+        with self.assertRaises(ValueError):
+            parse_work_packages([{"question": "q", "question_kind": "vs"}])
+
+    def test_definition_keeps_the_original_query(self):
+        report, stats = self._run(
+            [{
+                "id": "def",
+                "question": "固态电池是什么",
+                "question_kind": "definition",
+                "query": "固态电池 分类",
+            }],
+            _PRIMARY,
+        )
+        self.assertEqual(stats["queries"], ["固态电池 分类"])
+        self.assertNotIn("filetype:pdf", stats["queries"][0])
+        self.assertNotIn("budget_exhausted_no_primary", self._failures(report))
+
+    def test_comparison_dossier_contains_later_counter_and_stops(self):
+        report, stats = self._run(
+            [{
+                "id": "claim",
+                "question": "硫化物路线 对比 氧化物路线",
+                "question_kind": "comparison",
+                "query": "硫化物 氧化物 量产",
+            }],
+            _PRIMARY,
+        )
+        counter = next(p for p in report["work_packages"] if p["role"] == "counter")
+        self.assertEqual(counter["depends_on"], ["claim"])
+        self.assertTrue(counter["synthesized"])
+        self.assertEqual(report["work_package_stages"], [["claim"]])
+        self.assertEqual(stats["queries"], ["硫化物 氧化物 量产"])
+        self.assertEqual(report["search_control"]["stop_reason"], "two_primary_agree")
+        self.assertIn(counter["id"], report["search_control"]["skipped_package_ids"])
+        self.assertNotIn("missing_counterevidence", self._failures(report))
+        self.assertTrue(report["quality_gate_results"]["passed"])
+
+    def test_over_budget_without_primary_fails_closed(self):
+        zhihu = [{
+            "title": "转述",
+            "url": "https://zhuanlan.zhihu.com/p/1",
+            "source": "zhihu",
+            "snippet": "someone said",
+        }]
+        report, stats = self._run(
+            [{
+                "id": "def",
+                "question": "固态电池是什么",
+                "question_kind": "definition",
+                "query": "固态电池 定义",
+                "search_budget": 1,
+                "extra_queries": ["固态电池 标准 术语"],
+            }],
+            zhihu,
+        )
+        self.assertEqual(stats["queries"], ["固态电池 定义"])
+        self.assertFalse(report["quality_gate_results"]["passed"])
+        self.assertIn("budget_exhausted_no_primary", self._failures(report))
+        self.assertEqual(report["quality_gate_results"]["conclusion_cap"], "low")
+        self.assertEqual(report["quality_gate_results"]["conclusion_label"], "未知")
+        failure = next(
+            f for f in report["quality_gate_results"]["failures"]
+            if f["id"] == "budget_exhausted_no_primary"
+        )
+        self.assertIn("primary_pdf", failure["next_evidence_action"])
+        self.assertEqual(report["search_control"]["stop_reason"], "budget_exhausted")
+
+    def test_link_count_does_not_count_as_agreement(self):
+        links = [{
+            "title": f"转述{i}",
+            "url": f"https://zhuanlan.zhihu.com/p/{i}",
+            "source": "zhihu",
+            "snippet": "retelling",
+        } for i in range(8)]
+        report, stats = self._run(
+            [{
+                "id": "claim",
+                "question": "硫化物 对比 氧化物",
+                "question_kind": "comparison",
+                "query": "硫化物 氧化物",
+            }],
+            links,
+        )
+        self.assertEqual(stats["calls"], 1)
+        self.assertEqual(report["search_control"]["stop_reason"], "only_retellings")
+        self.assertNotEqual(report["search_control"]["stop_reason"], "two_primary_agree")
+        self.assertIn("only_retellings", self._warnings(report))
+        self.assertTrue(report["quality_gate_results"]["passed"])
+        self.assertEqual(report["quality_gate_results"]["conclusion_cap"], "medium")
+        self.assertTrue(any(p["role"] == "counter" for p in report["work_packages"]))
+
+    def test_no_stop_runs_counter_as_second_wave(self):
+        unknown = [{
+            "title": "notes",
+            "url": "https://example.edu/notes",
+            "source": "web",
+            "snippet": "lab note",
+        }]
+        report, stats = self._run(
+            [{
+                "id": "claim",
+                "question": "硫化物 对比 氧化物",
+                "question_kind": "comparison",
+                "query": "硫化物 氧化物",
+            }],
+            unknown,
+        )
+        self.assertEqual(stats["waves"], 2)
+        self.assertEqual(stats["calls"], 2)
+        self.assertEqual(report["search_control"]["stop_reason"], "")
+        self.assertEqual(report["work_package_stages"], [["claim"], ["claim-counter"]])
+        self.assertIn("反证", stats["queries"][1])
+
+    def test_inferred_comparison_warns_and_does_not_add_counter(self):
+        report, stats = self._run(
+            [{"id": "q", "question": "硫化物 对比 氧化物", "query": "硫化物 氧化物"}],
+            _PRIMARY,
+        )
+        self.assertEqual(len(report["work_packages"]), 1)
+        self.assertEqual(stats["waves"], 1)
+        self.assertIn("comparison_needs_counter", self._warnings(report))
+        self.assertNotIn("missing_counterevidence", self._failures(report))
+        self.assertTrue(report["quality_gate_results"]["passed"])
+
+    def test_numeric_without_numverify_warns(self):
+        report, _stats = self._run(
+            [{
+                "id": "n",
+                "question": "营收同比增速是多少",
+                "question_kind": "numeric",
+                "query": "营收 同比",
+            }],
+            _PRIMARY,
+        )
+        self.assertIn("numeric_needs_numverify", self._warnings(report))
+        self.assertTrue(report["quality_gate_results"]["passed"])
+        self.assertEqual(report["quality_gate_results"]["conclusion_cap"], "medium")
+
+    def test_gate_predicates_on_a_raw_dossier(self):
+        from research_gates import evaluate_dossier_gates
+
+        base = {
+            "sources": [{"url": "https://www.sec.gov/Archives/example-a"}],
+            "coverage_map": [{"dimension": "比较", "status": "COVERED"}],
+            "fetch_required": False,
+        }
+        missing = evaluate_dossier_gates({
+            **base,
+            "work_packages": [{
+                "id": "claim",
+                "question": "A 对比 B",
+                "question_kind": "comparison",
+                "role": "claim",
+                "depends_on": [],
+            }],
+        })
+        self.assertFalse(missing["passed"])
+        self.assertEqual(
+            [f["id"] for f in missing["failures"]],
+            ["missing_counterevidence"],
+        )
+
+        same_stage = evaluate_dossier_gates({
+            **base,
+            "work_packages": [
+                {"id": "claim", "question": "A 对比 B", "question_kind": "comparison", "role": "claim", "depends_on": []},
+                {"id": "counter", "question": "反证", "question_kind": "comparison", "role": "counter", "depends_on": []},
+            ],
+        })
+        self.assertIn("missing_counterevidence", [f["id"] for f in same_stage["failures"]])
+
+        checked = evaluate_dossier_gates({
+            **base,
+            "work_packages": [{
+                "id": "n",
+                "question": "营收同比增速是多少",
+                "question_kind": "numeric",
+            }],
+            "numverify": {"summary": {"checked": 1}},
+        })
+        self.assertNotIn(
+            "numeric_needs_numverify",
+            [w["id"] for w in checked["warnings"]],
+        )
+
+        bare_fact = evaluate_dossier_gates({
+            **base,
+            "claims": [{"label": "事实", "text": "市占第一", "url": "https://zhuanlan.zhihu.com/p/9"}],
+        })
+        self.assertIn("fact_without_source", [f["id"] for f in bare_fact["failures"]])
+
+        sourced = evaluate_dossier_gates({
+            **base,
+            "claims": [{"label": "事实", "text": "已备案", "url": "https://www.sec.gov/Archives/example-a"}],
+        })
+        self.assertNotIn("fact_without_source", [f["id"] for f in sourced["failures"]])
+
+        no_claims = evaluate_dossier_gates(base)
+        self.assertNotIn("fact_without_source", [f["id"] for f in no_claims["failures"]])
+
+    def test_opposing_primary_stance_does_not_stop(self):
+        from research_control import decide_stop
+
+        results = [
+            {"url": "https://www.sec.gov/a", "source": "sec.gov", "stance": "support"},
+            {"url": "https://www.federalregister.gov/b", "source": "federalregister.gov", "stance": "contradict"},
+        ]
+        self.assertEqual(decide_stop(results, [], None), "")
+
+    def test_primary_templates_expand(self):
+        import query_templates as qt
+
+        reg = qt.load_templates(include_user=False)
+        pdf = qt.expand(reg["primary_pdf"], ["固态电池"])
+        self.assertIn("filetype:pdf", pdf)
+        self.assertIn("-site:zhihu.com", pdf)
+        self.assertIn("固态电池", pdf)
+        self.assertEqual(reg["primary_pdf"]["command"], "search")
+        cn = reg["primary_regulation_cn"]["query"]
+        self.assertIn("site:gov.cn", cn)
+        self.assertIn("site:csrc.gov.cn", cn)
+        self.assertIn("filetype:pdf", cn)
+        us = reg["primary_regulation_us"]["query"]
+        self.assertIn("site:sec.gov", us)
+        self.assertIn("site:federalregister.gov", us)
+        self.assertIn("site:govinfo.gov", us)
+
+    def test_stop_path_uses_fewer_search_calls_than_parallel_fanout(self):
+        import time
+        from research_expand import expand_query
+        from research_work_packages import packages_to_sub_queries, parse_work_packages
+
+        sleep_s = 0.05
+        old_stats = {"calls": 0, "waves": 0, "wave_s": 0.0}
+
+        def old_fake(sub_queries):
+            old_stats["waves"] += 1
+            old_stats["calls"] += len(sub_queries)
+            t0 = time.perf_counter()
+            time.sleep(sleep_s)
+            old_stats["wave_s"] += time.perf_counter() - t0
+
+        old_packages = parse_work_packages([
+            {"id": "a", "question": "硫化物优势"},
+            {"id": "b", "question": "氧化物优势"},
+            {"id": "c", "question": "量产失败"},
+            {"id": "d", "question": "成本反例"},
+        ])
+        old_sq = packages_to_sub_queries(old_packages)
+        expand_sq = expand_query("硫化物固态电池 vs 氧化物固态电池 如何选择 论文", 4)
+        self.assertEqual(len(old_sq), 4)
+        self.assertGreaterEqual(len(expand_sq), 3)
+        old_fake(old_sq)
+
+        report, stats = self._run(
+            [{
+                "id": "claim",
+                "question": "硫化物路线 对比 氧化物路线",
+                "question_kind": "comparison",
+                "query": "硫化物 氧化物 量产",
+            }],
+            _PRIMARY,
+            sleep_s=sleep_s,
+        )
+        self.assertEqual(old_stats["calls"], 4)
+        self.assertEqual(old_stats["waves"], 1)
+        self.assertEqual(stats["calls"], 1)
+        self.assertEqual(stats["waves"], 1)
+        self.assertLess(stats["calls"], old_stats["calls"])
+        self.assertLessEqual(stats["wave_s"], old_stats["wave_s"] * 1.5)
+        self.assertEqual(report["search_control"]["stop_reason"], "two_primary_agree")
+
+        unknown = [{
+            "title": "notes",
+            "url": "https://example.edu/notes",
+            "source": "web",
+            "snippet": "lab note",
+        }]
+        _report2, nostop = self._run(
+            [{
+                "id": "claim",
+                "question": "硫化物路线 对比 氧化物路线",
+                "question_kind": "comparison",
+                "query": "硫化物 氧化物 量产",
+            }],
+            unknown,
+            sleep_s=sleep_s,
+        )
+        self.assertEqual(nostop["calls"], 2)
+        self.assertEqual(nostop["waves"], 2)
+        self.assertLess(nostop["calls"], old_stats["calls"])
+        self.assertGreater(nostop["wave_s"], stats["wave_s"])

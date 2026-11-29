@@ -12,6 +12,13 @@ import os
 from pathlib import Path
 from typing import Any
 
+from research_control import (
+    normalize_extra_queries,
+    normalize_question_kind,
+    normalize_role,
+    normalize_search_budget,
+)
+
 # 允许入账的本地文件类型（kind 未给时按扩展名推断）
 _ALLOWED_KINDS = frozenset({
     "csv", "tsv", "xlsx", "xls", "parquet", "json", "jsonl", "sqlite", "md", "txt", "pdf",
@@ -147,6 +154,10 @@ def parse_work_packages(raw: Any) -> list[dict[str, Any]]:
             "depends_on": deps,
             "file_inputs": normalize_file_inputs(item.get("file_inputs")),
             "recompute": normalize_recompute(item.get("recompute")),
+            "question_kind": normalize_question_kind(item.get("question_kind")),
+            "role": normalize_role(item.get("role")),
+            "search_budget": normalize_search_budget(item.get("search_budget")),
+            "extra_queries": normalize_extra_queries(item.get("extra_queries")),
         })
     return packages
 

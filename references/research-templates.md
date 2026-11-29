@@ -13,7 +13,7 @@
 - **范围**：对象、地域、时间窗、纳入与排除。
 - **时效性**：资料截点。
 - **用户资料**：标为「用户提供」，不与公开证据混称。
-- **停止条件**：覆盖、交叉验证、信息饱和的可检查标准。
+- **停止条件**：两个不同主机的一手来源一致、该包 `search_budget` 用尽，或只剩转述。链接条数不是停止条件。
 ```
 
 ## B. 工作包
@@ -23,10 +23,15 @@
   "id": "wp-1",
   "question": "待回答的可验证问题",
   "query": "可选检索词，缺省用 question",
+  "question_kind": "definition",
+  "role": "claim",
+  "search_budget": 12,
   "priority_sources": [],
   "depends_on": []
 }
 ```
+
+`question_kind` 取 `definition` / `numeric` / `comparison` / `other`。比较题再加一个后置包：`role` 为 `counter`，`depends_on` 指向正题包。`search_budget` 是这个包的检索步数（默认 12，允许 1–12）。
 
 `priority_sources`：该子查询的引擎优先序列，显式指定优先于机器启发；新闻/实体/带时间窗的取证可写 `["deepseek_search", ...]`，语义与场景口径见 research-protocol.md 的 priority_sources 节。
 

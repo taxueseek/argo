@@ -16,8 +16,8 @@
 ## Agent 流程
 
 1. 立研究契约：决策、对象、时间窗、地域、计算方式、停止条件。意图有歧义时按最合理假设推进，并在判断稿里标注该假设与备选解释；仅当两种解释导向相反结论且返工成本极高时才问一个最关键的问题。
-2. 把核心问题拆成互斥的工作包。每个包是可验证主张，不是搜索扩词。定义或基线未定时，先做前置包。
-3. 把工作包交给 `argo_research`（`--work-packages` / MCP `work_packages`）。有依赖就写 `depends_on`，机器按阶段取证，不一次并行。
+2. 把核心问题拆成互斥的工作包。每个包是可验证主张，不是搜索扩词。先写 `question_kind`（`definition` / `numeric` / `comparison` / `other`）。定义或基线未定时，先做前置包。比较题的反证包用 `role=counter` 且 `depends_on` 正题包，不要和正题放在同一阶段。
+3. 把工作包交给 `argo_research`（`--work-packages` / MCP `work_packages`）。有依赖就写 `depends_on`，机器按阶段取证，不一次并行。显式 `question_kind=comparison` 若没有后置反证包，机器补一个，不删除用户包。
 4. 没有工作包时，机器只做扩词检索，仍返回 dossier，不当成「问题分解」。
 5. 读 dossier 的 `quality_gate_results`。`passed=false` 时必须降级表述，禁止把低置信结论写成事实。
 6. `fetch_required=true` 时先 `argo_fetch` / `--verify` 再下判断。社交帖只当叙事。
@@ -45,6 +45,31 @@
 `question` 必填。`query` 缺省用 `question`。`depends_on` 缺省为空。回传必须能回答问题，禁止只回链接清单。
 
 独立工作包可以并行；共享定义、计算方式或基线的包必须分阶段。不要用「至少五个维度」当并行门槛。
+
+### 问题类型、步数预算、停止条件
+
+| `question_kind` | 检索 | 机器行为 |
+|---|---|---|
+| `definition` | 术语、标准、法规。可用 `primary_pdf` / `primary_regulation_cn`，时间窗另加 `--since` | 不把这包唯一的查询改写成只剩 `filetype:pdf` |
+| `numeric` | 数字要能回到原文 | 工作包未带 `numverify` 结果时，警告 `numeric_needs_numverify`，结论上限 medium |
+| `comparison` | 正题与反证分开 | 没有后置 `role=counter` 时失败项 `missing_counterevidence`，`passed=false`。同阶段的反证不算 |
+| 未填写、问句像比较 | — | 只警告 `comparison_needs_counter`，不自动补包，也不因此失败 |
+
+每个包有 `search_budget`（检索步数，默认 12，允许 1–12）。它不是 `recompute.budget`（子进程超时和内存），也不是 `deep_research` 的 `budget`（这一轮最多跑几个包）。
+
+步数用尽且该包仍没有一手 URL：失败项 `budget_exhausted_no_primary`，`passed=false`，`conclusion_label` 为「未知」，并给出 `next_evidence_action`。默认 12 步、实际只搜了 1 步且未截断时，不算用尽。
+
+阶段之间只在下面三件事停止。链接条数不是停止条件。
+
+1. 两个不同主机的一手 URL 一致（都不是聚合或营销站，且没有 `stance=support` 与 `stance=contradict` 对冲）→ `search_control.stop_reason=two_primary_agree`
+2. 某包 `search_budget` 用尽且仍无一手 → `budget_exhausted`
+3. 已有结果，且全部是转述（secondary / tertiary / 聚合站；`unknown` 不算转述）→ `only_retellings`
+
+停掉的包仍留在 `work_packages`，`search_control.packages[].execution=skipped`。聚合与营销页（知乎、百度、CSDN、Medium、搜狐、头条、维基、Reddit，以及 dossier 已有的 secondary / tertiary 源）不算交叉验证。
+
+判断稿里 `label=事实` 的条目要带一手 URL，否则失败项 `fact_without_source`。dossier 没有 `claims` 时不编造这条失败。
+
+`argo search` 的日常检索不走这套停止条件。
 
 ### file_inputs：本地一手数据入账（v2.8.4 起）
 
@@ -177,13 +202,19 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 | `fetch_required_unverified` | 高后果且未 `--verify` / 无 verify 记录 | low |
 | `fact_conflicts` | `fact_alignment` 检出未处理冲突 | medium |
 | `no_primary_sources` | 有 source_grades 但零一手命中 | medium |
+| `missing_counterevidence` | 显式 `question_kind=comparison` 没有后置反证包 | low |
+| `budget_exhausted_no_primary` | 某包检索步数用尽且没有一手 URL | low，结论标「未知」 |
+| `fact_without_source` | `claims` 里标了「事实」但没有一手 URL | low |
+| `comparison_needs_counter` | 问句像比较但未声明类型，也没有后置反证包 | medium |
+| `numeric_needs_numverify` | 数字问题还没有 `numverify` | medium |
+| `only_retellings` | 停止原因为只剩转述 | medium |
 
 过不了就降级，不要编造覆盖。topic profile 里的 `quality_gates` 字符串仍给 Agent 做判断稿自检，不替代本表。
 
 ## 禁止
 
 - 把 snippet、营销文或二手转述写成事实
-- 用一堆低质量来源冒充交叉验证
+- 用一堆低质量来源或链接条数冒充交叉验证，或把链接条数当成停止条件
 - 并行取证后不做集中综合
 - 把 dossier 的 `key_findings` 直接当研究报告交付
 - 另开第二套「深度研究」入口
