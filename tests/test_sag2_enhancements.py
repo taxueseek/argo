@@ -277,3 +277,31 @@ def test_seek_multihop_recall_incremental_sync_and_cli(tmp_path: Path):
     payload = json.loads(out_text)
     assert payload["engine"] == "fts5+multihop"
     assert any(Path(r["path"]).name == "exec.md" for r in payload["results"])
+
+
+def test_seek_rank_graph_error_warns_once_and_clears_on_recovery(monkeypatch, capsys):
+    """PageRank 失败时同类错误只告警一次，后续恢复成功时必须清零 last_graph_error。"""
+    import seek_graph
+    import seek_rank
+
+    seek_rank.last_graph_error = None
+    seek_rank._graph_error_warned.clear()
+    rows = [
+        ("/tmp/a.py", 1, "def alpha(): pass"),
+        ("/tmp/b.py", 1, "def beta(): alpha()"),
+    ]
+
+    def _boom(_files):
+        raise RuntimeError("graph boom")
+
+    monkeypatch.setattr(seek_graph, "rank_files_by_pagerank", _boom)
+    seek_rank.rank_rows(rows, "alpha", use_rrf=True)
+    seek_rank.rank_rows(rows, "alpha", use_rrf=True)
+    err_out = capsys.readouterr().err
+    assert err_out.count("graph boom") == 1
+    assert seek_rank.last_graph_error == "RuntimeError: graph boom"
+
+    # 恢复成功后清零残留错误
+    monkeypatch.setattr(seek_graph, "rank_files_by_pagerank", lambda files: {f: 0.5 for f in files})
+    seek_rank.rank_rows(rows, "alpha", use_rrf=True)
+    assert seek_rank.last_graph_error is None

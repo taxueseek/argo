@@ -260,6 +260,28 @@ class TestExecutionFeedback(unittest.TestCase):
             # 反馈失败不得影响搜索主流程
             _note_remote_quota_exhausted("byted", "10406")
 
+    def test_balance_streak_resets_on_key_change_and_expired_reset(self):
+        """换 API Key 不继承旧 Key 高档退避；冷却到期后手动 reset 也清零残留退避计数。"""
+        mgr = _fresh_manager()
+        with patch.object(mgr, "_engine_key_fp", return_value="key_old_111"):
+            mgr.mark_remote_exhausted("bocha", "402 insufficient balance", category="quota_exhausted")
+            mgr.mark_remote_exhausted("bocha", "402 insufficient balance", category="quota_exhausted")
+            self.assertEqual(mgr._state["bocha"]["_balance_streak"], 2)
+
+        # 换新 API Key 后首次触发余额告警，退避档位必须重置为 1
+        with patch.object(mgr, "_engine_key_fp", return_value="key_new_222"):
+            mgr.mark_remote_exhausted("bocha", "402 insufficient balance", category="quota_exhausted")
+            self.assertEqual(mgr._state["bocha"]["_balance_streak"], 1)
+            self.assertEqual(mgr._state["bocha"]["_balance_key_fp"], "key_new_222")
+
+        # 模拟冷却自然到期后 remote_exhausted 已被自愈删除，此时执行 clear 仍应清零 _balance_streak
+        mgr._state["bocha"].pop("remote_exhausted", None)
+        with patch("quota._state_path", return_value=Path(self._td.name) / "quota.json") if hasattr(self, "_td") else patch.object(mgr, "_load_state", lambda: None):
+            cleared = mgr.clear_remote_exhausted("bocha")
+        self.assertTrue(cleared)
+        self.assertNotIn("_balance_streak", mgr._state["bocha"])
+        self.assertNotIn("_balance_key_fp", mgr._state["bocha"])
+
 
 if __name__ == "__main__":
     unittest.main()

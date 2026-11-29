@@ -102,11 +102,17 @@ def _emit_kv(prefix: str, key: str, val: Any, base_indent: int, out: list[str]) 
             return
         if all(_is_scalar(x) for x in val) and len(val) <= 6:
             parts = [_format_scalar(x) for x in val]
-            # 流式上下文里 `,` 是分隔符、`[]{}` 是容器记号：任一项含这些记号
-            # 必须退块状，否则 ['hello,world'] 内联后会被下游 yaml 解析拆成
-            # 两项（实测静默损坏）。块状 plain scalar 允许串中逗号，无需引号。
-            if len(", ".join(parts)) <= 72 and not any(
-                    ch in part for part in parts for ch in ",[]{}"):
+            # 流式上下文里 `,` 是分隔符、`[]{}` 是容器记号、`: ` / 尾 `:` / `#` 会
+            # 触发映射或注释解析：任一项含这些记号必须退块状，否则会被下游 yaml
+            # 静默错拆或错解析为 dict。块状 plain scalar 允许串中逗号，无需引号。
+            def _unsafe_flow(part: str) -> bool:
+                if any(ch in part for ch in ",[]{}#"):
+                    return True
+                if ": " in part or part.endswith(":"):
+                    return True
+                return False
+
+            if len(", ".join(parts)) <= 72 and not any(_unsafe_flow(p) for p in parts):
                 out.append(f"{prefix}{k_str}: [{', '.join(parts)}]")
                 return
         out.append(f"{prefix}{k_str}:")

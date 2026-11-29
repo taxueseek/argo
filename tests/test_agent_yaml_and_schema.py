@@ -152,3 +152,15 @@ def test_schema_offline_json_and_yaml(monkeypatch, capsys):
     out_yaml = yaml.safe_load(capsys.readouterr().out)
     assert out_yaml["command"] == "argo search <query>"
     assert "--yaml" in out_yaml["output_modes"]
+
+
+def test_yaml_inline_list_blocks_mapping_and_comment_tokens():
+    """含 ': '、尾 ':' 或 '#' 的列表项不得走流式内联，避免被 YAML 解析为 dict 或注释截断。"""
+    sample = {
+        "tags": ["key: val", "trailing:", "a # b"],
+        "safe": ["alpha", "beta"],
+    }
+    text = agent_output.dumps_yaml_compact(sample)
+    parsed = yaml.safe_load(text)
+    assert parsed["tags"] == ["key: val", "trailing:", "a # b"]
+    assert parsed["safe"] == ["alpha", "beta"]

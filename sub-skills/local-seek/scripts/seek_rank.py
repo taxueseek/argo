@@ -59,6 +59,7 @@ _CJK_ONLY_RE = re.compile("^" + _CJK_RUN + "$")
 
 # 最近一次 PageRank 失败原因（诊断/测试断言用；成功或未触发时为 None）
 last_graph_error: str | None = None
+_graph_error_warned: set[str] = set()
 
 # BM25 常数（与 local-search/bm25.py 同口径：Okapi k1=1.5 b=0.75）
 _K1 = 1.5
@@ -464,14 +465,17 @@ def rank_rows(rows: list[tuple[str, int, str]], raw_query: str,
             try:
                 import seek_graph
                 graph_scores = seek_graph.rank_files_by_pagerank(list(by_fp.keys()))
+                last_graph_error = None
             except Exception as exc:
                 # 回退必须可见（裸吞同型教训）：重排质量回归时要从输出区分
-                # 「图排序生效/失败回退」。stderr 一次警告 + 模块级
+                # 「图排序生效/失败回退」。stderr 按同类错误仅警告一次 + 模块级
                 # last_graph_error 供诊断与测试断言；不改输出契约。
                 graph_scores = None
                 last_graph_error = f"{type(exc).__name__}: {exc}"
-                print(f"[seek_rank] graph pagerank 失败回退: {last_graph_error}",
-                      file=sys.stderr)
+                if last_graph_error not in _graph_error_warned:
+                    _graph_error_warned.add(last_graph_error)
+                    print(f"[seek_rank] graph pagerank 失败回退: {last_graph_error}",
+                          file=sys.stderr)
         if graph_scores and any(v > 0.0 for v in graph_scores.values()):
             content_rank = sorted(
                 range(n_rows),

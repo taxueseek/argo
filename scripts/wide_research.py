@@ -492,20 +492,43 @@ def cmd_merge(args: argparse.Namespace) -> int:
     # 轨号增长不等于覆盖增长，判停滞必须只看证据增量。
     stall_path = run_dir / "stall_state.json"
     tracker = CoverageStallTracker(max_stalled_rounds=1)
+    has_saved_stall = False
     if stall_path.exists():
         try:
             tracker.restore_state(json.loads(stall_path.read_text(encoding="utf-8")))
+            has_saved_stall = True
         except (json.JSONDecodeError, OSError) as exc:
             print(f"wide_research: 停滞状态文件不可读，按新传感器续算: {exc}", file=sys.stderr)
-    stall_state = tracker.observe_round(
-        opened_urls=[s.get("url") for s in sources if s.get("url")],
-        grounded_facts=[f for row in ledger for f in row["findings"]],
-    )
-    try:
-        stall_path.write_text(json.dumps(tracker.export_state(), ensure_ascii=False),
-                              encoding="utf-8")
-    except OSError as exc:
-        print(f"wide_research: 停滞状态写盘失败（本轮不跨轮续算）: {exc}", file=sys.stderr)
+
+    # 带 --synthesis 二次重跑 merge 属于定稿阶段而非新一轮扩展检索：
+    # 若已有既有传感器状态，直接沿用其只读快照，避免定稿重跑因 0 新增证据
+    # 误触发 coverage_stalled 并把 conclusion_cap 错降为 medium。
+    if args.synthesis and has_saved_stall:
+        snap = tracker.export_state()
+        stall_state = {
+            "progressed": False,
+            "stalled_rounds": snap["stalled_rounds"],
+            "stop_recommended": snap["stopped"],
+            "delta_opened": 0,
+            "delta_slots": 0,
+            "delta_facts": 0,
+            "total_opened": len(snap["seen_opened"]),
+            "total_slots": len(snap["seen_slots"]),
+            "total_facts": len(snap["seen_facts"]),
+            "finalized_readonly": True,
+        }
+    else:
+        stall_state = tracker.observe_round(
+            opened_urls=[s.get("url") for s in sources if s.get("url")],
+            grounded_facts=[f for row in ledger for f in row["findings"]],
+        )
+        try:
+            tmp_stall = stall_path.with_suffix(".json.tmp")
+            tmp_stall.write_text(json.dumps(tracker.export_state(), ensure_ascii=False),
+                                 encoding="utf-8")
+            tmp_stall.replace(stall_path)
+        except OSError as exc:
+            print(f"wide_research: 停滞状态写盘失败（本轮不跨轮续算）: {exc}", file=sys.stderr)
     if stall_state.get("stop_recommended") and any(not row["error"] for row in ledger):
         # 全失败轨（零完成轨）不报停滞：那已是 no_completed_tracks 失败闸的
         # 领域，报「停止扩展」会误导编排器跳过对失败轨的补漏重试。

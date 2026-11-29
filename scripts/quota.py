@@ -567,7 +567,10 @@ class QuotaManager:
                     # 隔了多个周期（如中间恢复过）则重新起步。
                     prev_streak = max(0, int(st.get("_balance_streak") or 0))
                     prev_marked = float(st.get("_balance_marked_at") or 0)
-                    if prev_marked and \
+                    prev_fp = str(st.get("_balance_key_fp") or "")
+                    # 更换新 API Key 时不继承旧 Key 的高档退避，重新从第 1 档起步
+                    same_key = (not prev_fp) or (prev_fp == key_fp)
+                    if same_key and prev_marked and \
                             now - prev_marked <= 2 * _balance_cooldown_for(prev_streak):
                         streak = min(prev_streak + 1, _BALANCE_STREAK_CAP)
                     else:
@@ -575,6 +578,7 @@ class QuotaManager:
                     seconds = _balance_cooldown_for(streak)
                     st["_balance_streak"] = streak
                     st["_balance_marked_at"] = now
+                    st["_balance_key_fp"] = key_fp
                 st["remote_exhausted"] = {
                     "until": now + seconds,
                     "reason": (reason or "")[:200],
@@ -591,10 +595,16 @@ class QuotaManager:
             def _apply() -> None:
                 nonlocal cleared
                 st = self._state.get(engine)
-                if st and "remote_exhausted" in st:
+                if st and any(
+                    k in st for k in (
+                        "remote_exhausted", "_balance_streak",
+                        "_balance_marked_at", "_balance_key_fp",
+                    )
+                ):
                     st.pop("remote_exhausted", None)
                     st.pop("_balance_streak", None)
                     st.pop("_balance_marked_at", None)
+                    st.pop("_balance_key_fp", None)
                     cleared = True
             # 锁内重读：不清也可能命中（他进程已清），故只在真删掉时写盘
             with argo_paths.file_lock(_state_path()):

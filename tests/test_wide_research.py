@@ -394,6 +394,53 @@ class TestCli(unittest.TestCase):
             # 无失败且无 gaps 时不触发补漏
             self.assertEqual(plan_followup([{"track_id": "t1", "error": None, "gaps": []}]), [])
 
+    def test_merge_synthesis_finalize_does_not_false_trigger_stall(self):
+        """两步定稿流程（先 merge 建账本，再带 --synthesis 重跑 merge）不得误判 coverage_stalled 降档。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            (tracks_dir / "t1.json").write_text(json.dumps({
+                "track_id": "t1",
+                "summary": "一手核验完成",
+                "findings": ["关键指标同比 +18%"],
+                "sources": [{
+                    "title": "官方年报",
+                    "url": "https://example.org/report-2026",
+                    "source_type": "official",
+                    "claim": "指标同比 +18%",
+                    "confidence": "high",
+                }],
+            }), encoding="utf-8")
+            tracks = json.dumps([{"id": "t1", "title": "官方数据", "question": "q1"}])
+
+            p1 = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            out1 = json.loads(p1.stdout)
+            self.assertEqual(out1["quality_gate_results"]["conclusion_cap"], "high")
+
+            synth_file = Path(tmp) / "synthesis.json"
+            synth_file.write_text(json.dumps({
+                "executive_summary": "综合摘要",
+                "answer": "基于 [S1] 的最终综合结论。",
+                "caveats": [],
+                "unanswered_questions": [],
+            }), encoding="utf-8")
+            p2 = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks, "--synthesis", str(synth_file)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p2.returncode, 0, p2.stderr)
+            out2 = json.loads(p2.stdout)
+            warn_ids = [w["id"] for w in out2["quality_gate_results"]["warnings"]]
+            self.assertNotIn("coverage_stalled", warn_ids)
+            self.assertEqual(out2["quality_gate_results"]["conclusion_cap"], "high")
+            self.assertTrue(out2["stall_state"].get("finalized_readonly"))
+
 
 if __name__ == "__main__":
     unittest.main()
