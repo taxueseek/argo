@@ -12,6 +12,7 @@
 
 import os
 import sys
+import time
 import urllib.error
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -212,3 +213,73 @@ def test_stopwords_only_returns_empty(monkeypatch):
         "langs": ["en"],
     })
     assert engine("the latest news", n=5) == []
+
+
+# ── 单份种子的调用预算（2026-11-30）──────────────────────────────────────────
+# 实测：cisa_alerts 传 timeout=2（半开探测收紧值）跑了 10s——单份种子此前完全
+# 不看调用方超时，两个尝试各用满声明值 12s，一次调用最坏 24-30s。
+
+def _single_spec(timeout: float = 12) -> dict:
+    return {"_name": "cisa_alerts", "feed_mode": "filter", "timeout": timeout,
+            "feed_url": _HOT, "langs": ["en"]}
+
+
+def _recording_http(monkeypatch, first_call=None):
+    """替换 http_open：记录每次尝试拿到的 timeout；first_call 给了就替第一次调用。"""
+    ebf._feed_cache.clear()
+    timeouts: list[float] = []
+    body = _Body(_BODIES[_HOT])
+
+    def fake(req, timeout=10.0, engine=""):
+        timeouts.append(float(timeout))
+        if first_call and len(timeouts) == 1:
+            return first_call(timeout)
+        return body
+
+    monkeypatch.setattr(ebf, "http_open", fake)
+    return timeouts
+
+
+def test_single_feed_probe_tight_timeout_is_honored(monkeypatch):
+    def fail(timeout):
+        raise urllib.error.URLError("tls eof")
+
+    timeouts = _recording_http(monkeypatch, first_call=fail)
+    engine = ebf._build_rss_feed_engine(_single_spec())
+    assert engine("Vulnerabilities", n=5, _timeout=2.0) == []
+    # 旧实现：[12.0, 12.0]——半开探测收紧到 2s 对单份种子完全不生效（实测跑 10s）
+    assert timeouts, "预算 2s 足够发起尝试"
+    assert all(t <= 2.0 + 1e-6 for t in timeouts), timeouts
+
+
+def test_single_feed_retry_only_gets_remaining_budget(monkeypatch):
+    def flaky_first(timeout):
+        time.sleep(0.45)                      # 首试用掉 0.45s 后失败
+        raise urllib.error.URLError("tls eof")
+
+    timeouts = _recording_http(monkeypatch, first_call=flaky_first)
+    engine = ebf._build_rss_feed_engine(_single_spec())
+    rows = engine("World desk", n=5, _timeout=1.0)
+    assert len(rows) == 1, "预算还剩，重试应成功取回种子"
+    assert len(timeouts) == 2, timeouts
+    assert timeouts[0] <= 1.0 + 1e-6, timeouts
+    # 重试只吃剩余量（约 0.55s），不再拿满 1s，更不是声明值 12s
+    assert 0.4 <= timeouts[1] <= 0.6, timeouts
+
+
+def test_single_feed_no_retry_once_budget_is_spent(monkeypatch):
+    def flaky_first(timeout):
+        time.sleep(0.9)                       # 首试基本用完 1s 预算
+        raise urllib.error.URLError("tls eof")
+
+    timeouts = _recording_http(monkeypatch, first_call=flaky_first)
+    engine = ebf._build_rss_feed_engine(_single_spec())
+    assert engine("World desk", n=5, _timeout=1.0) == []
+    assert len(timeouts) == 1, f"预算已尽仍重试：{timeouts}"
+
+
+def test_single_feed_keeps_declared_ceiling_when_budget_is_loose(monkeypatch):
+    timeouts = _recording_http(monkeypatch)
+    engine = ebf._build_rss_feed_engine(_single_spec())
+    engine("World desk", n=5, _timeout=30)
+    assert timeouts == [12.0], "声明超时仍是每次尝试的上限"

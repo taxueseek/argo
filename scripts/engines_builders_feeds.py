@@ -64,6 +64,8 @@ _LATIN_RE = re.compile(r"[A-Za-z]")
 # 种子进程内短缓存：同一 URL 被多个域引用时不重复下载（RSS 单份 50–110KB）
 _FEED_TTL_S = 300.0
 _feed_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+# 截止时间剩不到这么多就不再发起尝试（单次 HTTP 留不到半秒只会多一条超时）。
+_MIN_ATTEMPT_S = 0.4
 
 
 def _read_disk_feed(url: str) -> list[dict[str, Any]] | None:
@@ -294,8 +296,10 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
     """
     timeout = float(spec.get("timeout", 12))
     sources = _feed_sources(spec)
-    # 单份保持声明里的 timeout；多份每份封顶，避免一份挂起吃完整段预算。
-    req_timeout = timeout if len(sources) <= 1 else min(timeout, _MULTI_SLICE_S)
+    single = len(sources) <= 1
+    # 每次尝试的超时上限：单份保持声明里的 timeout；多份每份封顶，避免一份挂起
+    # 吃完整段预算。调用方给的 _timeout 另作整次调用的截止时间，见 _engine。
+    req_timeout = timeout if single else min(timeout, _MULTI_SLICE_S)
     name = spec.get("_name", "") or spec.get("engine_id", "") or "rss_feed"
     langs = set(spec.get("langs") or [])
     mode = str(spec.get("feed_mode") or "hot").lower()
@@ -321,7 +325,8 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
             "score": rank_score(score, rank),
         }
 
-    def _load_one(url: str, one_timeout: float) -> list[dict[str, Any]]:
+    def _load_one(url: str, one_timeout: float,
+                  deadline: float | None = None) -> list[dict[str, Any]]:
         hit = _feed_cache.get(url)
         if hit and (time.monotonic() - hit[0]) < _FEED_TTL_S:
             return hit[1]
@@ -334,10 +339,18 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
         # 实测 lobste.rs 会偶发 TLS EOF，重试一次；仍失败只丢这一份。
         last_exc: Exception | None = None
         for attempt in (1, 2):
+            attempt_to = one_timeout
+            if deadline is not None:
+                # 重试只吃这次调用剩下的时间：两个尝试各用满 one_timeout，
+                # 一次调用的墙钟就是声明超时的两倍。
+                left = deadline - time.monotonic()
+                if left < _MIN_ATTEMPT_S:
+                    break
+                attempt_to = min(one_timeout, left)
             try:
                 if tls_impersonate:
                     from http_client import HttpClient
-                    client = HttpClient(timeout=one_timeout, max_retries=0)
+                    client = HttpClient(timeout=attempt_to, max_retries=0)
                     resp = client.get_impersonated(
                         url, extra_headers={"User-Agent": _UA,
                                             "Accept": "*/*"})
@@ -347,7 +360,7 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                 else:
                     req = urllib.request.Request(
                         url, headers={"User-Agent": _UA, "Accept": "*/*"})
-                    with http_open(req, timeout=one_timeout, engine=name) as resp:
+                    with http_open(req, timeout=attempt_to, engine=name) as resp:
                         # utf-8-sig 去掉美联储 press_all.xml 开头的 BOM。
                         # ElementTree 见到 U+FEFF 会整份解析失败。
                         raw = resp.read().decode("utf-8-sig", "replace")
@@ -378,10 +391,15 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
         if not chosen:
             return []
 
-        # 多份种子时，调用方传入的 _timeout 是整次预算（search 默认 10s），
-        # 不是每一份的超时。单份不看它，避免改掉卫报等旧引擎的超时语义。
+        # 调用方传入的 _timeout 是这次调用的预算（engines.search 已按「声明超时是
+        # 硬上限」夹过，调度层另按单引擎预算 / 半开探测收紧传入）：
+        #   - 多份种子：按剩余份数均分，一份挂起不吃完整段预算；
+        #   - 单份：首试可用满预算（上限仍是声明值），重试只吃剩余量。
+        # 此前单份完全不看它，两个尝试各用满声明值（12-15s），一次调用最坏 24-30s，
+        # 调度层的单引擎预算（10s）与半开探测收紧（2s）对全部 25 个单份源失效
+        # （2026-11-30 实测：cisa_alerts 传 timeout=2 跑了 10s，吃满整段调度预算）。
         deadline = None
-        if len(sources) > 1 and _timeout:
+        if _timeout:
             try:
                 budget = float(_timeout)
             except (TypeError, ValueError):
@@ -397,11 +415,12 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                 one_timeout = req_timeout
             else:
                 left = deadline - time.monotonic()
-                if left < 0.4:
+                if left < _MIN_ATTEMPT_S:
                     break
-                one_timeout = min(req_timeout, left / (len(pending) + 1))
+                one_timeout = (min(req_timeout, left) if single
+                               else min(req_timeout, left / (len(pending) + 1)))
             label = src["label"] if stamp else ""
-            for it in _load_one(src["url"], one_timeout):
+            for it in _load_one(src["url"], one_timeout, deadline):
                 rows.append((it, label))
         if not rows:
             return []
