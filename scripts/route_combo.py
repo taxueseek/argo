@@ -787,13 +787,26 @@ def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "a
         if ok:
             try:
                 from circuit_breaker import get_breaker
-                # 必须用 allow() 而非 status()：allow 内置状态转移（disabled/open
-                # 冷却超时 → half_open 探测资格），status 只读。曾导致 disabled
-                # 引擎在 route 层被永久剔除、执行层 allow() 永远不被调用、
-                # B4 恢复通道成死代码（bocha 卡死 disabled 一天余的根因）。
-                allowed, _reason = get_breaker().allow(e)
-                if not allowed:
-                    ok = False
+                # 候选层必须只读裁决：有 is_dispatchable() 就用它（与 recovery /
+                # search_pipeline 候选层同口径）。此前这里调 allow()——它会把
+                # open 态翻成 half_open 并**抢占探测槽**（写 half_open_probe_at），
+                # 紧随其后的执行层 engine_dispatch._run_one 再调 allow() 就撞上
+                # 路由层自己写下的 half_open_probe_busy，探测永远发不出去。
+                # 实测（2026-11-29）：open_meteo 冷却早已到期，每次搜索都是
+                # routeCombo allow→(True,'half_open_probe')、17ms 后 dispatch
+                # allow→(False,'half_open_probe_busy')；本机 12 个引擎卡在
+                # half_open 5~19 天从未真正探测过，等于熔断后不再恢复。
+                # is_dispatchable 同样放行「disabled/open 冷却已过」的引擎（保留
+                # 在 combo 内），状态转移与探测槽仍由执行层 allow() 完成，B4
+                # 恢复通道不变；旧版 breaker 无此方法时回落 allow()。
+                _bk = get_breaker()
+                if hasattr(_bk, "is_dispatchable"):
+                    if not _bk.is_dispatchable(e):
+                        ok = False
+                else:
+                    allowed, _reason = _bk.allow(e)
+                    if not allowed:
+                        ok = False
             except ImportError:
                 pass
             except Exception:

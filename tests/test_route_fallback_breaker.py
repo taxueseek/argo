@@ -225,6 +225,74 @@ class TestBreakerRemoval(unittest.TestCase):
         self.assertEqual(combo, ["anysearch", "wikipedia", "arxiv"])
 
 
+class TestRouteDoesNotStealHalfOpenProbe(unittest.TestCase):
+    """路由层只读裁决，不得抢占半开探测槽（2026-11-29 实测）。
+
+    真实 CircuitBreaker（临时状态目录）：引擎 open 且冷却早已到期。路由层
+    _get_engines_combo 过滤候选时若调 allow()，会把 open 翻成 half_open 并写下
+    half_open_probe_at；紧随其后的执行层 engine_dispatch._run_one 再调 allow()
+    就撞 half_open_probe_busy，探测永远发不出去——本机 12 个引擎卡在
+    half_open 5~19 天。回归锁：路由过滤后，执行层 allow() 必须仍能拿到探测槽。
+    """
+
+    def _open_breaker(self, tmp: str, engine: str, state: str = "open"):
+        import json
+        import time
+        from circuit_breaker import CircuitBreaker
+        path = Path(tmp) / "circuit_breaker.json"
+        now = time.time()
+        path.write_text(json.dumps({"engines": {engine: {
+            "state": state, "failures": 2, "opens": 1,
+            "opened_at": now - 3600, "disabled_at": now - 7200,
+            "reenable_probed_at": now - 7200, "cooldown_until": 0,
+        }}, "updated": now}), encoding="utf-8")
+        return CircuitBreaker(state_path=str(path))
+
+    def _combo_keeps_engine(self, breaker, engine: str) -> list[str]:
+        from route_combo import _get_engines_combo
+        domain = {"name": "test", "primary": engine,
+                  "engines_combo": [engine, "baidu_baike"]}
+        with patch("route_combo.get_quota_manager", return_value=_FakeQuota()), \
+             patch("route_combo._adaptive_learner", None), \
+             patch("circuit_breaker.get_breaker", return_value=breaker):
+            return _get_engines_combo(domain, {engine, "baidu_baike"}, mode="auto")
+
+    def test_open_expired_probe_slot_left_for_dispatch(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            breaker = self._open_breaker(tmp, "wikidata")
+            combo = self._combo_keeps_engine(breaker, "wikidata")
+            # 冷却已过的 open 引擎保留在 combo（探测资格不丢）
+            self.assertIn("wikidata", combo)
+            # 执行层 allow() 必须拿到探测槽，而不是撞路由层自己写下的 busy
+            self.assertEqual(breaker.allow("wikidata"), (True, "half_open_probe"))
+
+    def test_disabled_expired_probe_slot_left_for_dispatch(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            breaker = self._open_breaker(tmp, "wikidata", state="disabled")
+            combo = self._combo_keeps_engine(breaker, "wikidata")
+            self.assertIn("wikidata", combo)
+            self.assertEqual(breaker.allow("wikidata"), (True, "half_open_reenable"))
+
+    def test_open_still_cooling_is_removed(self):
+        """只读裁决的剔除语义不变：open 且冷却阶梯未到期的引擎仍被剔除。"""
+        import json
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            self._open_breaker(tmp, "wikidata")
+            p = Path(tmp) / "circuit_breaker.json"
+            d = json.loads(p.read_text(encoding="utf-8"))
+            d["engines"]["wikidata"]["cooldown_until"] = time.time() + 600
+            p.write_text(json.dumps(d), encoding="utf-8")
+            from circuit_breaker import CircuitBreaker
+            breaker = CircuitBreaker(state_path=str(p))
+            combo = self._combo_keeps_engine(breaker, "wikidata")
+            self.assertNotIn("wikidata", combo)
+            self.assertEqual(combo, ["baidu_baike"])
+
+
 class TestLoginHint(unittest.TestCase):
     """P0-4：登录态意图标注。"""
 
