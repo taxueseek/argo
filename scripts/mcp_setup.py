@@ -334,11 +334,16 @@ def _get_shared_env_file() -> Path:
 
 
 def _mask_secret(val: str) -> str:
-    if not val:
-        return ""
-    if len(val) <= 8:
-        return "***"
-    return f"{val[:4]}***{val[-4:]}"
+    """掩码口径与 env_store.mask 对齐：只承认「已配置」与尾 4 位。
+
+    此前这里显示 val[:4]***val[-4:]（头 4 位也露），违反 env_store 声明的
+    安全红线「回显只准键名与尾 4 位」——一个掩码规则，不再两处两口径。
+    """
+    try:
+        from env_store import mask
+        return mask(val)
+    except ImportError:
+        return "已配置" if (val or "").strip() else ""
 
 
 def cmd_config(as_path: bool = False) -> None:

@@ -138,21 +138,22 @@ def _fixture_engines(record: dict[str, Any], stream: str = "query") -> list[str]
 
 
 def _sanitize_record(record: dict[str, Any]) -> dict[str, Any]:
-    """落盘前脱敏：先清洗凭据签名，按需对 query 原文做不可逆长度+哈希掩码。"""
+    """落盘前脱敏：全记录过 redact_data（密钥明文可能被上游报错回显进
+    engine_errors 等自由文本字段——query 两个字段此前单独脱敏是漏口），
+    再按需对 query 原文做不可逆长度+哈希掩码。"""
     if not isinstance(record, dict):
         return {}
     clean = dict(record)
     try:
-        from secret_guard import redact_text
+        from secret_guard import redact_data
+        clean = redact_data(clean)
     except ImportError:
-        redact_text = None  # 脱敏模块缺失时退回原文本与可选掩码
+        pass  # 脱敏模块缺失时退回原文本与可选掩码
     mask = env_flag("ARGO_USAGE_LOG_MASK", default=False)
     for field in ("query", "final_query"):
         val = clean.get(field)
         if not isinstance(val, str) or not val:
             continue
-        if redact_text is not None:
-            val = redact_text(val)
         if mask:
             digest = hashlib.sha256(val.encode("utf-8", errors="ignore")).hexdigest()[:12]
             val = f"[masked:{len(val)}:{digest}]"
