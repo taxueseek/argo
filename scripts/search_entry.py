@@ -33,7 +33,6 @@ from typing import Any, Callable, Optional
 
 from engine_dispatch import run_dispatch
 from usage_log import emit as _emit_usage
-from search_output import _collect_errors
 from search_pipeline import _SearchRequest, _SearchRun
 from search_types import Stage
 # 状态词表唯一真源：缓存层级 / 精排结局（2026-11-09 收口）
@@ -252,7 +251,10 @@ def prepare(query: str, decision: dict[str, Any], max_results: int,
                 "mode": mode, "depth": depth,
                 "reranker": engine_states.RERANK_SKIPPED_CACHE,
                 "engine_outcomes": hit.get("engine_outcomes") or [],
-                "errors": _collect_errors({}, hit.get("engine_outcomes") or []),
+                # errors 只描述本次执行；缓存命中本次零调用，历史失败留在
+                # engine_outcomes 供诊断——原样回放会被误读成刚又打了一次引擎
+                #（实测：缓存命中的 payload 里 bocha 403 每次都重新出现）。
+                "errors": [],
                 "time_filtered": 0,
             }
             # 软命中披露：L2 语义命中返回的是**另一条查询**的载荷，不标出来

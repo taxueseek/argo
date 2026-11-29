@@ -265,6 +265,65 @@ def test_recovery_runner_tolerates_old_available_engines_signature(monkeypatch):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# 2.5 恢复步骤不重试确定性失败引擎（quota 耗尽 / 熔断 open）
+# ──────────────────────────────────────────────────────────────────────────────
+
+def test_recovery_plan_excludes_quota_and_open_engines():
+    """L1/L2/L4 步骤不得重试本 run 已确定性失败的引擎。
+
+    实测（2026-11-29）：bocha 欠费 403 被 L1 两轮原样重试、octen timeout
+    反复探测，单次搜索浪费 10-20s——403 不会因换词恢复，timeout 不会因
+    去停用词恢复。quota/熔断状态由 conftest autouse fixture 隔离。
+    """
+    from circuit_breaker import get_breaker
+    from engine_states import BREAKER_KIND_TIMEOUT
+    from quota import get_quota_manager
+    from recovery import build_recovery_plan
+
+    qm = get_quota_manager()
+    qm.clear_remote_exhausted("bocha")
+    qm.mark_remote_exhausted(
+        "bocha", "You do not have enough money or package quota")
+    br = get_breaker()
+    br.record_failure("octen", kind=BREAKER_KIND_TIMEOUT, query="q")
+    br.record_failure("octen", kind=BREAKER_KIND_TIMEOUT, query="q")
+    assert br.is_dispatchable("octen") is False, "前置：octen 应已熔断 open"
+
+    steps = build_recovery_plan(
+        "氦 3 月表储量 各国开采规划", ["bocha", "octen"],
+        engines_fallback=[], enabled={"bocha", "octen", "yuanbao"},
+        mode="auto", breaker=br)
+    assert steps, "健康过滤不得清空整条恢复链"
+    for s in steps:
+        assert "bocha" not in s.engines, f"{s.strategy} 重试 quota 耗尽引擎"
+        assert "octen" not in s.engines, f"{s.strategy} 重试熔断 open 引擎"
+
+
+def test_recovery_plan_falls_back_when_all_engines_failed():
+    """全部引擎确定性失败时步骤保留原表（fail-open，不改变步骤存在性）。"""
+    from circuit_breaker import get_breaker
+    from quota import get_quota_manager
+    from recovery import _retryable_engines, build_recovery_plan
+
+    qm = get_quota_manager()
+    qm.clear_remote_exhausted("bocha")
+    qm.mark_remote_exhausted(
+        "bocha", "You do not have enough money or package quota")
+    br = get_breaker()
+
+    assert _retryable_engines(["bocha"], breaker=br, mode="auto") == ["bocha"], \
+        "全失败回退原表的 fail-open 语义丢失"
+
+    # 端到端：L1 步骤生成且引擎表在全失败时原样保留（fail-open 回退）
+    steps = build_recovery_plan(
+        "请问 氦-3 的 最新 详细 储量 进展 如何", ["bocha"],
+        engines_fallback=[], enabled={"bocha"},
+        mode="auto", breaker=br)
+    assert steps and any(s.engines == ["bocha"] for s in steps), \
+        "L1 步骤在全失败时丢失 fail-open 回退"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # 3. 活网评测：引擎名不是答案证据
 # ──────────────────────────────────────────────────────────────────────────────
 

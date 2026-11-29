@@ -149,3 +149,50 @@ def test_half_open_empty_response_releases_probe_slot(tmp_path):
     cb.record_failure("local_bing", kind=engine_states.BREAKER_KIND_EMPTY, query="rare query")
     allowed, reason = cb.allow("local_bing")
     assert allowed is True, f"expected probe slot released after empty, got ({allowed}, {reason})"
+
+
+def test_consecutive_opens_stretch_probe_interval(tmp_path):
+    """连续 open 的引擎把探测间隔逐级拉开（ENGINE_FAIL_COOLDOWNS 阶梯）。
+
+    实测（2026-11-29）：本机不可达型源（octen/parallel_free）half_open 探测
+    资格窗口一过就被 route 保留，每次搜索烧一次探测超时。阶梯让第 2 次 open
+    起 cooldown_until 拉开探测间隔；探测成功转 closed 时 opens 清零即解除。
+    """
+    cb = circuit_breaker.CircuitBreaker(str(tmp_path / "cb.json"))
+    kind = engine_states.BREAKER_KIND_TIMEOUT
+
+    # opens 语义是「进入 open 的次数」：首败不开（<FAILURE_THRESHOLD），
+    # 第 2 次失败 open#1，第 3 次（模拟探测再失败）open#2 → 阶梯 300s
+    cb.record_failure("octen", kind=kind)
+    cb.record_failure("octen", kind=kind)
+    st = cb.status("octen")
+    assert int(st.get("opens") or 0) == 1
+    assert not st.get("cooldown_until"), "首次 open 不应进入阶梯"
+
+    cb.record_failure("octen", kind=kind)
+    st = cb.status("octen")
+    assert int(st.get("opens") or 0) == 2
+    remain = float(st.get("cooldown_remain") or 0)
+    assert remain >= 295, f"第 2 次 open 后探测间隔未拉开（剩余 {remain:.0f}s）"
+    assert cb.is_dispatchable("octen") is False
+
+    # 阶梯递进：第 4 次失败 → open#3 → 900s
+    cb.record_failure("octen", kind=kind)
+    st = cb.status("octen")
+    remain = float(st.get("cooldown_remain") or 0)
+    assert remain >= 895, f"第 3 次 open 后阶梯未递进（剩余 {remain:.0f}s）"
+
+
+def test_probe_success_resets_ladder(tmp_path):
+    """探测成功转 closed 时 opens 清零，阶梯随之解除（恢复语义不变）。"""
+    cb = circuit_breaker.CircuitBreaker(str(tmp_path / "cb.json"))
+    kind = engine_states.BREAKER_KIND_TIMEOUT
+
+    for _ in range(2):
+        cb.record_failure("octen", kind=kind)
+    assert cb.is_dispatchable("octen") is False
+
+    cb.record_success("octen")
+    st = cb.status("octen")
+    assert int(st.get("opens") or 0) == 0
+    assert cb.is_dispatchable("octen") is True, "探测成功后阶梯未解除"

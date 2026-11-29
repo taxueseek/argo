@@ -314,6 +314,35 @@ def order_candidates_by_health(candidates: list[str], breaker: Any = None) -> li
     return healthy + stale
 
 
+def _retryable_engines(engines: list[str], breaker: Any, mode: str) -> list[str]:
+    """剔除本 run 已确定性失败的引擎（quota 耗尽 / 熔断 open），全空回退原表。
+
+    实测（2026-11-29）：bocha 欠费 403 与 octen 超时被 L1/L2 步骤原样重试，
+    单次搜索浪费 10-20s——403 不会因换词恢复，timeout 不会因去停用词恢复。
+    quota/熔断读取失败按可用处理（fail-open 保持原行为），故 L1/L2/L4 的
+    引擎列表构建后统一过一遍。
+    """
+    if not engines:
+        return engines
+    out: list[str] = []
+    for eng in engines:
+        try:
+            from quota import get_quota_manager
+            if not get_quota_manager().is_available(eng, mode=mode):
+                continue
+        except STATE_BENIGN:  # 侧信道：quota 不可读时不拦截（fail-open 保持原行为）
+            pass
+        try:
+            allowed = (breaker.is_dispatchable(eng)
+                       if hasattr(breaker, "is_dispatchable")
+                       else breaker.allow(eng)[0]) if breaker is not None else True
+        except _HEALTH_BENIGN:
+            allowed = True
+        if allowed:
+            out.append(eng)
+    return out or list(engines)
+
+
 def _dynamic_general_candidates(
     enabled: set[str] | None,
     mode: str,
@@ -665,6 +694,11 @@ def build_recovery_plan(query: str, tried_engines: list[str],
                 query=relaxed or query, engines=alt[:1],
                 reason=f"低复杂度单源兜底: {alt[0]}")]
         steps = filtered
+
+    # 步骤级健康过滤：本 run 已 quota 耗尽 / 熔断 open 的引擎对改写重试无意义
+    #（详见 _retryable_engines），L1/L2/L4 的引擎列表在此统一收口。
+    for _step in steps:
+        _step.engines = _retryable_engines(_step.engines, breaker=breaker, mode=mode)
 
     return steps
 

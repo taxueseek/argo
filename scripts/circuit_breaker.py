@@ -65,6 +65,12 @@ _COOLDOWN_KINDS = frozenset({
     engine_states.BREAKER_KIND_RATE_LIMITED,
     engine_states.BREAKER_KIND_BLOCKED,
 })
+# 连续引擎级失败（error/timeout）的探测间隔阶梯（秒）：half_open 探测资格保留
+# （恢复语义不动），但连续 open 的引擎把探测间隔逐级拉开。本机不可达型源
+# （实测 2026-11-29：octen/parallel_free 对部分网络持续不可达）否则每次搜索
+# 都烧一次探测超时。opens 在探测成功转 closed 时清零、失败保留累加，
+# 故 opens-1 即「已连续 open 次数」；第 2 次 open 起进入阶梯。
+ENGINE_FAIL_COOLDOWNS = (300, 900, 3600)
 
 # 自适应禁用（v2.7）
 DISABLE_AFTER_OPENS = 3        # 连续 open 达此次数 → 自动禁用（持久跳过）
@@ -645,6 +651,15 @@ class CircuitBreaker:
                 # 连续 open 计数：仅 error/timeout 计入（引擎级故障），
                 # empty 不计入，避免「查询无结果」被误判为引擎持续故障
                 st["opens"] = int(st.get("opens") or 0) + 1
+                # 连续 open 的探测间隔阶梯（常量注释）：cooldown_until 会同时
+                # 挡住 dispatch 探测与 route 保留资格，收窄 half_open 空转。
+                if int(st["opens"]) >= 2:
+                    _ladder = ENGINE_FAIL_COOLDOWNS
+                    _dur = _ladder[min(int(st["opens"]) - 2, len(_ladder) - 1)]
+                    st["cooldown_until"] = max(
+                        float(st.get("cooldown_until") or 0),
+                        time.time() + _dur)
+                    st["cooldown_streak"] = int(st.get("cooldown_streak") or 0) + 1
             self._engines[engine] = st
 
     def reenable(self, engine: str) -> None:
