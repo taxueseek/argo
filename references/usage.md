@@ -716,7 +716,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 123 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 142 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 
 ### 能力开关（45）
@@ -801,7 +801,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 
-### 行为调参（40）
+### 行为调参（41）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -841,6 +841,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_MINHASH_THRESHOLD` | MinHash 近重复内容去重的相似度判定阈值 | 默认 0.85 |
 | `ARGO_NO_DAEMON` | 关闭 UDS 快路径，search 恒走常态冷进程 | 默认开快路径；=1 关闭 |
 | `ARGO_RELEVANCE_V2` | 相关性算子：CJK 二元组覆盖率 | 默认开；=0 退回旧单字覆盖率 |
+| `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`scripts/retrieval_isolation_eval.py` 可隔离评测） | 默认关（2026-11-30 实测真实录制数据单次混合 ΔnDCG=−0.0042 且打红 completeness_decides golden 地板，仅留 A/B 实验通道）；=1 开启 |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |

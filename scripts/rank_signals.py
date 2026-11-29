@@ -16,6 +16,7 @@ tests/test_relevance_cjk.py 的用例注释。
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from typing import Any
@@ -320,6 +321,177 @@ def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
     penalty = min(title_stuffing_penalty(title, query_units),
                   stuffing_density_penalty(title, snippet, query_units))
     return round(min(1.0, raw * penalty), 4)
+
+
+# ── 语料级 BM25 相关性（2026-11-29 新增，ARGO_RELEVANCE_BM25）────────────────
+#
+# 为什么需要第二个相关性算子：`score_relevance` 是**覆盖率**型——
+# `0.65×title_cov + 0.35×snip_cov`，分母只算查询单元。它解决了「长文档天然
+# 占优」（旧单字口径的病灶），但代价是**丢掉了 TF 与 IDF 两件事**：
+#
+#   1. 没有 TF 饱和：「asyncio」在一个标题里出现一次与出现五次同分。真实
+#      检索里重复是有信息的，只是收益递减（k1 饱和正是为此）。
+#   2. 没有 IDF：查询里每个单元的权重相同。而「Python asyncio 事件循环
+#      最佳实践」这一句里，「asyncio」的鉴别力远高于「最佳」。
+#
+# 后果是**同分泛滥**：覆盖率是离散的（命中 2/5 单元 ⇒ 0.4），一次搜索的
+# 二十条结果里常常有一大批同分，排序退化成由 authority/freshness 决定，
+# 相关性那一维实际没参与决策。实测「Python asyncio 事件循环 最佳实践」
+# 首条 relevance=0.3083，而覆盖更全的官方文档并不因此胜出。
+#
+# 为什么在这里重写而不是 import sub-skills/local-search/bm25.py：
+# 那个模块的 `tokenize` 是 CJK bigram **不剔停用字**、且带「位次先验混合」，
+# 它的 rerank() 是为「本地结果只有位次没有可信分」设计的。网络路径已经有
+# RRF 分与共识先验（见 `_consensus_prior`），再把位次混进来是重复计分。
+# 这里只需要它的**纯 BM25 部分**，且切词必须与本模块 `relevance_units`
+# 同口径——否则同一个查询在两个维度里被切成不同的词，对不齐。
+#
+# 口径：Lucene 式 IDF（小语料非负），k1=1.5 / b=0.75（Okapi 默认）。
+# 语料 = 本次搜索的**全部候选**（一次搜索就是一个语料），N 与 avgdl 由它算。
+# 这样「同一个词在本次结果里普遍出现」会自动降权，不需要维护停用词表。
+
+# ── 实测定案（2026-11-30，检索器隔离评测 scripts/retrieval_isolation_eval.py）──
+# 真实录制数据（tests/golden/pipeline_golden.json，judged 标注口径，n=5 有效案例）
+# 上单次混合（weight=0.6）BM25 全部 b 档（0/0.3/0.5/0.75）nDCG@10=0.8939，
+# 均低于纯覆盖率的 0.8981（Δ=−0.0042）：小语料（单次搜索 ≤20 条候选）里
+# BM25 的长度归一在真实池子上是负资产，不是零增益。（初测报 Δ=0 是接线
+# 双重混合把有效权重稀释到 0.36 所致，统一混合口径后复测现形。）
+# 而合成 golden 地板套件（tests/test_ranking_golden.py 的 completeness_decides）
+# 在默认开时被打红——b=0.75 的长度归一压制长而全的文档，恰好打翻
+# 「完整性应当胜出」的产品先验。
+# 结论：默认关（开关保留给 A/B 实验通道）；要再开默认，先在 judged 标注上
+# 拿到 Δ>0 的证据，并让 golden 地板全绿。定案锁=tests/test_relevance_bm25.py。
+
+_BM25_K1 = 1.5
+_BM25_B = 0.75
+
+
+def relevance_bm25_enabled() -> bool:
+    """语料级 BM25 相关性开关（默认关，=1 开启；A/B 实验通道）。
+
+    2026-11-30 实测：真实录制数据单次混合下 ΔnDCG=−0.0042（轻微劣化），
+    且默认开会打红 completeness_decides golden 地板，故默认关。
+    见上方实测定案注释。
+    """
+    return _env_flag("ARGO_RELEVANCE_BM25", default=False)
+
+
+def bm25_relevance_scores(
+    query: str,
+    docs: list[tuple[str, str]],
+    *,
+    query_units: set[str] | None = None,
+) -> list[float]:
+    """对一批文档算**语料级 BM25 相关度**，归一化到 [0,1]。
+
+    ``docs`` 是 `(title, snippet)` 列表，返回与之等长的分数列表。
+
+    归一化方式：按本次语料的最高分归一到 1（保序，不放大）。这不是
+    「概率」也不是跨查询可比的绝对分——它的用途只是在**同一次搜索内**
+    给五维精排提供一个比覆盖率更有分辨力的相关性信号。跨查询不可比是
+    特性不是缺陷：五维精排也是 per-query 的。
+
+    Fail-soft：查询切不出单元、语料为空、或全部文档零命中时，返回全 0，
+    由 `apply_bm25_relevance`（混合的单一入口）回退到纯覆盖率。BM25 只在
+    「有词面信号」时才有话语权，不能因为语料里没人命中就宣布所有结果都
+    不相关——那时覆盖率同样给不出信息，但至少有 domain floor 兜底。
+    """
+    n_docs = len(docs)
+    if n_docs == 0:
+        return []
+
+    units = query_units if query_units is not None else set(relevance_units(query))
+    if not units:
+        return [0.0] * n_docs
+
+    # 文档侧切词：标题 3 遍、摘要 1 遍（与 bm25.py 的 BM25F 近似同思路——
+    # 标题是结果的核心表述，正式文献里 BM25F 对 title 给更高字段权重）。
+    tokenized: list[list[str]] = []
+    for title, snippet in docs:
+        t = relevance_units(title or "")
+        s = relevance_units(snippet or "")
+        tokenized.append(t * 3 + s)
+
+    avgdl = sum(len(d) for d in tokenized) / n_docs
+    if avgdl <= 0:
+        return [0.0] * n_docs
+
+    # 文档频率（只统计查询单元，省掉对整个语料建全量倒排）
+    df: dict[str, int] = {}
+    for d in tokenized:
+        for u in set(d):
+            if u in units:
+                df[u] = df.get(u, 0) + 1
+
+    idf = {
+        u: math.log(1.0 + (n_docs - n + 0.5) / (n + 0.5))
+        for u, n in df.items()
+    }
+
+    raw: list[float] = []
+    for d in tokenized:
+        if not d:
+            raw.append(0.0)
+            continue
+        tf: dict[str, int] = {}
+        for u in d:
+            if u in units:
+                tf[u] = tf.get(u, 0) + 1
+        dl = len(d)
+        score = 0.0
+        for u, f in tf.items():
+            w = idf.get(u)
+            if not w:
+                continue
+            denom = f + _BM25_K1 * (1.0 - _BM25_B + _BM25_B * dl / avgdl)
+            score += w * (f * (_BM25_K1 + 1.0)) / denom
+        raw.append(score)
+
+    peak = max(raw) if raw else 0.0
+    if peak <= 0:
+        return [0.0] * n_docs
+    return [round(s / peak, 4) for s in raw]
+
+
+def apply_bm25_relevance(
+    query: str,
+    docs: list[tuple[str, str]],
+    *,
+    query_units: set[str] | None = None,
+    weight: float = 0.6,
+) -> list[float]:
+    """把 BM25 分与覆盖率分**混合**，返回最终相关性维度的取值。
+
+    混合而非替换的理由：BM25 强在「谁更像在讲这个查询」，覆盖率强在
+    「查询的核心实体在不在」（`_coverage` 里有 Anchor Gate——文档完全不
+    含核心锚点就 ×0.25）。两者失误方向不同，单用任一个都有可被利用的盲区：
+    只信 BM25 会让一篇冗长但堆满查询词的农场页胜出；只信覆盖率会让一批
+    结果同分。按 `weight` 线性混合，默认偏向 BM25（0.6），因为覆盖率
+    已经在做「有无」的硬判断，BM25 补的是「多好」的细粒度。
+
+    ``weight=0`` 时逐位等价于 `score_relevance`（逃生门，由测试锁定）。
+    """
+    from_coverage = [score_relevance(set(query_units or relevance_units(query)),
+                                     t, s) for t, s in docs]
+    if weight <= 0:
+        return from_coverage
+    bm = bm25_relevance_scores(query, docs, query_units=query_units)
+    if not any(b > 0 for b in bm):
+        return from_coverage
+    w = max(0.0, min(1.0, weight))
+    return [round(min(1.0, (1.0 - w) * c + w * b), 4)
+            for c, b in zip(from_coverage, bm)]
+
+
+def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,
+                             query_units: set[str] | None = None,
+                             ) -> list[float] | None:
+    """精排相关性维度单一取值入口：开关关返回 None（调用方回退覆盖率），
+    开时返回混合分。分派与混合公式都收在此（search_rank 只调本函数），
+    「默认关」（2026-11-30 定案）与权重算式各只有一个真源。"""
+    if not relevance_bm25_enabled():
+        return None
+    return apply_bm25_relevance(query, docs, query_units=query_units)
 
 
 # ── 完整性维度（2026-09-27 重写：QSDM 信息/噪声比）───────────────────────────
@@ -823,6 +995,5 @@ def upstream_score_boost(row: dict[str, Any]) -> float:
     """对显式带正数 upstream_score 的结果给微幅有界加权，无该字段时返回 0.0。"""
     us = row.get("upstream_score")
     if isinstance(us, (int, float)) and not isinstance(us, bool) and us > 0:
-        import math
         return min(0.05, math.log10(float(us) + 1.0) * 0.015)
     return 0.0

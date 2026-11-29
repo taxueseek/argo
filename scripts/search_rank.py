@@ -68,6 +68,7 @@ from rank_signals import (  # noqa: E402,F401
     fuzzy_near_dup,
     normalize_title_suffix,
     host_of as _host_of,
+    ranking_relevance_scores as _ranking_relevance_scores,
     relevance_units as _relevance_units,
     relevance_v2_enabled as _relevance_v2_enabled,
     score_completeness as _score_completeness,
@@ -711,6 +712,13 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
     # 仍保守成立（系数 ≤1 只会让上界更小，不会失效）。
     domain_penalty, _xh = _combined_source_penalties(results)
 
+    # 语料级 BM25（ARGO_RELEVANCE_BM25，默认关，仅 A/B 实验通道）：开关分派
+    # 与混合公式单一真源=rank_signals.ranking_relevance_scores（定案数字见
+    # 其注释）。BM25 的 IDF 依赖整个候选集，故须循环外一次算完。
+    _relevance_scores = _ranking_relevance_scores(
+        query, [(r.get("title", "") or "", r.get("snippet", "") or "")
+                for r in results], query_units=query_tokens)
+
     # 先计算前四维静态分
     enriched = []
     for _i, r in enumerate(results):
@@ -718,7 +726,7 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
         snippet = r.get("snippet", "") or ""
         url = r.get("url", "") or ""
         source = r.get("source", "") or ""
-        relevance = _score_relevance(query_tokens, title, snippet)
+        relevance = (_relevance_scores[_i] if _relevance_scores is not None else _score_relevance(query_tokens, title, snippet))
         if ctx_tokens:
             relevance = min(1.0, relevance + 0.35 * _score_relevance(ctx_tokens, title, snippet))
         # 域级源保底分（答案型源：书目/行情/汇率/官方公告），声明在

@@ -1,0 +1,72 @@
+{
+ "note": "judged 相关性标注（2026-11-30，按 query 意图对录制返回的题面打分：3=正中意图一手权威；2=强相关非核心；1=弱相关/聚合页；0=无关。证据=录制数据里的 title+snippet，未抓正文核内容，口径边界见 retrieval_isolation_eval.py 头注。）",
+ "cases": [
+  {
+   "query": "Python asyncio 事件循环 最佳实践",
+   "relevant": {
+    "https://lobehub.com/skills/peterkarman1-skillinquisitor-openclaw-python-asyncio-3efbd0": 0,
+    "https://docs.python.org/3/library/asyncio-eventloop.html": 3,
+    "https://docs.python.org/3/library/asyncio.html": 3,
+    "https://dev.to/imsushant12/asyncio-architecture-in-python-event-loops-tasks-and-futures-explained-4pn3": 1,
+    "https://docs.python.org/3/library/asyncio-task.html": 2
+   }
+  },
+  {
+   "query": "2026 中国 GDP 增速 目标",
+   "relevant": {
+    "https://data.stats.gov.cn/easyquery.htm": 3
+   }
+  },
+  {
+   "query": "OpenAI MCP specification",
+   "relevant": {
+    "https://patents.google.com/patent/US20210092069A1": 0,
+    "https://patents.google.com/patent/CN120409302A": 0,
+    "https://patents.google.com/patent/US20250328560A1": 0,
+    "https://patents.google.com/patent/CN120658593A": 0,
+    "https://patents.google.com/patent/CN120560800A": 0,
+    "https://patents.google.com/patent/US20250342668A1": 0,
+    "https://patents.google.com/patent/CN120743393A": 0,
+    "https://patents.google.com/patent/CN120894133A": 0,
+    "https://patents.google.com/patent/CN121387456A": 0,
+    "https://patents.google.com/patent/CN121328608A": 0
+   }
+  },
+  {
+   "query": "量子计算 最新进展",
+   "relevant": {
+    "https://stdaily.com/web/gdxw/2026-09/14/content_580880.html": 3,
+    "https://sciencedaily.com/releases/2026/07/260719040000.htm": 2,
+    "https://cls.cn/detail/2482728": 3,
+    "https://quantamagazine.org/new-advances-bring-the-era-of-quantum-computers-closer-than-ever-20260403": 0,
+    "https://linkedin.com/top-content/innovation/quantum-computing-developments/current-trends-in-quantum-computing-development": 1
+   }
+  },
+  {
+   "query": "React Server Components production",
+   "relevant": {
+    "https://react.dev/reference/rsc/server-components": 3,
+    "https://weweb.io/blog/server-components-react-explained-nextjs-guide": 1,
+    "https://reactrouter.com/how-to/react-server-components": 2,
+    "https://debugbear.com/blog/react-server-components": 1,
+    "https://nextjs.org/docs/13/app/building-your-application/rendering/server-components": 3
+   }
+  },
+  {
+   "query": "上海天气 未来一周",
+   "relevant": {
+    "https://vptax.tnrd.tn.gov.in/": 0,
+    "https://tnrd.tn.gov.in/rdweb_newsite/project/reports/Public/VillagePanchayatTax.php": 0,
+    "https://dtp.tn.gov.in/": 0,
+    "https://training.tnrd.tn.gov.in:8443/vptax/project/forms/VillagePanchayatMaster/check_dues_public.php": 0,
+    "https://vptax.tnrd.tn.gov.in/project/forms/VillagePanchayatMaster/Receipt_Bill_Details.php": 0,
+    "https://vptax.tnrd.tn.gov.in/project/forms/PropertyTax/PropertyTaxCalculator_public.php": 0,
+    "https://vptax.tnrd.tn.gov.in/project/reports/Public/ContactUs.php": 0,
+    "https://statusin.in/67069.html": 0,
+    "https://training.tnrd.tn.gov.in:8443/vptax/project/forms/VillagePanchayatMaster/TaxDemandCollection_group_public.php": 0,
+    "https://vptax.tnrd.tn.gov.in/faq": 0,
+    "https://wttr.in/%E4%B8%8A%E6%B5%B7%20%E6%9C%AA%E6%9D%A5%E4%B8%80%E5%91%A8": 3
+   }
+  }
+ ]
+}
