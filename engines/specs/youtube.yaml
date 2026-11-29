@@ -1,0 +1,47 @@
+# YouTube 视频搜索（免 Key CLI 桥接）
+# rsrc（research-sources，github.com/SamuelZ12/research-sources）的 yt-dlp 后端：
+# 搜索免 Key、结果带发布时间维度；错误如实上报（登录墙/抓取失败一律报错不编条目）。
+# 依赖：uv tool install git+https://github.com/SamuelZ12/research-sources
+#       uv tool install yt-dlp（youtube 的 search 与 read 均走 yt-dlp）
+# 未装 rsrc 时运行时自动禁用（config._validate_engine_paths，与其他 CLI 引擎同形态）。
+#
+# 验证:
+#   python3 scripts/engine_validate.py --engine youtube --stage all --admit
+#   python3 scripts/search.py "rust async" --engine youtube --json
+
+engine_id: youtube
+type: cli
+enabled: true
+family: social
+cost_tier: free
+label: YouTube 视频搜索
+desc: YouTube 视频搜索（rsrc CLI 桥接，yt-dlp 后端，免 Key，带发布时间维度与频道名）
+canary_query: "python tutorial"
+qps: 1
+period: second
+priority: 28
+timeout: 30
+coverage: [video, tech, media, english]
+requires:
+  - bin: rsrc
+    optional: true
+    fix: uv tool install git+https://github.com/SamuelZ12/research-sources
+  - bin: yt-dlp
+    optional: true
+    fix: uv tool install yt-dlp
+cmd:
+- rsrc
+search_args:
+- youtube
+- search
+- '{query}'
+- --limit
+- '5'
+# --limit 5 是延迟决策（2026-11-29 实测）：rsrc 逐条走 oEmbed 补频道名，
+# limit 10 全程 8.5s 必被 fast 档 6s 预算腰斩（首跑即留失败样本、学习器
+# 一票否决判死）；limit 5 全程 2.6s 稳进预算窗。正文字幕走 fetch 侧
+# `rsrc youtube read <url>`，不受此限。
+# rsrc 输出 JSON 信封（{ok, items:[{title,url,published_at,author,...}]}）：
+# output_format 留空走自动 JSON 解析，items 键与 title/url/published_at 字段别名直接命中。
+# 注意：author 不在 CLI 透传白名单，结果只保留 title/url/published_at；正文级字幕
+# 需 `rsrc youtube read <url>`（fetch 侧），search 条目 text 恒为 null 属上游设计。

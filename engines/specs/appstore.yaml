@@ -1,0 +1,39 @@
+# Apple App Store 应用搜索（iTunes Search API，免 Key）
+# 官方公开接口，无需鉴权；published_at 取 currentVersionReleaseDate（最新版本
+# 更新时间，衡量维护活跃度比首发 releaseDate 更有用）。
+# Apple 文档口径约 20 请求/分钟，qps 2 偏保守；条目摘要拼接评分与分类元数据。
+#
+# 验证:
+#   python3 scripts/engine_validate.py --engine appstore --stage all --admit
+#   python3 scripts/search.py "mastodon ios" --engine appstore --json
+
+engine_id: appstore
+type: http
+enabled: true
+family: misc_vertical
+explicit_only: true
+# explicit_only 的原因（2026-11-29）：应用商店意图（查某 App 的评分/评论/版本）
+# 与现有域 patterns 无一匹配而不误触发，新开窄域又要动路由金样——先挂显式
+# 点名通道（argo search "xxx" --engine appstore），攒到真实查询形态再议接线。
+cost_tier: free
+label: App Store 应用搜索
+desc: Apple App Store 应用搜索（iTunes Search API，免 Key，带版本更新时间、评分与分类）
+method: GET
+url: "https://itunes.apple.com/search"
+query_param: term
+extra_params:
+  entity: software
+  country: us
+  limit: 10
+timeout: 10
+qps: 2
+period: second
+priority: 30
+coverage: [product, review, english]
+canary_query: "mastodon ios"
+output_map:
+  items: results
+  item_title: trackName
+  item_url: trackViewUrl
+  item_published_at: currentVersionReleaseDate
+  item_summary_template: "{primaryGenreName} · v{version} · ★{averageUserRating} ({userRatingCount} ratings) · by {artistName}: {description}"

@@ -3062,5 +3062,22 @@
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}
+  },
+  "appstore": {
+    "label": "App Store 应用搜索",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "youtube": {
+    "label": "YouTube 视频搜索",
+    "documents": [
+      "youtube 视频 教程 演示 讲解 解说 频道 实操",
+      "video tutorial walkthrough screencast howto demo channel",
+      "开箱 测评 横评 评测 上手 vlog 直播回放",
+      "review unboxing hands-on keynote techtalk conference talk"
+    ],
+    "boost_keywords": {},
+    "boost_combos": {}
   }
 }

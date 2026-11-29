@@ -50,6 +50,16 @@
     "cost_tier": "free",
     "priority": 1
   },
+  "appstore": {
+    "label": "App Store 应用搜索",
+    "qps": 2,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 30
+  },
   "archive_org": {
     "label": "Internet Archive",
     "qps": 1,
@@ -3019,6 +3029,16 @@
     "cost_unit": "free",
     "cost_tier": "api",
     "priority": 12
+  },
+  "youtube": {
+    "label": "YouTube 视频搜索",
+    "qps": 1,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 28
   },
   "yuanbao": {
     "label": "腾讯元宝搜索",

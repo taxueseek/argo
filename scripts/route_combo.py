@@ -623,6 +623,10 @@ def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "a
     _VERTICAL_PROTECT = frozenset({
         "film_search", "sports_search", "geo_places", "org_entity", "media_search",
         "modal_card",
+        # video 的 youtube（2026-11-29）同理：CLI 桥冷启动无历史分，且领跑
+        # wave-1 前若被 learner 摘掉，视频域 fast 档 combo（预算 2）只剩
+        # [bilibili, parallel_free]，youtube 再无出场机会（饿死循环）。
+        "video",
         # zhihu_content 的 zhihu_global 曾被 learner 低分过滤饿死（历史用量少
         # →分低→更不被用），37 天仅 53 次；断掉「饿死循环」
         "zhihu_content",

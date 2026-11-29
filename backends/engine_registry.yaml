@@ -63,6 +63,19 @@ engines:
   recommended: true
   explicit_only: false
   desc: 通用搜索主力，进程内 JSON-RPC（HttpClient），零 token
+- name: appstore
+  tier: T1
+  type: http
+  coverage:
+  - product
+  - review
+  - english
+  latency_ms: 2000
+  cost: free
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: Apple App Store 应用搜索（iTunes Search API，免 Key，带版本更新时间、评分与分类）
 - name: archive_org
   tier: T1
   type: http
@@ -3824,6 +3837,20 @@ engines:
   recommended: true
   explicit_only: false
   desc: You.com 网页+新闻搜索（时效性强，官方一手源，web/news 合并）
+- name: youtube
+  tier: T1
+  type: cli
+  coverage:
+  - video
+  - tech
+  - media
+  - english
+  latency_ms: 2000
+  cost: free
+  status: ok
+  recommended: true
+  explicit_only: false
+  desc: YouTube 视频搜索（rsrc CLI 桥接，yt-dlp 后端，免 Key，带发布时间维度与频道名）
 - name: yuanbao
   tier: T1
   type: yuanbao

@@ -1972,13 +1972,21 @@ domains:
   - (?i)\b(company\s*registration|incorporation|registered\s+number|business\s+registry|company\s+search|corporate\s+records)\b
   - (?i)(会社|法人|登記|기업|법인|등록)
   primary: opencorporates
-- desc: 视频内容搜索（B站为主，anysearch 兜底；显式视频意图才触发）
+- desc: 视频内容搜索（YouTube 领跑，B站 hedge，anysearch 兜底；显式视频意图才触发）
   # 2026-10-27 新增。只收「明确要看视频」的查询：视频教程/B站/YouTube/
   # 结尾的「视频」，以及短视频/长视频。泛词「教程」「运营」不进来，否则
   # 大量文本教程会被锁进只有两个视频源的 combo，结果面反而变窄。
   # 位置必须排在 chinese_general 之前：后者 patterns 是任意汉字，先命中就
   # 把视频查询吃掉了（实测「红烧肉 做法 视频」此前路由到元宝+anysearch）。
+  # 2026-11-29 接入 youtube（rsrc CLI 桥，免 Key，--limit 5 实测 2.6s）：
+  # 必须领跑 combo——wave-1 只跑前两名，次席在 fast 主源 0.5s 合格后只拿
+  # 约 1.5s 尾宽窗（实测两次 timeout@1500ms 并给学习器留失败样本），领跑
+  # 才有完整派发窗；bilibili 0.5s 量级作为 hedge 次席无延迟损失。primary
+  # 随之切到 youtube（路由准入的主引擎保护与展示口径跟着 combo 位次走），
+  # fast 档 combo 预算 2 → [youtube, bilibili]，代价是视频查询 fast 档
+  # 不再带 parallel_free/anysearch（通用源对视频意图的增益本就有限）。
   engines_combo:
+  - youtube
   - bilibili
   - parallel_free
   - anysearch
@@ -1993,7 +2001,7 @@ domains:
   - '(?i)(视频\s*$)'
   - match: '(?i)(短视频|中视频|长视频)'
     unless: '(?i)(运营|营销|变现|涨粉|算法|推荐机制|商业|投放|广告|行业|报告|数据|趋势|平台|生态)'
-  primary: bilibili
+  primary: youtube
 - desc: 中文通用搜索（octen #3 作 bocha/byted 弱结果时的多语言救援；yuanbao #2 为权威源对冲）
   # yuanbao 放第 2 位（2026-10-21）：它不是「备选」而是**对冲位**。当月实测
   # bocha/octen 报 403（账户余额不足）、byted 报 10406（免费额度耗尽），三个
