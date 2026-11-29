@@ -75,4 +75,12 @@
 
 ## 社区广播模板（Broadcast Snippets）
 
-<!-- 发布前补齐：一句话中文 / 一句话英文 / 关键数字列表，对齐 v2.19.0 的广播段格式。 -->
+**X / Twitter (280 chars)**:
+Argo v2.20.0 is out!
+- Reliability-first: zero new sources — a 32.7s / 0-result search now returns 5 results in 0.6s
+- Broken engines auto-recover via a daily-capped probing ladder
+- Honest reporting: no more silent truncation or fake "no results"
+`npx skills add taxueseek/argo`
+
+**开发者群广播**:
+Argo v2.20.0 发布了：本版零新增源，重心从能力扩张转向可用性与如实上报——必败引擎自动跳过（同口径实测 32.7 秒 0 结果 → 0.6 秒 5 结果），熔断引擎按每日封顶的阶梯自动恢复（修复前实测最长卡死 19 天）；正文提取不再静默丢一半；用量日志升级全记录脱敏；深度研报新增显式 Unresolved 章节；感谢外部贡献者 @antonio-amore-akiki 与 @OMSociety。
