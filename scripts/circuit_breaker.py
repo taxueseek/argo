@@ -74,14 +74,16 @@ _COOLDOWN_KINDS = frozenset({
 # 成功转 closed 时清零、失败保留累加，第 2 次 open 起进入阶梯。
 ENGINE_FAIL_COOLDOWNS = (300, 900, 3600, 21600, 86400)
 
-# 自适应禁用（v2.7）
-DISABLE_AFTER_OPENS = 3        # 连续 open 达此次数 → 自动禁用（持久跳过）
-DISABLE_COOLDOWN_SECONDS = 3600  # 禁用后 1h 内不自动恢复（避免频繁探测）
+# 自适应禁用（v2.7）：opens 爬升型 auto-disable 已退役（2026-11-29）——阶梯
+# ENGINE_FAIL_COOLDOWNS 接管「反复失败引擎渐进跳过」职责后，allow 入口的
+# cooldown 拦截使 can_disable 分支不可达（opens≥2 即被拒在探测之前）。disabled
+# 态现仅由 auth 直达产生（连续 auth 归因失败，见 _AUTH_ESCALATE_CATEGORIES）。
+DISABLE_COOLDOWN_SECONDS = 3600  # auth 禁用后 1h 内不自动恢复（避免频繁探测）
 
 # auth 归因直达禁用（2026-11-08）：401/403/410 这类结构性失败不会因等待
 # 自愈（rerank:bocha 实测累计 18 次开闸、每次冷却到期都付一次 403 RTT），
-# 与按 opens 阶梯爬到 DISABLE_AFTER_OPENS 的 error 类不同——连续 2 次 auth
-# 归因失败即直达 disabled，恢复通道=换 key（指纹变化即自愈）/ revive / 1h 探测。
+# 与 opens 爬升型不同——连续 2 次 auth 归因失败即直达 disabled，恢复通道=
+# 换 key（指纹变化即自愈）/ revive / 1h 探测。
 AUTH_DISABLE_AFTER = 2
 # auth/quota 类归因的判定集合：与 engine_failure 的分类常量**机械同源**
 # （import 绑定，2026-11-08 审查修复——此前手抄字面量，那边改名即静默失配、
@@ -252,6 +254,14 @@ class CircuitBreaker:
             st = self._engines.get(engine) or {}
             state = st.get("state", engine_states.BREAKER_CLOSED)
             now = time.time()
+            # 探测间隔阶梯（cooldown_until）对 open/half_open/disabled 态生效：
+            # 此前只有 closed 态查它，open 态 OPEN_SECONDS(60s) 一过就放行，
+            # recovery 层绕过阶梯反复真探测（实测 2026-11-29，单测当时是
+            # OPEN_SECONDS 挡的假绿）。closed 态（rate-limited/blocked 类）
+            # 走尾部 soft_remain 分支，reason 带剩余秒数（下游解析该格式）。
+            if state != engine_states.BREAKER_CLOSED and \
+                    float(st.get("cooldown_until") or 0) > now:
+                return False
             if state == engine_states.BREAKER_DISABLED:
                 disabled_at = float(st.get("disabled_at") or 0)
                 last_probe = float(st.get("reenable_probed_at") or 0)
@@ -361,6 +371,13 @@ class CircuitBreaker:
                         self._mutate_locked(_env_healed)
                         return True, "env_fingerprint_changed"
 
+            # 探测间隔阶梯对 open/half_open/disabled 态生效（与 is_dispatchable
+            # 同口径）：env 自愈优先于阶梯（指纹变化即清 cooldown_until 放行）；
+            # closed 态走尾部 soft_remain 分支，reason 带剩余秒数。
+            if state != engine_states.BREAKER_CLOSED and \
+                    float(st.get("cooldown_until") or 0) > time.time():
+                return False, "cooldown_ladder"
+
             if state == engine_states.BREAKER_DISABLED:
                 # auth 禁用的换 key 自愈：401/403 的恢复方式是「修好凭证」，
                 # 而配 key 是离散事件——指纹变了就说明修好了，立即放行，
@@ -420,22 +437,12 @@ class CircuitBreaker:
                 return True, engine_states.BREAKER_HALF_OPEN
 
             if state == engine_states.BREAKER_OPEN:
-                # 冷却期已过 → half-open 探测（除非已连续多次 open 触发自动禁用）
+                # 冷却期已过 → half-open 探测。opens 爬升型 auto-disable 已退役
+                # （2026-11-29）：阶梯 cooldown_until 在 allow 入口统一拦截后，
+                # 本分支在 opens≥2 时不可达，DISABLE_AFTER_OPENS 的职责被
+                # ENGINE_FAIL_COOLDOWNS 完整接管（渐进跳过 vs 1h 跳变，且不再
+                # 把断网后的恢复拖满一小时——实测断网 10 分钟即整组 disabled）。
                 if time.time() - opened_at >= OPEN_SECONDS:
-                    opens = int(st.get("opens") or 0)
-                    disabled_at = float(st.get("disabled_at") or 0)
-                    # 禁用条件：连续 open 达阈值，且距离上次禁用已超冷却（首次 disabled_at=0 视为可禁用）
-                    can_disable = opens >= DISABLE_AFTER_OPENS and \
-                        (disabled_at == 0 or
-                         (time.time() - disabled_at) >= DISABLE_COOLDOWN_SECONDS)
-                    if can_disable:
-                        def _auto_disable() -> None:
-                            fresh = self._engines.get(engine) or {}  # 同上：锁内重读
-                            fresh["state"] = engine_states.BREAKER_DISABLED
-                            fresh["disabled_at"] = time.time()
-                            self._engines[engine] = fresh
-                        self._mutate_locked(_auto_disable)
-                        return False, "auto_disabled"
                     # half-open：锁内校验并写入 half_open_probe_at，防并发双探测惊群
                     entered = [False]
 

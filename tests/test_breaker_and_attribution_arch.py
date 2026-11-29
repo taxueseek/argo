@@ -174,7 +174,11 @@ def test_consecutive_opens_stretch_probe_interval(tmp_path):
     assert int(st.get("opens") or 0) == 2
     remain = float(st.get("cooldown_remain") or 0)
     assert remain >= 295, f"第 2 次 open 后探测间隔未拉开（剩余 {remain:.0f}s）"
-    assert cb.is_dispatchable("octen") is False
+    # 拨老 opened_at 越过 OPEN_SECONDS：此时 is_dispatchable=False 必须由阶梯
+    # cooldown_until 挡——60s 内 OPEN 态本来就不放行，曾造成单测假绿、
+    # recovery 层 60s 后绕过阶梯反复真探测（2026-11-29 实测）
+    cb._engines["octen"]["opened_at"] = time.time() - 120
+    assert cb.is_dispatchable("octen") is False, "OPEN 态阶梯冷却未生效"
 
     # 阶梯递进：第 4 次失败 → open#3 → 900s
     cb.record_failure("octen", kind=kind)

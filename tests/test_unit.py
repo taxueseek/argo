@@ -346,10 +346,10 @@ class TestCircuitBreaker(unittest.TestCase):
         回归：local_search 聚合器曾因子源瞬态错误被扁平化为 empty，opens 累计
         到阈值后被静默禁用，导致零成本本地路径被 anysearch 保底顶替。
         """
-        from circuit_breaker import CircuitBreaker, OPEN_SECONDS, DISABLE_AFTER_OPENS
+        from circuit_breaker import CircuitBreaker, OPEN_SECONDS
         cb = CircuitBreaker(state_path=os.path.join(tempfile.mkdtemp(), "cb.json"))
         eng = "test_empty_eng"
-        for _ in range(DISABLE_AFTER_OPENS * 3):
+        for _ in range(9):  # 远超旧 DISABLE_AFTER_OPENS(3)：empty 永不累计 opens
             # 4 次 empty = 2 failure → open（empty 不累计 opens）
             for _ in range(4):
                 cb.record_failure(eng, kind="empty")
@@ -358,7 +358,7 @@ class TestCircuitBreaker(unittest.TestCase):
             for _ in range(4):
                 cb.record_failure(eng, kind="empty")
         st = cb._engines[eng]
-        self.assertLess(st.get("opens", 0), DISABLE_AFTER_OPENS)
+        self.assertLess(st.get("opens", 0), 3)
         self.assertNotIn(eng, cb.auto_disabled())
         # 冷却期过后仍可探测，未被永久禁用
         cb._engines[eng]["opened_at"] = time.time() - OPEN_SECONDS - 1

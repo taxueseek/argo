@@ -495,15 +495,20 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestAdaptiveDisable(unittest.TestCase):
-    """自适应引擎禁用：连续失败自动关停，成功恢复。"""
+class TestFailureLadderEscalation(unittest.TestCase):
+    """连续失败走探测间隔阶梯渐进跳过（opens 爬升型 auto-disable 已退役）。
+
+    2026-11-29 机制归一：ENGINE_FAIL_COOLDOWNS 阶梯接管「反复失败引擎渐进
+    跳过」，allow 入口统一拦 cooldown_until 后 can_disable 分支不可达——
+    disabled 态现仅由 auth 直达产生（见 TestAuthDirectDisable 语义，本类
+    锁 opens 型纯阶梯路径与成功恢复）。
+    """
 
     def setUp(self):
         import tempfile
-        from circuit_breaker import CircuitBreaker, DISABLE_AFTER_OPENS
+        from circuit_breaker import CircuitBreaker
         self.tmp = tempfile.mkdtemp()
-        self.cb = CircuitBreaker(state_path=__import__("os").path.join(self.tmp, "breaker.json"))
-        self.DISABLE_AFTER_OPENS = DISABLE_AFTER_OPENS
+        self.cb = CircuitBreaker(state_path=os.path.join(self.tmp, "breaker.json"))
 
     def _simulate_failures(self, n):
         """模拟 n 轮 open 失败（每轮：fail 到 open → 冷却后 half-open 探测再 fail）。"""
@@ -517,44 +522,52 @@ class TestAdaptiveDisable(unittest.TestCase):
             self.cb._engines["test_eng"]["opened_at"] = time.time() - OPEN_SECONDS - 1
             self.cb.record_failure("test_eng", kind="timeout")
 
-    def test_continuous_failures_disable_engine(self):
+    def test_continuous_failures_stretch_ladder_not_disabled(self):
+        """3 轮连败 → opens=3、阶梯 900s 冷却，state 仍是 open（不进 disabled）。"""
         import time
-        from circuit_breaker import OPEN_SECONDS, DISABLE_COOLDOWN_SECONDS
-        self._simulate_failures(self.DISABLE_AFTER_OPENS)
-        # 冷却期后 allow 应返回 auto_disabled
+        from circuit_breaker import OPEN_SECONDS
+        self._simulate_failures(3)
         self.cb._engines["test_eng"]["opened_at"] = time.time() - OPEN_SECONDS - 1
         allowed, reason = self.cb.allow("test_eng")
         self.assertFalse(allowed)
-        self.assertEqual(reason, "auto_disabled")
+        self.assertEqual(reason, "cooldown_ladder", "阶梯冷却应在 allow 入口拦截")
         st = self.cb.status("test_eng")
-        self.assertEqual(st["state"], "disabled")
+        self.assertEqual(st["state"], "open")
+        self.assertGreaterEqual(float(st.get("cooldown_remain") or 0), 895)
 
     def test_success_reenables(self):
         import time
         from circuit_breaker import OPEN_SECONDS
-        self._simulate_failures(self.DISABLE_AFTER_OPENS)
+        self._simulate_failures(3)
         self.cb._engines["test_eng"]["opened_at"] = time.time() - OPEN_SECONDS - 1
-        self.cb.allow("test_eng")  # 触发 disabled
+        self.cb.allow("test_eng")  # 阶梯拒绝
         # 外部成功信号恢复
         self.cb.record_success("test_eng")
         allowed, _ = self.cb.allow("test_eng")
         self.assertTrue(allowed)
 
-    def test_auto_disabled_list(self):
-        import time
-        from circuit_breaker import OPEN_SECONDS
-        self._simulate_failures(self.DISABLE_AFTER_OPENS)
-        self.cb._engines["test_eng"]["opened_at"] = time.time() - OPEN_SECONDS - 1
-        self.cb.allow("test_eng")
+    def test_auth_direct_disable_hits_auto_disabled_list(self):
+        """auto_disabled() 集合由 auth 直达禁用产生（opens 型已退役）。"""
+        for _ in range(2):
+            self.cb.record_failure("test_eng", kind="error",
+                                   attribution={"category": "auth"})
+        st = self.cb.status("test_eng")
+        self.assertEqual(st["state"], "disabled")
         self.assertIn("test_eng", self.cb.auto_disabled())
 
     def test_few_failures_not_disabled(self):
         import time
         from circuit_breaker import OPEN_SECONDS
-        # 只失败 1 轮（open 1 次）→ 不应禁用
+        # 只失败 1 轮（open 2 次）→ 非 disabled，但已进阶梯第一档（300s）
         self._simulate_failures(1)
         self.cb._engines["test_eng"]["opened_at"] = time.time() - OPEN_SECONDS - 1
         allowed, reason = self.cb.allow("test_eng")
+        self.assertFalse(allowed)
+        self.assertEqual(reason, "cooldown_ladder")
+        self.assertEqual(self.cb.status("test_eng")["state"], "open")
+        # 阶梯到期后放行 half-open 探测
+        self.cb._engines["test_eng"]["cooldown_until"] = time.time() - 1
+        allowed, _ = self.cb.allow("test_eng")
         self.assertTrue(allowed)  # half-open 探测
 
 

@@ -101,14 +101,14 @@ from __future__ import annotations
 
 # ── 1. 熔断器状态（breaker）────────────────────────────────────────────────
 # 状态生命周期：
-#   closed ──(failures≥threshold)──> open ──(冷却到期)──> half_open
-#     ↑                                │                      │
-#     │                                │                      ├─成功→ closed
-#     │                                │                      └─失败→ open
+#   closed ──(failures≥threshold)──> open ──(60s+阶梯到期)──> half_open
+#     ↑                                │                        │
+#     │                                │                        ├─成功→ closed（opens 清零）
+#     │                                │                        └─失败→ open（探测间隔阶梯 5min→15min→1h→6h→24h）
 #     │                                │
-#     │                                └──(opens≥DISABLE_AFTER_OPENS)──> disabled
-#     │                                                                 │
-#     └──────────────────(冷却到期/换 key/手动 revive)────────────────────┘
+#     │                                └──(auth 归因连 2 次)──> disabled（auth 专用；
+#     │                                        opens 爬升型 auto-disable 已退役，职责由阶梯接管）
+#     └──────────────────(冷却到期/换 key/手动 revive)────────────┘
 #
 # 状态名**只用下划线**（half_open）：与持久化字段一致，避免 half-open 与
 # half_open 两套写法（历史上 engine_dispatch 写 half_open、文档写 half-open）。

@@ -14,8 +14,9 @@
   auth_down      auth/quota 归因直达禁用——修凭证或改代码，`argo engine revive` 复活
   suspect        空结果基线破位——历史常非空、近期连续空且跨查询，疑似失效
                  （如上游退役被吞成空结果：met_museum /search 410 死 5 周实例）
-  auto_disabled  连续 error/timeout 爬满开闸被自动禁用——1h 后自动探测回归
-  flapping       当前处于 open 冷却——瞬时类，60s 后自动探测
+  auto_disabled  连续 auth 归因直达禁用——1h 后自动探测回归（opens 型
+                 auto-disable 已退役，error/timeout 走探测间隔阶梯，见 flapping）
+  flapping       处于 open 冷却或探测间隔阶梯内——5min→15min→1h→6h→24h 渐进
   watch          近期有失败但未熔断
   unknown        熔断器无该引擎记录（低流量源从未被踩到：如实标「无数据」，
                  不假装健康）
