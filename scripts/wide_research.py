@@ -492,18 +492,34 @@ def cmd_merge(args: argparse.Namespace) -> int:
     # 轨号增长不等于覆盖增长，判停滞必须只看证据增量。
     stall_path = run_dir / "stall_state.json"
     tracker = CoverageStallTracker(max_stalled_rounds=1)
-    has_saved_stall = False
+    saved_state: dict[str, Any] | None = None
     if stall_path.exists():
         try:
-            tracker.restore_state(json.loads(stall_path.read_text(encoding="utf-8")))
-            has_saved_stall = True
+            saved_state = json.loads(stall_path.read_text(encoding="utf-8"))
+            tracker.restore_state(saved_state)
         except (json.JSONDecodeError, OSError) as exc:
             print(f"wide_research: 停滞状态文件不可读，按新传感器续算: {exc}", file=sys.stderr)
+            saved_state = None
 
-    # 带 --synthesis 二次重跑 merge 属于定稿阶段而非新一轮扩展检索：
-    # 若已有既有传感器状态，直接沿用其只读快照，避免定稿重跑因 0 新增证据
-    # 误触发 coverage_stalled 并把 conclusion_cap 错降为 medium。
-    if args.synthesis and has_saved_stall:
+    # 计轮判据：有新轨文件**或**新证据才算扩展轮；两者皆无 = 同证据重渲染
+    # （重复 merge 渲染账本/报告/定稿），不计数不计停滞。2026-11-29 探针
+    # 实锤的误报类：重渲染被当零进展轮会误报 coverage_stalled 并错降 cap，
+    # 且停滞触发过之后 synthesis 定稿会继承降档。按内容判定比 f34369a 的
+    # 「带 --synthesis 才豁免」更准——重渲染是否豁免与是否带 synthesis 无关，
+    # 补漏轮（新轨 + 旧证据）仍照常计轮报停滞，合法停滞在重渲染中如实保留。
+    if saved_state is not None:
+        seen_urls = set(saved_state.get("seen_opened") or [])
+        seen_facts = set(saved_state.get("seen_facts") or [])
+        seen_tracks = set(saved_state.get("seen_tracks") or [])
+        is_rerender = (
+            {row["track_id"] for row in ledger} <= seen_tracks
+            and {s.get("url") for s in sources if s.get("url")} <= seen_urls
+            and {f for row in ledger for f in row["findings"]} <= seen_facts
+        )
+    else:
+        is_rerender = False
+
+    if is_rerender:
         snap = tracker.export_state()
         stall_state = {
             "progressed": False,
@@ -523,8 +539,12 @@ def cmd_merge(args: argparse.Namespace) -> int:
             grounded_facts=[f for row in ledger for f in row["findings"]],
         )
         try:
+            blob = tracker.export_state()
+            # seen_tracks 旁路键：计轮判据的「新轨文件」一半。restore_state
+            # 只读已知键，旧格式文件缺此键 → 首轮按扩展轮处理，向后兼容。
+            blob["seen_tracks"] = sorted({row["track_id"] for row in ledger})
             tmp_stall = stall_path.with_suffix(".json.tmp")
-            tmp_stall.write_text(json.dumps(tracker.export_state(), ensure_ascii=False),
+            tmp_stall.write_text(json.dumps(blob, ensure_ascii=False),
                                  encoding="utf-8")
             tmp_stall.replace(stall_path)
         except OSError as exc:

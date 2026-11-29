@@ -444,3 +444,77 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_merge_rerender_same_evidence_does_not_false_stall(self):
+        """同证据重渲染不计轮：重复 merge 不误报停滞、cap 不降（2026-11-29 回归）。
+
+        探针实锤的误报类：重渲染被当零进展轮 → coverage_stalled + cap medium，
+        且停滞触发过后 synthesis 定稿继承降档。计轮判据 = 新轨文件或新证据。
+        """
+        def _run_merge(tmp: str, tracks: str, extra=()):
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks, "--question", "Q", *extra],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            (tracks_dir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "s",
+                "sources": [{"title": "A", "url": "https://x.com/a", "claim": "c", "confidence": "high"}],
+                "findings": ["f1"], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+            tracks = json.dumps([{"id": "t1", "title": "T1", "question": "q1"}])
+            first = _run_merge(tmp, tracks)
+            self.assertEqual(first["quality_gate_results"]["conclusion_cap"], "high")
+
+            # 同轨同证据重跑（不带 synthesis）：不计轮，不误报，cap 保持
+            second = _run_merge(tmp, tracks)
+            self.assertNotIn("coverage_stalled",
+                             [w["id"] for w in second["quality_gate_results"]["warnings"]])
+            self.assertEqual(second["quality_gate_results"]["conclusion_cap"], "high")
+            self.assertTrue(second["stall_state"].get("finalized_readonly"))
+            self.assertEqual(second["stall_state"]["stalled_rounds"], 0)
+
+            # 状态文件带 seen_tracks 旁路键（计轮判据依赖）
+            saved = json.loads((Path(tmp) / "stall_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("seen_tracks"), ["t1"])
+
+    def test_merge_legit_stall_persists_through_synthesis_rerender(self):
+        """合法停滞（补漏轮零新增）在后续重渲染中如实保留，不被重渲染抹掉。"""
+        def _write_track(td: Path, tid: str, url: str, finding: str):
+            (td / f"{tid}.json").write_text(json.dumps({
+                "track_id": tid, "summary": "s",
+                "sources": [{"title": "A", "url": url, "claim": "c", "confidence": "high"}],
+                "findings": [finding], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+
+        def _run_merge(tmp: str, tracks: str, extra=()):
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--tracks", tracks, "--question", "Q", *extra],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            _write_track(tracks_dir, "t1", "https://x.com/a", "finding-1")
+            tracks1 = json.dumps([{"id": "t1", "title": "T1", "question": "q1"}])
+            _run_merge(tmp, tracks1)
+            # 补漏轨 t2：新轨 + 旧证据 → 合法停滞
+            _write_track(tracks_dir, "t2", "https://x.com/a/", "finding-1")
+            tracks2 = json.dumps([{"id": "t1", "title": "T1", "question": "q1"},
+                                  {"id": "t2", "title": "T2", "question": "q2"}])
+            stalled = _run_merge(tmp, tracks2)
+            self.assertIn("coverage_stalled",
+                          [w["id"] for w in stalled["quality_gate_results"]["warnings"]])
+            # 重渲染：停滞如实保留（报告仍须披露覆盖停滞），finalized 标记在场
+            rerender = _run_merge(tmp, tracks2)
+            self.assertTrue(rerender["stall_state"].get("finalized_readonly"))
+            self.assertIn("coverage_stalled",
+                          [w["id"] for w in rerender["quality_gate_results"]["warnings"]])
