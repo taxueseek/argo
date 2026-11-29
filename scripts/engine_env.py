@@ -135,7 +135,10 @@ def _envfile_load() -> dict[str, str]:
         # 靠前的候选优先：先读的键不被后面的覆盖（显式覆盖 > 平台惯例 > 历史）
         for p in paths:
             try:
-                text = p.read_text(encoding="utf-8", errors="replace")
+                # utf-8-sig 剥 BOM：Windows 记事本默认带 BOM 落盘，普通 utf-8
+                # 会把首行键名读成 \ufeffKEY 而静默失效（2026-11-29 跨平台
+                # 探针实锤）。无 BOM 的文件 utf-8-sig 逐字节等价。
+                text = p.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
                 continue
             for k, v in _parse_envfile(text).items():
@@ -305,14 +308,17 @@ def _name_variants(name: str) -> list[str]:
         return []
     if name.startswith("ARGO_"):
         return [name, name[len("ARGO_"):]]
-    return [name, f"ARGO_{name}"]
+    # 裸名入参也把推荐名排前：双写不同值时全仓读到同一个值——别名表与
+    # 占位表调用方都是 ARGO_ 优先，单裸名入口若裸名优先会分裂出「同一把
+    # key 两种取值」（2026-11-29 跨环境探针实锤）。
+    return [f"ARGO_{name}", name]
 
 
 def get_env(names: str | list[str], default: str = "") -> str:
     """按优先级读取第一个非空环境变量；os.environ 优先，~/.config/argo/env
     热读保底（改文件即生效，无需重启）。
 
-    单名字符串会展开为「原名 + 前缀变体」候选链（见 _name_variants）；显式
+    单名字符串会展开为「前缀变体 + 原名」候选链（见 _name_variants）；显式
     列表按调用方给定顺序与内容原样使用（调用方已写全两个名字时不做二次展开，
     保持既有优先级语义）。"""
     if isinstance(names, str):

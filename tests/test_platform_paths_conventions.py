@@ -367,5 +367,93 @@ class TestPathSelfCheck:
         assert "等待" in detail
 
 
+
+class TestEnvfileCrossPlatformPortability:
+    """密钥文件跨环境可靠性（2026-11-29 MECE 探针矩阵落锁）。
+
+    同一份 env 文件要在 macOS/Linux/Windows、不同编辑器（记事本默认带
+    BOM）、不同 shell（export 前缀）与不同值形态下读出同样的结果。
+    """
+
+    @pytest.fixture()
+    def isolated_envfile(self, tmp_path, monkeypatch):
+        f = tmp_path / "shapes.env"
+        monkeypatch.setenv("ARGO_ENV_FILE", str(f))
+        engine_env.reset_envfile_cache()
+        yield f
+        engine_env.reset_envfile_cache()
+
+    def _strip_keys(self, monkeypatch):
+        for k in list(os.environ):
+            if k.startswith(("ARGO_TAVILY", "TAVILY", "BOM_", "SECOND_", "CRLF_",
+                             "SPACED_", "EXPORT_", "QUOTED_", "SQ_", "EQ_",
+                             "MULTIWORD_", "EMPTY_", "COMMENT_", "DUP_")):
+                monkeypatch.delenv(k, raising=False)
+
+    def test_bom_file_first_key_not_silently_broken(self, isolated_envfile):
+        """Windows 记事本默认 BOM：首行键不得被 \ufeff 前缀静默废掉。"""
+        isolated_envfile.write_text("\ufeffBOM_KEY=v1\nSECOND_KEY=v2\n", encoding="utf-8")
+        assert engine_env.get_env("BOM_KEY") == "v1"
+        assert engine_env.get_env("SECOND_KEY") == "v2"
+
+    def test_value_shapes_read_identically(self, isolated_envfile):
+        """CRLF / export / 引号 / 行内注释 / 值含等号 / 空值 → 与 POSIX 形态同结果。"""
+        isolated_envfile.write_text(
+            "\ufeffCRLF_KEY=v2\r\nSPACED_KEY = v3\r\nEXPORT_KEY=v4\r\n"
+            "QUOTED_KEY=\"v5\"\nSQ_KEY='v6'\nEQ_KEY=a=b\n"
+            "EMPTY_KEY=\nCOMMENT_KEY=v7 # 注释\n", encoding="utf-8")
+        assert engine_env.get_env("CRLF_KEY") == "v2"
+        assert engine_env.get_env("SPACED_KEY") == "v3"
+        assert engine_env.get_env("EXPORT_KEY") == "v4"
+        assert engine_env.get_env("QUOTED_KEY") == "v5"
+        assert engine_env.get_env("SQ_KEY") == "v6"
+        assert engine_env.get_env("EQ_KEY") == "a=b"
+        assert engine_env.get_env("EMPTY_KEY") == ""     # 空值 = 未配置
+        assert engine_env.get_env("COMMENT_KEY") == "v7"
+
+    def test_dual_name_single_value_everywhere(self, isolated_envfile, monkeypatch):
+        """双名同写不同值时，全仓口径一致：推荐名 ARGO_ 优先（第一性原理：
+        一个密钥一个值）。仅写裸名仍可解析——两套都认的原始动机保持。"""
+        self._strip_keys(monkeypatch)
+        isolated_envfile.write_text("", encoding="utf-8")
+        monkeypatch.setenv("ARGO_TAVILY_API_KEY", "argo-val")
+        monkeypatch.setenv("TAVILY_API_KEY", "bare-val")
+        engine_env.reset_envfile_cache()
+        assert engine_env.get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]) == "argo-val"
+        assert engine_env.get_env("TAVILY_API_KEY") == "argo-val"
+        assert engine_env.get_env("ARGO_TAVILY_API_KEY") == "argo-val"
+        monkeypatch.delenv("ARGO_TAVILY_API_KEY")
+        engine_env.reset_envfile_cache()
+        assert engine_env.get_env("TAVILY_API_KEY") == "bare-val"
+
+    def test_os_environ_beats_file_and_empty_falls_back(self, isolated_envfile, monkeypatch):
+        isolated_envfile.write_text("TAVILY_API_KEY=file-val\n", encoding="utf-8")
+        monkeypatch.setenv("TAVILY_API_KEY", "env-val")
+        engine_env.reset_envfile_cache()
+        assert engine_env.get_env("TAVILY_API_KEY") == "env-val"
+        monkeypatch.setenv("TAVILY_API_KEY", "")   # 空串 = 未设置
+        engine_env.reset_envfile_cache()
+        assert engine_env.get_env("TAVILY_API_KEY") == "file-val"
+
+    def test_platform_config_root_branches(self):
+        """win→APPDATA / POSIX→XDG / 缺省 None 回落 legacy（纯函数注入即测）。"""
+        from pathlib import Path as _P
+        assert engine_env._platform_config_root({"APPDATA": "C:/u"}, "win32") == _P("C:/u")
+        assert engine_env._platform_config_root({}, "win32") is None
+        assert engine_env._platform_config_root({"XDG_CONFIG_HOME": "/cfg"}, "linux") == _P("/cfg")
+        assert engine_env._platform_config_root({}, "darwin") is None
+
+    def test_hot_reload_picks_up_edited_file(self, isolated_envfile):
+        import time
+        isolated_envfile.write_text("TAVILY_API_KEY=v-old\n", encoding="utf-8")
+        engine_env.reset_envfile_cache()
+        assert engine_env.get_env("TAVILY_API_KEY") == "v-old"
+        time.sleep(0.01)
+        isolated_envfile.write_text("TAVILY_API_KEY=v-new-longer\n", encoding="utf-8")
+        engine_env.reset_envfile_cache()
+        assert engine_env.get_env("TAVILY_API_KEY") == "v-new-longer"
+
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

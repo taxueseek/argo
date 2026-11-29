@@ -169,7 +169,9 @@ def apply_changes(sets: dict[str, str] | None = None,
         raise EnvStoreError("空变更：没有要写入或清除的键")
 
     path = envfile_path()
-    old_text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    # utf-8-sig 剥 BOM：BOM 文件的首行键在行级补丁里原本永远匹配不上，
+    # 且重写后会归一为无 BOM 标准 UTF-8（与读取侧 engine_env 同口径）
+    old_text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
     lines = old_text.splitlines(keepends=True)
 
     new_lines, report = patch_lines(lines, sets, unsets)

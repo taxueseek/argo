@@ -362,7 +362,7 @@ def cmd_config(as_path: bool = False) -> None:
 
     try:
         from engine_env import _parse_envfile
-        data = _parse_envfile(env_path.read_text(encoding="utf-8"))
+        data = _parse_envfile(env_path.read_text(encoding="utf-8-sig"))
     except Exception:
         data = {}
 
