@@ -1,6 +1,6 @@
 ---
 name: argo
-description: Argo 阿尔戈 — 统一搜索、网页抓取与证据核验。当需要搜索/查一下/核实/抓取网页/爬取/深度研究/论文检索/新闻/舆情/公众号文章/招聘聚合时使用；支持影视/体育/金融/宏观/学术等垂直域与多语言查询。
+description: Multi-engine search, web/PDF fetch & evidence verification for AI agents (300+ sources, 18 languages, MCP/CLI). 统一搜索、网页抓取、深度研究与证据核验，覆盖学术、新闻、金融、代码与多语垂直域。
 version: 2.19.0
 triggers:
   - 搜索
