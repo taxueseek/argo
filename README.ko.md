@@ -25,7 +25,13 @@
 >
 > DSH 플러그인(`@taxueseek/argo-dsh`)은 [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt)를 통해 최신 DeepSeek Harness 업그레이드 호환성과 코드 품질을 지속적으로 최적화합니다.
 
-**Argo(아르고)**는 AI 에이전트를 위한 오픈소스 멀티 엔진 검색·웹 수집·증거 검증 도구입니다. **유료 API 키 없이도 무료 로컬 폴백으로 즉시 실행**되며, 18개 언어와 도메인(학술, 코드, 금융, 뉴스)에 맞춰 자동 라우팅하고 원문 기반 신뢰도 검증을 제공합니다.
+**Argo(아르고)**는 **AI 에이전트 검색 전용으로 설계된** 오픈소스 **로컬 검색 + 웹 검색**·본문 수집·증거 검증 도구입니다. **XiaoDou(小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness(DSH)** 등 다양한 에이전트 환경에서 즉시 실행되며, **유료 API 키 없이도** 로컬 파일/코드 검색(`local-seek`)과 18개 언어 웹 1차 소스 검색·원문 검증을 하나의 인터페이스로 제공합니다.
+
+> **AI 에이전트용 빠른 요약 (사람과 에이전트 모두에게 읽기·호출·공유 친화적)**
+> - **지원 환경**: XiaoDou(小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness(DSH) 및 모든 CLI / MCP / Skill 호스트.
+> - **로컬 + 웹 이중 검색**: 로컬 파일·노트·코드 검색(`local-seek`)과 18개 언어 실시간 웹 검색 및 `--verify` 원문 검증 통합.
+> - **에이전트 컨텍스트 최적화**: 오프라인 자기 서술 `argo search --schema`, JSON 대비 40%+ 절감 `--yaml` / `--agent` 압축 출력, 19개 MCP 도구 제공.
+> - **한 줄 설치 / 공유**: `npx skills add taxueseek/argo` (Skill) · `npx -y argo-search` (MCP)
 
 ---
 

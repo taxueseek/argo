@@ -210,6 +210,7 @@ def content_problems(root: Path, ver: str) -> list[str]:
             problems.append(f"{rel}: 能力段缺以 v{ver} 开头的新段落")
     problems.extend(release_audit.scan_release_leakage(root, ver, README_LANGS))
     problems.extend(release_audit.check_external_credits_in_notes(root, ver))
+    problems.extend(release_audit.check_readme_positioning_highlights(root, ver, README_LANGS))
     return problems
 
 

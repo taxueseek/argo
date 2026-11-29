@@ -163,6 +163,37 @@ def render_commit_draft(info: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def check_readme_positioning_highlights(
+    root: Path,
+    ver: str,
+    readme_langs: tuple[str, ...],
+) -> list[str]:
+    """五语 README 靠前定位守卫：确保多宿主（小豆/Grok bot）、本地+联网双搜索与 Agent 友好摘要在发版迭代中不被误删。"""
+    if _ver_tuple(ver) <= _CREDITS_LEGACY_MAX_VER:
+        return []
+    problems: list[str] = []
+    for rel in readme_langs:
+        p = root / rel
+        if not p.is_file():
+            continue
+        head = p.read_text(encoding="utf-8")[:4000]
+        low = head.lower()
+        missing: list[str] = []
+        if "xiaodou" not in low and "小豆" not in head:
+            missing.append("小豆/XiaoDou")
+        if "grok bot" not in low:
+            missing.append("Grok bot")
+        if "local-seek" not in low:
+            missing.append("local-seek(本地搜索)")
+        if "--schema" not in low:
+            missing.append("--schema(Agent自描述)")
+        if missing:
+            problems.append(
+                f"{rel}: 顶部定位区缺少核心卖点锚点（{', '.join(missing)}），请保持五语同步"
+            )
+    return problems
+
+
 def check_external_credits_in_notes(root: Path, ver: str) -> list[str]:
     """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。"""
     if _ver_tuple(ver) <= _CREDITS_LEGACY_MAX_VER:

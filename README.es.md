@@ -25,7 +25,13 @@
 >
 > El plugin DSH (`@taxueseek/argo-dsh`) se adapta y optimiza continuamente para las últimas versiones de DeepSeek Harness mediante [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt).
 
-**Argo** es una herramienta de código abierto para búsqueda multi-motor, extracción web y verificación de evidencia diseñada para agentes de IA. Funciona **sin necesidad de claves API de pago** mediante respaldo local gratuito, enruta consultas en **18 idiomas** y verifica hechos directamente sobre el texto completo de las fuentes.
+**Argo** es un motor de código abierto de **búsqueda local + web**, extracción de páginas y verificación de evidencia **diseñado específicamente para agentes de IA**. Funciona listo para usar en **XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH)** y cualquier entorno CLI / MCP / Skill, combinando búsqueda local de archivos y código (`local-seek`) con enrutamiento web en **18 idiomas** sin necesidad de claves API de pago.
+
+> **Resumen rápido para Agentes de IA (fácil de leer, invocar y compartir por humanos y agentes)**
+> - **Compatible con**: XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH) y cualquier runtime CLI / MCP / Skill.
+> - **Búsqueda dual (Local + Web)**: búsqueda local de archivos, notas y código (`local-seek`) + búsqueda web en 18 idiomas con verificación de texto completo (`--verify`).
+> - **Optimizado para contexto de agentes**: contrato offline autodescriptivo (`argo search --schema`), salida compacta `--yaml` / `--agent` (-40%+ tokens) y 19 herramientas MCP.
+> - **Instalación / recomendación en una línea**: `npx skills add taxueseek/argo` (Skill) · `npx -y argo-search` (MCP)
 
 ---
 

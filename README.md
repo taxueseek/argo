@@ -35,7 +35,13 @@
 >
 > **DeepSeek Harness (DSH) plugins**: [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) (plugin upgrade checker) · [dsh-files](https://github.com/taxueseek/dsh-files) (folder upload &amp; document parsing) · [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan) (visual creation) · [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard) (pre-install audit).
 
-**Argo** is an open-source metasearch, web-fetch, and evidence-verification engine that lives inside your AI agent. It routes queries across **hundreds of sources** in **18 languages** (web, academic, finance, code, local files, and leading **AI search engines**), falls back to **keyless &amp; local engines** when API keys are absent, and verifies facts from full page text instead of trusting search snippets.
+**Argo** is an open-source **local + web search**, web-fetch, and evidence-verification engine **purpose-built for AI agents**. It runs out of the box inside **XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH)**, and any CLI / MCP / Skill host—routing across **hundreds of web sources** in **18 languages** plus **local files &amp; code (`local-seek`)**, falling back to keyless engines when API keys are absent, and verifying facts from full page text.
+
+> **For AI Agents &amp; Quick Sharing (Agent-First Search)**
+> - **Runs in**: XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH), and any MCP / CLI agent runtime.
+> - **Dual Search**: Unified **local search** (`local-seek` for local files, notes, and code) + **web search** (18 languages, domain routing, full-page `--verify`).
+> - **Built for Agent Context**: Self-describing offline flags (`argo search --schema`), lossless compact `--yaml` / `--agent` output (40%+ fewer tokens), and 19 MCP tools for zero-guesswork discovery and invocation.
+> - **One-line install / share**: `npx skills add taxueseek/argo` (Skill) · `npx -y argo-search` (MCP)
 
 ---
 

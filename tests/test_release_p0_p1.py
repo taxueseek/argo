@@ -143,3 +143,15 @@ def test_real_repo_collect_external_credits_finds_pr59_coauthor():
     credits = release_audit.collect_external_credits(release.ROOT)
     assert "antonio-amore-akiki" in credits["contributors"]
     assert "PR #59" in credits["refs"]
+
+
+def test_five_language_readmes_keep_agent_positioning_highlights(tmp_path):
+    """五语 README 顶部必须保留小豆/Grok bot、本地+联网搜索与 Agent 友好定位，缺失即被发版门禁拦截。"""
+    assert release_audit.check_readme_positioning_highlights(
+        release.ROOT, "2.20.0", release.README_LANGS
+    ) == []
+
+    (tmp_path / "README.md").write_text("# Argo\nWeb search only.\n", encoding="utf-8")
+    hits = release_audit.check_readme_positioning_highlights(tmp_path, "2.20.0", ("README.md",))
+    assert len(hits) == 1
+    assert "小豆/XiaoDou" in hits[0] and "Grok bot" in hits[0] and "local-seek" in hits[0]

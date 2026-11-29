@@ -35,7 +35,13 @@
 >
 > **DeepSeek Harness（DSH）生态插件**：[plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt)（插件升级适配）· [dsh-files](https://github.com/taxueseek/dsh-files)（文件夹上传与文档解析）· [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan)（一体化 AI 画师）· [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard)（安装前安全体检）。
 
-**Argo（阿尔戈）** 是专为 AI Agent 打造的开源搜索与证据核验工具。它把「**免费与本地引擎兜底、主流 AI 搜索聚合、公众号/知乎/小红书等平台直达检索，以及原文抓取与可信度核验**」融进同一套 CLI / MCP / Skill 接口，覆盖 18 种语言与近百个常见领域。
+**Argo（阿尔戈）** 是**专为 AI Agent 搜索打造**的开源工具，同时具备**本地搜索与联网搜索**双能力。开箱即运行于 **小豆（XiaoDou）、Grok bot、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）** 及任意支持 CLI / MCP / Skill 的 Agent 环境，把「**本地代码与文档检索（`local-seek`）、免费免 Key 兜底、主流 AI 搜索聚合、公众号/知乎/小红书直达检索，以及原文抓取与可信度核验**」融进同一套接口，覆盖 18 种语言与近百个常见领域。
+
+> **给 AI Agent 与开发者的速览（对人与 Agent 阅读、调用、传播友好）**
+> - **多环境即装即用**：原生适配 **小豆（XiaoDou）**、**Grok bot**、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）等 Agent 运行时。
+> - **本地 + 联网双搜索**：同一套工具覆盖**本地文件/笔记/代码多跳检索（`local-seek`）**与**全网 18 语种实时搜索及 `--verify` 原文核验**，无 API Key 也能直接工作。
+> - **专为 Agent 上下文优化**：提供离线自描述契约 `argo search --schema`、比 JSON 再省 40%+ 体积的 `--yaml` / `--agent` 紧凑输出与 19 个 MCP 工具，Agent 可零猜测自主发现与调用。
+> - **一句话安装与分享**：`npx skills add taxueseek/argo`（Skill）· `npx -y argo-search`（MCP）
 
 ---
 
