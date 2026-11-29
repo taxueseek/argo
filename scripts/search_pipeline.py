@@ -54,7 +54,7 @@ from cache_guard import attempt_cache_write, should_record_adaptive
 from engine_env import env_flag
 from variant_recall import augment_with_variants
 from phrase_filter import apply_phrase_filter, extract_phrases
-from except_sets import OPT_IMPORT, SHAPE_BENIGN
+from except_sets import OPT_IMPORT, SHAPE_BENIGN, STATE_BENIGN
 from postprocess_signals import apply_tfidf_polish, detect_number_conflict
 from search_attribution import usage_log_attribution, is_synthetic_run
 from search_output import _collect_errors, _slow_query_ttl, build_funnel
@@ -184,18 +184,22 @@ _FALLBACK_ENGINES: tuple[str, ...] = (
 def _fallback_candidates(already: set[str], available: set[str],
                          breaker: Any = None, mode: str = "auto",
                          lang: str = "") -> list[str]:
-    """噪声门清空结果后的兜底引擎：动态排序通用池，跳过已试/不可用/熔断源，沉底破位源。"""
+    """噪声门清空结果后的兜底引擎：动态排序通用池，跳过已试/不可用/熔断源，沉底破位源。
+
+    收窄用 OPT_IMPORT + STATE_BENIGN 具名集合拼装（except_sets）：现编元组漏
+    KeyError 的事故 2026-11-29 实测穿透（探针注入直达本函数的调用链）。
+    """
     try:
         from general_pool import ranked_general
         pool = ranked_general(available, mode=mode, lang=lang)
-    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+    except OPT_IMPORT + STATE_BENIGN:
         pool = []
     ordered = pool + [e for e in _FALLBACK_ENGINES if e not in pool]
     cands = [e for e in ordered if e not in already and e in available]
     try:
         from recovery import order_candidates_by_health
         cands = order_candidates_by_health(cands, breaker=breaker)
-    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+    except OPT_IMPORT + STATE_BENIGN:
         return cands[:2]
     return cands[:2]
 

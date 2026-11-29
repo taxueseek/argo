@@ -144,3 +144,30 @@ def test_l4_translate_uses_english_dynamic_pool_not_cn_domain_fallback():
     assert "byted" not in trans_steps[0].engines, (
         f"L4 English translate step should not be hijacked by CN fallback: {trans_steps[0].engines}"
     )
+
+
+def test_dynamic_pool_ranking_shape_errors_fail_open(monkeypatch):
+    """排序器抛形状类异常（KeyError/IndexError）时 fail-open 返回池序，不穿透调用方。
+
+    2026-11-29 探针实锤：调用点现编异常元组漏 KeyError，注入后直达
+    search_pipeline 调用链。收窄改用 except_sets.STATE_BENIGN 具名集合后，
+    形状类异常一律按「排序不可用」降级为池序（2026-11-29 修复回归锁）。
+    """
+    import source_selection
+
+    def _boom(*args, **kwargs):
+        raise KeyError("adaptive.db 形态异常注入")
+
+    monkeypatch.setattr(source_selection, "rank_general_candidates", _boom)
+    pool = recovery._dynamic_general_candidates(
+        {"anysearch", "exa", "duckduckgo"}, mode="auto", lang="")
+    assert pool, "形状异常必须 fail-open 返回池序，不得抛出"
+    assert "anysearch" in pool
+
+    def _boom2(*args, **kwargs):
+        raise IndexError("画像数组越界注入")
+
+    monkeypatch.setattr(source_selection, "rank_general_candidates", _boom2)
+    pool2 = recovery._dynamic_general_candidates(
+        {"anysearch", "exa"}, mode="auto", lang="")
+    assert pool2, "IndexError 同样 fail-open"

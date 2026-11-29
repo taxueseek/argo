@@ -32,6 +32,7 @@ from typing import Any, Callable, Optional
 
 from cjk_tokens import signal_tokens
 import engine_states
+from except_sets import OPT_IMPORT, STATE_BENIGN
 
 _BACKENDS_DIR = Path(__file__).parent.parent / "backends"
 _SYNONYMS_PATH = _BACKENDS_DIR / "query_synonyms_cn.json"
@@ -276,8 +277,20 @@ def _recovery_engine_allowed(eng: str, tried_families: set[str]) -> bool:
     return fam in _RECOVERY_SAFE_FAMILIES or fam in tried_families
 
 
+# 恢复链候选排序的两处收窄：STATE_BENIGN 覆盖状态机侧信道（见 except_sets），
+# 加 OPT_IMPORT 覆盖可选模块降级——调用点现编元组漏 KeyError 的事故
+# 2026-11-29 实测会穿透 search_pipeline（探针：注入 KeyError 直达 postprocess）。
+_HEALTH_BENIGN = STATE_BENIGN
+_SPEC_LOAD_BENIGN: tuple[type[Exception], ...] = OPT_IMPORT + STATE_BENIGN
+
+
 def order_candidates_by_health(candidates: list[str], breaker: Any = None) -> list[str]:
-    """按熔断健康度过滤并重排候选：跳过不可调度源，将 suspected_stale 沉底。"""
+    """按熔断健康度过滤并重排候选：跳过不可调度源，将 suspected_stale 沉底。
+
+    异常收窄用 except_sets 具名集合拼装（调用点现编元组漏过 KeyError 的
+    事故 2026-11-29 实测会穿透调用方）；RuntimeError 保留是配额侧 fail-open
+    桩的被测契约（见 except_sets 头注的事故二）。
+    """
     if breaker is None or not candidates:
         return list(candidates)
     healthy: list[str] = []
@@ -287,7 +300,7 @@ def order_candidates_by_health(candidates: list[str], breaker: Any = None) -> li
             allowed = (breaker.is_dispatchable(eng)
                        if hasattr(breaker, "is_dispatchable")
                        else breaker.allow(eng)[0])
-        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        except _HEALTH_BENIGN:
             allowed = True
         if not allowed:
             continue
@@ -295,7 +308,7 @@ def order_candidates_by_health(candidates: list[str], breaker: Any = None) -> li
         try:
             if hasattr(breaker, "status"):
                 is_stale = bool((breaker.status(eng) or {}).get("suspected_stale"))
-        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        except _HEALTH_BENIGN:
             is_stale = False
         (stale if is_stale else healthy).append(eng)
     return healthy + stale
@@ -319,7 +332,7 @@ def _dynamic_general_candidates(
         try:
             from config import get_engines
             specs = get_engines() or {}
-        except (ImportError, OSError, RuntimeError, ValueError):
+        except _SPEC_LOAD_BENIGN:
             specs = {}
         free_only = mode in ("fast", "budget")
         for eng in sorted(enabled):
@@ -343,7 +356,7 @@ def _dynamic_general_candidates(
         if ranked:
             seen = set(ranked)
             return ranked + [e for e in pool if e not in seen]
-    except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+    except _SPEC_LOAD_BENIGN:
         return pool
     return pool
 

@@ -23,3 +23,7 @@ IO_BENIGN: tuple[type[Exception], ...] = (OSError,)
 SHAPE_BENIGN: tuple[type[Exception], ...] = (
     AttributeError, IndexError, KeyError, TypeError, ValueError)
 OPT_IMPORT: tuple[type[Exception], ...] = (ImportError,)
+# 配额/熔断侧信道的 fail-open 桩用 RuntimeError 表达「配额或锁不可用」的被测
+# 契约（头注事故二的另一面）。恢复链候选排序消费这些状态机时与 IO/形状类
+# 同现——2026-11-29 实测调用点现编元组漏 KeyError 会穿透 search_pipeline。
+STATE_BENIGN: tuple[type[Exception], ...] = (RuntimeError,) + IO_BENIGN + SHAPE_BENIGN
