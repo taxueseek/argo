@@ -66,11 +66,13 @@ _COOLDOWN_KINDS = frozenset({
     engine_states.BREAKER_KIND_BLOCKED,
 })
 # 连续引擎级失败（error/timeout）的探测间隔阶梯（秒）：half_open 探测资格保留
-# （恢复语义不动），但连续 open 的引擎把探测间隔逐级拉开。本机不可达型源
-# （实测 2026-11-29：octen/parallel_free 对部分网络持续不可达）否则每次搜索
-# 都烧一次探测超时。opens 在探测成功转 closed 时清零、失败保留累加，
-# 故 opens-1 即「已连续 open 次数」；第 2 次 open 起进入阶梯。
-ENGINE_FAIL_COOLDOWNS = (300, 900, 3600)
+# （恢复语义不动），但连续 open 的引擎把探测间隔逐级拉开——5min→15min→1h→
+# 6h→每日。封顶 24h 与余额类退避（quota._balance_cooldown_for）同口径：
+# 稳态=每台不可达引擎每天一次短探测（半开探测收紧 2s）。不再拉长到周/月——
+# 探测是引擎级故障唯一的被动恢复通道，间隔过长会把网络恢复（env/proxy/对端
+# 修复，env_fp 指纹自愈之外的场景）后的复活拖成最长一周盲区。opens 在探测
+# 成功转 closed 时清零、失败保留累加，第 2 次 open 起进入阶梯。
+ENGINE_FAIL_COOLDOWNS = (300, 900, 3600, 21600, 86400)
 
 # 自适应禁用（v2.7）
 DISABLE_AFTER_OPENS = 3        # 连续 open 达此次数 → 自动禁用（持久跳过）

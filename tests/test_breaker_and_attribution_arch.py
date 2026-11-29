@@ -182,6 +182,15 @@ def test_consecutive_opens_stretch_probe_interval(tmp_path):
     remain = float(st.get("cooldown_remain") or 0)
     assert remain >= 895, f"第 3 次 open 后阶梯未递进（剩余 {remain:.0f}s）"
 
+    # 阶梯封顶：opens=4 → 1h，opens=5 → 6h，opens=6+ → 每日（与余额类 24h 同口径）
+    for _expect_opens, _floor in ((4, 3595), (5, 21595), (6, 86395)):
+        cb.record_failure("octen", kind=kind)
+        st = cb.status("octen")
+        assert int(st.get("opens") or 0) == _expect_opens
+        remain = float(st.get("cooldown_remain") or 0)
+        assert remain >= _floor, \
+            f"opens={_expect_opens} 阶梯未到档（剩余 {remain:.0f}s，期望 ≥{_floor}s）"
+
 
 def test_probe_success_resets_ladder(tmp_path):
     """探测成功转 closed 时 opens 清零，阶梯随之解除（恢复语义不变）。"""
