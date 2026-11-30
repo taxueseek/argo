@@ -26,7 +26,6 @@ from typing import Any
 
 from engines_http import UA
 from engines_base import safe_search, _http_get_raw, http_open, rank_score
-from bounded_run import run_bounded
 from engines_http import (
     UA as _UA,
     encode_url as _encode_url,

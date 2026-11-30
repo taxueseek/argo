@@ -23,7 +23,6 @@ import urllib.parse
 from typing import Any
 
 from engines_base import safe_search, rank_score
-from bounded_run import run_bounded
 from engines_http import http_json as _http_json
 
 logger = logging.getLogger("unified_search.engines")
@@ -207,18 +206,13 @@ def build_open_meteo_engine(spec: dict[str, Any]) -> Any:
                 })
             return (_rk9, rows)
 
-        # 多 place 的 forecast 并行（2026-09-29）：串行版在 geocode 返回 3 个
-        # 候选时墙钟 = geocode + 3×forecast（实测 9.28s 恒定）；有界并发后
-        # = geocode + max(forecast)（实测 3.9-5.1s）。总上限 to+2s ≤ 串行
-        # 最坏 n×to；daemon 线程 + 轮询，卡住的 HTTP 读拖不垮止损
-        # （bounded_run 文档依据；与 wx.py:252「同坐标多端点并行」同哲学）。
-        if len(places) == 1:
-            one = _fetch_place((0, places[0]))
-            finished = [(0, one)] if one is not None else []
-        else:
-            finished, _unfinished = run_bounded(
-                list(enumerate(places)), _fetch_place,
-                wait_s=float(to) + 2.0, max_workers=3)
+        # 单候选直取。天气查询的语义是「一个地点」，places 已在上面截到 1 条；
+        # 历史上这里还有一条多候选 bounded_run 并行分支（2026-09-29 为 3 个
+        # 同名候选写的），在 [:1] 截断落定后已不可达——2026-11-30 复核删除，
+        # 避免「注释说并行、实际只跑一个」的假象。单点请求仍受引擎预算夹紧
+        # （engines.search → engine_budget → http_open）。
+        one = _fetch_place((0, places[0]))
+        finished = [(0, one)] if isinstance(one, tuple) else []
         # 保序 + 打分：place 档位用 rank_score 的 rank（跨候选递减，与并行前
         # 一致）；组内逐日预报再用全局累积 rank 续排，保证整个结果序列严格
         # 递减（同一 place 内 当前 > 第1天 > 第2天…，且下一个 place 的首条

@@ -85,11 +85,14 @@ def test_gate_named_tests_are_registered():
 # test_http_attribution 与 test_subprocess_encoding_gate 两次「本地绿、
 # 全量红」漏进库。
 #
-# 存量 343 个未登记文件实测合计 ~312s（5.2 分钟），不可能全塞进 20s 红线
+# 存量 341 个未登记文件实测合计 ~312s（5.2 分钟），不可能全塞进 20s 红线
 # 内的本地 hook，所以这里不追求「清零」，而是把「未登记」从免费变成
 # **有限额**：新增测试要么入册、要么让这个数上涨，而它只能减不能增。
+# 2026-11-30 复核：实测 341（基线此前 343，多出 2 格余量会让两个漏册新测试
+# 静默通过——test_variant_recall / test_feed_engine 就是这样漏了两轮）；
+# 收紧到实测值，漏册立刻变成红灯，不用等到下一轮人工盘点。
 # 与 BROAD_SILENT_CATCH_BASELINE / AUTO_EMPTY_PROFILE_BASELINE 同范式。
-UNREGISTERED_TEST_BASELINE = 343
+UNREGISTERED_TEST_BASELINE = 341
 
 
 def _registered() -> set[str]:

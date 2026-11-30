@@ -7,6 +7,7 @@ import hashlib
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -360,6 +361,95 @@ class TestWorkPackageCollection(unittest.TestCase):
         self.assertEqual(sqs[0]["preferred_engines"], ["arxiv", "semantic_scholar"])
         self.assertEqual(sqs[0]["preferred_engine"], "arxiv")
 
+    def test_only_retellings_keeps_the_auto_counter_package(self):
+        """正题阶段只回转述页时，自动补的反证包仍必须跑完。
+
+        旧实现：首阶段结果全是知乎等转述页 → decide_stop 返回 only_retellings
+        → 整轮停机，claim-counter 被标 skipped。反证包存在的意义就是去拿
+        「另一侧」的一手证据，被正题的转述结果停掉等于自废该机制。
+        """
+        from research import deep_research
+
+        calls: list[int] = []
+
+        def fake_collect(sub_queries, *a, **kw):
+            calls.append(1)
+            stage = len(calls)
+            rows = (
+                [{"title": "转述", "url": f"https://www.zhihu.com/q/{i}",
+                  "source": "zhihu", "snippet": ""} for i in range(3)]
+                if stage == 1 else
+                [{"title": "论文", "url": "https://arxiv.org/abs/1",
+                  "source": "arxiv", "snippet": ""},
+                 {"title": "公告", "url": "https://www.sec.gov/x",
+                  "source": "sec_edgar", "snippet": ""}]
+            )
+            return {
+                "merged_results": list(rows),
+                "sub_results": [{
+                    "sub_query": sq["query"], "intent": sq.get("intent", ""),
+                    "strategy": sq.get("strategy", ""), "results": rows,
+                    "package_id": sq.get("package_id"),
+                } for sq in sub_queries],
+                "engines_used": [], "total_results": len(rows), "elapsed_ms": 1,
+                "budget_exhausted": False, "budget_limit": None,
+            }
+
+        with patch("research.collect_sources", side_effect=fake_collect), \
+             patch("research.build_plan", create=True):
+            report = deep_research(
+                "硫化物还是氧化物更适合量产",
+                max_results=1, timeout=1, depth="fast", mode="fast",
+                work_packages=[{
+                    "id": "claim", "question": "硫化物还是氧化物更适合量产",
+                    "query": "硫化物 氧化物 量产", "question_kind": "comparison",
+                }],
+            )
+        ids = [p["id"] for p in report["work_packages"]]
+        self.assertIn("claim-counter", ids, "比较题应自动补后置反证包")
+        control = report["search_control"]
+        self.assertEqual(len(calls), 2, "反证阶段必须真的执行，不能被 only_retellings 停掉")
+        self.assertNotIn("claim-counter", control["skipped_package_ids"])
+        counter = next(p for p in control["packages"] if p["id"] == "claim-counter")
+        self.assertEqual(counter["execution"], "ran")
+        self.assertTrue(counter["has_primary"], "反证包应拿到一手来源")
+        self.assertEqual(control["stop_reason"], "two_primary_agree")
+
+    def test_stage_wall_budget_skips_later_stages(self):
+        """阶段墙钟用尽后不再逐阶段各拿一份 timeout，剩余阶段标 stage_budget。"""
+        import research
+
+        calls: list[str] = []
+
+        def fake_collect(sub_queries, *a, **kw):
+            calls.append(sub_queries[0]["query"])
+            time.sleep(0.06)
+            return {
+                "merged_results": [],
+                "sub_results": [{
+                    "sub_query": sq["query"], "intent": "", "strategy": "",
+                    "results": [], "package_id": sq.get("package_id"),
+                } for sq in sub_queries],
+                "engines_used": [], "total_results": 0, "elapsed_ms": 60,
+            }
+
+        pkgs = [
+            {"id": "a", "question": "A", "query": "A", "depends_on": [],
+             "search_budget": 12, "extra_queries": [], "priority_sources": []},
+            {"id": "b", "question": "B", "query": "B", "depends_on": ["a"],
+             "search_budget": 12, "extra_queries": [], "priority_sources": []},
+        ]
+        with patch("research.collect_sources", side_effect=fake_collect):
+            collection, _stages, _warn = research._collect_work_packages(
+                pkgs, 5, 15, "fast", "auto", None, None, None, None,
+                deadline=time.time() + 0.02,
+            )
+        self.assertEqual(calls, ["A"], "阶段预算用尽后不应再起第二阶段")
+        control = collection["search_control"]
+        self.assertEqual(control["stop_reason"], "stage_budget")
+        self.assertEqual(control["packages"][1]["execution"], "skipped")
+        self.assertEqual(control["packages"][1]["skip_reason"], "stage_budget")
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -648,7 +738,11 @@ class TestSearchControl(unittest.TestCase):
             }],
             links,
         )
-        self.assertEqual(stats["calls"], 1)
+        # 比较题的反证阶段先跑完（2026-11-30 修：不再被首阶段转述结果整轮停掉），
+        # 跑完仍只剩转述才停。
+        self.assertEqual(stats["calls"], 2)
+        self.assertEqual(stats["waves"], 2)
+        self.assertEqual(report["work_package_stages"], [["claim"], ["claim-counter"]])
         self.assertEqual(report["search_control"]["stop_reason"], "only_retellings")
         self.assertNotEqual(report["search_control"]["stop_reason"], "two_primary_agree")
         self.assertIn("only_retellings", self._warnings(report))

@@ -94,8 +94,14 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
                     profile: dict[str, Any] | None = None,
                     budget: int | None = None,
                     route_strategy: str | None = None,
-                    straggler_grace_s: float = 5.0) -> dict[str, Any]:
-    """对每个子查询并行执行搜索，返回聚合结果。"""
+                    straggler_grace_s: float = 5.0,
+                    bound_s: float | None = None) -> dict[str, Any]:
+    """对每个子查询并行执行搜索，返回聚合结果。
+
+    bound_s：本轮的总等待上限（秒）；None 时沿用 ``timeout * 2 + 5``。
+    分阶段取证传剩余阶段预算，避免「每阶段各拿 timeout*2+5」把总墙钟乘上
+    阶段数（2026-11-30 复核：两阶段实测为单阶段的 2 倍）。
+    """
     all_results = []
     engines_used = set()
     sub_results = []
@@ -230,15 +236,16 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
             fail["package_id"] = sq["package_id"]
         return fail
 
-    # 总时限 timeout*2+5 秒；达到 75% 法定人数后若启用 straggler_grace_s，
-    # 对滞后子查询收紧宽限窗，消除单条慢查询拖垮整轮研究。
+    # 总时限：显式 bound_s 优先（阶段预算传剩余量）；否则 timeout*2+5 秒。
+    # 达到 75% 法定人数后若启用 straggler_grace_s，对滞后子查询收紧宽限窗，
+    # 消除单条慢查询拖垮整轮研究。
     import math
     items = list(enumerate(active_queries))
-    bound_s = timeout * 2 + 5
+    bound = float(bound_s) if bound_s is not None else float(timeout * 2 + 5)
     grace = max(0.0, float(straggler_grace_s or 0.0))
     finished, unfinished = run_bounded(
         items, lambda pair: _search_one(pair[1], pair[0]),
-        bound_s, max_workers=min(len(items), 4),
+        bound, max_workers=min(len(items), 4),
         quorum_ratio=0.75 if grace > 0 else None,
         straggler_grace_s=grace if grace > 0 else None,
     )
@@ -259,7 +266,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
             fail["status"] = "cancelled_straggler"
             sub_results.append(fail)
         else:
-            sub_results.append(_fail_sub(sq, f"timeout (>{bound_s:.0f}s)"))
+            sub_results.append(_fail_sub(sq, f"timeout (>{bound:.0f}s)"))
 
     result_lists = [sr["results"] for sr in sub_results if sr["results"]]
     if len(result_lists) > 1:
@@ -424,10 +431,18 @@ def _collect_work_packages(
     budget: int | None,
     route_strategy: str | None,
     straggler_grace_s: float = 5.0,
+    deadline: float | None = None,
 ) -> tuple[dict[str, Any], list[list[str]], list[str]]:
     """按阶段取证。budget 仍是包个数上限；search_budget 是包内检索步数。
 
     阶段之间只在三条条件下停：两家独立一手一致、步数用尽且无一手、只剩转述。
+    两条补充（2026-11-30 复核）：
+
+    - 只剩转述时，若还有待跑的反证包，先跑完反证阶段——自动补的反证包本来
+      就是为了拿「另一侧」的一手证据，拿正题的转述结果把它停掉等于自废该机制
+      （实测：比较题首阶段只回知乎等转述页时，claim-counter 被标 skipped）；
+    - 阶段墙钟共用一份预算（默认 timeout×3，与 deep_research 的总时限同源），
+      用尽后剩余阶段标记 stage_budget，不再逐阶段各拿 timeout×2+5。
     """
     from research_control import (
         decide_stop,
@@ -449,6 +464,8 @@ def _collect_work_packages(
     accumulated: list[dict[str, Any]] = []
     stop_reason = ""
     skipped_ids: list[str] = []
+    stage_deadline = (deadline if deadline is not None
+                      else time.time() + float(timeout) * 3)
 
     def _record_skipped(pending: list[dict[str, Any]], reason: str) -> None:
         for pkg in pending:
@@ -459,9 +476,14 @@ def _collect_work_packages(
             outcomes.append(skipped_outcome(pkg, reason))
             skipped_ids.append(pid)
 
-    for stage in stages:
+    for idx, stage in enumerate(stages):
         if stop_reason:
             _record_skipped(stage, stop_reason)
+            continue
+        left_s = stage_deadline - time.time()
+        if left_s <= 0:
+            stop_reason = "stage_budget"
+            _record_skipped(stage, "stage_budget")
             continue
         if remaining is not None and remaining <= 0:
             exhausted = True
@@ -482,12 +504,15 @@ def _collect_work_packages(
         stage_ids.append([pkg["id"] for pkg in take])
         part = collect_sources(
             queries,
-            max_results, timeout, depth, mode,
+            max_results, max(1, min(int(timeout), int(left_s))), depth, mode,
             engines_priority=engines_priority,
             profile=profile,
             budget=None,
             route_strategy=route_strategy,
             straggler_grace_s=straggler_grace_s,
+            # 阶段内的并行等待不得越过剩余阶段预算：否则每阶段各拿
+            # timeout×2+5，总墙钟随阶段数线性膨胀。
+            bound_s=max(1.0, left_s),
         )
         parts.append(part)
         grouped = _hits_by_package(part)
@@ -501,7 +526,17 @@ def _collect_work_packages(
         if left_out:
             _record_skipped(left_out, "package_budget")
         ran = [item for item in outcomes if item.get("execution") == "ran"]
-        stop_reason = decide_stop(accumulated, ran, source_grades) or stop_reason
+        reason = decide_stop(accumulated, ran, source_grades)
+        pending_counter = any(
+            p.get("role") == "counter"
+            for later in stages[idx + 1:] for p in later
+        )
+        # 反证阶段还没跑：只剩转述不足以叫停整轮（见 docstring）。
+        if reason == "only_retellings" and pending_counter:
+            reason = ""
+        stop_reason = reason or stop_reason
+        if not stop_reason and time.time() >= stage_deadline:
+            stop_reason = "stage_budget"
     collection = merge_collections(parts, max_results) if parts else {
         "merged_results": [], "sub_results": [], "engines_used": [],
         "total_results": 0, "elapsed_ms": 0,
@@ -679,6 +714,7 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
             packages, max_results, timeout, depth, mode,
             engines_priority or None, profile, budget, route_strategy,
             straggler_grace_s=straggler_grace_s,
+            deadline=_deadline,
         )
         packages = collection.get("work_packages_effective") or packages
         sub_queries = [

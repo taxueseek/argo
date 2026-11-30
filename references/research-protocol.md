@@ -59,11 +59,12 @@
 
 步数用尽且该包仍没有一手 URL：失败项 `budget_exhausted_no_primary`，`passed=false`，`conclusion_label` 为「未知」，并给出 `next_evidence_action`。默认 12 步、实际只搜了 1 步且未截断时，不算用尽。
 
-阶段之间只在下面三件事停止。链接条数不是停止条件。
+阶段之间在下面四件事停止。链接条数不是停止条件。
 
 1. 两个不同主机的一手 URL 一致（都不是聚合或营销站，且没有 `stance=support` 与 `stance=contradict` 对冲）→ `search_control.stop_reason=two_primary_agree`
 2. 某包 `search_budget` 用尽且仍无一手 → `budget_exhausted`
-3. 已有结果，且全部是转述（secondary / tertiary / 聚合站；`unknown` 不算转述）→ `only_retellings`
+3. 已有结果，且全部是转述（secondary / tertiary / 聚合站；`unknown` 不算转述）→ `only_retellings`。**例外**：还有待跑的 `role=counter` 反证包时先跑完反证阶段再判——反证包就是去拿另一侧的一手证据，被正题的转述结果停掉等于自废该机制
+4. 阶段总墙钟用尽（`timeout × 3`，与 `deep_research` 的总时限同源）→ `stage_budget`，剩余包标 `skipped`；单阶段内并行等待也共用这份预算，不再逐阶段各拿 `timeout × 2 + 5`
 
 停掉的包仍留在 `work_packages`，`search_control.packages[].execution=skipped`。聚合与营销页（知乎、百度、CSDN、Medium、搜狐、头条、维基、Reddit，以及 dossier 已有的 secondary / tertiary 源）不算交叉验证。
 
