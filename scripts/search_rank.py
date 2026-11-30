@@ -712,12 +712,12 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
     # 仍保守成立（系数 ≤1 只会让上界更小，不会失效）。
     domain_penalty, _xh = _combined_source_penalties(results)
 
-    # 语料级 BM25（ARGO_RELEVANCE_BM25，默认关，仅 A/B 实验通道）：开关分派
-    # 与混合公式单一真源=rank_signals.ranking_relevance_scores（定案数字见
-    # 其注释）。BM25 的 IDF 依赖整个候选集，故须循环外一次算完。
+    # 语料级 BM25（ARGO_RELEVANCE_BM25，academic/medical 按域默认开）：开关分派
+    # 与混合公式单一真源=rank_signals.ranking_relevance_scores（270 条开放 qrels
+    # 的定案见其注释）。IDF 依赖整个候选集，故循环外一次算完；domain 参与判定。
     _relevance_scores = _ranking_relevance_scores(
         query, [(r.get("title", "") or "", r.get("snippet", "") or "")
-                for r in results], query_units=query_tokens)
+                for r in results], query_units=query_tokens, domain=domain)
 
     # 先计算前四维静态分
     enriched = []

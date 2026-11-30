@@ -841,7 +841,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_MINHASH_THRESHOLD` | MinHash 近重复内容去重的相似度判定阈值 | 默认 0.85 |
 | `ARGO_NO_DAEMON` | 关闭 UDS 快路径，search 恒走常态冷进程 | 默认开快路径；=1 关闭 |
 | `ARGO_RELEVANCE_V2` | 相关性算子：CJK 二元组覆盖率 | 默认开；=0 退回旧单字覆盖率 |
-| `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`scripts/retrieval_isolation_eval.py` 可隔离评测） | 默认关（2026-11-30 实测真实录制数据单次混合 ΔnDCG=−0.0042 且打红 completeness_decides golden 地板，仅留 A/B 实验通道）；=1 开启 |
+| `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`scripts/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |

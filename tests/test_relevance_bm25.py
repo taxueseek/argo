@@ -3,10 +3,9 @@
 
 ## 锁什么
 
-  1. 默认关：ARGO_RELEVANCE_BM25 未设置时 `relevance_bm25_enabled()` 必须为
-     False。2026-11-30 实测（scripts/retrieval_isolation_eval.py，judged 口径）
-     真实录制数据单次混合 ΔnDCG=−0.0042（轻微劣化），且默认开打红
-     completeness_decides golden 地板——默认关是实测结论，不是保守癖好。
+  1. 按域默认：ARGO_RELEVANCE_BM25 未设置时，academic/medical 域必须开，
+     其余域必须关。依据是 BEIR SciFact（78 条）与 NFCorpus（105 条）人工
+     qrels 上 BM25 的稳定正增益；通用 web 的 6 条判例仍不支持默认开。
   2. 逃生门：weight=0 时 `apply_bm25_relevance` 逐位等价于 `score_relevance`。
   3. Fail-soft 契约：BM25 全零（切不出单元/全语料零命中）时混合结果必须
      逐位等于覆盖率分，不许静默把整维打 0.4 折。
@@ -41,10 +40,21 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("ARGO_RELEVANCE_BM25", raising=False)
 
 
-# ── 1. 默认关 ─────────────────────────────────────────────────────────────────
+# ── 1. 按域默认 ───────────────────────────────────────────────────────────────
 
-def test_default_off_when_env_unset():
+def test_default_by_domain_when_env_unset():
+    assert rs.relevance_bm25_enabled("general") is False
     assert rs.relevance_bm25_enabled() is False
+    assert rs.relevance_bm25_enabled("academic") is True
+    assert rs.relevance_bm25_enabled("medical") is True
+
+
+def test_ranking_entry_honors_domain():
+    """单一入口必须把 domain 传进开关：academic 出分，general 回退覆盖率。"""
+    q = "python asyncio"
+    docs = [("python asyncio", "事件循环"), ("无关", "内容")]
+    assert rs.ranking_relevance_scores(q, docs, domain="general") is None
+    assert rs.ranking_relevance_scores(q, docs, domain="academic") is not None
 
 
 def test_switch_on_and_off_explicit(monkeypatch):
@@ -52,6 +62,7 @@ def test_switch_on_and_off_explicit(monkeypatch):
     assert rs.relevance_bm25_enabled() is True
     monkeypatch.setenv("ARGO_RELEVANCE_BM25", "0")
     assert rs.relevance_bm25_enabled() is False
+    assert rs.relevance_bm25_enabled("academic") is False  # 显式关覆盖域默认
 
 
 # ── 2. 逃生门 ─────────────────────────────────────────────────────────────────
@@ -101,6 +112,7 @@ def test_measured_verdict_bm25_not_better_than_coverage_on_recorded_data():
 
     2026-11-30 单次混合（weight=0.6）实测：全 b 档 0.8939 < 覆盖率 0.8981
     （Δ=−0.0042，轻微劣化），且各 b 档彼此打平（b 在该数据上无裁量空间）。
+    这正是通用 web 仍默认关、只在 academic/medical 默认开的依据之一。
     本条红 = 算子出现真实增益或评测口径变了。此时必须重跑实测，用新数字
     更新 rank_signals.py 实测定案注释与 usage.md 总表备注后再改断言——
     默认开关的翻转只能由新证据驱动。
@@ -128,3 +140,35 @@ def test_measured_verdict_bm25_not_better_than_coverage_on_recorded_data():
     assert not better, (
         f"BM25 出现超覆盖率档位（coverage_only={base['ndcg']}，超_baseline 档：{better}）。"
         "重跑实测并更新 rank_signals.py 定案注释、usage.md 总表备注后再改本断言")
+
+
+# ── 6. 开放人工 qrels 的可选复核（数据不入库，缓存缺失时跳过）───────────────
+
+BEIR_FIXTURES = Path.home() / ".cache" / "argo-beir" / "fixtures"
+
+
+@pytest.mark.skipif(
+    not (BEIR_FIXTURES / "scifact_overlap_120.cases.json").exists(),
+    reason="未生成 BEIR 派生 fixture（跑 scripts/build_relevance_fixture.py 后可用）",
+)
+def test_open_qrels_bm25_beats_coverage_on_scientific_abstracts():
+    """SciFact 人工 qrels：b=0 混合必须明显高于纯覆盖率（本机复核用）。
+
+    这里的候选池按词覆盖率取，不走 BM25，避免「BM25 自己排进来的文档
+    自证」。2026-11-30 实测 78 条有效查询：0.6059 → 0.7140。
+    """
+    import json
+    cases = rie._load(BEIR_FIXTURES / "scifact_overlap_120.cases.json")
+    raw = json.loads((BEIR_FIXTURES / "scifact_overlap_120.judged.json")
+                     .read_text(encoding="utf-8"))
+    judge = {c["id"]: c for c in raw.get("cases") or []}
+    prev_b = rs._BM25_B
+    try:
+        report = rie.eval_reranker(cases, "judged", None, 10, [-1.0, 0.0], judge)
+    finally:
+        rs._BM25_B = prev_b
+    variants = {v["variant"]: v for v in report["variants"]}
+    base, b0 = variants["coverage_only"], variants["bm25_b0"]
+    assert b0["n"] >= 50
+    assert b0["ndcg"] > base["ndcg"] + 0.05, (
+        f"开放 qrels 上 BM25 增益消失：coverage={base['ndcg']} b0={b0['ndcg']}")

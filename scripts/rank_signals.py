@@ -346,34 +346,33 @@ def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
 # 这里只需要它的**纯 BM25 部分**，且切词必须与本模块 `relevance_units`
 # 同口径——否则同一个查询在两个维度里被切成不同的词，对不齐。
 #
-# 口径：Lucene 式 IDF（小语料非负），k1=1.5 / b=0.75（Okapi 默认）。
+# 口径：Lucene 式 IDF（小语料非负），k1=1.5；b 取 0（不做长度归一）。
 # 语料 = 本次搜索的**全部候选**（一次搜索就是一个语料），N 与 avgdl 由它算。
 # 这样「同一个词在本次结果里普遍出现」会自动降权，不需要维护停用词表。
 
-# ── 实测定案（2026-11-30，检索器隔离评测 scripts/retrieval_isolation_eval.py）──
-# 真实录制数据（tests/golden/pipeline_golden.json，judged 标注口径，n=5 有效案例）
-# 上单次混合（weight=0.6）BM25 全部 b 档（0/0.3/0.5/0.75）nDCG@10=0.8939，
-# 均低于纯覆盖率的 0.8981（Δ=−0.0042）：小语料（单次搜索 ≤20 条候选）里
-# BM25 的长度归一在真实池子上是负资产，不是零增益。（初测报 Δ=0 是接线
-# 双重混合把有效权重稀释到 0.36 所致，统一混合口径后复测现形。）
-# 而合成 golden 地板套件（tests/test_ranking_golden.py 的 completeness_decides）
-# 在默认开时被打红——b=0.75 的长度归一压制长而全的文档，恰好打翻
-# 「完整性应当胜出」的产品先验。
-# 结论：默认关（开关保留给 A/B 实验通道）；要再开默认，先在 judged 标注上
-# 拿到 Δ>0 的证据，并让 golden 地板全绿。定案锁=tests/test_relevance_bm25.py。
+# ── 实测定案（2026-11-30 二次复核：5 条 web 判例 → 270 条开放人工 qrels）──
+# n=5 撑不住结论，改用 BEIR 人工 qrels 扩样本（scripts/build_relevance_fixture.py；数据只留
+# ~/.cache/argo-beir/，候选池按词覆盖率取避免自证）：
+#   SciFact 78 条：coverage 0.6059 → b=0 0.7140（+17.8%），b=0.5 0.7169
+#   NFCorpus 105 条：coverage 0.5192 → b=0 0.5312（+2.3%），b=0.75 0.5338
+# 结论分域：academic/medical 是摘要型短文档，默认开（b=0，两个集都正且不赌长度归一）；
+# 通用 web 6 条判例仍 0.8939 < 0.8981，维持关，不拿学术增益赌 web；显式开关覆盖域默认。
 
 _BM25_K1 = 1.5
-_BM25_B = 0.75
+_BM25_B = 0.0
+_BM25_DEFAULT_DOMAINS = frozenset({"academic", "medical"})
 
 
-def relevance_bm25_enabled() -> bool:
-    """语料级 BM25 相关性开关（默认关，=1 开启；A/B 实验通道）。
-
-    2026-11-30 实测：真实录制数据单次混合下 ΔnDCG=−0.0042（轻微劣化），
-    且默认开会打红 completeness_decides golden 地板，故默认关。
-    见上方实测定案注释。
-    """
-    return _env_flag("ARGO_RELEVANCE_BM25", default=False)
+def relevance_bm25_enabled(domain: str | None = None) -> bool:
+    """按域默认 + 环境变量覆盖：显式 =1/=0 优先；未设时 academic/medical 开。"""
+    try:
+        raw = get_env("ARGO_RELEVANCE_BM25")
+    except Exception:
+        raw = os.environ.get("ARGO_RELEVANCE_BM25")
+    if raw is not None and str(raw).strip() != "":
+        return str(raw).strip().lower() not in (
+            "0", "off", "no", "false", "disable", "disabled")
+    return (domain or "general").strip().lower() in _BM25_DEFAULT_DOMAINS
 
 
 def bm25_relevance_scores(
@@ -485,11 +484,12 @@ def apply_bm25_relevance(
 
 def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,
                              query_units: set[str] | None = None,
+                             domain: str = "general",
                              ) -> list[float] | None:
     """精排相关性维度单一取值入口：开关关返回 None（调用方回退覆盖率），
     开时返回混合分。分派与混合公式都收在此（search_rank 只调本函数），
-    「默认关」（2026-11-30 定案）与权重算式各只有一个真源。"""
-    if not relevance_bm25_enabled():
+    「按域默认」（2026-11-30 二次定案）与权重算式各只有一个真源。"""
+    if not relevance_bm25_enabled(domain):
         return None
     return apply_bm25_relevance(query, docs, query_units=query_units)
 
