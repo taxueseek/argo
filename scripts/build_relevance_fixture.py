@@ -146,7 +146,8 @@ def build(dataset: str, n_queries: int, pool: int, seed: int,
     doc_title = {d["_id"]: (d.get("title") or "").strip() for d in corpus}
     doc_text = {d["_id"]: f"{doc_title[d['_id']]} {d.get('text') or ''}".strip()
                 for d in corpus}
-    bm25 = _BM25([(d["_id"], doc_text[d["_id"]]) for d in corpus])
+    bm25 = (_BM25([(d["_id"], doc_text[d["_id"]]) for d in corpus])
+            if pool_method == "bm25" else None)
 
     rng = random.Random(seed)
     qids = [q for q in by_q if q in qrels and qrels[q]]

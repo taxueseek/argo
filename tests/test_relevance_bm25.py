@@ -172,3 +172,28 @@ def test_open_qrels_bm25_beats_coverage_on_scientific_abstracts():
     assert b0["n"] >= 50
     assert b0["ndcg"] > base["ndcg"] + 0.05, (
         f"开放 qrels 上 BM25 增益消失：coverage={base['ndcg']} b0={b0['ndcg']}")
+
+
+def test_v2_escape_hatch_not_broken_by_domain_default_bm25(monkeypatch):
+    """ARGO_RELEVANCE_V2=0 逃生门在 academic 域也必须回退旧单字覆盖率，不因口径错位反转排序。"""
+    import search_rank as sr
+
+    monkeypatch.setenv("ARGO_RELEVANCE_V2", "0")
+    monkeypatch.delenv("ARGO_RELEVANCE_BM25", raising=False)
+    q = "量子计算 Python"
+    docs = [
+        {"title": "量子计算原理与量子比特综述", "snippet": "系统介绍量子计算与表面码纠错",
+         "url": "https://arxiv.org/abs/1", "source": "arxiv"},
+        {"title": "Python 列表推导式教程", "snippet": "Python 基础语法与入门示例",
+         "url": "https://arxiv.org/abs/2", "source": "arxiv"},
+    ]
+    ranked = sr.local_five_dim_rerank(q, [dict(d) for d in docs], domain="academic")
+    assert "量子计算" in ranked[0]["title"], (
+        f"V2=0 下 academic 域 BM25 错位导致中文主词文档被反超: {ranked[0]['title']}")
+
+
+def test_eval_reranker_restores_global_bm25_b():
+    """eval_reranker 结束后必须恢复 rs._BM25_B，不得把全局默认 b=0 污染成 0.75。"""
+    before_b = rs._BM25_B
+    rie.eval_reranker([], "judged", None, 10, [-1.0, 0.75], {})
+    assert rs._BM25_B == before_b

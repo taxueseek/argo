@@ -51,7 +51,11 @@ import urllib.request
 from typing import Any
 
 from engine_env import allowed_placeholders_for, build_child_env
-from engine_budget import remaining as _budget_remaining
+from engine_budget import (
+    BudgetExhausted,
+    clamp_timeout as _clamp_timeout,
+    remaining as _budget_remaining,
+)
 from engines_base import (
     _apply_url_kind,
     _ensure_engine_source,
@@ -197,6 +201,9 @@ class _StdioChannel:
 
     def _exchange(self, payload: dict[str, Any], *, notify: bool) -> dict[str, Any] | None:
         assert self._proc.stdin is not None and self._proc.stdout is not None
+        left_budget = _budget_remaining()
+        if not notify and left_budget is not None and left_budget <= 0:
+            raise TimeoutError(f"MCP stdio 响应超时（工具 {payload.get('method')}）")
         self._proc.stdin.write(json.dumps(payload) + "\n")
         self._proc.stdin.flush()
         if notify:
@@ -420,6 +427,11 @@ def _build_mcp_engine(spec: dict[str, Any]) -> Any:
                         args[k] = resolved
         channel: Any
         if transport == "stdio":
+            try:
+                to = _clamp_timeout(to)
+            except BudgetExhausted as e:
+                _get_logger().warning(f"引擎 {eng} MCP 调用失败: {type(e).__name__}: {e}")
+                return []
             channel = _StdioChannel(command, env, to)
         else:
             channel = _HttpChannel(str(spec.get("url")), headers, to, eng=eng)

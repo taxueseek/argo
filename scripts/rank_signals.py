@@ -470,11 +470,11 @@ def apply_bm25_relevance(
 
     ``weight=0`` 时逐位等价于 `score_relevance`（逃生门，由测试锁定）。
     """
-    from_coverage = [score_relevance(set(query_units or relevance_units(query)),
-                                     t, s) for t, s in docs]
+    q_units = set(query_units) if query_units is not None else set(relevance_units(query))
+    from_coverage = [score_relevance(q_units, t, s) for t, s in docs]
     if weight <= 0:
         return from_coverage
-    bm = bm25_relevance_scores(query, docs, query_units=query_units)
+    bm = bm25_relevance_scores(query, docs, query_units=q_units)
     if not any(b > 0 for b in bm):
         return from_coverage
     w = max(0.0, min(1.0, weight))
@@ -486,10 +486,9 @@ def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,
                              query_units: set[str] | None = None,
                              domain: str = "general",
                              ) -> list[float] | None:
-    """精排相关性维度单一取值入口：开关关返回 None（调用方回退覆盖率），
-    开时返回混合分。分派与混合公式都收在此（search_rank 只调本函数），
-    「按域默认」（2026-11-30 二次定案）与权重算式各只有一个真源。"""
-    if not relevance_bm25_enabled(domain):
+    """精排相关性维度单一取值入口：V2 逃生门关或 BM25 关返回 None（回退覆盖率），
+    开时返回混合分；按域默认与混合算式各只有一个真源。"""
+    if not relevance_v2_enabled() or not relevance_bm25_enabled(domain):
         return None
     return apply_bm25_relevance(query, docs, query_units=query_units)
 

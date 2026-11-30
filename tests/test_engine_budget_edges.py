@@ -162,3 +162,27 @@ def test_mcp_stdio_close_reaps_process_and_closes_pipes():
     ch.close()
     assert ch._proc.poll() is not None, "子进程未被 wait() 回收"
     assert ch._proc.stdin.closed and ch._proc.stdout.closed
+
+
+def test_mcp_stdio_skips_spawn_when_budget_exhausted(monkeypatch):
+    """引擎预算不足 MIN_ATTEMPT_S 时不得再 Popen 拉起 MCP stdio 子进程。"""
+    import engines_mcp
+
+    spawned: list = []
+
+    def _boom_popen(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("预算已耗尽时不应拉起子进程")
+
+    monkeypatch.setattr(engines_mcp.subprocess, "Popen", _boom_popen)
+    eng = engines_mcp._build_mcp_engine({
+        "_name": "test_mcp",
+        "type": "mcp",
+        "transport": "stdio",
+        "command": [sys.executable, "-c", "pass"],
+        "tool": "search",
+        "timeout": 5,
+    })
+    with eb.bind_budget(0.05):
+        out = eng("hello", n=3)
+    assert out == [] and not spawned

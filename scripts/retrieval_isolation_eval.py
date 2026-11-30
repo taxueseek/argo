@@ -233,6 +233,7 @@ def eval_reranker(cases: list[dict], label_mode: str, oracle: str | None,
     variants: dict[str, list[float]] = {}
     churn_rows: dict[str, list[dict]] = {}
     prev_env = os.environ.get("ARGO_RELEVANCE_BM25")
+    prev_b = rs._BM25_B
 
     try:
         # b < 0 表示「关掉 BM25，纯覆盖率」，作为对照基线
@@ -262,6 +263,7 @@ def eval_reranker(cases: list[dict], label_mode: str, oracle: str | None,
                     churn_rows.setdefault(name, []).append(
                         {"id": case["id"], "top": _urls(ranked)[:5]})
     finally:
+        rs._BM25_B = prev_b
         if prev_env is None:
             os.environ.pop("ARGO_RELEVANCE_BM25", None)
         else:
