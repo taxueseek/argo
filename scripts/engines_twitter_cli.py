@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as day_time, timedelta, timezone
 from pathlib import Path
 
+from engine_budget import BudgetExhausted, clamp_timeout
 from engine_env import build_child_env
 
 _HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}")
@@ -139,7 +140,11 @@ def _build_twitter_cli_engine(spec):
             if remaining <= 0:
                 return _error("twitter-cli search timed out")
             try:
-                response = subprocess.run(_args(binary, c, count), env=env, timeout=remaining,
+                eff_timeout = clamp_timeout(remaining)
+            except BudgetExhausted:
+                return _error("twitter-cli search timed out")
+            try:
+                response = subprocess.run(_args(binary, c, count), env=env, timeout=eff_timeout,
                                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                           stderr=subprocess.DEVNULL, check=False)
             except FileNotFoundError:

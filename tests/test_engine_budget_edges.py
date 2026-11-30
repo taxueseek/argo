@@ -87,3 +87,78 @@ def test_host_throttle_semaphore_wait_respects_budget():
     worker.join(timeout=1.0)
     assert not acquired.is_set(), "释放名额后预算已尽的请求仍被放行"
     assert len(errors) == 1 and isinstance(errors[0], eb.BudgetExhausted), errors
+
+
+def test_curl_post_subsecond_timeout_does_not_pass_zero(monkeypatch):
+    """curl_post 剩余预算 <1s 时不得传 --max-time 0（curl 语义=无限超时）。"""
+    import http_curl
+
+    seen_cmd: list[list[str]] = []
+
+    class _Done:
+        stdout = b"ok\n200\nhttps://example.com\ntext/plain"
+
+    def _fake_run(cmd, **_kw):
+        seen_cmd.append(list(cmd))
+        return _Done()
+
+    monkeypatch.setattr(http_curl.subprocess, "run", _fake_run)
+    monkeypatch.setattr(http_curl, "_proxy_arg", lambda _u: None)
+
+    with eb.bind_budget(0.6):
+        res = http_curl.curl_post("https://example.com/p", b"a=1", 0.6, {})
+    assert res["status"] == 200
+    assert seen_cmd, "未触发 curl 调用"
+    idx = seen_cmd[0].index("--max-time")
+    max_time_arg = seen_cmd[0][idx + 1]
+    assert max_time_arg != "0", f"亚秒级超时被截成 0（无限等待）: {seen_cmd[0]}"
+    assert 0.1 <= float(max_time_arg) <= 0.65
+
+    # 预算耗尽（< MIN_ATTEMPT_S）时不得再拉起 curl 子进程
+    seen_cmd.clear()
+    with eb.bind_budget(0.05):
+        res2 = http_curl.curl_post("https://example.com/p", b"a=1", 5.0, {})
+    assert res2["status"] == 0 and not seen_cmd
+
+
+def test_twitter_cli_respects_engine_budget(monkeypatch):
+    """twitter_cli 子进程必须受外层 engine_budget 约束：耗尽不拉起、在途夹紧。"""
+    import engines_twitter_cli as etc
+
+    seen_timeouts: list[float] = []
+
+    class _Done:
+        returncode = 0
+        stdout = b'{"ok": true, "schema_version": "1", "data": []}'
+
+    def _fake_run(_cmd, **kw):
+        seen_timeouts.append(float(kw["timeout"]))
+        return _Done()
+
+    monkeypatch.setattr(etc.shutil, "which", lambda _name: sys.executable)
+    monkeypatch.setattr(etc, "build_child_env",
+                        lambda _eng, _spec, extra_env=None: {
+                            "TWITTER_AUTH_TOKEN": "tok", "TWITTER_CT0": "ct0",
+                        })
+    monkeypatch.setattr(etc.subprocess, "run", _fake_run)
+
+    fn = etc._build_twitter_cli_engine({"timeout": 20})
+    with eb.bind_budget(0.8):
+        fn("python", n=3)
+    assert len(seen_timeouts) == 1 and seen_timeouts[0] <= 0.85
+
+    seen_timeouts.clear()
+    with eb.bind_budget(0.05):
+        out = fn("python", n=3)
+    assert not seen_timeouts, "预算耗尽时不应再拉起 twitter-cli 子进程"
+    assert out and "timed out" in out[0].get("error", "")
+
+
+def test_mcp_stdio_close_reaps_process_and_closes_pipes():
+    """_StdioChannel.close() 必须回收子进程并关闭 stdin/stdout 管道防泄漏。"""
+    from engines_mcp import _StdioChannel
+
+    ch = _StdioChannel([sys.executable, "-c", "import time; time.sleep(30)"], {}, 0.5)
+    ch.close()
+    assert ch._proc.poll() is not None, "子进程未被 wait() 回收"
+    assert ch._proc.stdin.closed and ch._proc.stdout.closed

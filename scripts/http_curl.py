@@ -18,7 +18,7 @@ from __future__ import annotations
 import subprocess
 import time
 
-from engine_budget import curl_proc_timeout
+from engine_budget import BudgetExhausted, clamp_timeout, curl_proc_timeout
 
 try:
     from charset_decode import decode_response_body
@@ -64,8 +64,15 @@ def curl_get(url: str, timeout: float, headers: dict[str, str]) -> dict:
                 "elapsed_ms": int((time.time() - start) * 1000),
                 "error": "重定向目标被 SSRF 防护拦截"}
 
+    try:
+        eff_to = clamp_timeout(timeout)
+    except BudgetExhausted as e:
+        return {"status": 0, "headers": {}, "text": "", "url": url,
+                "elapsed_ms": int((time.time() - start) * 1000),
+                "error": str(e)[:200]}
+
     cmd = ["curl", "-s", "--compressed", "--max-redirs", "0", "--max-time",
-           f"{float(timeout):.2f}",
+           f"{max(0.1, float(eff_to)):.2f}",
            "-w", "\\n%{http_code}\\n%{url_effective}\\n%{content_type}"]
     proxy = _proxy_arg(final_url)
     if proxy:
@@ -76,7 +83,7 @@ def curl_get(url: str, timeout: float, headers: dict[str, str]) -> dict:
     try:
         # bytes 模式收 stdout：text=True 会把 GBK body 在这里先解坏，再想嗅探
         # 就晚了一步。body 编码统一交给 decode_response_body 处理。
-        r = subprocess.run(cmd, capture_output=True, timeout=curl_proc_timeout(timeout))
+        r = subprocess.run(cmd, capture_output=True, timeout=curl_proc_timeout(eff_to))
         status, effective_url, text = _parse_output((r.stdout or b"").strip(), url)
         return {"status": status, "headers": {}, "text": text, "url": effective_url,
                 "elapsed_ms": int((time.time() - start) * 1000),
@@ -89,7 +96,14 @@ def curl_get(url: str, timeout: float, headers: dict[str, str]) -> dict:
 def curl_post(url: str, payload: bytes | None, timeout: float,
               headers: dict[str, str]) -> dict:
     """POST 回退（brotli 不可用时）。payload 恒为 bytes，stdout 同样收 bytes。"""
-    cmd = ["curl", "-s", "--compressed", "--max-time", str(int(timeout)),
+    try:
+        eff_to = clamp_timeout(timeout)
+    except BudgetExhausted as e:
+        return {"status": 0, "headers": {}, "text": "", "url": url,
+                "elapsed_ms": 0, "error": str(e)[:200]}
+
+    # 浮点 --max-time 与 curl_get 同口径：int(<1)==0 在 curl 中意为禁用超时（无限等待）。
+    cmd = ["curl", "-s", "--compressed", "--max-time", f"{max(0.1, float(eff_to)):.2f}",
            "-X", "POST",
            "-w", "\\n%{http_code}\\n%{url_effective}\\n%{content_type}"]
     # 出口调度与 GET 同一判据：此前这条分支漏了 resolve_proxy，
@@ -104,7 +118,7 @@ def curl_post(url: str, payload: bytes | None, timeout: float,
     cmd.append(url)
     try:
         r = subprocess.run(cmd, input=payload, capture_output=True,
-                           timeout=curl_proc_timeout(timeout))
+                           timeout=curl_proc_timeout(eff_to))
         status, _effective_url, text = _parse_output((r.stdout or b"").strip(), url)
         return {"status": status, "headers": {}, "text": text, "url": url,
                 "elapsed_ms": 0, "from_cache": False}

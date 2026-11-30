@@ -277,6 +277,16 @@ class _StdioChannel:
             self._proc.kill()
         except OSError:
             pass
+        try:
+            self._proc.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        for stream in (getattr(self._proc, "stdin", None), getattr(self._proc, "stdout", None)):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
 
 
 # ── 内容层：MCP 结果 → argo 标准条目 ─────────────────────────────────────────
