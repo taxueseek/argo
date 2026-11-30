@@ -161,7 +161,7 @@ python3 scripts/wide_research.py merge --run-dir <dir> --tracks '<json>' \
 
 `merge` 负责：URL 归一去重（小写、去 #fragment、去尾 /）→ 全局账本 S1..Sn（仅 http(s) 入账）→ 门禁（`no_sources` / `no_completed_tracks` / `partial_track_failure` / `no_high_confidence_sources` / `high_uncertainty`）→ 报告落盘。综合正文由 Agent 先读账本写 `synthesis.json`（`answer` 引用 `[S1]` 编号、`executive_summary`/`caveats`/`unanswered_questions`），再带 `--synthesis` 重跑 merge 定稿门禁。
 
-**引用句绑定门禁（可选，`--cite-bind`）**：定稿前加 `--cite-bind`，merge 先把 `answer` 按句切开，核验每句引用标记是否能与账本对得上：标记无来源（`dangling`）、数字串未在来源 claim/excerpt 完整出现（`unsupported`）、引号内容未逐字出现（`quote_mismatch`）三类硬失败写入 `quality_gate_results.failures`，cap 降 `low`，进程退出码 1；纯叙述句无数字/引号锚点记 `needs_review`（cap `medium`），数字与引号全部逐字命中记 `auto_pass`。判定明细落 `<run-dir>/cite-bind.json`，pointer 交付带 `cite_bind_verdicts` / `citations_for_review`，不把明细回灌主会话。也可单独跑 `python3 scripts/cite_bind.py --report <md> --ledger <json>`。门禁只做机械匹配，语义正确性仍由 Agent 负责。
+**引用句绑定门禁（可选，`--cite-bind`）**：定稿前加 `--cite-bind`，merge 先把即将落盘的正文（`executive_summary` 加 `answer`；未给 answer 时用轨道摘要回退）按句切开。同句内每一个引用标记都要能对上账本；数字与引号对照的是该句已解析来源 claim/excerpt 的并集，不把锚点指派给第一个标记。标记无来源（`dangling`）、数字串未在并集里完整出现（`unsupported`）、引号内容未逐字出现（`quote_mismatch`）三类硬失败写入 `quality_gate_results.failures`，cap 降 `low`，进程退出码 1；纯叙述句无数字/引号锚点记 `needs_review`（cap `medium`），数字与引号全部逐字命中记 `auto_pass`。`verdicts` 与 `hard_failure` 覆盖全部句子，`findings` 最多 40 条。判定明细落 `<run-dir>/cite-bind.json`，pointer 交付带 `cite_bind_verdicts` / `citations_for_review`，不把明细回灌主会话。也可单独跑 `python3 scripts/cite_bind.py --report <md> --ledger <json>`。门禁只做机械匹配，语义正确性仍由 Agent 负责。DSH 宿主的 `wide_research` 工具走插件内合成，不经过这条 `--cite-bind`。
 
 ### worker 提示模板（派子代理时逐条对齐）
 

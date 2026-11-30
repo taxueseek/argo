@@ -509,6 +509,17 @@ def cmd_merge(args: argparse.Namespace) -> int:
         caveats = _parse_lines(args.caveats)
         unanswered = _parse_lines(args.unanswered)
 
+    # 门禁必须核即将落盘的正文。未给 answer 时，报告会回退成轨道摘要；
+    # 若先核空 answer，轨道摘要里的悬空引用会在已通过的门禁后面进报告。
+    pointer_only = bool(getattr(args, "pointer_only", False))
+    write_report = bool(args.write_report or pointer_only)
+    if write_report and not answer:
+        answer = "\n\n".join(
+            f"### {row['track_id']}\n{row['summary']}"
+            + ("".join(f"\n- {f}" for f in row["findings"]))
+            for row in ledger if not row["error"]
+        )
+
     cite_bind: dict[str, Any] | None = None
     cite_bind_path: str | None = None
     if getattr(args, "cite_bind", False):
@@ -604,18 +615,9 @@ def cmd_merge(args: argparse.Namespace) -> int:
             gates["conclusion_cap"] = engine_states.CONCLUSION_CAP_MEDIUM
 
     warnings = [w["detail"] for w in gates["warnings"]]
-    pointer_only = bool(getattr(args, "pointer_only", False))
-    write_report = bool(args.write_report or pointer_only)
     report = ""
     report_path = None
     if write_report:
-        if not answer:
-            # 没有综合正文时，报告至少承载账本与警告，供人工/后续核验。
-            answer = "\n\n".join(
-                f"### {row['track_id']}\n{row['summary']}"
-                + ("".join(f"\n- {f}" for f in row["findings"]))
-                for row in ledger if not row["error"]
-            )
         report = render_report(
             args.question or "Wide Research",
             summary,

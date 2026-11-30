@@ -12,8 +12,13 @@
 
 输出 JSON（stdout）：
   {"total": N, "verdicts": {"auto_pass":..,"needs_review":..,
-    "unsupported":..,"dangling":..}, "findings":[{sentence, marker,
-    resolved_url, verdict, reason}, ...], "hard_failure": bool}
+    "unsupported":..,"dangling":..,"quote_mismatch":..},
+   "findings":[{sentence, marker, resolved_url, verdict, reason}, ...],
+   "hard_failure": bool, "truncated": bool}
+
+同句内每一个引用标记都要能对上账本。数字与引号对照的是该句已解析来源
+claim/excerpt 的并集，不把锚点指派给句中第一个标记。findings 最多保留
+40 条，且样本里要能看见硬失败；verdicts 与 hard_failure 覆盖全部句子。
 """
 
 from __future__ import annotations
@@ -54,6 +59,15 @@ VERDICT_UNSUPPORTED = engine_states.PROBE_UNSUPPORTED
 
 _MAX_FINDINGS = 40
 _MAX_SENTENCE = 500
+_HARD_VERDICTS = ("dangling", VERDICT_UNSUPPORTED, "quote_mismatch")
+# 一句一个判定。悬空标记优先于锚点未命中：标记对不上时，数字再对也不能放行。
+_VERDICT_RANK = {
+    "auto_pass": 0,
+    "needs_review": 1,
+    "quote_mismatch": 2,
+    VERDICT_UNSUPPORTED: 3,
+    "dangling": 4,
+}
 
 
 def _clip(text: str, limit: int = _MAX_SENTENCE) -> str:
@@ -119,77 +133,124 @@ def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | Non
     return None
 
 
+def _unique_markers(sentence: str) -> list[str]:
+    markers: list[str] = []
+    for raw in _MARKER_RE.findall(sentence):
+        key = raw.upper()
+        if key not in markers:
+            markers.append(key)
+    return markers
+
+
+def _contains_number(body: str, token: str) -> bool:
+    """完整数字串命中。拒绝「18%」命中「118%」、「100」命中「1000」或「100.5」。"""
+    start = 0
+    while True:
+        index = body.find(token, start)
+        if index < 0:
+            return False
+        before = body[index - 1] if index else ""
+        after_at = index + len(token)
+        after = body[after_at] if after_at < len(body) else ""
+        longer_before = before.isdigit() or (before in {".", ","} and index >= 2 and body[index - 2].isdigit())
+        longer_after = after.isdigit() or (
+            after in {".", ","} and after_at + 1 < len(body) and body[after_at + 1].isdigit()
+        )
+        if not longer_before and not longer_after:
+            return True
+        start = index + 1
+
+
+def _anchor_issue(body: str, numeric: list[str], quoted: list[str]) -> tuple[str | None, str]:
+    """锚点对照已解析来源的并集。正文为空时不把缺数字说成伪造。"""
+    if not body.strip():
+        return "needs_review", "来源无 claim/excerpt，无法机器核验"
+    for token in numeric:
+        if not _contains_number(body, token):
+            return VERDICT_UNSUPPORTED, f"数字串「{token}」未在来源 claim/excerpt 完整出现"
+    for quote in quoted:
+        if quote not in body:
+            return "quote_mismatch", f"引号内容「{_clip(quote, 60)}」未在来源 claim/excerpt 逐字出现"
+    return None, ""
+
+
+def _store_finding(findings: list[dict[str, Any]], finding: dict[str, Any]) -> bool:
+    """明细最多 40 条。超出后仍用硬失败替换样本里的软判定，避免样本全是通过句。"""
+    if len(findings) < _MAX_FINDINGS:
+        findings.append(finding)
+        return False
+    if finding["verdict"] in _HARD_VERDICTS:
+        for index in range(len(findings) - 1, -1, -1):
+            if findings[index]["verdict"] not in _HARD_VERDICTS:
+                findings[index] = finding
+                break
+    return True
+
+
 def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
     """逐句核验引用绑定。返回结构化判定，供 CLI 与 wide_research.merge 共用。
 
     规则（机械、可解释）：
-    - 句内有引用标记，账本无对应 key → dangling（硬失败）。
-    - 句内数字串在来源 claim/excerpt 缺失完整匹配 → unsupported（硬失败）。
-    - 句内引号内容在来源文本逐字缺失 → quote_mismatch（硬失败）。
-    - 来源 claim/excerpt 为空或全部数值无法机器判定 → needs_review（警告）。
+    - 句内每一个引用标记都要在账本里有 key；任一悬空 → dangling（硬失败）。
+    - 数字与引号对照该句已解析来源 claim/excerpt 的并集，不指派给第一个标记。
+    - 并集里缺完整数字串 → unsupported；缺逐字引号 → quote_mismatch。
+    - 来源正文为空，或纯叙述没有数字/引号锚点 → needs_review（警告）。
+    - 悬空与锚点缺失同时出现时，判定取更严的一档，原因两条都保留。
     - 以上全过 → auto_pass。
     """
     findings: list[dict[str, Any]] = []
     counts = {"auto_pass": 0, "needs_review": 0, VERDICT_UNSUPPORTED: 0,
               "dangling": 0, "quote_mismatch": 0}
     total = 0
+    truncated = False
 
     for raw_sentence in _sentences(text):
-        markers = _MARKER_RE.findall(raw_sentence)
+        markers = _unique_markers(raw_sentence)
         if not markers:
             continue
         # 去掉句内引用标记后再做数字/引号判定，防 [S1] 里的编号被识别成数字断言。
-        raw_sentence = _MARKER_RE.sub("", raw_sentence)
-        sentence = _clip(raw_sentence)
+        stripped = _MARKER_RE.sub("", raw_sentence)
+        sentence = _clip(stripped)
         total += 1
-        marker = markers[0].upper()
-        source = _resolve(sources, marker)
-        if source is None:
-            counts["dangling"] += 1
-            findings.append({
-                "sentence": sentence, "marker": marker, "resolved_url": "",
-                "verdict": "dangling", "reason": "引用标记在来源账本中无对应条目",
-            })
-            continue
 
-        body = _source_text(source)
-        url = str(source.get("url") or "")
+        resolved: list[dict[str, Any]] = []
+        dangling: list[str] = []
+        for marker in markers:
+            source = _resolve(sources, marker)
+            if source is None:
+                dangling.append(marker)
+            else:
+                resolved.append(source)
+
+        body = "\n".join(_source_text(source) for source in resolved)
         numeric = _numeric_claims(sentence)
         quoted = _quoted_claims(sentence)
-        verdict = "auto_pass"
+        hit: list[str] = []
         reasons: list[str] = []
-
-        if not body.strip():
-            verdict = "needs_review"
-            reasons.append("来源无 claim/excerpt，无法机器核验")
-        else:
-            for token in numeric:
-                if token not in body:
-                    verdict = VERDICT_UNSUPPORTED
-                    reasons.append(f"数字串「{token}」未在来源 claim/excerpt 完整出现")
-                    break
-            if verdict != VERDICT_UNSUPPORTED:
-                for quote in quoted:
-                    if quote not in body:
-                        verdict = "quote_mismatch"
-                        reasons.append(f"引号内容「{_clip(quote, 60)}」未在来源 claim/excerpt 逐字出现")
-                        break
-
-        if verdict == "auto_pass" and not numeric and not quoted:
+        if dangling:
+            hit.append("dangling")
+            reasons.append("引用标记 " + "、".join(dangling) + " 在来源账本中无对应条目")
+        if resolved:
+            issue, why = _anchor_issue(body, numeric, quoted)
+            if issue:
+                hit.append(issue)
+                reasons.append(why)
+        if not hit and not numeric and not quoted:
             # 纯叙述句且来源有正文：机器不判语义，标待复核而非自动放行。
-            verdict = "needs_review"
+            hit.append("needs_review")
             reasons.append("纯叙述句无数字/引号锚点，需人工复核语义")
 
+        verdict = max(hit, key=_VERDICT_RANK.__getitem__) if hit else "auto_pass"
         counts[verdict] += 1
-        findings.append({
+        finding = {
             "sentence": sentence,
-            "marker": marker,
-            "resolved_url": url,
+            "marker": dangling[0] if dangling else markers[0],
+            "resolved_url": str(resolved[0].get("url") or "") if resolved else "",
             "verdict": verdict,
             "reason": "；".join(reasons) or "数字与引号锚点逐字命中来源 claim/excerpt",
-        })
-        if len(findings) >= _MAX_FINDINGS:
-            break
+        }
+        if _store_finding(findings, finding):
+            truncated = True
 
     hard = counts["dangling"] + counts[VERDICT_UNSUPPORTED] + counts["quote_mismatch"]
     return {
@@ -197,6 +258,7 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
         "verdicts": counts,
         "findings": findings,
         "hard_failure": hard > 0,
+        "truncated": truncated,
     }
 
 

@@ -44,6 +44,18 @@ class TestCiteBind(unittest.TestCase):
         self.assertEqual(result["verdicts"]["auto_pass"], 2)
         self.assertFalse(result["hard_failure"])
 
+    def test_shorter_number_does_not_match_inside_a_longer_number(self):
+        """「18%」不得因为是「118%」的子串就放行。"""
+        sources = [{**SOURCES[0], "claim": "误差 118%", "excerpt": "另有 100.5 与 1000"}]
+        inside = check_report("误差 18% [S1]。", sources)
+        self.assertEqual(inside["verdicts"]["unsupported"], 1)
+        decimal = check_report("读数 100 [S1]。", sources)
+        self.assertEqual(decimal["verdicts"]["unsupported"], 1)
+        exact = check_report("误差 118% [S1]。", sources)
+        self.assertEqual(exact["verdicts"]["auto_pass"], 1)
+        prefixed = check_report("2026 年营收 100 亿元 [S1]。", SOURCES)
+        self.assertEqual(prefixed["verdicts"]["auto_pass"], 1)
+
     def test_forged_number_is_unsupported(self):
         result = check_report("年报显示营收同比 +99% [S1]。", SOURCES)
         self.assertEqual(result["verdicts"]["unsupported"], 1)
@@ -73,6 +85,34 @@ class TestCiteBind(unittest.TestCase):
         result = check_report("结论成立 [S1]。", SOURCES)
         self.assertEqual(result["verdicts"]["unsupported"], 0)
         self.assertEqual(result["verdicts"]["dangling"], 0)
+
+    def test_later_dangling_marker_is_not_hidden_by_first_cite(self):
+        """同句第二个标记悬空时必须硬失败。只看第一个标记会把 [S99] 放行。"""
+        result = check_report("营收同比 +18% [S1]，备忘录称一致 [S99]。", SOURCES)
+        self.assertEqual(result["verdicts"]["dangling"], 1)
+        self.assertEqual(result["verdicts"]["auto_pass"], 0)
+        self.assertTrue(result["hard_failure"])
+        self.assertEqual(result["findings"][0]["marker"], "S99")
+        self.assertIn("S99", result["findings"][0]["reason"])
+
+    def test_number_supported_by_later_marker_is_not_unsupported(self):
+        """数字在后一个已解析来源里时，不得因为第一个标记的正文没有该数字而误杀。"""
+        result = check_report("两源对照：规范见 RFC 8446 [S2]，营收同比 +18% [S1]。", SOURCES)
+        self.assertEqual(result["verdicts"]["auto_pass"], 1)
+        self.assertFalse(result["hard_failure"])
+        self.assertEqual(result["total"], 1)
+
+    def test_findings_cap_does_not_drop_a_later_hard_failure(self):
+        """明细上限只截样本。第 41 句悬空仍要计入 hard_failure，并出现在样本里。"""
+        text = ("营收同比 +18% [S1]。" * 40) + "悬空结论 [S99]。"
+        result = check_report(text, SOURCES)
+        self.assertEqual(result["total"], 41)
+        self.assertEqual(result["verdicts"]["auto_pass"], 40)
+        self.assertEqual(result["verdicts"]["dangling"], 1)
+        self.assertTrue(result["hard_failure"])
+        self.assertTrue(result["truncated"])
+        self.assertLessEqual(len(result["findings"]), 40)
+        self.assertTrue(any(item["verdict"] == "dangling" for item in result["findings"]))
 
 
 class TestCiteBindGate(unittest.TestCase):
@@ -126,6 +166,21 @@ class TestCiteBindCli(unittest.TestCase):
             self.assertEqual(bind["verdicts"]["unsupported"], 1)
             self.assertTrue(bind["hard_failure"])
             self.assertIn("cite_bind", out)
+
+    def test_merge_cite_bind_checks_track_fallback_body(self):
+        """未给 answer 时，落盘报告用轨道摘要。门禁必须核这段正文里的悬空标记。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            tracks_dir.mkdir()
+            (tracks_dir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "备忘称成立 [S99]。", "findings": ["f1"],
+                "sources": SOURCES,
+            }), encoding="utf-8")
+            proc = self._run_merge(tmp, "", "--write-report")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["cite_bind"]["verdicts"]["dangling"], 1)
+            self.assertEqual(out["quality_gate_results"]["conclusion_cap"], "low")
 
     def test_merge_cli_cite_bind_clean_answer_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
