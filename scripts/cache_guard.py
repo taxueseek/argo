@@ -71,8 +71,11 @@ _STATE_FAIL_STATUSES = frozenset({
 
 # 配额耗尽错误关键词（唯一来源）：classify_engine_outcome 的 quota-exhausted
 # 分类与自适应学习跳过逻辑共用。新增配额错误码（如新的 API 业务码）只改这里。
+# "enough money" 与 quota._looks_like_balance_error 用同一公共子串（2026-11-30
+# 对齐）：bocha 实际文案是 "You do not have enough money or package quota"，
+# 原词 "not enough money" 匹配不到它，此前只是靠同一句里的 "quota" 兜住。
 _QUOTA_ERROR_KEYWORDS = ("quota", "10406", "insufficient balance",
-                         "insufficient funds", "not enough money",
+                         "insufficient funds", "enough money",
                          "余额不足", "额度不足", "配额耗尽")
 
 # builder 路径漏到 status=error 的缺密钥形态：路由层 env 拦截覆盖不到

@@ -255,6 +255,23 @@ class QuotaRouteFixTests(unittest.TestCase):
             "正常空结果应进入 adaptive 的 empty 统计"
         )
 
+    def test_should_record_adaptive_skips_balance_error_without_status_code(self):
+        """余额不足文案按 "enough money" 子串识别，不依赖同句里的 quota / 403。
+
+        回归（2026-11-30）：cache_guard 词表原为 "not enough money"，而 bocha
+        实际文案是 "You do not have enough money"；此前只因同一句带 "quota"
+        与 "403" 才被兜住。去掉这两个词后旧词表识别不到，会把欠费记成失败。
+        旧实现下本用例失败。
+        """
+        from cache_guard import should_record_adaptive
+
+        self.assertFalse(
+            should_record_adaptive(
+                {"engine": "x", "status": "error"},
+                [{"error": "HTTP 200: You do not have enough money"}]),
+            "余额不足是账户状态，不得作为失败记入 adaptive"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
