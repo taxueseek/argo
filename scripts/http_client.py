@@ -266,6 +266,25 @@ class _HostBucket:
         self._last_dispatch = 0.0
         self._active = 0  # 在途 lease() 数：LRU 淘汰只踢零活跃的桶（见 host_throttle）
 
+    def _acquire_slot(self) -> None:
+        """获取并发名额；绑定引擎预算时，排队也必须在预算内收工。"""
+        left = _budget_remaining()
+        if left is None:
+            self._sem.acquire()
+            return
+        if left < _BUDGET_MIN_S:
+            raise BudgetExhausted(
+                f"域族并发等待超出剩余预算({max(0.0, left):.2f}s)")
+        # 给真正的 HTTP 请求留出最小尝试时间，不能把名额和请求都排到预算边缘。
+        deadline = time.monotonic() + (left - _BUDGET_MIN_S)
+        while True:
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                raise BudgetExhausted(
+                    f"域族并发等待超出剩余预算({max(0.0, left):.2f}s)")
+            if self._sem.acquire(timeout=wait):
+                return
+
     def _wait_slot(self) -> None:
         """取号-复核循环：用真实 now 推进下一允许时刻，防 sleep 过冲吃掉间隔。"""
         if self._interval <= 0:
@@ -288,7 +307,7 @@ class _HostBucket:
     @contextmanager
     def lease(self):
         """进入即拿并发名额并按最小间隔排期，退出释放。"""
-        self._sem.acquire()
+        self._acquire_slot()
         with self._lock:
             self._active += 1
         try:

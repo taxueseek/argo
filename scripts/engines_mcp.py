@@ -41,6 +41,7 @@ spec 契约（engines/specs/<engine_id>.yaml）::
 from __future__ import annotations
 
 import json
+import os
 import re
 import select
 import subprocess
@@ -180,6 +181,7 @@ class _StdioChannel:
 
     def __init__(self, command: list[str], env: dict[str, str], timeout: float) -> None:
         self._timeout = timeout
+        self._read_buffer = bytearray()
         self._proc = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -210,26 +212,39 @@ class _StdioChannel:
         left_budget = _budget_remaining()
         if left_budget is not None:
             deadline = min(deadline, time.monotonic() + max(0.0, float(left_budget)))
-        stream = self._proc.stdout
+        # select 只表示「有字节」，不表示「整行就绪」；TextIOWrapper.readline()
+        # 会等到换行/EOF，足以把截止期穿透到无限等待。绕过文本缓冲直接读 FD。
+        stream = getattr(self._proc.stdout, "buffer", self._proc.stdout)
         while True:
+            newline = self._read_buffer.find(b"\n")
+            if newline >= 0:
+                line = bytes(self._read_buffer[:newline])
+                del self._read_buffer[:newline + 1]
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except (json.JSONDecodeError, ValueError):
+                    continue
+                if isinstance(obj, dict) and obj.get("id") == payload.get("id"):
+                    return obj
+                continue
+
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             ready, _, _ = select.select([stream], [], [], min(remaining, 1.0))
             if not ready:
                 continue
-            line = stream.readline()
-            if not line:
+            # os.read 只读当前已就绪字节，不会像 readline 一样等半行补全。
+            chunk = os.read(stream.fileno(), 65536)
+            if not chunk:
+                if self._read_buffer:
+                    self._read_buffer.extend(b"\n")
+                    continue
                 break
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except (json.JSONDecodeError, ValueError):
-                continue
-            if isinstance(obj, dict) and obj.get("id") == payload.get("id"):
-                return obj
+            self._read_buffer.extend(chunk)
         raise TimeoutError(f"MCP stdio 响应超时（工具 {payload.get('method')}）")
 
     def handshake(self) -> None:

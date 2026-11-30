@@ -376,10 +376,11 @@ def test_mcp_stdio_exchange_shares_remaining_budget(monkeypatch):
 
     ch = _StdioChannel.__new__(_StdioChannel)
     ch._timeout = 5.0
+    ch._read_buffer = bytearray()
     r_fd, w_fd = os.pipe()
     ch._proc = type("P", (), {
         "stdin": io.StringIO(),
-        "stdout": open(r_fd, "r", encoding="utf-8", buffering=1),
+        "stdout": os.fdopen(r_fd, "rb", buffering=0),
     })()
     try:
         t0 = time.monotonic()
