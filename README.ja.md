@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.20.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.21.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 | バージョン | 主な変更点 |
 | :--- | :--- |
+| **v2.21.0** | **Budget-bounded execution, domain-aware BM25 relevance, staged deep |
 | **v2.20.0** | **Reliability over expansion: zero new sources, honest reporting end |
 | **v2.19.0** | **What's New**: |
 | **v2.18.0** | `--agent`・`--intent` ルーティング、統一 `fetch_dispatch`、`local-seek` シンボル精読と Workbench 連携、`@OMSociety` コミュニティ PR 4件統合（Zhihu 指定回答取得・X キーワード検証とフォールバック・画像メタデータ保持・ロック初期化修正、314ソース） |
@@ -97,15 +98,21 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 | **v2.13.0** | ドキュメント統合、22 ステートマシン SSOT、ディスパッチ待機改善 |
 
 <details>
-<summary>v2.20.0 リリース概要・機能サマリー</summary>
+<summary>v2.21.0 リリース概要・機能サマリー</summary>
 
-### 現時点の能力概要（v2.20.0）
+### 現時点の能力概要（v2.21.0）
+
+v2.21.0 ではウォールクロック予算ゲートを接続層とサブプロセス層まで徹底（多段リダイレクト・接続プール再利用・RSS・curl・リダイレクト解決・JS チャレンジ再試行・ローカル検索フォールバック・MCP stdio を網羅）、学術・医学ドメインでコーパス級 BM25（`ARGO_RELEVANCE_BM25`、SciFact +17.8% / NFCorpus +2.3%、アンカー保護付き）を既定有効化し、質問種別ごとの段階的ディープリサーチ、キー不要ソース 2 件（`youtube` / `appstore`、計 316 ソース）、CLI・MCP 共通の `content_trust`・`next_actions`・`grounding_delta` を追加しました。さらに金融ドメインの地名誤判定修正（1 件 → 5–8 件）、ポリシー連動キャッシュ、DSH プラグイン PR #61/#62（@OMSociety に感謝）、Official MCP Registry 向け `mcpName` を反映しています。
 
 v2.20.0 は新規ソースを追加せず、能力拡張から基盤の可用性と「正直な報告」へ重心を移しました：確定的に失敗したエンジンはリカバリ計画で自動スキップ（同一条件の実測で 32.7 秒 0 件 → 0.6 秒 5 件）、サーキットブレーク中のエンジンは日次上限付きプローブ階段（5 分 → 15 分 → 1 時間 → 6 時間 → 毎日）で自動復旧（修正前は最大 19 日間停滞の実測あり）、残高枯渇エンジンは段階的バックオフしチャージ後に自動再開。ドキュメントページの本文抽出が半分以上を黙って落とす問題を修正（実ページ 23 件で抽出量 ×1.25–×2.96、後退なし）、検索使用ログを全レコード脱敏に強化、深層リサーチに定足数ストラグラー打ち切りと明示的な Unresolved セクションを追加、外部 PR #59 を取り込み貢献者クレジットのリリースゲートを新設（@antonio-amore-akiki と @OMSociety に感謝）。
 
 v2.19.0 では Agent 向けコンパクト YAML 出力（`argo search --yaml`、サイズ 39.8%–46.7% 削減）とオフライン `--schema` を追加し、ローカルコード検索で識別子展開（`ARGO_LOCAL_FTS=1`、0.55ms ヒット）、コア定義優先順位付け、`--block` ワンホップ範囲取得（所要時間 -47.5%）、構文ベース構造検索（`ast-grep` 任意対応）を実現しました。さらに `argo table` 読み取り専用 SQL 分析・ローカル画像検索（`ARGO_LOCAL_IMAGE=1`）・ホットトピック検索修正・DSH プラグインの安定化（`plugin-fast-adapt` 継続最適化）を反映しています。
 
 v2.18.0 では Agent 向けエントリーポイント・専用 URL 取得・コミュニティ由来の SNS 検索を統合強化しました。`--agent` と `--intent` ルーティング（`intent_router.py`）、WeChat・X・arXiv・PDF を自動振り分けする `fetch_dispatch.py`、`local-seek` の `--outline` 範囲表示と `--symbol-body` 直読および Workbench 直結（`local-inspect`・`note-study`）、L2 変更検知テスト選択（`affected_tests.py`）を追加。さらに `@OMSociety` 氏による 4 件のコミュニティ PR（#52/#53/#54/#55：Zhihu 指定回答の本文・ページング要約取得、X キーワード検索検証と単体ポスト補完（313→314）、agent 出力での画像メタデータ保持、DSH 状態ロックディレクトリ初期化修正）を原作者署名付きで取り込みました。
+
+### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
+
+See [docs/RELEASE_NOTES_v2.21.0.md](docs/RELEASE_NOTES_v2.21.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.20.0: **Reliability over expansion: zero new sources, honest reporting end to end** — 
 
