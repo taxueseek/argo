@@ -277,3 +277,52 @@ def test_engines_base_run_clamps_subprocess_timeout(monkeypatch):
     with eb.bind_budget(0.05):
         assert ebase._run(["echo", "hi"], timeout=10.0, engine_name="cli_test") == ""
     assert seen_timeouts == []
+
+
+def test_local_search_subprocess_fallback_clamps_to_remaining_budget(monkeypatch):
+    """local_search 的进程内尝试 + subprocess 回退是串行双段，须共用一份预算。
+
+    回归 4d45d8d 的同根因：回退段拿全额 timeout，整次调用最坏 2× 预算。
+    """
+    import engines as eng
+
+    builder = eng._build_local_search_engine({
+        "cmd": ["fake-local-search"],
+        "search_args": ["{query}"],
+    })
+    # 进程内尝试必然失败 → 走回退
+    monkeypatch.setattr(eng, "_sys_path_tmp", lambda _p: _raise_import_error())
+
+    seen_timeouts: list[float] = []
+
+    class _FakeProc:
+        returncode = 0
+        stdout = "{}"
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen_timeouts.append(float(kw["timeout"]))
+        return _FakeProc()
+
+    import subprocess as _sp
+    monkeypatch.setattr(_sp, "run", fake_run)
+
+    with eb.bind_budget(1.2):
+        builder("q", timeout=10.0)
+    assert len(seen_timeouts) == 1 and seen_timeouts[0] <= 1.2 + 1e-6, seen_timeouts
+
+    # 预算已尽：不拉起注定超时的子进程
+    seen_timeouts.clear()
+    with eb.bind_budget(0.05):
+        builder("q", timeout=10.0)
+    assert seen_timeouts == [], seen_timeouts
+
+
+def _raise_import_error():
+    import contextlib
+
+    @contextlib.contextmanager
+    def _cm():
+        raise ImportError("force in-process attempt to fail")
+        yield
+    return _cm()

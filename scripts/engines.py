@@ -363,6 +363,15 @@ def _build_local_search_engine(spec: dict[str, Any]) -> Any:
         if not cmd:
             return []
         env = build_child_env("local_search", spec)
+        # 双段串行要共用一份预算：进程内尝试已按 total_budget=timeout 跑过，
+        # 回退再拿全额 timeout 就等于整次调用最多 2× 预算（与 4d45d8d 同根因）。
+        # 预算已尽时 clamp_timeout 抛 BudgetExhausted，由 @safe_search 记 warning
+        # 收工，不再拉起注定超时的子进程。
+        try:
+            from engine_budget import clamp_timeout as _clamp_budget
+            timeout = _clamp_budget(timeout, "local_search")
+        except ImportError:  # pragma: no cover - 模块缺失时不阻断引擎调用
+            pass
         proc = _subprocess.run(cmd + args, capture_output=True, text=True,
                                encoding="utf-8", errors="replace",
                                timeout=timeout, env=env)
