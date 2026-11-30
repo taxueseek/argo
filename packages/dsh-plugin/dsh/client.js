@@ -969,9 +969,20 @@ window.__ModuleLoader__.load({
       if (typeof window !== 'undefined' && typeof document !== 'undefined' && ctx.slots) {
         ctx.effect(() => {
           let disposed = false, unmount = null;
+          // 加载失败必须留一条可检索的告警：否则侧栏入口与划词浮层一起消失，
+          // 界面上只表现为「点了没反应」，排查时无从下手（外部反馈 issue #60 顺带发现）。
+          const reportMountFailure = (err) => {
+            try {
+              console.warn('[argo-dsh] 工作台前端加载失败，侧栏「Argo 搜索」与划词浮层不会出现：', err && err.message ? err.message : err);
+            } catch { /* 宿主无 console 时保持静默 */ }
+          };
           import('/argo/workbench-client.js').then((mod) => {
-            if (!disposed && typeof mod?.mountArgoWorkbench === 'function') unmount = mod.mountArgoWorkbench(ctx, react);
-          }).catch(() => {});
+            if (typeof mod?.mountArgoWorkbench !== 'function') {
+              reportMountFailure(new Error('模块未导出 mountArgoWorkbench'));
+              return;
+            }
+            if (!disposed) unmount = mod.mountArgoWorkbench(ctx, react);
+          }).catch(reportMountFailure);
           return () => { disposed = true; if (typeof unmount === 'function') unmount(); };
         }, 'argo-dsh: workbench');
       }

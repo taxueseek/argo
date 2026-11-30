@@ -839,6 +839,13 @@ export function mountArgoWorkbench(ctx, react) {
         if (text.length < 4 || text.length > 200) { setHit(null); return }
         const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null
         if (!range) { setHit(null); return }
+        // 输入框/可编辑区里的选中是用户在编辑自己的内容，弹「Argo 分析」既突兀又挡字。
+        const anchor = sel.anchorNode
+        const anchorEl = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)
+        if (anchorEl && typeof anchorEl.closest === 'function'
+          && anchorEl.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) {
+          setHit(null); return
+        }
         const rect = range.getBoundingClientRect()
         if (!rect || (rect.width === 0 && rect.height === 0)) { setHit(null); return }
         setHit({ text, top: Math.max(12, rect.top - 38), left: Math.min(window.innerWidth - 130, Math.max(12, rect.left)) })
@@ -866,9 +873,17 @@ export function mountArgoWorkbench(ctx, react) {
         const text = hit.text
         setHit(null)
         requestSearch(text, 'general')
+        // 打不开面板就等于「点了没反应」：失败要留痕，查询本身已进 pendingExternal，
+        // 用户手动打开侧栏「Argo 搜索」仍能看到这次结果。
         try {
-          ctx.get?.('layout')?.selectPanel?.('argo-workbench')
-        } catch { /* ignore */ }
+          const layout = ctx.get?.('layout')
+          if (typeof layout?.selectPanel === 'function') layout.selectPanel('argo-workbench')
+          else throw new Error('宿主未提供 layout.selectPanel')
+        } catch (err) {
+          try {
+            console.warn('[argo-dsh] 划词结果已缓存，但无法自动打开工作台：', err && err.message ? err.message : err)
+          } catch { /* 宿主无 console 时保持静默 */ }
+        }
       },
     }, resolveLang() === 'en' ? 'Argo Analyze' : 'Argo 分析')
   }
@@ -886,7 +901,11 @@ export function mountArgoWorkbench(ctx, react) {
         h('path', { d: 'M16.5 16.5 21 21' }),
         h('path', { d: 'M11 7.2 13.8 13.8 11 12.3 8.2 13.8 11 7.2Z', fill: '#ea580c', stroke: 'none' })),
     )),
-    ctx.slots.inject('global', () => ctx.slots.register({ name: 'global', key: 'argo-workbench-pill' }, SelectionPill)),
+    // 划词浮层落 shell.overlay（官方 frame-wide floating layer，list 槽位 → 必须给 id）。
+    // 槽位名必须与宿主声明逐字一致：inject 是声明感知订阅，名字写错时回调永不执行，
+    // 不报错也不打日志，功能静默消失（外部反馈 issue #60）。
+    // 已知边界：overlay 层 z-index 20 低于抽屉态侧栏 71，视口 <768px 且抽屉展开时会被遮住。
+    ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'argo-workbench-pill' }, SelectionPill)),
   ]
 
   return () => {
