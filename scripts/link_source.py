@@ -44,12 +44,15 @@ LOCAL_INSTALLS = SOURCE / "installs.local.yaml"
 def _load_local_targets() -> list[Path]:
     if not LOCAL_INSTALLS.exists():
         return []
+    # PyYAML 是在 yaml_load.load() **调用时**才 import 的，import 行本身不会抛；
+    # 只包 import 行等于没包（2026-11-30 系统 python3 无 yaml 时 --check 直接
+    # traceback）。把调用一起放进 try，缺件时降级为提示而不是整条命令崩掉。
     try:
         from yaml_load import load as _yaml_load
+        data = _yaml_load(LOCAL_INSTALLS) or {}
     except ImportError:
         print("[warn] 需要 PyYAML 才能读 installs.local.yaml", file=sys.stderr)
         return []
-    data = _yaml_load(LOCAL_INSTALLS) or {}
     raw = data.get("link_targets") or data.get("targets") or []
     if not isinstance(raw, list):
         return []
@@ -69,9 +72,9 @@ def _load_local_sub_links() -> list[tuple[Path, Path]]:
         return []
     try:
         from yaml_load import load as _yaml_load
+        data = _yaml_load(LOCAL_INSTALLS) or {}
     except ImportError:
         return []
-    data = _yaml_load(LOCAL_INSTALLS) or {}
     raw = data.get("sub_links") or {}
     if not isinstance(raw, dict):
         return []

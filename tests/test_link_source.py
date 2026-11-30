@@ -142,6 +142,35 @@ class TestResolveTargetsKeepsSymlink(unittest.TestCase):
             self.assertEqual(targets, [entry])
 
 
+class TestLocalInstallsWithoutYaml(unittest.TestCase):
+    """缺 PyYAML 时读 installs.local.yaml 要降级为空列表 + 提示，不能 traceback。
+
+    回归（2026-11-30）：yaml_load.load() 是在**调用时**才 import yaml，旧实现
+    只把 import 行包进 try，于是系统 python3（无 yaml）跑 `--check` 直接
+    ModuleNotFoundError 整条命令崩掉。旧实现下两个用例都抛异常。
+    """
+
+    def _patched(self, fn):
+        with TemporaryDirectory() as td:
+            installs = Path(td) / "installs.local.yaml"
+            installs.write_text("link_targets: [/nope]\n", encoding="utf-8")
+            err = io.StringIO()
+            with patch.object(link_source, "LOCAL_INSTALLS", installs), \
+                 patch("yaml_load.load", side_effect=ImportError("no yaml")), \
+                 contextlib.redirect_stderr(err):
+                out = fn()
+        return out, err.getvalue()
+
+    def test_targets_degrade_to_empty_with_hint(self):
+        out, err = self._patched(link_source._load_local_targets)
+        self.assertEqual(out, [])
+        self.assertIn("PyYAML", err)
+
+    def test_sub_links_degrade_to_empty(self):
+        out, _ = self._patched(link_source._load_local_sub_links)
+        self.assertEqual(out, [])
+
+
 class TestLinkOneRebuildsIndirect(unittest.TestCase):
     """间接链接必须被重建为直连（只替换 symlink，不动任何目录内容）。"""
 
