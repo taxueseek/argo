@@ -166,7 +166,8 @@ def _resolve_relative_paths(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def _validate_engine_paths(config: dict[str, Any]) -> dict[str, Any]:
+def _validate_engine_paths(config: dict[str, Any], *,
+                           check_optional_bins: bool = True) -> dict[str, Any]:
     """验证引擎 CLI 路径，不存在则标记为 disabled。
 
     相对路径一律以 config.yaml 所在目录为基准解析（不是进程 CWD）。外置 spec
@@ -175,6 +176,10 @@ def _validate_engine_paths(config: dict[str, Any]) -> dict[str, Any]:
     Path(cmd[-1]).exists() 判定，结果就随 CWD 变——实测同一份配置在仓库根
     目录下 165 个引擎可用、在 /tmp 下只剩 163（train/weather 被静默停用），
     一致性检查也随之红/绿漂移。
+
+    check_optional_bins=False 用于公开仓派生件校验（include_local=False）：
+    声明了 optional:true 的外部 CLI（如 youtube 的 rsrc）不因当前 CI 机器未装
+    该工具而改写声明态 enabled，消除本机与 CI 的派生件漂移。
     """
     base = CONFIG_PATH.parent
     for name, spec in config.get("engines", {}).items():
@@ -186,6 +191,10 @@ def _validate_engine_paths(config: dict[str, Any]) -> dict[str, Any]:
         cmd_path_str = cmd[-1]
         if cmd_path_str.startswith("--"):
             continue
+        if not check_optional_bins and "/" not in cmd_path_str and "\\" not in cmd_path_str:
+            reqs = spec.get("requires") or []
+            if any(isinstance(r, dict) and r.get("bin") == cmd_path_str and r.get("optional") for r in reqs):
+                continue
         cmd_path = Path(cmd_path_str).expanduser()
         if not cmd_path.is_absolute():
             cmd_path = base / cmd_path
@@ -506,7 +515,7 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
         mtime = st.st_mtime
     except OSError:
         if _config_cache is None:
-            base = _validate_engine_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG))))
+            base = _expand_value(json.loads(json.dumps(DEFAULT_CONFIG)))
             _config_cache = _merge_external_engines(base)
         return _config_cache
 
@@ -541,7 +550,7 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
             # 内容摘要也在缓存判断之前算：它是唯一的强判据（见 _config_content_digest）
             disk = _load_config_disk_cache(st, scan, _config_content_digest(st))
             if disk is not None:
-                _config_cache = _validate_engine_paths(disk)
+                _config_cache = disk
                 _config_mtime = combined_mtime
                 _config_load_error = None
                 return _config_cache
@@ -561,24 +570,24 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
             # 外置 spec 的 cmd 是相对路径 → 合并后必须再解析一次
             resolved = _resolve_relative_paths(resolved)
             _save_config_disk_cache(st, scan, _config_content_digest(st), resolved)
-            _config_cache = _validate_engine_paths(resolved)
+            _config_cache = resolved
             _config_mtime = combined_mtime
             _config_load_error = err
         elif _config_cache is None:
-            base = _validate_engine_paths(_resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG)))))
+            base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG))))
             _config_cache = _merge_external_engines(base)
     except ImportError as e:
         _config_load_error = str(e)
         import sys as _sys
         print(f"[unified-search] PyYAML 未安装，使用内置默认配置。安装：pip install pyyaml。原因：{e}", file=_sys.stderr)
         if _config_cache is None:
-            base = _validate_engine_paths(_resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG)))))
+            base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG))))
             _config_cache = _merge_external_engines(base)
         return _config_cache
     except Exception as e:
         _config_load_error = str(e)
         if _config_cache is None:
-            base = _validate_engine_paths(_resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG)))))
+            base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG))))
             _config_cache = _merge_external_engines(base)
     return _config_cache
 
@@ -587,14 +596,23 @@ def load_config(force: bool = False, *, include_local: bool = True) -> dict[str,
     """加载配置；默认并入 config.local.yaml 本机覆盖层（见该文件与 _merge_local_config）。
 
     include_local=False 用于派生**随公开仓发版**的产物（sync_backends 生成
-    engine_registry.yaml / quota_profiles.json）：本机状态不该进那两份派生件。
+    engine_registry.yaml / quota_profiles.json）：本机状态（覆盖层与 PATH 探测）
+    不该进那两份派生件。
 
-    覆盖层在缓存**之后**并入：磁盘/进程缓存存的是公共配置（本机状态不进缓存
-    键），覆盖层每次调用现并——它是小文件、深合并只碰重叠键，代价可忽略。这样
-    「本机状态」与「可缓存的公共配置」两层彻底分开，缓存才能被派生件安全复用。
+    覆盖层与本机 CLI 路径探测在缓存**之后**执行：磁盘/进程缓存存的是公共声明态，
+    保证公开仓一致性校验不受当前机器是否安装可选 CLI 影响。
     """
     cfg = _load_config_public(force)
-    return _merge_local_config(cfg) if include_local else cfg
+    copied = {
+        **cfg,
+        "engines": {
+            k: (dict(v) if isinstance(v, dict) else v)
+            for k, v in (cfg.get("engines") or {}).items()
+        },
+    }
+    if not include_local:
+        return _validate_engine_paths(copied, check_optional_bins=False)
+    return _validate_engine_paths(_merge_local_config(copied), check_optional_bins=True)
 
 
 def last_load_error() -> str | None:
