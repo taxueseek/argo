@@ -1253,7 +1253,7 @@ test('runNativeCall: an abort during the single-shot path kills the child and re
   const started = Date.now()
   setTimeout(() => controller.abort(), 60)
   await assert.rejects(
-    () => runNativeCall({ command: '/bin/sleep', args: ['3'] }, 25_000, controller.signal),
+    () => runNativeCall({ command: process.execPath, args: ['-e', 'setTimeout(() => {}, 3000)'] }, 25_000, controller.signal),
     (err) => err.code === 'WEB_ABORTED',
   )
   const elapsed = Date.now() - started
@@ -1333,7 +1333,7 @@ test('fetch: abort during the single-shot fallback is classified as aborted, not
         fallbackCalls += 1
         // 进入单发兜底后再触发 abort，消除「池路尚未失败就被外部定时 abort 抢先」的竞态抖动
         setTimeout(() => controller.abort(), 20)
-        return runNativeCall({ command: '/bin/sleep', args: ['3'] }, timeoutMs, signal)
+        return runNativeCall({ command: process.execPath, args: ['-e', 'setTimeout(() => {}, 3000)'] }, timeoutMs, signal)
       },
     }),
     (err) => {
@@ -1355,7 +1355,7 @@ test('pool: abort during connection establishment kills the child promptly', asy
   const controller = new AbortController()
   const started = Date.now()
   const p = nativeViaMcpPool(
-    { searchCommand: '/bin/sleep', searchArgs: ['30'], searchIdleMs: 0, searchConcurrency: 1, searchTimeoutMs: 30_000 },
+    { searchCommand: process.execPath, searchArgs: ['-e', 'setTimeout(() => {}, 30000)'], searchIdleMs: 0, searchConcurrency: 1, searchTimeoutMs: 30_000 },
     'argo_search',
     {},
     30_000,

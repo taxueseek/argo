@@ -1,5 +1,5 @@
 /* @taxueseek/argo-dsh — 浏览器端设置页与工作台入口（无需构建步骤）
- * 由 DSH ModuleLoader 以 lazy-CJS 加载，注册 settings.section / plugins.item，
+ * 由 DSH ModuleLoader 以 lazy-CJS 加载，注册 settings.section / plugins.detail.section，
  * 并在浏览器环境按需挂载 /argo/workbench-client.js 搜索分析工作台。 */
 window.__ModuleLoader__.load({
   id: '@taxueseek/argo-dsh',
@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
 
     const NS = 'wide-research';
     const SECTION_ID = 'argo';
+    const PACKAGE_NAME = '@taxueseek/argo-dsh';
+    const ownSubject = (s) => s !== null && typeof s === 'object' && (s.kind === 'bundle' || s.kind === 'row') && s.pkg !== null && typeof s.pkg === 'object' && s.pkg.name === PACKAGE_NAME;
 
     // 双语字典：[zh, en] 单源表，避免两份拷贝各自漂移
     const I18N = {
@@ -27,8 +29,14 @@ window.__ModuleLoader__.load({
       refused: ['宿主拒绝写入（可能只读或字段不可热更新）', 'Host refused the write (read-only or not live-editable)'],
       save: ['保存', 'Save'],
       saving: ['保存中…', 'Saving…'],
-      on: ['开', 'on'],
-      off: ['关', 'off'],
+      uiTitle: ['界面入口', 'Interface'],
+      uiHint: ['控制划词浮层与左侧栏图标；与工作台设置共用同一份配置，改动立即生效。', 'Control the selection pill and sidebar icon; shared with workbench settings and applied live.'],
+      pillLabel: ['选中文字时显示「Argo 分析」浮层', 'Show “Argo Analyze” pill on text selection'],
+      pillHint: ['在页面选中 4–200 个字符后显示浮动按钮，点击送进工作台。', 'Selecting 4–200 characters shows a floating button that sends text to the workbench.'],
+      sidebarLabel: ['左侧栏显示「Argo 搜索」图标', 'Show the “Argo Search” icon in the sidebar'],
+      sidebarHint: ['关闭后左侧栏不再出现该图标，工作台仍可用下面的按钮或划词浮层打开。', 'When off, the icon leaves the sidebar; open the workbench below or via the selection pill.'],
+      openWorkbenchLabel: ['打开搜索工作台', 'Open the workbench'],
+      openWorkbenchHint: ['工作台是独立面板，侧栏图标只是它的入口之一。', 'The workbench is its own panel; the sidebar icon is only one way in.'],
       showMore: ['显示更多', 'Show more'],
       showLess: ['收起', 'Show less'],
       tabAccess: ['接入', 'Access'],
@@ -60,7 +68,6 @@ window.__ModuleLoader__.load({
       matrixKeyless: ['免密层可用', 'Keyless Ready'],
       matrixPending: ['待配密钥', 'Key Required'],
       searchFilterPlaceholder: ['输入关键词快速筛选...', 'Filter by keyword or engine...'],
-      summary: ['Argo · web_search {search} · web_fetch {fetch} · 原生工具 {tools} 个 · 研究 {workers}/{max}', 'Argo · web_search {search} · web_fetch {fetch} · {tools} native tools · research {workers}/{max}'],
       accessTitle: ['接入方式', 'Access'],
       searchSeam: ['宿主 web_search 走 argo', 'Route host web_search to argo'],
       searchSeamHint: ['关闭后 web_search 回到宿主默认搜索后端（web 行 searchProvider）。', 'When off, web_search falls back to the host provider configured on the web row.'],
@@ -487,7 +494,6 @@ window.__ModuleLoader__.load({
       };
 
       useEffect(() => {
-        if (props.view === 'summary') return undefined;
         void refreshCredentials();
         const offs = [];
         if (props.remote && typeof props.remote.$on === 'function') {
@@ -497,7 +503,7 @@ window.__ModuleLoader__.load({
           if (typeof offRoute === 'function') offs.push(offRoute);
         }
         return () => { for (const off of offs) off(); };
-      }, [props.view, props.remote]);
+      }, [props.remote]);
 
       const edit = (key, text) => { dirty.current.add(key); setDraft((p) => ({ ...p, [key]: text })); };
       const report = (ok, text) => { setError(!ok); setMessage(text); };
@@ -670,14 +676,6 @@ window.__ModuleLoader__.load({
         return ok;
       });
 
-      if (props.view === 'summary') {
-        return t('summary')
-          .replace('{search}', value.searchProviderEnabled !== false ? t('on') : t('off'))
-          .replace('{fetch}', value.fetchProviderEnabled !== false ? t('on') : t('off'))
-          .replace('{tools}', String(asArray(value.nativeTools).length))
-          .replace('{workers}', String(asNumber(value.defaultWorkers, DEFAULTS.defaultWorkers)))
-          .replace('{max}', String(asNumber(value.maxWorkers, DEFAULTS.maxWorkers)));
-      }
       if (!ready) {
         return h('div', { style: S.wrap }, [
           h('h2', { key: 't', style: S.title }, t('title')),
@@ -911,6 +909,14 @@ window.__ModuleLoader__.load({
       }
 
       if (tab === 'research') panel.push(h(Card, { key: 'research', title: t('researchTitle') }, [...renderGroup('research'), saveBtn('research')]));
+      if (tab === 'advanced') panel.push(h(Card, { key: 'ui', title: t('uiTitle'), hint: t('uiHint') }, [
+        h(Switch, { key: 'pill', checked: value.selectionPill !== false, disabled, label: t('pillLabel'), hint: t('pillHint'), onChange: (n) => { void setField('selectionPill', n); } }),
+        h(Switch, { key: 'side', checked: value.sidebarEntry !== false, disabled, label: t('sidebarLabel'), hint: t('sidebarHint'), onChange: (n) => { void setField('sidebarEntry', n); } }),
+        h('div', { key: 'open', style: S.row }, [
+          h('div', { key: 'txt', style: { minWidth: 0 } }, [h('div', { key: 'l', style: S.label }, t('openWorkbenchLabel')), h('div', { key: 'h', style: S.sub }, t('openWorkbenchHint'))]),
+          h('button', { key: 'b', type: 'button', style: S.btn, onClick: () => { if (props.openWorkbench) props.openWorkbench(); } }, t('openWorkbenchLabel')),
+        ]),
+      ]));
       if (tab === 'advanced') panel.push(h(Card, { key: 'adv', title: t('advancedTitle') }, [
         ...renderGroup('advanced'), saveBtn('advanced'), h('div', { key: 'div', style: S.divider }),
         h('div', { key: 'struct', style: col(4) }, [h('span', { key: 'l', style: S.label }, t('structural')), h('span', { key: 'h', style: S.sub }, t('structuralHint')), h('span', { key: 'm', style: S.sub }, t('mcpHint'))]),
@@ -956,31 +962,27 @@ window.__ModuleLoader__.load({
       const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined);
       const credentials = ctx.remote ? ctx.remote.credentials : undefined;
       const label = () => (locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'Argo Search' : 'Argo 搜索');
-      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale });
-
+      const openWorkbench = () => {
+        try {
+          const layout = ctx.get?.('layout');
+          if (typeof layout?.selectPanel === 'function') layout.selectPanel('argo-workbench');
+          else console.warn('[argo-dsh] 无法打开工作台：宿主未提供 layout.selectPanel');
+        } catch (err) { try { console.warn('[argo-dsh] 打开工作台失败：', err?.message || err); } catch {} }
+      };
+      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale, openWorkbench });
       ctx.effect(() => ctx.configForms.whileServed([NS], () => {
         const offs = [
           ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: SECTION_ID, order: 26, label, inject: injected }, SafeArgoPanel)),
-          ctx.slots.inject('plugins.item', () => ctx.slots.register({ name: 'plugins.item', id: SECTION_ID, order: 50, label, inject: injected }, SafeArgoPanel)),
+          ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: SECTION_ID, order: 100, label, inject: injected }, (p) => (ownSubject(p && p.subject) ? h(SafeArgoPanel, p) : null))),
         ];
         return () => { for (const off of offs) if (typeof off === 'function') off(); };
       }), 'argo-dsh: settings page');
-
       if (typeof window !== 'undefined' && typeof document !== 'undefined' && ctx.slots) {
         ctx.effect(() => {
           let disposed = false, unmount = null;
-          // 加载失败必须留一条可检索的告警：否则侧栏入口与划词浮层一起消失，
-          // 界面上只表现为「点了没反应」，排查时无从下手（外部反馈 issue #60 顺带发现）。
-          const reportMountFailure = (err) => {
-            try {
-              console.warn('[argo-dsh] 工作台前端加载失败，侧栏「Argo 搜索」与划词浮层不会出现：', err && err.message ? err.message : err);
-            } catch { /* 宿主无 console 时保持静默 */ }
-          };
+          const reportMountFailure = (err) => { try { console.warn('[argo-dsh] 工作台前端加载失败，侧栏「Argo 搜索」与划词浮层不会出现：', err?.message || err); } catch {} };
           import('/argo/workbench-client.js').then((mod) => {
-            if (typeof mod?.mountArgoWorkbench !== 'function') {
-              reportMountFailure(new Error('模块未导出 mountArgoWorkbench'));
-              return;
-            }
+            if (typeof mod?.mountArgoWorkbench !== 'function') { reportMountFailure(new Error('模块未导出 mountArgoWorkbench')); return; }
             if (!disposed) unmount = mod.mountArgoWorkbench(ctx, react);
           }).catch(reportMountFailure);
           return () => { disposed = true; if (typeof unmount === 'function') unmount(); };

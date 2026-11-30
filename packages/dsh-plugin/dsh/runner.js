@@ -55,6 +55,9 @@ export const DEFAULTS = Object.freeze({
   fetchProviderId: 'argo',
   fetchTimeoutMs: 25_000,
   fetchMaxChars: 50_000,
+  // 客户端界面开关：dsh/client.js 的设置页与 dsh/workbench-client.js 的浮层、侧栏入口读同一份配置
+  selectionPill: true,
+  sidebarEntry: true,
   searchCommand: process.env.ARGO_SEARCH_PYTHON || 'npx',
   searchArgs: process.env.ARGO_SEARCH_MCP_SERVER
     ? [process.env.ARGO_SEARCH_MCP_SERVER]

@@ -27,7 +27,7 @@ const SLOTS_IN_USE = new Map([
   ['sidebar.panellist', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-sidebar' }],
   ['shell.overlay', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-layout' }],
   ['settings.section', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-settings' }],
-  ['plugins.item', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-plugin-manager' }],
+  ['plugins.detail.section', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-plugin-manager' }],
 ])
 
 const OPTION_BY_KIND = { list: 'id', keyed: 'key' }
@@ -126,4 +126,15 @@ test('热点刷新默认时刻在服务端与客户端只允许一个值', () =>
   const server = read('workbench-suggestions.js', /const DEFAULT_REFRESH_TIME = ['"]([^'"]+)['"]/)
   const client = read('workbench-client.js', /const DEFAULT_REFRESH_TIME = ['"]([^'"]+)['"]/)
   assert.equal(client, server, '客户端默认刷新时刻与服务端分叉，会导致首页显示与实际轮询时间不一致')
+})
+
+test('界面开关由配置驱动：侧栏按 sidebarEntry 注册，划词按 selectionPill 判断并订阅同步', () => {
+  const wb = readFileSync(join(DSH_DIR, 'workbench-client.js'), 'utf8')
+  assert.doesNotMatch(wb, /argo-workbench:prefs\.v1/, '划词开关不应再落 localStorage，统一走宿主配置')
+  assert.match(wb, /readSwitch\(ctx,\s*'selectionPill',\s*true\)/, '划词浮层必须读宿主配置 selectionPill')
+  assert.match(wb, /form\.subscribe\(\(\)\s*=>\s*setPillOn\(readSwitch\(ctx,\s*'selectionPill',\s*true\)\)\)/,
+    '工作台设置页的划词开关必须订阅配置变化，防止与宿主设置页分叉')
+  assert.match(wb, /const syncSidebar = \(\) => \{[\s\S]*readSwitch\(ctx,\s*'sidebarEntry',\s*true\)[\s\S]*sidebar\.panellist/,
+    '侧栏图标必须由 syncSidebar 按 sidebarEntry 决定注册与注销，不能退回无条件注册')
+  assert.match(wb, /form\.subscribe\(syncSidebar\)/, '侧栏开关必须订阅配置变化以实现热切换')
 })

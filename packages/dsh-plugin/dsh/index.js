@@ -139,6 +139,12 @@ export const Config = Schema === undefined ? undefined : Schema.object({
   fetchProviderEnabled: Schema.boolean().default(DEFAULTS.fetchProviderEnabled)
     .description('宿主 web_fetch 走 argo provider（启用需在 web 行 pin fetchProvider: argo）')
     .volatile(),
+  selectionPill: Schema.boolean().default(DEFAULTS.selectionPill)
+    .description('选中文字时显示「Argo 分析」浮层按钮')
+    .volatile(),
+  sidebarEntry: Schema.boolean().default(DEFAULTS.sidebarEntry)
+    .description('左侧栏显示「Argo 搜索」图标')
+    .volatile(),
   searchCommand: Schema.string().default(DEFAULTS.searchCommand)
     .description('argo MCP 入口命令（npx 或本机 python3）')
     .volatile(),

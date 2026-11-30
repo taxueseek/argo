@@ -10,7 +10,8 @@
 import { CSS, renderMarkdown } from '/argo/workbench-md.js'
 
 const STATE_KEY = 'argo-workbench:state.v1'
-const PREFS_KEY = 'argo-workbench:prefs.v1'
+// 界面开关存在宿主插件配置里（与设置页「高级」同一份），客户端只读快照、写回走配置服务
+const CONFIG_NS = 'wide-research'
 // 每日热点刷新时间选项与默认值(此前两处下拉手抄同一数组,2026-11-20 审计单源化;
 // 默认值须与 workbench-suggestions.js 的 DEFAULT_REFRESH_TIME 保持一致)
 const REFRESH_TIME_OPTIONS = ['07:00', '08:00', '08:30', '09:00', '12:00', '18:00', '20:00', '22:00']
@@ -108,6 +109,32 @@ function writeStorage(key, value) {
   } catch { /* ignore */ }
 }
 
+// 配置服务可能尚未挂载：拿不到表单时一律按默认值（开关全开）处理
+function configForm(ctx) {
+  try {
+    const service = ctx?.configForms ?? (typeof ctx?.get === 'function' ? ctx.get('configForms') : undefined)
+    return service?.get?.(CONFIG_NS)
+  } catch {
+    return undefined
+  }
+}
+
+function readSwitch(ctx, key, fallback) {
+  const snapshot = configForm(ctx)?.getSnapshot?.()
+  const value = snapshot && snapshot.value ? snapshot.value[key] : undefined
+  return value === undefined ? fallback : value !== false
+}
+
+async function writeSwitch(ctx, key, next) {
+  const form = configForm(ctx)
+  if (!form || typeof form.set !== 'function') return false
+  try {
+    return await form.set(key, next)
+  } catch {
+    return false
+  }
+}
+
 function formatInterval(mins) {
   if (mins >= 43200) return '每月一次'
   if (mins >= 10080) return '每周一次'
@@ -149,7 +176,12 @@ export function mountArgoWorkbench(ctx, react) {
 
   function WorkbenchApp() {
     const [initialSaved] = useState(() => readStorage(STATE_KEY, null))
-    const [prefs, setPrefs] = useState(() => readStorage(PREFS_KEY, { selection: true }))
+    const [pillOn, setPillOn] = useState(() => readSwitch(ctx, 'selectionPill', true))
+    useEffect(() => {
+      const form = configForm(ctx)
+      if (!form || typeof form.subscribe !== 'function') return undefined
+      return form.subscribe(() => setPillOn(readSwitch(ctx, 'selectionPill', true)))
+    }, [])
     const [lang, setLang] = useState(resolveLang)
     const [view, setView] = useState('home')
     const [input, setInput] = useState('')
@@ -497,10 +529,11 @@ export function mountArgoWorkbench(ctx, react) {
       } catch { /* ignore */ }
     }
 
-    const toggleSelectionPref = () => {
-      const next = { ...prefs, selection: !prefs.selection }
-      setPrefs(next)
-      writeStorage(PREFS_KEY, next)
+    const toggleSelectionPref = async () => {
+      const next = !pillOn
+      setPillOn(next)
+      const ok = await writeSwitch(ctx, 'selectionPill', next)
+      if (!ok) setPillOn(readSwitch(ctx, 'selectionPill', true))
     }
 
     const currentModeObj = ALL_MODES.find(m => m.id === mode) || CORE_MODES[0]
@@ -725,7 +758,7 @@ export function mountArgoWorkbench(ctx, react) {
         h('div', { style: { fontWeight: 600, marginBottom: '10px' } }, '工作台偏好与能力'),
         h('label', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', marginBottom: '8px' } },
           h('span', null, '对话划词浮层（Argo 分析）'),
-          h('input', { type: 'checkbox', checked: Boolean(prefs.selection), onChange: toggleSelectionPref })),
+          h('input', { type: 'checkbox', checked: Boolean(pillOn), onChange: toggleSelectionPref })),
         h('label', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', marginBottom: '8px' } },
           h('span', null, '登录态专业搜索（ego-search）'),
           h('input', { type: 'checkbox', checked: Boolean(healthInfo?.egoSearch?.enabled), onChange: toggleEgoSearch })),
@@ -832,8 +865,7 @@ export function mountArgoWorkbench(ctx, react) {
     useEffect(() => {
       let timerId = null
       const checkSelection = () => {
-        const prefs = readStorage(PREFS_KEY, { selection: true })
-        if (!prefs.selection) { setHit(null); return }
+        if (!readSwitch(ctx, 'selectionPill', true)) { setHit(null); return }
         const sel = window.getSelection?.()
         const text = sel ? String(sel.toString() || '').trim() : ''
         if (text.length < 4 || text.length > 200) { setHit(null); return }
@@ -890,17 +922,6 @@ export function mountArgoWorkbench(ctx, react) {
 
   const offs = [
     ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'argo-workbench' }, WorkbenchApp)),
-    ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
-      { name: 'sidebar.panellist', id: 'argo-workbench', order: 5, label: () => (resolveLang() === 'en' ? 'Argo Search' : 'Argo 搜索') },
-      ({ size = 20, active }) => h('svg', {
-        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-        stroke: active ? '#ea580c' : 'currentColor', strokeWidth: 1.8,
-        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-      },
-        h('circle', { cx: 11, cy: 11, r: 7 }),
-        h('path', { d: 'M16.5 16.5 21 21' }),
-        h('path', { d: 'M11 7.2 13.8 13.8 11 12.3 8.2 13.8 11 7.2Z', fill: '#ea580c', stroke: 'none' })),
-    )),
     // 划词浮层落 shell.overlay（官方 frame-wide floating layer，list 槽位 → 必须给 id）。
     // 槽位名必须与宿主声明逐字一致：inject 是声明感知订阅，名字写错时回调永不执行，
     // 不报错也不打日志，功能静默消失（外部反馈 issue #60）。
@@ -908,7 +929,37 @@ export function mountArgoWorkbench(ctx, react) {
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'argo-workbench-pill' }, SelectionPill)),
   ]
 
+  // 侧栏图标由配置开关决定：关掉后不注册，重新打开时当场补注册
+  let sidebarOff = null
+  let sidebarOn
+  const syncSidebar = () => {
+    const enabled = readSwitch(ctx, 'sidebarEntry', true)
+    if (enabled === sidebarOn) return
+    sidebarOn = enabled
+    if (enabled) {
+      sidebarOff = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+        { name: 'sidebar.panellist', id: 'argo-workbench', order: 5, label: () => (resolveLang() === 'en' ? 'Argo Search' : 'Argo 搜索') },
+        ({ size = 20, active }) => h('svg', {
+          width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+          stroke: active ? '#ea580c' : 'currentColor', strokeWidth: 1.8,
+          strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+        },
+          h('circle', { cx: 11, cy: 11, r: 7 }),
+          h('path', { d: 'M16.5 16.5 21 21' }),
+          h('path', { d: 'M11 7.2 13.8 13.8 11 12.3 8.2 13.8 11 7.2Z', fill: '#ea580c', stroke: 'none' })),
+      ))
+    } else if (typeof sidebarOff === 'function') {
+      sidebarOff()
+      sidebarOff = null
+    }
+  }
+  syncSidebar()
+  const form = configForm(ctx)
+  const unsubscribeSidebar = form && typeof form.subscribe === 'function' ? form.subscribe(syncSidebar) : undefined
+
   return () => {
     for (const off of offs) if (typeof off === 'function') off()
+    if (typeof sidebarOff === 'function') sidebarOff()
+    if (typeof unsubscribeSidebar === 'function') unsubscribeSidebar()
   }
 }
