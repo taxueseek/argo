@@ -136,8 +136,8 @@ def _connect() -> sqlite3.Connection:
 
 
 # ── 根因判定 ────────────────────────────────────────────────────────────────
-# 判据只用坏例自带的证据（kind / engine / detail），不联网、不读别的库。
-# 顺序即裁决：更具体的信号先于更泛的信号。
+# 判据只用坏例自带的证据（kind / detail），不联网、不读别的库。
+# 顺序即裁决：更具体的信号先于更泛的信号。query / engine 不参与文本匹配。
 
 # detail 里的关键词 → 根因。顺序即裁决，先命中先算。
 _DETAIL_RULES: tuple[tuple[str, str], ...] = (
@@ -205,8 +205,14 @@ def classify_root_cause(kind: str, detail: str, query: str = "",
     """按证据把一条坏例归到某个 root_cause（判不出返回 unattributed）。
 
     纯函数，不读 IO。返回值恒为 badcase_causes.ROOT_CAUSES 的成员。
+
+    只对 ``detail`` 做关键词匹配。``query`` / ``engine`` 保留在签名里是为了
+    调用方兼容，但**不参与匹配**：查询原文是用户任意文本，含 "timeout" /
+    "connection" / "429" 这类词时会被误归为网络或限流（2026-11-30 梳理发现，
+    对 678 条存量回放无变化，属防御性收口）；引擎名若要参与裁决，应走显式
+    映射表而不是子串匹配。
     """
-    text = f"{detail} {query} {engine}".lower()
+    text = str(detail or "").lower()
     for needle, cause in _DETAIL_RULES:
         if needle in text:
             return cause

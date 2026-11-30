@@ -154,6 +154,23 @@ def test_classify_root_cause_by_evidence():
         "engine_disabled"
 
 
+def test_classify_root_cause_ignores_query_and_engine_text():
+    """查询原文与引擎名不参与关键词匹配。
+
+    回归（2026-11-30）：旧实现把 query / engine 拼进待匹配文本，用户查
+    "VPN connection timeout" 就会被归为 network，查 "HTTP 429 是什么" 会被归为
+    rate_limited。detail 无线索时应落 unattributed 或 kind 兜底。
+    旧实现下本用例前两条断言失败。
+    """
+    f = badcase_ledger.classify_root_cause
+    assert f("query_error", "count=0", "VPN connection timeout 怎么解决",
+             "anysearch") == "unattributed"
+    assert f("query_error", "count=0", "HTTP 429 是意思", "exa") == "unattributed"
+    # detail 自带证据时照常裁决，不受 query 干扰
+    assert f("query_error", "anysearch: timeout", "连接超时 timeout",
+             "anysearch") == "network"
+
+
 def test_classify_root_cause_from_failure_kinds():
     """failure_kinds 是当前日志的语义主来源，必须能归因。
 
