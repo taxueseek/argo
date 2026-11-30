@@ -40,16 +40,48 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 _SKIP_PARTS = {"tests", "__pycache__", "node_modules", ".git", ".venv", ".trash",
-               "dist", "build"}
+               "dist", "build", "tmp"}
 _SUBPROCESS_FUNCS = {"run", "Popen", "check_output", "check_call", "call"}
 
 
-def _runtime_py_files() -> list[Path]:
+def _git_visible_py_files() -> list[Path] | None:
+    """仓库可见的 .py（已跟踪 ∪ 未跟踪但未被 .gitignore 忽略）；非 git 环境返回 None。
+
+    为什么不直接 rglob 全仓（2026-11-30）：本门禁是唯一一个扫 ROOT 的，其余
+    13 个门禁只扫 scripts/ 等具体目录。rglob 会把 .gitignore 里的 tmp/ 临时
+    脚本也扫进来——另一个会话放在 tmp/ 的 A/B 脚本让本地 pre-commit 直接红，
+    而这些文件永远不会进仓库。扫描范围应当由 .gitignore 决定，而不是靠
+    _SKIP_PARTS 手工追平它。
+    """
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-co", "--exclude-standard",
+             "-z", "--", "*.py"],
+            capture_output=True, timeout=20, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
     files: list[Path] = []
-    for p in sorted(ROOT.rglob("*.py")):
-        if _SKIP_PARTS & set(p.parts):
+    for raw in out.split(b"\0"):
+        if not raw:
             continue
-        files.append(p)
+        p = ROOT / raw.decode("utf-8", "replace")
+        if p.is_file() and p.suffix == ".py" and not (_SKIP_PARTS & set(p.parts)):
+            files.append(p)
+    return sorted(files)
+
+
+def _runtime_py_files() -> list[Path]:
+    git_files = _git_visible_py_files()
+    if git_files is not None:
+        files = git_files
+    else:
+        files = []
+        for p in sorted(ROOT.rglob("*.py")):
+            if _SKIP_PARTS & set(p.parts):
+                continue
+            files.append(p)
     # 无 .py 后缀的 Python 脚本（bin/argo 等，靠 shebang 认）——只扫后缀会漏掉
     # 主入口本身，它是被用户直接敲的那条命令。
     bin_dir = ROOT / "bin"
