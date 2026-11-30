@@ -7,7 +7,8 @@
 
   stage  — 轨道按 depends_on 分阶段（复用 research_work_packages 的分层）
   merge  — 各轨道 worker 产出 → 跨轨道来源账本（URL 去重、http(s) 门）
-           → 宽表门禁（failures→low / warnings→medium / 干净→high）
+           → 宽表门禁（failures→low / warnings→medium / 干净→high；
+             可选 --cite-bind 做引用句绑定核验）
            → Markdown 报告落盘
 
 规划（拆轨道）、worker 取证、综合写作这三步是模型判断，不属于机器，
@@ -41,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
+from cite_bind import check_report  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
 
@@ -343,8 +345,14 @@ def evaluate_gates(
     ledger: list[dict[str, Any]],
     caveats: list[str],
     unanswered: list[str],
+    cite_bind: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。"""
+    """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。
+
+    cite_bind 传入时把引用句绑定结果并入门禁：hard_failure（dangling /
+    unsupported / quote_mismatch）落 failures→low，needs_review 落 warnings
+    →medium。无引用锚点的纯叙述句只提示复核，不凭空指控伪造。
+    """
     failures: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
     completed = [row for row in ledger if not row["error"]]
@@ -381,6 +389,26 @@ def evaluate_gates(
             "id": "content_farm_dominant",
             "detail": f"{len(farm_hits)} sources originate from content farms or SEO scraper mirrors; evidence quality severely degraded.",
         })
+
+    if cite_bind is not None:
+        counts = cite_bind.get("verdicts") or {}
+        hard = sum(int(counts.get(k) or 0) for k in ("dangling", "unsupported", "quote_mismatch"))
+        if hard:
+            failures.append({
+                "id": "citation_bind_failed",
+                "detail": (
+                    f"{hard} citation sentence(s) failed binding verification "
+                    f"({counts.get('dangling') or 0} dangling, "
+                    f"{counts.get('unsupported') or 0} unsupported, "
+                    f"{counts.get('quote_mismatch') or 0} quote mismatch); "
+                    "do not publish until the report citations are patched"
+                ),
+            })
+        if counts.get("needs_review"):
+            warnings.append({
+                "id": "citation_bind_needs_review",
+                "detail": f"{counts['needs_review']} citation sentence(s) lack a checkable numeric or quoted anchor; review manually.",
+            })
 
     cap = (engine_states.CONCLUSION_CAP_LOW if failures
            else (engine_states.CONCLUSION_CAP_MEDIUM if warnings
@@ -481,7 +509,20 @@ def cmd_merge(args: argparse.Namespace) -> int:
         caveats = _parse_lines(args.caveats)
         unanswered = _parse_lines(args.unanswered)
 
-    gates = evaluate_gates(sources, ledger, caveats, unanswered)
+    cite_bind: dict[str, Any] | None = None
+    cite_bind_path: str | None = None
+    if getattr(args, "cite_bind", False):
+        cite_bind = check_report("\n".join(p for p in (summary, answer) if p), sources)
+        bind_file = run_dir / "cite-bind.json"
+        try:
+            tmp_bind = bind_file.with_suffix(".json.tmp")
+            tmp_bind.write_text(json.dumps(cite_bind, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp_bind.replace(bind_file)
+            cite_bind_path = str(bind_file)
+        except OSError as exc:
+            print(f"wide_research: 引用绑定结果写盘失败: {exc}", file=sys.stderr)
+            return 2
+    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind)
 
     # 覆盖停滞传感器接线（波次收尾 = 每次 merge 记一轮）：经 run_dir 状态文件
     # 跨轮续算，gate 本体（evaluate_gates/evaluate_dossier_gates）零改动。
@@ -606,8 +647,11 @@ def cmd_merge(args: argparse.Namespace) -> int:
             "quality_gate_results": gates,
             "stall_state": stall_state,
             "report_path": report_path,
+            "cite_bind_path": cite_bind_path,
+            "cite_bind_verdicts": cite_bind["verdicts"] if cite_bind else None,
+            "citations_for_review": (cite_bind["verdicts"]["needs_review"] if cite_bind else 0),
         }))
-        return 0
+        return 1 if cite_bind and cite_bind["hard_failure"] else 0
 
     print(dumps({
         "question": args.question or "",
@@ -622,8 +666,10 @@ def cmd_merge(args: argparse.Namespace) -> int:
         "stall_state": stall_state,
         "report": report,
         "report_path": report_path,
+        "cite_bind": cite_bind,
+        "cite_bind_path": cite_bind_path,
     }))
-    return 0
+    return 1 if cite_bind and cite_bind["hard_failure"] else 0
 
 
 def cmd_followup(args: argparse.Namespace) -> int:
@@ -659,6 +705,7 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--summary", default="", help="执行摘要（模型写）")
     p_merge.add_argument("--answer", default="", help="综合正文 Markdown（模型写）")
     p_merge.add_argument("--synthesis", default="", help="综合 JSON 文件（answer/executive_summary/caveats/unanswered_questions）")
+    p_merge.add_argument("--cite-bind", action="store_true", help="启用引用句绑定门禁（标记解析、数字完整匹配、引号逐字匹配）；硬失败非零退出并降 cap 到 low")
     p_merge.add_argument("--caveats", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--unanswered", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--write-report", action="store_true", help="报告落盘 <run-dir>/<ts>-<slug>.md")

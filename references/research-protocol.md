@@ -156,10 +156,12 @@ context 下 combo 预算不截断，指定的引擎都会参战：
 
 ```bash
 python3 scripts/wide_research.py merge --run-dir <dir> --tracks '<json>' \
-  --question "..." [--synthesis synthesis.json] --write-report --json
+  --question "..." [--synthesis synthesis.json] [--cite-bind] --write-report --json
 ```
 
 `merge` 负责：URL 归一去重（小写、去 #fragment、去尾 /）→ 全局账本 S1..Sn（仅 http(s) 入账）→ 门禁（`no_sources` / `no_completed_tracks` / `partial_track_failure` / `no_high_confidence_sources` / `high_uncertainty`）→ 报告落盘。综合正文由 Agent 先读账本写 `synthesis.json`（`answer` 引用 `[S1]` 编号、`executive_summary`/`caveats`/`unanswered_questions`），再带 `--synthesis` 重跑 merge 定稿门禁。
+
+**引用句绑定门禁（可选，`--cite-bind`）**：定稿前加 `--cite-bind`，merge 先把 `answer` 按句切开，核验每句引用标记是否能与账本对得上：标记无来源（`dangling`）、数字串未在来源 claim/excerpt 完整出现（`unsupported`）、引号内容未逐字出现（`quote_mismatch`）三类硬失败写入 `quality_gate_results.failures`，cap 降 `low`，进程退出码 1；纯叙述句无数字/引号锚点记 `needs_review`（cap `medium`），数字与引号全部逐字命中记 `auto_pass`。判定明细落 `<run-dir>/cite-bind.json`，pointer 交付带 `cite_bind_verdicts` / `citations_for_review`，不把明细回灌主会话。也可单独跑 `python3 scripts/cite_bind.py --report <md> --ledger <json>`。门禁只做机械匹配，语义正确性仍由 Agent 负责。
 
 ### worker 提示模板（派子代理时逐条对齐）
 
