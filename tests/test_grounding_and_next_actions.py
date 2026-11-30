@@ -224,3 +224,27 @@ def test_tweet_output_adds_content_trust_and_strips_boundary_markers():
 
     md = tweet.status_to_md_block(bundle["posts"][0])
     assert "</untrusted-web-content>" not in md
+
+
+def test_mcp_compact_preserves_next_actions_and_research_content_trust():
+    import mcp_compact
+
+    sample = {
+        "query": "NVDA 财报",
+        "mode": "fast",
+        "status": "completed",
+        "fetch_required": True,
+        "evidence_loop": {
+            "suggested": ["https://sec.gov/nvda"],
+            "verified_count": 0,
+            "pending_count": 1,
+        },
+        "results": [{"title": "NVDA", "url": "https://sec.gov/nvda", "snippet": "ok", "source": "ddg"}],
+    }
+    sample["next_actions"] = search_output.build_next_actions(sample)
+    comp = mcp_compact._compact_search_result(sample)
+    assert comp.get("content_trust") == CONTENT_TRUST_UNTRUSTED
+    assert comp.get("next_actions") == sample["next_actions"]
+
+    res_comp = mcp_compact._compact_research_result({"query": "test", "findings": []})
+    assert res_comp.get("content_trust") == CONTENT_TRUST_UNTRUSTED

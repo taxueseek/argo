@@ -150,6 +150,11 @@ def _compact_research_result(report: dict[str, Any], summary: bool = False) -> d
         "work_package_stages", "protocol", "cross_lingual_trace",
     )
     out: dict[str, Any] = {k: report[k] for k in keys if k in report and report[k] is not None}
+    try:
+        from content_boundary import CONTENT_TRUST_UNTRUSTED
+        out["content_trust"] = CONTENT_TRUST_UNTRUSTED
+    except Exception:
+        pass
 
     # 证据完整链路 P0：研究包门控（pending_fetch 截断到 5 条，保留可编程核验信号）
     el = report.get("evidence_loop")

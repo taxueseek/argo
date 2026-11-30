@@ -147,6 +147,9 @@ def decorate_compact_payload(out: dict[str, Any],
     failures = result.get("failures")
     if isinstance(failures, list) and failures:
         out["failures"] = failures[:6]
+    next_actions = result.get("next_actions")
+    if isinstance(next_actions, list) and next_actions:
+        out["next_actions"] = next_actions[:3]
     meta = result.get("meta")
     if isinstance(meta, dict) and meta.get("uncertainty"):
         out["meta"] = {"uncertainty": meta["uncertainty"]}
