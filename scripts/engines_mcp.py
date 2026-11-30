@@ -50,6 +50,7 @@ import urllib.request
 from typing import Any
 
 from engine_env import allowed_placeholders_for, build_child_env
+from engine_budget import remaining as _budget_remaining
 from engines_base import (
     _apply_url_kind,
     _ensure_engine_source,
@@ -203,6 +204,12 @@ class _StdioChannel:
         # 解析失败的行）就永远不减，MCP 通知流可以把一次 tools/call 挂死到
         # 线程被杀。截止期在这里唯一，任何读到的行都不得延长它。
         deadline = time.monotonic() + max(0.0, float(self._timeout))
+        # 引擎预算绑定时，handshake 与 tools/call 共用剩余量：旧实现每次
+        # _exchange 都拿满 self._timeout，两次交换最坏 = 2×引擎预算，
+        # 而且预算已耗尽时还会再等一整轮。
+        left_budget = _budget_remaining()
+        if left_budget is not None:
+            deadline = min(deadline, time.monotonic() + max(0.0, float(left_budget)))
         stream = self._proc.stdout
         while True:
             remaining = deadline - time.monotonic()

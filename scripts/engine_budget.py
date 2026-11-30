@@ -107,6 +107,21 @@ def sleep(seconds: float) -> None:
     time.sleep(max(0.0, min(float(seconds), left)))
 
 
+def curl_proc_timeout(timeout: float) -> float:
+    """curl 子进程外层硬上限。
+
+    curl 自己按 ``--max-time timeout`` 收工，外层原本给 ``timeout + 5`` 的宽限；
+    但引擎预算绑定时，这个 +5 秒在预算之外（预算 2s 最坏等 7s）。这里在有
+    绑定预算时收敛到「剩余预算 + 1s」：既保留进程被杀所需的一点余量，又保证
+    整次引擎调用不越过预算。未绑定预算时保持历史行为。
+    """
+    hard = float(timeout) + 5.0
+    left = remaining()
+    if left is None:
+        return hard
+    return max(0.2, min(hard, float(left) + 1.0))
+
+
 @contextlib.contextmanager
 def timeout_scope(client: Any) -> Iterator[None]:
     """临时把 `client.timeout` 夹到剩余预算，退出时恢复（无绑定预算=不动）。

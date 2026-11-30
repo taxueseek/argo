@@ -11,7 +11,6 @@ import random
 import re
 import socket
 import ssl
-import subprocess
 import threading
 import time
 import urllib.parse
@@ -30,7 +29,6 @@ from engine_budget import (
 try:
     from url_safety import check_url, check_redirect_target
     from url_safety import max_redirects as _max_redirects
-    from url_safety import resolve_redirect_chain
 except ImportError:  # pragma: no cover
     def check_url(url: str) -> tuple[bool, str]:
         return True, ""
@@ -40,9 +38,6 @@ except ImportError:  # pragma: no cover
 
     def _max_redirects() -> int:
         return 5
-
-    def resolve_redirect_chain(url, headers, timeout, limit=None):
-        return None
 
 
 # ─── User-Agent 轮换池 ───────────────────────────────────────────────────────
@@ -630,7 +625,8 @@ class HttpClient:
         """curl subprocess fallback（更强的反检测能力）。
 
         curl 的 TLS 指纹与 Python urllib 不同，某些网站对 curl 更友好。
-        重定向由 Python 侧安全跟随（每跳校验），curl 自身不跟随。
+        回退实现见 http_curl（GET/POST 共用一份预算夹紧）；SSRF 校验
+        与重定向逐跳校验仍在本层与 url_safety。
         """
         ok, reason = check_url(url)
         if not ok:
@@ -639,58 +635,9 @@ class HttpClient:
 
         try:
             with _timeout_scope(self):
-                return self._do_curl(url, extra_headers)
+                from http_curl import curl_get
+                return curl_get(url, self.timeout, _random_headers(extra_headers))
         except BudgetExhausted as e:
-            return {"status": 0, "headers": {}, "text": "", "url": url,
-                    "elapsed_ms": 0, "error": str(e)[:200]}
-
-    def _do_curl(self, url: str, extra_headers: dict | None = None) -> dict:
-        start = time.time()
-        headers = _random_headers(extra_headers)
-
-        final_url = resolve_redirect_chain(url, headers, self.timeout)
-        if final_url is None:
-            return {"status": 0, "headers": {}, "text": "", "url": url,
-                    "elapsed_ms": int((time.time() - start) * 1000),
-                    "error": "重定向目标被 SSRF 防护拦截"}
-
-        cmd = ["curl", "-s", "--compressed", "--max-redirs", "0", "--max-time",
-               f"{self.timeout:.2f}",
-               "-w", "\\n%{http_code}\\n%{url_effective}\\n%{content_type}"]
-        # 出口调度（issue #13）：curl 原生只认标准小写 env，argo 级配置
-        # （ARGO_PROXY/rules）须显式 -x 下发
-        try:
-            from net_proxy import resolve_proxy
-            _px = resolve_proxy(final_url)
-            if _px:
-                cmd.extend(["-x", _px])
-        except Exception:
-            pass
-        for k, v in headers.items():
-            cmd.extend(["-H", f"{k}: {v}"])
-        cmd.append(final_url)
-
-        try:
-            # bytes 模式收 stdout：text=True 会把 GBK body 在这里先解坏，再想嗅探
-            # 就晚了一步。body 编码统一交给 decode_response_body 处理。
-            r = subprocess.run(cmd, capture_output=True, timeout=self.timeout + 5)
-            output = (r.stdout or b"").strip()
-            lines = output.rsplit(b"\n", 3)
-            if len(lines) >= 3:
-                raw_text = lines[0] if len(lines) == 3 else b"\n".join(lines[:-3])
-                status_line, url_line, ct_line = lines[-3:]
-                status = int(status_line) if status_line.isdigit() and status_line.isascii() else 0
-                final_url = url_line.decode("utf-8", "replace") or url
-                text = decode_response_body(raw_text, ct_line.decode("latin-1", "replace"))
-            else:
-                text = output.decode("utf-8", "replace")
-                status = 0
-                final_url = url
-
-            elapsed = int((time.time() - start) * 1000)
-            return {"status": status, "headers": {}, "text": text, "url": final_url,
-                    "elapsed_ms": elapsed, "from_cache": False, "via_curl": True}
-        except Exception as e:
             return {"status": 0, "headers": {}, "text": "", "url": url,
                     "elapsed_ms": 0, "error": str(e)[:200]}
 
@@ -934,45 +881,10 @@ class HttpClient:
 
     def _do_post_fallback(self, url: str, payload: bytes | None,
                           extra_headers: dict | None) -> dict:
-        """POST 的 curl fallback（brotli 不可用时）。"""
-        headers = _random_headers(extra_headers)
-        cmd = ["curl", "-s", "--compressed", "--max-time", str(int(self.timeout)),
-               "-X", "POST",
-               "-w", "\\n%{http_code}\\n%{url_effective}\\n%{content_type}"]
-        # 出口调度（issue #13）：与 GET 路径同一判据——此前这条分支漏了
-        # resolve_proxy，「须代理出网」环境里 POST 必然直连失败（2026-09-28 复核）
-        try:
-            from net_proxy import resolve_proxy
-            _px = resolve_proxy(url)
-            if _px:
-                cmd.extend(["-x", _px])
-        except Exception:
-            pass
-        for k, v in headers.items():
-            cmd.extend(["-H", f"{k}: {v}"])
-        if payload is not None:
-            cmd.extend(["--data-binary", "@-"])
-        cmd.append(url)
-        try:
-            import subprocess
-            # payload 恒为 bytes（post() 已 encode），stdout 同样收 bytes：
-            # body 编码统一交给 decode_response_body（charset 头 + meta 嗅探 + 猜测链）
-            r = subprocess.run(cmd, input=payload, capture_output=True,
-                               timeout=self.timeout + 5)
-            output = (r.stdout or b"").strip()
-            lines = output.rsplit(b"\n", 3)
-            if len(lines) >= 3:
-                raw_text = lines[0] if len(lines) == 3 else b"\n".join(lines[:-3])
-                status_line, _url_line, ct_line = lines[-3:]
-                status = int(status_line) if status_line.isdigit() and status_line.isascii() else 0
-                text = decode_response_body(raw_text, ct_line.decode("latin-1", "replace"))
-            else:
-                text, status = output.decode("utf-8", "replace"), 0
-            return {"status": status, "headers": {}, "text": text, "url": url,
-                    "elapsed_ms": 0, "from_cache": False}
-        except Exception as e:
-            return {"status": 0, "headers": {}, "text": "", "url": url,
-                    "elapsed_ms": 0, "error": str(e)[:200]}
+        """POST 的 curl fallback（brotli 不可用时）；实现见 http_curl。"""
+        from http_curl import curl_post
+        return curl_post(url, payload, self.timeout, _random_headers(extra_headers))
+
 
 
 # ─── 便捷函数 ────────────────────────────────────────────────────────────────

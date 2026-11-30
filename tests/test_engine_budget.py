@@ -326,3 +326,67 @@ def _raise_import_error():
         raise ImportError("force in-process attempt to fail")
         yield
     return _cm()
+
+
+# ── 7. curl 回退子进程硬超时不越预算（2026-11-30 复核）────────────────────────
+
+def test_curl_proc_timeout_stays_inside_budget():
+    # 未绑定：保留历史宽限 base+5（curl 自己按 --max-time 收工）
+    assert eb.curl_proc_timeout(12) == 17.0
+    with eb.bind_budget(2.0):
+        assert eb.curl_proc_timeout(12) <= 3.01
+    with eb.bind_budget(0.05):
+        # 剩 0.05s 时上限是 0.05+1s 的进程收尾余量；再紧也不低于 0.2s 下限
+        assert eb.curl_proc_timeout(12) <= 1.1
+
+
+def test_curl_get_uses_clamped_process_timeout(monkeypatch):
+    import http_curl
+
+    captured: dict = {}
+
+    class _R:
+        stdout = b"hello\n200\nhttp://example.com/final\ntext/plain"
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        captured["cmd"] = cmd
+        return _R()
+
+    monkeypatch.setattr(http_curl, "resolve_redirect_chain",
+                        lambda url, headers, timeout, limit=None: url)
+    monkeypatch.setattr(http_curl.subprocess, "run", fake_run)
+
+    with eb.bind_budget(1.0):
+        out = http_curl.curl_get("http://example.com", 5.0,
+                                 {"User-Agent": "test"})
+    assert out["status"] == 200
+    assert out["text"] == "hello"
+    # 修复前这里写死 timeout+5=10s；绑定 1s 预算后必须收敛到 ≤2s
+    assert captured["timeout"] <= 2.01
+
+
+# ── 8. MCP stdio：握手与工具调用共用剩余预算 ─────────────────────────────────
+
+def test_mcp_stdio_exchange_shares_remaining_budget(monkeypatch):
+    import io
+    import os
+
+    from engines_mcp import _StdioChannel
+
+    ch = _StdioChannel.__new__(_StdioChannel)
+    ch._timeout = 5.0
+    r_fd, w_fd = os.pipe()
+    ch._proc = type("P", (), {
+        "stdin": io.StringIO(),
+        "stdout": open(r_fd, "r", encoding="utf-8", buffering=1),
+    })()
+    try:
+        t0 = time.monotonic()
+        with eb.bind_budget(0.12), pytest.raises(TimeoutError):
+            ch._exchange({"id": 1, "method": "tools/call"}, notify=False)
+        # 修复前每次 _exchange 都拿满 self._timeout=5s，这里会等满 5s
+        assert time.monotonic() - t0 < 0.4
+    finally:
+        ch._proc.stdout.close()
+        os.close(w_fd)
