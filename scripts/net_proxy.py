@@ -299,24 +299,31 @@ def http_get(url: str, headers: dict[str, str] | None = None,
     import time
     import urllib.error
     import urllib.request
+    try:
+        from engine_budget import BudgetExhausted, sleep as _budget_sleep
+    except ImportError:  # pragma: no cover
+        BudgetExhausted = ()  # type: ignore[assignment]
+        _budget_sleep = time.sleep
 
     for attempt in range(max_retries + 1):
         try:
             req = urllib.request.Request(url, headers=headers or {})
             with open_url(req, timeout=timeout) as resp:
                 return resp.read(), int(getattr(resp, "status", 200) or 200)
+        except BudgetExhausted:
+            raise
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries:
                 try:
                     wait = int(e.headers.get("Retry-After", "5"))
                 except (TypeError, ValueError):
                     wait = 5
-                time.sleep(min(wait, 30))
+                _budget_sleep(min(wait, 30))
                 continue
             raise
         except (urllib.error.URLError, OSError):
             if attempt < max_retries:
-                time.sleep(2 ** attempt + 0.5)
+                _budget_sleep(2 ** attempt + 0.5)
                 continue
             raise
     return b"", 0

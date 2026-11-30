@@ -214,8 +214,9 @@ def _hkex_resolve(query: str) -> tuple[list[tuple[str, str, str]], str] | None:
                 if not _HKEX_NON_EQUITY.search(str(i.get("name") or ""))]
         return [r for r in rows if r[0]]
 
+    from engine_budget import propagate as _propagate_budget
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(_probe, candidates))
+        results = list(pool.map(_propagate_budget(_probe), candidates))
     for (probe, core), rows in zip(candidates, results):
         if rows:
             rows.sort(key=lambda r: abs(len(r[2]) - len(core)))

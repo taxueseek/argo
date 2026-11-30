@@ -401,19 +401,19 @@ def _build_wechat_sogou_engine(spec: dict[str, Any]) -> Any:
     def _resolve_results(results: list[dict[str, Any]], to: float,
                          cookie: str) -> None:
         """就地解析结果中的搜狗中间链；降级不丢结果，熔断不白耗请求。"""
-        import random
-        started = time.monotonic()
-        pending = 0
+        import random, engine_budget as _eb
+        started, pending = time.monotonic(), 0
         for r in results:
             if not _sogou_is_intermediate(r.get("url", "")):
                 continue
-            if (pending >= _SOGOU_RESOLVE_MAX_PER_CALL
-                    or time.monotonic() - started > _SOGOU_RESOLVE_BUDGET_S
+            _rem = _eb.remaining()
+            if (pending >= _SOGOU_RESOLVE_MAX_PER_CALL or time.monotonic() - started > _SOGOU_RESOLVE_BUDGET_S
+                    or (_rem is not None and _rem < _eb.MIN_ATTEMPT_S)
                     or time.monotonic() < resolve_state["cooldown_until"]):
                 r["url_resolved"] = False
                 continue
             pending += 1
-            time.sleep(random.uniform(0.05, 0.15))  # 逐条限速，贴近引擎 qps 声明
+            _eb.sleep(random.uniform(0.05, 0.15))  # 逐条限速，贴近引擎 qps 声明
             try:
                 real = _resolve_sogou_link(r["url"], to, engine_name, cookie)
             except Exception as e:

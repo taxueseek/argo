@@ -158,3 +158,122 @@ def test_safe_search_logs_budget_exhaustion_as_warning(monkeypatch):
     assert budget_records, "预算用尽必须留下日志"
     assert all(r.levelno == logging.WARNING for r in budget_records), \
         [(r.levelname, r.getMessage()) for r in budget_records]
+
+
+# ── 5. HttpClient / net_proxy.http_get / 子线程 / CLI 子进程补漏锁 ───────────
+
+def test_http_client_get_and_post_respect_engine_budget(monkeypatch):
+    """HttpClient.get/post 接入 timeout_scope：按剩余预算夹紧，预算用尽不重试。"""
+    import http_client as hc
+
+    seen: list[float] = []
+
+    def fake_do_get(self, url, extra_headers, follow_redirects):
+        seen.append(float(self.timeout))
+        time.sleep(0.35)
+        return {"status": 200, "headers": {}, "text": "ok", "url": url, "elapsed_ms": 350}
+
+    def fake_do_post(self, url, payload, extra_headers, follow_redirects):
+        seen.append(float(self.timeout))
+        raise TimeoutError("should not retry after budget exhausted")
+
+    monkeypatch.setattr(hc.HttpClient, "_do_get", fake_do_get)
+    monkeypatch.setattr(hc.HttpClient, "_do_post", fake_do_post)
+
+    client = hc.HttpClient(timeout=20.0, max_retries=2, jitter=False)
+    with eb.bind_budget(1.0):
+        for i in range(6):
+            client.get(f"https://example.com/{i}")
+    # 退出后恢复原始 timeout，且总授予等待不再是 6×20s=120s
+    assert client.timeout == 20.0
+    assert 1 <= len(seen) <= 4
+    assert all(t <= 1.0 + 1e-6 for t in seen), seen
+
+    # 预算已尽时 post 不得发起请求、不得重试/睡眠
+    seen.clear()
+    t0 = time.monotonic()
+    with eb.bind_budget(0.05):
+        resp = client.post("https://example.com/post", body={"q": "x"})
+    assert seen == []
+    assert resp["status"] == 0 and "预算" in resp["error"]
+    assert time.monotonic() - t0 < 0.3
+
+
+def test_http_client_get_impersonated_clamps_each_profile(monkeypatch):
+    """get_impersonated 多指纹轮换逐次夹紧剩余预算，耗尽即停。"""
+    import http_client as hc
+    cr = pytest.importorskip("curl_cffi.requests")
+
+    attempts: list[tuple[str, float]] = []
+
+    def fake_cr_get(url, **kw):
+        attempts.append((str(kw.get("impersonate")), float(kw.get("timeout"))))
+        time.sleep(0.45)
+        raise TimeoutError("simulated timeout")
+
+    monkeypatch.setattr(cr, "get", fake_cr_get)
+    client = hc.HttpClient(timeout=12.0, max_retries=0, jitter=False)
+    with eb.bind_budget(1.0):
+        resp = client.get_impersonated("https://example.com/feed",
+                                       profiles=["chrome", "safari", "firefox"])
+    assert resp["status"] == 0
+    assert len(attempts) < 3, f"3 个指纹不该全部打满：{attempts}"
+    assert all(to <= 1.0 + 1e-6 for _, to in attempts), attempts
+
+
+def test_net_proxy_http_get_does_not_retry_budget_exhausted(monkeypatch):
+    """net_proxy.http_get 遇到 BudgetExhausted 必须立刻重抛，不得落入 OSError 重试睡眠。"""
+    calls = 0
+    orig_open = net_proxy.open_url
+
+    def spy_open(req, timeout=10.0):
+        nonlocal calls
+        calls += 1
+        return orig_open(req, timeout=timeout)
+
+    monkeypatch.setattr(net_proxy, "open_url", spy_open)
+    t0 = time.monotonic()
+    with eb.bind_budget(0.05):
+        with pytest.raises(eb.BudgetExhausted):
+            net_proxy.http_get("https://example.com/x", timeout=10.0, max_retries=2)
+    assert calls == 1
+    assert time.monotonic() - t0 < 0.3
+
+
+def test_propagate_passes_deadline_to_worker_threads():
+    """ThreadPoolExecutor 工作线程经 propagate 继承主线程截止时间，且退出后清干净。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with eb.bind_budget(1.0):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rems = list(pool.map(eb.propagate(lambda _: eb.remaining()), [1, 2]))
+            # 同一线程池的裸任务不应被残留污染
+            after = list(pool.map(lambda _: eb.remaining(), [1, 2]))
+    assert all(r is not None and 0 < r <= 1.0 for r in rems), rems
+    assert after == [None, None], after
+
+
+def test_engines_base_run_clamps_subprocess_timeout(monkeypatch):
+    """engines_base._run 绑定预算时夹紧 subprocess.run 超时，预算耗尽时不拉起子进程。"""
+    import engines_base as ebase
+
+    seen_timeouts: list[float] = []
+
+    class _FakeProc:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen_timeouts.append(float(kw["timeout"]))
+        return _FakeProc()
+
+    monkeypatch.setattr(ebase.subprocess, "run", fake_run)
+    with eb.bind_budget(1.2):
+        assert ebase._run(["echo", "hi"], timeout=10.0, engine_name="cli_test") == "ok"
+    assert len(seen_timeouts) == 1 and seen_timeouts[0] <= 1.2 + 1e-6
+
+    seen_timeouts.clear()
+    with eb.bind_budget(0.05):
+        assert ebase._run(["echo", "hi"], timeout=10.0, engine_name="cli_test") == ""
+    assert seen_timeouts == []

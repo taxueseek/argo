@@ -36,9 +36,10 @@ error，预算用尽不该淹成每引擎一条告警风暴）。
 from __future__ import annotations
 
 import contextlib
+import functools
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 # 剩余预算低于这个数就不再发起请求：一次 HTTP 留不到 0.2s 只会多一条注定的
@@ -119,3 +120,21 @@ def timeout_scope(client: Any) -> Iterator[None]:
         yield
     finally:
         client.timeout = base
+
+
+def propagate(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """把当前线程的截止时间透传给子线程回调（ThreadPoolExecutor 不会继承 thread-local）。"""
+    dl = _deadline()
+    if dl is None:
+        return fn
+
+    @functools.wraps(fn)
+    def _wrapped(*args: Any, **kwargs: Any) -> Any:
+        prev = _deadline()
+        _STATE.deadline = dl
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _STATE.deadline = prev
+
+    return _wrapped

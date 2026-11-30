@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""
-http_client.py — 零依赖增强 HTTP 请求层
-
-替代 urllib 的轻量封装，提供 Hound 级别的搜索弹性：
-  1. User-Agent 轮换池（模拟 Chrome/Safari/Firefox/Edge）
-  2. Cookie Jar 积累（跨请求保持会话）
-  3. 指数退避重试 + 429/503 Retry-After 尊重
-  4. 请求间随机抖动延迟（避免被识别为 bot）
-  5. curl subprocess fallback（需要更强反检测时）
-
-纯 stdlib 实现，零 pip 依赖。
-
-用法：
-    from http_client import HttpClient
-    client = HttpClient()
-    resp = client.get("https://example.com")
-    print(resp["status"], resp["text"][:200])
-"""
+"""http_client.py — 零依赖增强 HTTP 请求层（UA 轮换 / Cookie / 退避重试 / 域族节流 / curl & TLS 仿冒）。"""
 
 from __future__ import annotations
 
@@ -34,6 +17,15 @@ import time
 import urllib.parse
 from contextlib import contextmanager
 from typing import Any
+
+from engine_budget import (
+    BudgetExhausted,
+    MIN_ATTEMPT_S as _BUDGET_MIN_S,
+    clamp_timeout as _clamp_timeout,
+    remaining as _budget_remaining,
+    sleep as _budget_sleep,
+    timeout_scope as _timeout_scope,
+)
 
 try:
     from url_safety import check_url, check_redirect_target
@@ -280,21 +272,7 @@ class _HostBucket:
         self._active = 0  # 在途 lease() 数：LRU 淘汰只踢零活跃的桶（见 host_throttle）
 
     def _wait_slot(self) -> None:
-        """等到本线程拿到「发起权」，并保证相邻发起间隔 >= interval。
-
-        实现是取号-复核循环：在锁内检查「现在是否已到允许时刻」，
-        到了就把下一允许时刻设为「**真实** now + interval」并返回；
-        没到就按剩余时间睡一觉后**重新复核**。
-
-        为什么必须复核，而不是一次算出 wait 就睡：
-        `time.sleep` 只保证「至少睡够」，实测过冲可达数十毫秒（GIL/
-        调度）。若按「进入函数时的 now + wait」预约下一位，过冲会让
-        **实际**发起时刻晚于预约值，下一位仍按旧预约值唤醒——相邻两
-        次真实发起就被过冲吃掉一段间隔。实测旧实现第 2 次间隔仅
-        0.0001~0.044s（声明 60ms），节流退化为「只对首次生效」；测试
-        test_min_interval_spread 在 HEAD 即因此间歇失败，是既有缺陷。
-        复核循环用真实时刻推进预约位，过冲只让等待变短、不让间隔变短。
-        """
+        """取号-复核循环：用真实 now 推进下一允许时刻，防 sleep 过冲吃掉间隔。"""
         if self._interval <= 0:
             return
         while True:
@@ -306,8 +284,11 @@ class _HostBucket:
                     self._last_dispatch = now + self._interval
                     return
                 wait = self._last_dispatch - now
+            left = _budget_remaining()
+            if left is not None and wait > left - _BUDGET_MIN_S:
+                raise BudgetExhausted(f"域族节流等待({wait:.2f}s)超出剩余预算({max(0.0, left):.2f}s)")
             # 锁外睡眠；醒来后重新复核（过冲/并发都会在这里被纠正）
-            time.sleep(wait)
+            _budget_sleep(wait)
 
     @contextmanager
     def lease(self):
@@ -467,21 +448,7 @@ class HttpClient:
             follow_redirects: bool = True,
             engine: str | None = None,
             impersonate_profiles: list[str] | None = None) -> dict:
-        """发送 GET 请求，返回统一响应格式。
-
-        SSRF 防护：默认拒绝内网 / 私有地址目标（ARGO_ALLOW_PRIVATE_URLS=1
-        显式放行）。校验失败返回 status=0 + error，不发起请求。
-        engine：调用方引擎 id，用于按引擎 spec 覆盖域族节流参数。
-
-        返回：{
-            "status": int,
-            "headers": dict,
-            "text": str,
-            "url": str,       # 最终 URL（跟随重定向后）
-            "elapsed_ms": int,
-            "from_cache": bool,
-        }
-        """
+        """发送 GET 请求（SSRF 校验 + 域族节流 + 引擎预算夹紧），返回 {status, headers, text, url, elapsed_ms, from_cache}。"""
         ok, reason = check_url(url)
         if not ok:
             return {"status": 0, "headers": {}, "text": "", "url": url,
@@ -491,34 +458,35 @@ class HttpClient:
 
         last_error = None
         # 域族节流包住整个重试循环：重试同样占用该源站的并发名额
-        with host_throttle(url, engine):
-            for attempt in range(self.max_retries + 1):
-                try:
-                    if impersonate_profiles:
-                        # TLS 指纹仿冒档：反爬按 ClientHello 判机器人时启用
-                        # （2026-09-26 Baidu 实测：Python 原生指纹整 IP 被降级
-                        # 为壳页，chrome/safari 仿冒同刻 17/12 条）。
-                        resp = self.get_impersonated(
-                            url, extra_headers=extra_headers,
-                            timeout=self.timeout, profiles=impersonate_profiles)
-                    else:
-                        resp = self._do_get(url, extra_headers, follow_redirects)
-                    # 429/503 + Retry-After：服务器明确要求等待 → 按其指示等待后重试
-                    # （等待服务器说的时间，而非盲退避；无头/超阈值则直接返回不重试）
-                    wait = retry_after_seconds(resp.get("status", 0),
-                                               resp.get("headers", {}))
-                    if wait is not None and attempt < self.max_retries:
-                        time.sleep(wait)
-                        continue
-                    return resp
-                except (socket.timeout, ConnectionError, OSError) as e:
-                    last_error = e
-                    if attempt < self.max_retries:
-                        wait = self._backoff_delay(attempt)
-                        time.sleep(wait)
-                except Exception as e:
-                    last_error = e
-                    break
+        try:
+            with host_throttle(url, engine):
+                for attempt in range(self.max_retries + 1):
+                    try:
+                        with _timeout_scope(self):
+                            if impersonate_profiles:
+                                resp = self.get_impersonated(
+                                    url, extra_headers=extra_headers,
+                                    timeout=self.timeout, profiles=impersonate_profiles)
+                            else:
+                                resp = self._do_get(url, extra_headers, follow_redirects)
+                        wait = retry_after_seconds(resp.get("status", 0),
+                                                   resp.get("headers", {}))
+                        if wait is not None and attempt < self.max_retries:
+                            _budget_sleep(wait)
+                            continue
+                        return resp
+                    except BudgetExhausted as e:
+                        last_error = e
+                        break
+                    except (socket.timeout, ConnectionError, OSError) as e:
+                        last_error = e
+                        if attempt < self.max_retries:
+                            _budget_sleep(self._backoff_delay(attempt))
+                    except Exception as e:
+                        last_error = e
+                        break
+        except BudgetExhausted as e:
+            last_error = e
 
         return {"status": 0, "headers": {}, "text": "", "url": url,
                 "elapsed_ms": 0, "error": str(last_error)[:200]}
@@ -649,7 +617,7 @@ class HttpClient:
         elapsed = now - self._last_request_time
         if elapsed < 0.1:
             delay = random.uniform(0.05, 0.3)
-            time.sleep(delay)
+            _budget_sleep(delay)
         self._last_request_time = time.time()
 
     @staticmethod
@@ -669,6 +637,14 @@ class HttpClient:
             return {"status": 0, "headers": {}, "text": "", "url": url,
                     "elapsed_ms": 0, "error": f"URL 被 SSRF 防护拦截: {reason}"}
 
+        try:
+            with _timeout_scope(self):
+                return self._do_curl(url, extra_headers)
+        except BudgetExhausted as e:
+            return {"status": 0, "headers": {}, "text": "", "url": url,
+                    "elapsed_ms": 0, "error": str(e)[:200]}
+
+    def _do_curl(self, url: str, extra_headers: dict | None = None) -> dict:
         start = time.time()
         headers = _random_headers(extra_headers)
 
@@ -679,7 +655,7 @@ class HttpClient:
                     "error": "重定向目标被 SSRF 防护拦截"}
 
         cmd = ["curl", "-s", "--compressed", "--max-redirs", "0", "--max-time",
-               str(int(self.timeout)),
+               f"{self.timeout:.2f}",
                "-w", "\\n%{http_code}\\n%{url_effective}\\n%{content_type}"]
         # 出口调度（issue #13）：curl 原生只认标准小写 env，argo 级配置
         # （ARGO_PROXY/rules）须显式 -x 下发
@@ -733,19 +709,7 @@ class HttpClient:
     def get_impersonated(self, url: str, extra_headers: dict | None = None,
                          timeout: float | None = None,
                          profiles: list[str] | None = None) -> dict:
-        """TLS 指纹伪造请求（curl_cffi impersonate）。
-
-        原理：urllib/curl 的 TLS ClientHello 指纹与真实浏览器不同，
-        反爬站点（Cloudflare 等）凭指纹即可判定机器人并直接 403。
-        curl_cffi 可逐字节模拟 Chrome/Safari/Firefox 的 TLS 指纹，
-        在不启动浏览器的情况下通过指纹检测。
-
-        - 指纹轮换：按 profiles 顺序尝试，直到成功
-        - SSRF 防护：重定向逐跳校验（与 get_with_curl 一致）
-        - 失败返回 status=0 + error，不抛异常
-
-        返回格式与 get() 一致，另附 `impersonate`（成功所用指纹）。
-        """
+        """TLS 指纹伪造请求（curl_cffi impersonate，逐跳 SSRF 校验 + 预算夹紧），返回同 get() 另附 impersonate。"""
         ok, reason = check_url(url)
         if not ok:
             return {"status": 0, "headers": {}, "text": "", "url": url,
@@ -774,9 +738,18 @@ class HttpClient:
             last_resp = None  # 最后一次非重定向响应（用于全指纹被拒时上报）
             for fp in profiles:
                 try:
+                    fp_to = _clamp_timeout(_timeout)
                     resp = cr.get(current, impersonate=fp, headers=headers,
-                                  timeout=_timeout, allow_redirects=False,
+                                  timeout=fp_to, allow_redirects=False,
                                   proxies=self._curl_proxies(current))
+                except BudgetExhausted as e:
+                    return {"status": 0, "headers": {}, "text": "", "url": current,
+                            "elapsed_ms": int((time.time() - start) * 1000),
+                            "error": str(e)[:200]}
+                except Exception as e:
+                    last_err = e
+                    continue
+                try:
                     status = resp.status_code
                     if status in (301, 302, 303, 307, 308):
                         location = resp.headers.get("Location", "")
@@ -848,23 +821,30 @@ class HttpClient:
                 payload = json.dumps(body).encode("utf-8")
             else:
                 payload = urllib.parse.urlencode(body).encode("utf-8")
-        with host_throttle(url, engine):
-            for attempt in range(self.max_retries + 1):
-                try:
-                    resp = self._do_post(url, payload, extra_headers, follow_redirects)
-                    wait = retry_after_seconds(resp.get("status", 0),
-                                               resp.get("headers", {}))
-                    if wait is not None and attempt < self.max_retries:
-                        time.sleep(wait)
-                        continue
-                    return resp
-                except (socket.timeout, ConnectionError, OSError) as e:
-                    last_error = e
-                    if attempt < self.max_retries:
-                        time.sleep(self._backoff_delay(attempt))
-                except Exception as e:
-                    last_error = e
-                    break
+        try:
+            with host_throttle(url, engine):
+                for attempt in range(self.max_retries + 1):
+                    try:
+                        with _timeout_scope(self):
+                            resp = self._do_post(url, payload, extra_headers, follow_redirects)
+                        wait = retry_after_seconds(resp.get("status", 0),
+                                                   resp.get("headers", {}))
+                        if wait is not None and attempt < self.max_retries:
+                            _budget_sleep(wait)
+                            continue
+                        return resp
+                    except BudgetExhausted as e:
+                        last_error = e
+                        break
+                    except (socket.timeout, ConnectionError, OSError) as e:
+                        last_error = e
+                        if attempt < self.max_retries:
+                            _budget_sleep(self._backoff_delay(attempt))
+                    except Exception as e:
+                        last_error = e
+                        break
+        except BudgetExhausted as e:
+            last_error = e
         return {"status": 0, "headers": {}, "text": "", "url": url,
                 "elapsed_ms": 0, "error": str(last_error)[:200]}
 

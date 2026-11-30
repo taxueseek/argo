@@ -183,8 +183,9 @@ def _attach_originals(
 
     if not results:
         return
+    from engine_budget import propagate as _propagate_budget
     with ThreadPoolExecutor(max_workers=min(_DETAIL_WORKERS, len(results))) as pool:
-        list(pool.map(fetch, results))
+        list(pool.map(_propagate_budget(fetch), results))
 
 
 def _result_row(

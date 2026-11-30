@@ -205,17 +205,17 @@ def rank_score(base: float, rank: int) -> float:
 
 def _run(cmd: list[str], timeout: float = 8, engine_name: str = "?",
          env: dict[str, str] | None = None) -> str:
-    """执行命令，超时/异常不抛。"""
+    """执行命令，超时/异常不抛（绑定引擎预算时按剩余量夹紧）。"""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace",
-                           timeout=timeout, env=env)
+        from engine_budget import clamp_timeout
+        timeout = clamp_timeout(timeout, engine_name)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
         if r.returncode == 0:
             return r.stdout
         tail = (r.stderr or "").strip()[:200]
         _get_logger().warning(f"引擎 {engine_name} 失败 (rc={r.returncode}): {tail}")
         return r.stdout if r.stdout.strip() else ""
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, TimeoutError):
         _get_logger().warning(f"引擎 {engine_name} 超时 (>{timeout}s)")
     except FileNotFoundError as e:
         _get_logger().error(f"引擎 {engine_name} CLI 缺失: {e}")
