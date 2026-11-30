@@ -88,13 +88,25 @@ def _jsrun_challenge_fetch(url: str, html: str, max_chars: int = 8000,
         try:
             last_err = ""
             for attempt in range(1, 4):
-                if _bo_deadline is not None and _time.monotonic() >= _bo_deadline:
+                req_to = float(timeout)
+                if _bo_deadline is not None:
+                    left_bo = _bo_deadline - _time.monotonic()
+                    if left_bo < 0.2:
+                        break
+                    req_to = min(req_to, left_bo)
+                try:
+                    from engine_budget import clamp_timeout as _clamp_to
+                    req_to = _clamp_to(req_to, "fetch_jsrun")
+                except ImportError:
+                    pass
+                except TimeoutError as e:
+                    last_err = str(e)[:200]
                     break
                 try:
                     resp = session.get(
                         url,
                         headers={"Cookie": cookie},
-                        timeout=timeout,
+                        timeout=req_to,
                     )
                     if resp.status_code == 200 and len(resp.text.strip()) >= 100:
                         from fulltext_store import finalize_delivery

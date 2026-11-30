@@ -448,6 +448,19 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 if not match_answer(url):
                     raise ValueError("answer_offset 需要精确的知乎回答 URL。")
 
+            def _wrap_fetch(payload: Any) -> Any:
+                if not isinstance(payload, dict):
+                    return payload
+                try:
+                    from content_boundary import CONTENT_TRUST_UNTRUSTED, strip_boundary_markers
+                    payload["content_trust"] = CONTENT_TRUST_UNTRUSTED
+                    for field in ("title", "content", "text", "markdown"):
+                        if isinstance(payload.get(field), str):
+                            payload[field] = strip_boundary_markers(payload[field])
+                except ImportError:
+                    pass
+                return payload
+
             # 微信公众号文章原生自适应
             if "mp.weixin.qq.com" in url or mode == "article":
                 article_mod = _lazy_cached("article")
@@ -467,7 +480,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     if len(out.get("content", "")) > max_c:
                         out["content"] = out["content"][:max_c]
                         out["truncated"] = True
-                return _ok(out, pretty=pretty)
+                return _ok(_wrap_fetch(out), pretty=pretty)
 
             # PDF 文档原生自适应
             if url.lower().endswith(".pdf") or ".pdf?" in url.lower() or mode == "pdf":
@@ -477,7 +490,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     pages=arguments.get("pages"),
                     password=arguments.get("password"),
                 )
-                return _ok(result, pretty=pretty)
+                return _ok(_wrap_fetch(result), pretty=pretty)
 
             if mode == "extract":
                 extract_mod = _lazy_cached("extract")
@@ -502,7 +515,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 if emode in ("jsonld", "all"):
                     output["jsonld"] = extract_mod.extract_jsonld(html)
                 output["url"] = fetch_result["url"]
-                return _ok(_cap_extract_output(output), pretty=pretty)
+                return _ok(_wrap_fetch(_cap_extract_output(output)), pretty=pretty)
 
             focus_query = arguments.get("focus")
             fetch_v3_mod = _lazy_cached("fetch_v3")
@@ -534,7 +547,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 result.pop("html", None)
                 if not arguments.get("include_links", False):
                     result.pop("links", None)
-            return _ok(result, pretty=pretty)
+            return _ok(_wrap_fetch(result), pretty=pretty)
 
         elif name == "argo_screenshot":
             import time as _time

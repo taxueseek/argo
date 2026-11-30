@@ -424,7 +424,26 @@ _FINANCE_DOMAINS = frozenset({
     "stock_query", "us_stock", "us_fundamentals", "fund_query",
     "futures_market", "financial_news", "cls_telegraph_search",
     "em_news_search", "jin10_flash", "macro_data", "fx_query",
+    "sec_filings", "ths_hot_search",
 })
+
+
+def _spec_family_lookup(engine: str) -> str | None:
+    """惰性查外置 spec 的 family 声明，补齐未进 _ENGINE_FAMILY_OVERRIDES 的源。"""
+    import os
+    spec_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "engines", "specs", f"{engine}.yaml",
+    )
+    try:
+        with open(spec_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("family:"):
+                    val = line.split(":", 1)[1].strip().strip("\"'")
+                    return val or None
+    except OSError:
+        return None
+    return None
 
 
 def is_finance_domain(domain: dict[str, Any] | None) -> bool:
@@ -446,7 +465,10 @@ def is_finance_domain(domain: dict[str, Any] | None) -> bool:
     prim = d.get("primary")
     if isinstance(prim, str) and prim:
         try:
-            return family_of(prim) in ("finance_market", "finance_macro")
+            fam = family_of(prim)
+            if fam == "web_general":
+                fam = _spec_family_lookup(prim) or fam
+            return fam in ("finance_market", "finance_macro")
         except Exception:  # 族表异常不应改变路由（保守按非财经处理）
             return False
     return False

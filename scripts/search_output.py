@@ -424,6 +424,13 @@ def format_text_output(results: dict[str, Any]) -> str:
         lines.append(f"  suggest: {', '.join(ho.get('suggested_tools') or [])}")
         for lim in (results.get("limitations") or [])[:4]:
             lines.append(f"  ! {lim}")
+        next_actions = results.get("next_actions") or []
+        if next_actions:
+            lines.append("── next ──")
+            for act in next_actions[:3]:
+                cmd = act.get("cmd") or ""
+                if cmd:
+                    lines.append(f"  → {cmd}  # {act.get('reason') or ''}")
         return "\n".join(lines)
     if results.get("status") == engine_states.PLAN_READY \
             and results.get("steps") and not results.get("results"):

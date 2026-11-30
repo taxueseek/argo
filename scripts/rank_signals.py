@@ -459,17 +459,7 @@ def apply_bm25_relevance(
     query_units: set[str] | None = None,
     weight: float = 0.6,
 ) -> list[float]:
-    """把 BM25 分与覆盖率分**混合**，返回最终相关性维度的取值。
-
-    混合而非替换的理由：BM25 强在「谁更像在讲这个查询」，覆盖率强在
-    「查询的核心实体在不在」（`_coverage` 里有 Anchor Gate——文档完全不
-    含核心锚点就 ×0.25）。两者失误方向不同，单用任一个都有可被利用的盲区：
-    只信 BM25 会让一篇冗长但堆满查询词的农场页胜出；只信覆盖率会让一批
-    结果同分。按 `weight` 线性混合，默认偏向 BM25（0.6），因为覆盖率
-    已经在做「有无」的硬判断，BM25 补的是「多好」的细粒度。
-
-    ``weight=0`` 时逐位等价于 `score_relevance`（逃生门，由测试锁定）。
-    """
+    """把 BM25 分与覆盖率分混合；BM25 侧同受堆砌惩罚与 Anchor Gate 约束。"""
     q_units = set(query_units) if query_units is not None else set(relevance_units(query))
     from_coverage = [score_relevance(q_units, t, s) for t, s in docs]
     if weight <= 0:
@@ -478,8 +468,17 @@ def apply_bm25_relevance(
     if not any(b > 0 for b in bm):
         return from_coverage
     w = max(0.0, min(1.0, weight))
-    return [round(min(1.0, (1.0 - w) * c + w * b), 4)
-            for c, b in zip(from_coverage, bm)]
+    anchors = {u for u in q_units if not _is_low_specificity_unit(u)}
+    out: list[float] = []
+    for (t, s), c, b in zip(docs, from_coverage, bm):
+        if b > 0:
+            pen = min(title_stuffing_penalty(t, q_units),
+                      stuffing_density_penalty(t, s, q_units))
+            if anchors and not (anchors & (set(relevance_units(t)) | set(relevance_units(s)))):
+                pen *= 0.25
+            b *= pen
+        out.append(round(min(1.0, (1.0 - w) * c + w * b), 4))
+    return out
 
 
 def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,

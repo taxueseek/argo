@@ -652,12 +652,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
                 "elapsed_ms": 0,
                 "results": [],
                 "count": 0,
-                "errors": [],
-                "engine_outcomes": [],
-                "wasted_engine_ms": 0,
-                "early_stopped": False,
-                "mode": mode,
-                "depth": depth,
+                "errors": [], "engine_outcomes": [], "wasted_engine_ms": 0,
+                "early_stopped": False, "mode": mode, "depth": depth,
                 "status": engine_states.PLAN_HANDOFF_REQUIRED,
                 "input_kind": "known-url",
                 "execution_tier": tier,
@@ -665,10 +661,12 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
                 "plan": plan_info,
                 "handoff": plan_info.get("handoff"),
                 "limitations": plan_info.get("limitations") or [],
-                "schema_version": "1.0",
-                "candidates": [],
-                "coverage": [],
+                "schema_version": "1.0", "candidates": [], "coverage": [],
             }
+            from search_output import build_next_actions
+            _na = build_next_actions(out)
+            if _na:
+                out["next_actions"] = _na
             return out
     except ImportError:
         kind = "keyword"

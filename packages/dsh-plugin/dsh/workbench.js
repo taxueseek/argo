@@ -6,7 +6,6 @@
  * 搜索分析工作台（5 种专题模式 + 左答右证 SSE + 原文核验 + 多轮追问）。
  */
 
-import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -438,15 +437,16 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
       if (path === '/argo/api/ego-search' && req.method === 'POST') {
         const body = await readJsonBody(req)
         const action = body.enabled ? 'enable' : 'disable'
-        await new Promise((resolve) => {
-          execFile(
-            resolveArgoBin({ PATH: mergedLaunchdPath() }),
-            ['ego-search', action],
-            { timeout: 8000, env: { ...process.env, PATH: mergedLaunchdPath() } },
-            () => resolve(undefined),
-          )
-        })
-        sendJson(res, 200, { ok: true, egoSearch: readEgoSearchStatus() })
+        try {
+          await runArgoCli(['ego-search', action], { timeoutMs: 8000 })
+          sendJson(res, 200, { ok: true, egoSearch: readEgoSearchStatus() })
+        } catch (err) {
+          sendJson(res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            egoSearch: readEgoSearchStatus(),
+          })
+        }
         return
       }
 

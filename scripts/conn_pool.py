@@ -109,6 +109,11 @@ def borrow(parsed: Any, timeout: float, proxy_url: str | None,
     的签名适配（新建路径走它，保持「出口经 net_proxy 调度」这一单点）。
     """
     global _total_idle
+    try:
+        from engine_budget import clamp_timeout
+        timeout = clamp_timeout(timeout)
+    except ImportError:
+        pass
     key = key_for(parsed, proxy_url)
     reused = None
     if _pool_enabled():

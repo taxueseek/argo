@@ -176,6 +176,8 @@ def _fetch_no_redirect(url: str, timeout: float,
             resp = cr.get(url, timeout=_clamp_for_budget(timeout),
                           allow_redirects=False, proxies=proxies, impersonate=fp)
         except Exception as e:
+            if type(e).__name__ == "BudgetExhausted":
+                raise
             last_err = e
             continue
         status = int(resp.status_code)

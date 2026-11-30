@@ -873,7 +873,7 @@ export function mountArgoWorkbench(ctx, react) {
         if (!range) { setHit(null); return }
         // 输入框/可编辑区里的选中是用户在编辑自己的内容，弹「Argo 分析」既突兀又挡字。
         const anchor = sel.anchorNode
-        const anchorEl = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)
+        const anchorEl = anchor instanceof Element ? anchor : (anchor ? anchor.parentElement : null)
         if (anchorEl && typeof anchorEl.closest === 'function'
           && anchorEl.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) {
           setHit(null); return

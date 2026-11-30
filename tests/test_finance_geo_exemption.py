@@ -123,3 +123,25 @@ class TestComboCachePolicyKey:
 
     def test_empty_files_fall_back_to_no_dimension(self, tmp_path):
         assert cache_key_vdom.combo_policy_stamp(str(tmp_path)) == ""
+
+    def test_key_changes_on_same_mtime_content_edit_and_env_toggle(self, tmp_path, monkeypatch):
+        """内容变更但 mtime 被还原、或切换 ARGO_RELEVANCE_BM25 时 combo 缓存键必须失效。"""
+        f = tmp_path / "config.yaml"
+        f.write_text("domains: [a]\n", encoding="utf-8")
+        st = f.stat()
+        monkeypatch.setattr(cache_key_vdom, "POLICY_STAMP_FILES", (str(f),))
+        k1 = self._key()
+        f.write_text("domains: [b]\n", encoding="utf-8")
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        k2 = self._key()
+        assert k1 != k2
+
+        monkeypatch.setenv("ARGO_RELEVANCE_BM25", "1")
+        k3 = self._key()
+        assert k3 != k2
+
+    def test_is_finance_domain_resolves_external_spec_family(self):
+        """primary 为外置 spec（如 sec_edgar）且未进硬编码覆盖表时仍判为财经域。"""
+        import engine_families
+        assert engine_families.is_finance_domain({"name": "sec_filings", "primary": "sec_edgar"})
+        assert engine_families.is_finance_domain({"name": "custom_sec_domain", "primary": "sec_edgar"})

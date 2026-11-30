@@ -148,12 +148,15 @@ def _compact_research_result(report: dict[str, Any], summary: bool = False) -> d
         "engines_priority", "vertical_engines", "fetch_required",
         "kind", "conclusion_cap", "quality_gate_results", "work_packages",
         "work_package_stages", "protocol", "cross_lingual_trace",
+        "search_control", "next_actions",
     )
     out: dict[str, Any] = {k: report[k] for k in keys if k in report and report[k] is not None}
+    _strip = lambda s: s  # noqa: E731
     try:
-        from content_boundary import CONTENT_TRUST_UNTRUSTED
+        from content_boundary import CONTENT_TRUST_UNTRUSTED, strip_boundary_markers
         out["content_trust"] = CONTENT_TRUST_UNTRUSTED
-    except Exception:
+        _strip = strip_boundary_markers
+    except ImportError:
         pass
 
     # 证据完整链路 P0：研究包门控（pending_fetch 截断到 5 条，保留可编程核验信号）
@@ -177,8 +180,10 @@ def _compact_research_result(report: dict[str, Any], summary: bool = False) -> d
         if not isinstance(kf, dict):
             continue
         top = dict(kf.get("top_result") or {})
+        if isinstance(top.get("title"), str):
+            top["title"] = _strip(top["title"])
         if top.get("snippet"):
-            top["snippet"] = _trim_snippet(top.get("snippet"), snip_n)
+            top["snippet"] = _strip(_trim_snippet(top.get("snippet"), snip_n))
         findings.append({
             "aspect": kf.get("aspect"),
             "strategy": kf.get("strategy"),
@@ -194,16 +199,24 @@ def _compact_research_result(report: dict[str, Any], summary: bool = False) -> d
             continue
         sources.append({
             "ref": s.get("ref") or s.get("id"),
-            "title": s.get("title"),
+            "title": _strip(s["title"]) if isinstance(s.get("title"), str) else s.get("title"),
             "url": s.get("url"),
             "engine": s.get("engine") or s.get("source"),
-            "snippet": _trim_snippet(s.get("snippet"), snip_n),
+            "snippet": _strip(_trim_snippet(s.get("snippet"), snip_n)),
         })
         if summary and len(sources) >= 10:
             break
     out["sources"] = sources
     if not summary:
-        out["citations"] = report.get("citations") or sources
+        cits = report.get("citations") or sources
+        out["citations"] = [
+            {
+                **c,
+                **({"title": _strip(c["title"])} if isinstance(c.get("title"), str) else {}),
+                **({"snippet": _strip(c["snippet"])} if isinstance(c.get("snippet"), str) else {}),
+            } if isinstance(c, dict) else c
+            for c in cits
+        ]
         # 交叉引用截断
         crs = report.get("cross_references") or []
         out["cross_references"] = crs[:5]

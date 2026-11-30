@@ -405,7 +405,9 @@ def package_outcome(
     source_grades: dict[str, Any] | None,
 ) -> dict[str, Any]:
     steps = len(executed)
-    has_primary = any(is_primary_result(h, source_grades) for h in hits)
+    has_primary = bool(package.get("file_inputs")) or any(
+        is_primary_result(h, source_grades) for h in hits
+    )
     budget = int(package.get("search_budget") or SEARCH_BUDGET_DEFAULT)
     exhausted = (not has_primary) and (truncated or steps >= budget)
     action = next_evidence_action(package) if exhausted else ""

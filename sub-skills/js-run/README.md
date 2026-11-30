@@ -32,7 +32,7 @@ with JsRun() as jr:
 ```
 
 ```bash
-python3 tests/test_jsrun.py   # 7 项金标测试（含速度门 <100ms，实测 P50 1.0ms）
+python3 sub-skills/js-run/tests/test_jsrun.py   # 7 项金标测试（含速度门 <100ms，实测 P50 1.0ms）
 ```
 
 ## 依赖

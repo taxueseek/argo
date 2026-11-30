@@ -42,9 +42,12 @@ _VARIANT_TIMEOUT_CAP_S = 6.0
 # 波级总预算（秒）：per-call 超时盖不住 2×2 串行累计（最坏 4×6s=24s），而主调度
 # 的 auto 预算不含这段追加——必须自设总闸。超线即停，已拿到的部分照常并入。
 _WAVE_BUDGET_S = 8.0
-# 剩余预算低于这个数就不再起新调用：一次 HTTP 留不到 0.1s 只会多一条注定的超时。
-# 真正兜住墙钟的是「单次调用超时 = min(原超时, 剩余预算)」，这里只省掉尾部空转。
-_WAVE_MIN_CALL_S = 0.1
+# 剩余预算低于这个数就不再起新调用：对齐 engine_budget.MIN_ATTEMPT_S，避免
+# 发起后在 bind_budget/clamp_timeout 里立刻空转抛 BudgetExhausted。
+try:
+    from engine_budget import MIN_ATTEMPT_S as _WAVE_MIN_CALL_S
+except ImportError:
+    _WAVE_MIN_CALL_S = 0.2
 
 # 主波「真的应答过」的结局：交出了结果，或明确回了空。超时 / 连接失败 / 被
 # 熔断或配额拒派（skipped-*）都不在内——它们说明的是引擎此刻不可用。

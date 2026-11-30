@@ -698,10 +698,10 @@ def _extract_grounding_units(text: str) -> tuple[set[str], set[str]]:
         return set(), set()
 
     concrete: set[str] = set()
-    for pat in (_RE_CONCRETE_PATH, _RE_CONCRETE_IDENT, _RE_CONCRETE_NUM):
+    for pat, min_len in ((_RE_CONCRETE_PATH, 3), (_RE_CONCRETE_IDENT, 3), (_RE_CONCRETE_NUM, 2)):
         for m in pat.finditer(text):
             tok = re.sub(r"\s+", "", m.group(0)).lower()
-            if len(tok) >= 3:
+            if len(tok) >= min_len:
                 concrete.add(tok)
 
     # 剥离中文套话后再提取 CJK bigram，避免空洞连接词冒充新信息
@@ -739,7 +739,7 @@ def score_grounding_delta(
        具象实体与领域词，检验 content 是否真的命中了这些一手独有信息（与 hard-labor
        `labor ground` 同口径，得分 >= 3 视为有据）。
     """
-    body = (content or "").strip()
+    body = str(content or "").strip()
     if not body:
         return {
             "mode": "reference" if reference else "single",

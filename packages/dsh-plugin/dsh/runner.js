@@ -259,7 +259,12 @@ export function createMcpConnection(options) {
       initPromise = (async () => {
         const spawnEnv = env !== undefined ? env : (typeof envResolver === 'function' ? await envResolver() : undefined)
         if (disposed) throw argoAborted()
-        proc = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: spawnEnv ?? process.env })
+        const winShell = process.platform === 'win32' && /(?:^|[\\/])(?:npx|npm)(?:\.cmd)?$|\.cmd$|\.bat$/i.test(String(command))
+        proc = spawn(command, args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: spawnEnv ?? process.env,
+          ...(winShell ? { shell: true } : {}),
+        })
         proc.on('error', () => close())
         proc.on('exit', () => close())
         proc.stderr.on('data', () => { /* 预热日志忽略 */ })
@@ -482,7 +487,7 @@ export async function fetchViaArgo(url, signal, options = {}, deps = {}) {
     idleMs: options.idleMs ?? DEFAULTS.searchIdleMs,
     max: options.max ?? DEFAULTS.searchConcurrency,
     initMs: timeoutMs,
-    credentials: options.credentials,
+    credentials: options.credentials ?? options.config?.credentials,
     config: options.config,
   }
 
@@ -527,7 +532,7 @@ export async function fetchViaArgo(url, signal, options = {}, deps = {}) {
         'argo_fetch',
         JSON.stringify(argsObj),
       )
-      const env = await resolveEnv(options)
+      const env = await resolveEnv(options, options.config)
       const stdout = await spawnRun(env !== undefined ? { ...spawnSpec, env } : spawnSpec, timeoutMs, signal)
       const parsed = JSON.parse(stdout)
       if (parsed?.isError) {
@@ -628,7 +633,12 @@ export function runNativeCall({ command, args, env }, timeoutMs, signal) {
       reject(argoAborted())
       return
     }
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: env ?? process.env })
+    const winShell = process.platform === 'win32' && /(?:^|[\\/])(?:npx|npm)(?:\.cmd)?$|\.cmd$|\.bat$/i.test(String(command))
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: env ?? process.env,
+      ...(winShell ? { shell: true } : {}),
+    })
     let stdout = ''
     let stderr = ''
     let settled = false
@@ -643,7 +653,7 @@ export function runNativeCall({ command, args, env }, timeoutMs, signal) {
       fn(value)
     }
     const onAbort = () => {
-      try { child.kill('SIGKILL') } catch { /* already gone */ }
+      try { child.kill() } catch { /* already gone */ }
       settle(reject, argoAborted())
     }
     if (signal) {
@@ -654,7 +664,7 @@ export function runNativeCall({ command, args, env }, timeoutMs, signal) {
     let stdoutBytes = 0
     let stderrBytes = 0
     timer = setTimeout(() => {
-      try { child.kill('SIGKILL') } catch { /* already gone */ }
+      try { child.kill() } catch { /* already gone */ }
       settle(reject, new Error(`argo native call timed out after ${timeoutMs}ms`))
     }, timeoutMs)
     if (typeof timer.unref === 'function') timer.unref()

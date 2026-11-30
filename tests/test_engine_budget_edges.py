@@ -186,3 +186,50 @@ def test_mcp_stdio_skips_spawn_when_budget_exhausted(monkeypatch):
     with eb.bind_budget(0.05):
         out = eng("hello", n=3)
     assert out == [] and not spawned
+
+
+def test_nested_bind_budget_only_tightens_never_loosens():
+    """嵌套 bind_budget 不得放宽或清零外层截止期。"""
+    with eb.bind_budget(0.6):
+        outer_left = eb.remaining()
+        assert outer_left is not None
+        with eb.bind_budget(30.0):
+            inner_left = eb.remaining()
+            assert inner_left is not None and inner_left <= outer_left + 0.05
+        with eb.bind_budget(None):
+            still_bound = eb.remaining()
+            assert still_bound is not None and still_bound <= outer_left + 0.05
+        with eb.bind_budget(0):
+            still_bound2 = eb.remaining()
+            assert still_bound2 is not None and still_bound2 <= outer_left + 0.05
+
+
+def test_clamp_timeout_guards_none_nan_and_non_positive():
+    """已绑定预算时，None / NaN / <=0 均不得穿透为无限或非法超时。"""
+    with eb.bind_budget(1.0):
+        for bad in (None, float("nan"), float("inf"), 0, -5.0):
+            clamped = eb.clamp_timeout(bad, "unit")
+            assert isinstance(clamped, float) and 0 < clamped <= 1.0
+
+
+def test_conn_pool_borrow_and_curl_get_respect_budget(monkeypatch):
+    """conn_pool.borrow 下沉预算夹紧；curl_get 预算耗尽不误报 SSRF 拦截。"""
+    from urllib.parse import urlparse
+    import conn_pool
+    import http_curl
+
+    seen: list[float] = []
+
+    def _fake_factory(parsed, timeout, proxy_url):
+        seen.append(timeout)
+        return type("C", (), {"sock": None, "close": lambda self: None})()
+
+    with eb.bind_budget(0.8):
+        conn_pool.borrow(urlparse("https://example.com/"), 30.0, None, _fake_factory)
+    assert len(seen) == 1 and 0 < seen[0] <= 0.85
+
+    with eb.bind_budget(0.05):
+        res = http_curl.curl_get("https://example.com/", 10.0, {})
+    assert res["status"] == 0
+    assert "SSRF" not in (res.get("error") or "")
+    assert "预算" in (res.get("error") or "")

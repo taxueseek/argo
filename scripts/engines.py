@@ -871,7 +871,7 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
                     _retry_simple = False
             if _retry_simple:
                 try:
-                    results = fn(query, eff_n, timeout)
+                    results = fn(query, eff_n, call_to)
                 except Exception as e2:
                     logger.error(f"引擎 {engine} 回退失败: {type(e2).__name__}: {e2}")
                     results = []

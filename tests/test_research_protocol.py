@@ -951,3 +951,32 @@ class TestSearchControl(unittest.TestCase):
         self.assertEqual(nostop["waves"], 2)
         self.assertLess(nostop["calls"], old_stats["calls"])
         self.assertGreater(nostop["wave_s"], stats["wave_s"])
+
+    def test_single_budget_exhausted_does_not_skip_counter_and_file_inputs_counts_primary(self):
+        from research_control import package_outcome
+
+        # 本地 file_inputs 与 research_gates 同口径，应算作 has_primary
+        out = package_outcome(
+            {"id": "local", "search_budget": 1, "file_inputs": ["/data/report.pdf"]},
+            executed=[{"query": "q"}],
+            truncated=False,
+            hits=[],
+            source_grades=None,
+        )
+        self.assertTrue(out["has_primary"])
+        self.assertFalse(out["exhausted"])
+
+        # 正题设 search_budget=1 且只拿到转述页，budget_exhausted 不得跳过后续 counter 阶段
+        retelling = [{"title": "知乎转述", "url": "https://zhihu.com/question/1", "snippet": "转述"}]
+        report, stats = self._run(
+            [{
+                "id": "claim",
+                "question": "A 对比 B",
+                "question_kind": "comparison",
+                "search_budget": 1,
+                "query": "A vs B",
+            }],
+            retelling,
+        )
+        self.assertIn(["claim-counter"], report["work_package_stages"])
+        self.assertEqual(stats["calls"], 2)

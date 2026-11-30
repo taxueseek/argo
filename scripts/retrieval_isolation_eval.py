@@ -259,7 +259,7 @@ def eval_reranker(cases: list[dict], label_mode: str, oracle: str | None,
                 s = ndcg_at_k(ranked, labels, k) if labels else None
                 if s is not None:
                     variants.setdefault(name, []).append(s)
-                if name in ("coverage_only", "bm25_b0.3"):
+                if name in ("coverage_only", f"bm25_b{prev_b}"):
                     churn_rows.setdefault(name, []).append(
                         {"id": case["id"], "top": _urls(ranked)[:5]})
     finally:

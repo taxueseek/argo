@@ -58,7 +58,13 @@ def _parse_output(output: bytes, fallback_url: str) -> tuple[int, str, str]:
 def curl_get(url: str, timeout: float, headers: dict[str, str]) -> dict:
     """GET 回退。重定向由 Python 侧安全跟随（每跳校验），curl 自身不跟随。"""
     start = time.time()
-    final_url = resolve_redirect_chain(url, headers, timeout)
+    try:
+        eff_to = clamp_timeout(timeout)
+        final_url = resolve_redirect_chain(url, headers, eff_to)
+    except BudgetExhausted as e:
+        return {"status": 0, "headers": {}, "text": "", "url": url,
+                "elapsed_ms": int((time.time() - start) * 1000),
+                "error": str(e)[:200]}
     if final_url is None:
         return {"status": 0, "headers": {}, "text": "", "url": url,
                 "elapsed_ms": int((time.time() - start) * 1000),

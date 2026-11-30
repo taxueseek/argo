@@ -531,8 +531,8 @@ def _collect_work_packages(
             p.get("role") == "counter"
             for later in stages[idx + 1:] for p in later
         )
-        # 反证阶段还没跑：只剩转述不足以叫停整轮（见 docstring）。
-        if reason == "only_retellings" and pending_counter:
+        # 反证阶段还没跑：正题无一手证据（只剩转述或单包预算用尽）不得跳过后置反证包。
+        if reason in ("only_retellings", "budget_exhausted") and pending_counter:
             reason = ""
         stop_reason = reason or stop_reason
         if not stop_reason and time.time() >= stage_deadline:
@@ -808,10 +808,12 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
             existing_queries = {sq["query"] for sq in sub_queries}
             trace_subs = [sq for sq in trace_subs if sq["query"] not in existing_queries]
             if trace_subs:
+                _left_s = max(1.0, _deadline - _time.time())
                 trace_collection = collect_sources(
-                    trace_subs, max_results, timeout, depth, mode,
+                    trace_subs, max_results, max(1, min(timeout, int(_left_s))), depth, mode,
                     engines_priority=engines_priority or None,
                     profile=profile, budget=budget, route_strategy=route_strategy,
+                    bound_s=_left_s,
                 )
                 collection["sub_results"].extend(trace_collection["sub_results"])
                 sub_queries.extend(trace_subs)

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -59,13 +60,21 @@ def _deadline() -> float | None:
 
 @contextlib.contextmanager
 def bind_budget(seconds: float | None) -> Iterator[None]:
-    """把当前调用线程的引擎预算设为 seconds 秒（None / 非正数 = 不设闸）。"""
+    """把当前调用线程的引擎预算设为 seconds 秒（None / 非正数 = 不设闸）。
+
+    嵌套调用只收紧不放宽：已有外层预算时取 min(prev, new_dl)，
+    内层传入 None / <=0 时保留外层预算而非清零。
+    """
     prev = _deadline()
     try:
         budget = float(seconds) if seconds is not None else 0.0
     except (TypeError, ValueError):
         budget = 0.0
-    _STATE.deadline = (time.monotonic() + budget) if budget > 0 else None
+    if math.isfinite(budget) and budget > 0:
+        new_dl = time.monotonic() + budget
+        _STATE.deadline = min(prev, new_dl) if prev is not None else new_dl
+    else:
+        _STATE.deadline = prev
     try:
         yield
     finally:
@@ -80,21 +89,25 @@ def remaining() -> float | None:
     return dl - time.monotonic()
 
 
-def clamp_timeout(timeout: float, engine: str = "") -> float:
+def clamp_timeout(timeout: float | None, engine: str = "") -> float:
     """把单次请求超时夹到剩余预算内；预算已尽抛 BudgetExhausted。
 
     未绑定预算时原样返回 timeout（非引擎路径与测试直调不受影响）。
+    已绑定预算时，timeout 为 None / 非有限值 / <=0 统一按剩余预算封顶，
+    防止无限超时或非法值穿透预算闸。
     """
     left = remaining()
     if left is None:
-        return timeout
+        return timeout  # type: ignore[return-value]
     if left < MIN_ATTEMPT_S:
         raise BudgetExhausted(
             f"引擎调用预算已用尽（{engine or '?'}，剩余 {max(0.0, left):.2f}s）")
     try:
-        to = float(timeout)
+        to = float(timeout) if timeout is not None else float("inf")
     except (TypeError, ValueError):
-        return timeout
+        return left
+    if not math.isfinite(to) or to <= 0:
+        return left
     return min(to, left)
 
 

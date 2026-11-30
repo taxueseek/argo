@@ -144,7 +144,8 @@ def build(dataset: str, n_queries: int, pool: int, seed: int,
     by_q = {q["_id"]: q["text"] for q in queries}
     doc_ids = [d["_id"] for d in corpus]
     doc_title = {d["_id"]: (d.get("title") or "").strip() for d in corpus}
-    doc_text = {d["_id"]: f"{doc_title[d['_id']]} {d.get('text') or ''}".strip()
+    doc_body = {d["_id"]: (d.get("text") or "").strip() for d in corpus}
+    doc_text = {d["_id"]: f"{doc_title[d['_id']]} {doc_body[d['_id']]}".strip()
                 for d in corpus}
     bm25 = (_BM25([(d["_id"], doc_text[d["_id"]]) for d in corpus])
             if pool_method == "bm25" else None)
@@ -183,11 +184,11 @@ def build(dataset: str, n_queries: int, pool: int, seed: int,
 
         rows = []
         for did in cand:
-            text = doc_text[did]
-            title = doc_title[did] or text.split(". ")[0]
+            body = doc_body[did]
+            title = doc_title[did] or body.split(". ")[0]
             rows.append({
                 "title": title[:160] or did,
-                "snippet": text[:320],
+                "snippet": (body or doc_text[did])[:320],
                 "url": f"https://{dataset}.local/d/{did}",
                 "source": dataset,
             })
@@ -219,7 +220,7 @@ def main() -> None:
     ap.add_argument("--queries", type=int, default=120)
     ap.add_argument("--pool", type=int, default=20)
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--pool-method", choices=["bm25", "overlap"], default="bm25")
+    ap.add_argument("--pool-method", choices=["bm25", "overlap"], default="overlap")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 

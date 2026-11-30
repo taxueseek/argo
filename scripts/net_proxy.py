@@ -356,6 +356,12 @@ def open_connection(parsed: ParseResult, timeout: float,
     import http.client
     import urllib.parse
 
+    try:
+        from engine_budget import clamp_timeout
+        timeout = clamp_timeout(timeout)
+    except ImportError:
+        pass
+
     target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
     if not proxy_url:
         # 直连：解析即锁定 + TLS 校验（详见 safe_conn 与 _verified_tls_context）

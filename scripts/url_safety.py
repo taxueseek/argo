@@ -295,7 +295,9 @@ def resolve_redirect_chain(url: str, headers: dict, timeout: float,
             status = resp.status
             location = resp.getheader("Location")
             conn.close()
-        except Exception:
+        except Exception as exc:
+            if type(exc).__name__ == "BudgetExhausted":
+                raise
             return None
         if status not in (301, 302, 303, 307, 308) or not location:
             return current

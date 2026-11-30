@@ -197,3 +197,26 @@ def test_eval_reranker_restores_global_bm25_b():
     before_b = rs._BM25_B
     rie.eval_reranker([], "judged", None, 10, [-1.0, 0.75], {})
     assert rs._BM25_B == before_b
+
+
+def test_bm25_respects_stuffing_penalty_and_anchor_gate():
+    """BM25 混合侧不得穿透堆砌惩罚与 Anchor Gate。"""
+    stuffing, paper = rs.apply_bm25_relevance(
+        "transformer attention mechanism",
+        [
+            ("transformer attention mechanism transformer attention mechanism transformer attention",
+             "transformer attention mechanism " * 10),
+            ("Attention Is All You Need",
+             "The dominant sequence transduction models are based on transformer attention mechanism."),
+        ],
+    )
+    assert paper > stuffing, f"堆砌页反超正常论文: stuffing={stuffing} paper={paper}"
+
+    noise, anchored = rs.apply_bm25_relevance(
+        "CRISPR gene editing guide 2025",
+        [
+            ("Best 2025 Shopping Guide", "Ultimate guide for 2025 deals and tips."),
+            ("CRISPR-Cas9 Gene Editing", "Overview of CRISPR gene editing mechanisms in mammalian cells."),
+        ],
+    )
+    assert noise < 0.25 and anchored > 0.7, f"Anchor Gate 被穿透: noise={noise} anchored={anchored}"

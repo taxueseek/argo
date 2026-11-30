@@ -46,9 +46,8 @@ def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
     return out
 
 
-# combo 缓存键的策略指纹：域配置（config.yaml）与路由实现任一变化即换键。
-# 2026-11-30 实测：给 stock_query 补 eastmoney 后，同一查询默认路径仍返回
-# 1 条行情快照，只有 --no-cache 才看到 8 条——旧结果被当成新策略的答案。
+# combo 缓存键的策略指纹：域配置、外置引擎 spec、路由实现与关键路由/排序开关
+# 任一变化即换键。用内容哈希替代 mtime 最大值，消除同秒保存与 cp -p/touch -r 盲区。
 POLICY_STAMP_FILES: tuple[str, ...] = (
     "config.yaml",
     "scripts/route.py",
@@ -57,17 +56,55 @@ POLICY_STAMP_FILES: tuple[str, ...] = (
     "scripts/engine_families.py",
 )
 
+_POLICY_STAMP_ENVS: tuple[str, ...] = (
+    "ARGO_RELEVANCE_BM25",
+    "ARGO_RELEVANCE_V2",
+    "ARGO_PAID_SEARCH",
+    "ARGO_PAID_HEDGE_DEFER",
+    "ARGO_GENERAL_FALLBACK_LEAD",
+    "ARGO_GENERAL_FALLBACK_LEGACY",
+    "ARGO_GENERAL_FALLBACK_STATIC",
+)
+
 
 def combo_policy_stamp(root: str | None = None) -> str:
-    """策略指纹（文件 mtime 取最大）；取不到任何文件时返回空串=不加该维度。"""
+    """策略内容指纹（12 位 sha256）；取不到任何文件时返回空串=不加该维度。"""
+    import hashlib
     base = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    newest = 0.0
+    h = hashlib.sha256()
+    hit = False
     for rel in POLICY_STAMP_FILES:
+        p = os.path.join(base, rel)
         try:
-            newest = max(newest, os.path.getmtime(os.path.join(base, rel)))
+            st = os.stat(p)
+            with open(p, "rb") as f:
+                h.update(f"{rel}:{st.st_mtime_ns}\0".encode("utf-8"))
+                h.update(f.read())
+                h.update(b"\0")
+            hit = True
         except OSError:
             continue
-    return f"{newest:.0f}" if newest > 0 else ""
+    specs_dir = os.path.join(base, "engines", "specs")
+    try:
+        for name in sorted(os.listdir(specs_dir)):
+            if not name.endswith(".yaml"):
+                continue
+            p = os.path.join(specs_dir, name)
+            try:
+                st = os.stat(p)
+                h.update(f"spec:{name}:{st.st_size}:{st.st_mtime_ns}\0".encode("utf-8"))
+                hit = True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    if not hit:
+        return ""
+    for k in _POLICY_STAMP_ENVS:
+        v = os.environ.get(k, "")
+        if v:
+            h.update(f"{k}={v}\0".encode("utf-8"))
+    return h.hexdigest()[:12]
 
 
 def has_vdom(vdom: dict[str, Any] | None) -> bool:
