@@ -643,6 +643,167 @@ def score_template_repetition(content: str) -> dict:
 # 中文停用字（与 search_rank._CJK_STOPCHARS 同表；此处独立维护以避开
 # 反向依赖，两处若分叉由 tests/test_relevance_cjk.py 的一致性用例发现）
 
+# ── 5.5 增量差集验货（grounding_delta，借鉴 hard-labor `labor ground`）───────
+#
+# 核心思想：先剥离「不读正文也能看到的可见词」（标题、摘要、查询词与常见套话），
+# 再统计正文新增的具象实体（文件路径、标识符、标准编号、带单位精确数值，双倍计权）
+# 与新领域词。纯规则、零依赖、亚毫秒级；支持单页防空洞/防复读与双文档一手核验。
+
+_GROUNDING_COMMON_EN: frozenset[str] = frozenset({
+    "this", "that", "with", "from", "have", "will", "would", "should", "could",
+    "there", "their", "about", "which", "when", "what", "where", "your", "more",
+    "some", "also", "into", "only", "other", "like", "then", "than", "here",
+    "http", "https", "www", "html", "article", "content", "information",
+    "please", "thanks", "great", "good", "best", "guide", "overview", "summary",
+    "introduction", "conclusion", "important", "different", "various", "many",
+    "people", "users", "system", "platform", "service", "company", "market",
+    "industry", "future", "development", "technology", "solution", "experience",
+    "quality", "value", "values", "check", "using", "used", "make", "sure",
+})
+
+_GROUNDING_BOILERPLATE_ZH: tuple[str, ...] = (
+    "业内人士表示", "专家分析", "专家认为", "消费者认为", "数据显示", "有望成为",
+    "综上所述", "总的来说", "总而言之", "值得注意的是", "不可否认", "众所周知",
+    "由此可见", "简而言之", "具体来说", "一般来说", "通常情况下", "在此背景下",
+    "随着时代的发展", "随着科技的进步", "越来越受到", "具有重要意义", "发挥重要作用",
+    "带来全新体验", "引发广泛关注", "持续关注", "了解更多", "点击查看", "欢迎留言",
+    "首先", "其次", "然后", "接下来", "最后", "因此", "所以", "但是", "然而", "而且",
+    "同时", "此外", "另外", "如果", "虽然", "因为", "可以", "应该", "需要", "进行",
+    "实现", "提供", "通过", "方面", "问题", "情况", "方式", "方法", "效果", "影响",
+)
+
+# 具象实体（双倍计权）：路径、标识符、标准/版本码、带单位或精确数值
+_RE_CONCRETE_PATH = re.compile(
+    r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}\b"
+)
+_RE_CONCRETE_IDENT = re.compile(
+    r"\b(?:[a-z][a-z0-9]*_[a-z0-9_]+|[a-z]+[A-Z][A-Za-z0-9]+|"
+    r"(?:CVE|RFC|PEP|ISO|GB/T|IEEE|arXiv)[:\s-]?\d[\w.-]*|"
+    r"v\d+\.\d+(?:\.\d+)?|0x[0-9a-fA-F]{2,})\b"
+)
+_RE_CONCRETE_NUM = re.compile(
+    r"(?<![A-Za-z0-9])(?:"
+    r"\d{4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?|"
+    r"\d+(?:\.\d+)?\s*(?:%|‰|ms|µs|us|ns|s|KB|MB|GB|TB|Hz|MHz|GHz|fps|px|bps|x|倍|"
+    r"亿元|万元|美元|欧元|日元|元|万|亿|吨|公里|千米|米|毫米|克|千克|℃|°C)|"
+    r"[$€£¥]\s*\d+(?:,\d{3})*(?:\.\d+)?[KMBTkmbt]?"
+    r")"
+)
+_RE_EN_TERM = re.compile(r"\b[A-Za-z][A-Za-z0-9_-]{6,}\b")
+
+
+def _extract_grounding_units(text: str) -> tuple[set[str], set[str]]:
+    """提取 (具象实体集合, 领域词集合)，均归一化为小写。"""
+    if not text:
+        return set(), set()
+
+    concrete: set[str] = set()
+    for pat in (_RE_CONCRETE_PATH, _RE_CONCRETE_IDENT, _RE_CONCRETE_NUM):
+        for m in pat.finditer(text):
+            tok = re.sub(r"\s+", "", m.group(0)).lower()
+            if len(tok) >= 3:
+                concrete.add(tok)
+
+    # 剥离中文套话后再提取 CJK bigram，避免空洞连接词冒充新信息
+    cleaned = text
+    for phrase in _GROUNDING_BOILERPLATE_ZH:
+        if phrase in cleaned:
+            cleaned = cleaned.replace(phrase, " ")
+
+    terms: set[str] = set()
+    for m in _RE_EN_TERM.finditer(cleaned):
+        w = m.group(0).lower()
+        if w not in _GROUNDING_COMMON_EN and w not in concrete:
+            terms.add(w)
+    for run in re.findall(r"[\u4e00-\u9fff]+", cleaned):
+        kept = [ch for ch in run if ch not in _ZH_STOPCHARS]
+        for i in range(len(kept) - 1):
+            terms.add(kept[i] + kept[i + 1])
+
+    return concrete, terms
+
+
+def score_grounding_delta(
+    content: str,
+    title: str = "",
+    snippet: str = "",
+    query: str = "",
+    reference: str = "",
+) -> dict:
+    """增量差集验货（0-1，越高表示相对可见词的新增实证越充分）。
+
+    支持两种模式：
+    1. 单页模式（reference 为空）：剥离 title + snippet + query 的可见词后，
+       衡量正文新增的具象实体（双倍计权）与新领域词比例，识别标题复读与 AI 空洞扩写。
+    2. 一手对照模式（reference 非空）：剥离可见词后，仅保留 reference 独有的
+       具象实体与领域词，检验 content 是否真的命中了这些一手独有信息（与 hard-labor
+       `labor ground` 同口径，得分 >= 3 视为有据）。
+    """
+    body = (content or "").strip()
+    if not body:
+        return {
+            "mode": "reference" if reference else "single",
+            "score": 0.0,
+            "grounding_gap": 1.0,
+            "novel_concrete": 0,
+            "novel_terms": 0,
+            "novel_ratio": 0.0,
+            "is_ungrounded": False,
+        }
+
+    vis_text = " ".join(x for x in (title, snippet, query) if x)
+    vis_concrete, vis_terms = _extract_grounding_units(vis_text)
+    visible = vis_concrete | vis_terms
+
+    body_concrete, body_terms = _extract_grounding_units(body)
+
+    if reference and reference.strip():
+        ref_concrete, ref_terms = _extract_grounding_units(reference)
+        ref_only_concrete = ref_concrete - visible
+        ref_only_terms = ref_terms - visible
+        hit_concrete = sorted(body_concrete & ref_only_concrete)
+        hit_terms = sorted(body_terms & ref_only_terms)
+        ref_score = len(hit_concrete) * 2 + len(hit_terms)
+        denom = max(3, min(12, len(ref_only_concrete) * 2 + len(ref_only_terms)))
+        norm_score = round(min(1.0, ref_score / denom), 3)
+        return {
+            "mode": "reference",
+            "score": norm_score,
+            "grounding_gap": round(1.0 - norm_score, 3),
+            "reference_score": ref_score,
+            "concrete_hits": hit_concrete[:12],
+            "term_hits": hit_terms[:12],
+            "grounded": ref_score >= 3,
+            "is_ungrounded": ref_score < 3,
+        }
+
+    novel_concrete = body_concrete - visible
+    novel_terms = body_terms - visible
+    total_unique = len(body_concrete | body_terms)
+    novel_unique = len(novel_concrete | novel_terms)
+    novel_ratio = novel_unique / total_unique if total_unique else 0.0
+
+    # 具象实体为主信号（防止纯空话靠字数堆满 1.0）：
+    # 50% 新增具象实证（4 个即饱和）+ 25% 新领域词广度（30 个即饱和）+ 25% 新词占比（防标题/查询词复读）
+    concrete_score = min(1.0, len(novel_concrete) / 4.0)
+    term_score = min(1.0, len(novel_terms) / 30.0)
+    score = round(min(1.0, 0.50 * concrete_score + 0.25 * term_score + 0.25 * novel_ratio), 3)
+    grounding_gap = round(1.0 - score, 3)
+
+    # 仅在正文有足够长度时判 ungrounded，避免短摘要误伤
+    is_ungrounded = len(body) >= 60 and (
+        (len(novel_concrete) == 0 and grounding_gap >= 0.55) or grounding_gap >= 0.70
+    )
+    return {
+        "mode": "single",
+        "score": score,
+        "grounding_gap": grounding_gap,
+        "novel_concrete": len(novel_concrete),
+        "novel_terms": len(novel_terms),
+        "novel_ratio": round(novel_ratio, 3),
+        "is_ungrounded": is_ungrounded,
+    }
+
 
 # ── 6. 整合入口 ─────────────────────────────────────────────────────
 
@@ -727,6 +888,12 @@ def analyze_fetch_result(url: str, html: str, content: str, metadata: dict | Non
         "clickbait": score_clickbait(title),
         "title_body": score_title_body_consistency(title, content),
         "template": score_template_repetition(content),
+        "grounding": score_grounding_delta(
+            content,
+            title=title,
+            snippet=metadata.get("snippet", ""),
+            query=metadata.get("query", ""),
+        ),
         # 证据分层 + 来源账本（2026-09-29）
         "evidence_tier": evidence_result,
         "source_ledger": ledger_result,

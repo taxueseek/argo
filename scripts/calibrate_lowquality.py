@@ -33,21 +33,26 @@ FIXTURE = REPO / "tests" / "golden" / "lowquality_calibration.json"
 
 
 def _signals(sample: dict) -> dict:
-    """取一条样本的三个低质信号（与 content_signals 同源，避免口径分叉）。"""
-    from content_signals import (score_clickbait, score_template_repetition,
+    """取一条样本的五个低质信号（与 content_signals 同源，避免口径分叉）。"""
+    from content_signals import (score_clickbait, score_grounding_delta,
+                                 score_template_repetition,
                                  score_title_body_consistency)
     title = sample.get("title", "")
     content = sample.get("content", "")
+    query = sample.get("query", "")
     cb = score_clickbait(title)
     tb = score_title_body_consistency(title, content)
     tp = score_template_repetition(content)
+    gd = score_grounding_delta(content, title=title, query=query)
     return {
         # clickbait: 越大越像农场
         "clickbait": float(cb.get("score", 0.0)),
         # template: 越大越像模板批量生成
         "template": float(tp.get("repetition", 0.0)),
-        # title_body: 越小越文不对题 → 取反，使三个信号同向（越大越低质）
+        # title_body: 越小越文不对题 → 取反，使所有信号同向（越大越低质）
         "title_body_gap": 1.0 - float(tb.get("coverage", 0.5)),
+        # grounding_gap: 剥离可见词后的新增实证缺口（越大越空洞/复读）
+        "grounding_gap": float(gd.get("grounding_gap", 0.0)),
         # keyword_density: 越大越是关键词堆砌（排序层信号，见 rank_signals）
         "keyword_density": _density(sample),
     }
@@ -69,6 +74,7 @@ CURRENT_THRESHOLDS = {
     "clickbait": ("ge", 0.5),
     "title_body_gap": ("mismatch", 0.5),   # 语义阈值：coverage < 0.5
     "template": ("ge", 0.75),
+    "grounding_gap": ("ge", 0.55),
     # 排序层：rank_signals.stuffing_density_penalty 的门槛
     "keyword_density": ("ge", 0.22),
 }
@@ -125,7 +131,7 @@ def run() -> dict:
         s["_sig"] = _signals(s)
 
     report: dict = {"n": len(samples), "signals": {}}
-    for name in ("clickbait", "template", "title_body_gap", "keyword_density"):
+    for name in ("clickbait", "template", "title_body_gap", "grounding_gap", "keyword_density"):
         pairs = [(s["_sig"][name], 1 if s["quality"] == "low" else 0) for s in samples]
         auc = _auc(pairs)
         thr, f1 = _best_threshold(pairs)

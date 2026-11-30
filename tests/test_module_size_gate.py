@@ -51,7 +51,7 @@ GRANDFATHERED: dict[str, tuple[int, str]] = {
     "scripts/engines_builders_batch9.py": (1263, "批次九源构建器，方案 A 归一 + 共用 engines_http 净瘦身 94 行"),
     "scripts/engines_builders_tech.py": (1168, "技术社区源构建器，方案 A 归一 + 共用 lazy_logger 净瘦身 112 行"),
     "scripts/fetch_v3.py": (1798, "抓取降级链集中编排各级顺序与超时预算；专用 URL 分发见 fetch_dispatch，CLI 输出格式见 fetch_cli_output"),
-    "scripts/engines_base.py": (1450, "引擎基类、HTTP 出口与声明式输出映射共用此模块"),
+    "scripts/engines_base.py": (1461, "引擎基类、HTTP 出口与声明式输出映射共用此模块；1f8ac52 逐条解链预算闸 +11 行"),
     "scripts/cache.py": (1376, "存储实现与门面；2026-11-20 收紧 -1：提取 _copy_hit 并给 _read_many 补浅拷贝、60s 节流 accessed_at、复用 set 连接"),
     "scripts/job.py": (1150, "招聘多平台聚合，各平台解析各成一段（数据表性质）"),
     "scripts/matrix_search_eval.py": (1311, "离线路由矩阵，用例表占多数；2026-11-17 收紧 -2：金标 blob 不再拼 engines_used/engine，删失效的 used 污染空循环"),

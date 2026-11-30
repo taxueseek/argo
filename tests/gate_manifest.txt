@@ -39,6 +39,7 @@ tests/test_deterministic_failure_gate.py
 tests/test_dsh_plugin_env_gate.py
 tests/test_ego_auth_cooldown.py
 tests/test_engine_budget.py
+tests/test_engine_budget_edges.py
 tests/test_engine_catalog.py
 tests/test_engine_fingerprint_health.py
 tests/test_engine_states.py
@@ -52,6 +53,7 @@ tests/test_fetch_contract_gate.py
 tests/test_fetch_zhihu_answer.py
 tests/test_followup_fixes.py
 tests/test_gate_manifest.py
+tests/test_grounding_and_next_actions.py
 tests/test_grounding_stall_and_smoke.py
 tests/test_health_gate_perf.py
 tests/test_help_covers_dispatch.py

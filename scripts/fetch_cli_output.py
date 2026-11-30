@@ -1,6 +1,7 @@
 """抓取命令的 JSON 摘要与终端正文输出。"""
 
 from cli_io import dumps
+from content_boundary import CONTENT_TRUST_UNTRUSTED, strip_boundary_markers
 
 
 # 人类可读输出的默认显示上限（字符）。--limit 管的是交付窗口，这里是显示上限；
@@ -15,8 +16,11 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str,
                                   "content_ok", "quality_score", "page_type",
                                   "source_type", "is_official", "length",
                                   "url", "title", "video_meta") if k in r}
+    summary["content_trust"] = CONTENT_TRUST_UNTRUSTED
+    if isinstance(summary.get("title"), str):
+        summary["title"] = strip_boundary_markers(summary["title"])
     if json_only and "content" in r:
-        summary["content"] = r["content"]
+        summary["content"] = strip_boundary_markers(r["content"])
     # 截断必须可见：只给 8,000 字却不说明「还有多少没给」，调用方会当全文用
     for k in ("truncated", "full_length", "full_text_path", "total_length",
               "offset", "full_source", "final_url", "is_fulltext", "note",
@@ -24,7 +28,7 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str,
               "login_state_used", "cache_eligible"):
         if k in r:
             summary[k] = r[k]
-    delivered = r.get("content", "") or ""
+    delivered = strip_boundary_markers(r.get("content", "") or "")
     show_all = bool(full) or bool(limit and limit > 0)
     shown = delivered if show_all else delivered[:_DISPLAY_CHARS]
     if not json_only and delivered:
@@ -33,7 +37,7 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str,
     if "content_type" in r and "next_offset" in r:
         summary.update({k: r[k] for k in ("status", "content_type", "next_offset")})
         if json_only:
-            summary["content"] = r["content"]
+            summary["content"] = strip_boundary_markers(r["content"])
     if focus_requested:
         # 显式回报聚焦是否真的生效：正文过短时 focus_applied=False，
         # 不谎报「已省 token」
@@ -46,8 +50,8 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str,
             summary["links"] = r["links"]
     print(dumps(summary))
     if not json_only:
-        if r.get("title"):
-            print(f"\nTitle: {r['title']}")
+        if summary.get("title"):
+            print(f"\nTitle: {summary['title']}")
         if focus_requested:
             print(f"\n[focus] query={focus!r} applied={bool(r.get('focus_applied'))} "
                   f"chars={pre_focus_len} → {r.get('length', 0)}")

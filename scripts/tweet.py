@@ -31,6 +31,7 @@ from typing import Any
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fxtwitter_api as fx  # noqa: E402
 from cli_io import dumps, dumps_pretty  # noqa: E402
+from content_boundary import CONTENT_TRUST_UNTRUSTED, strip_boundary_markers  # noqa: E402
 from net_proxy import http_get  # noqa: E402
 from url_safety import check_url  # noqa: E402
 
@@ -93,7 +94,7 @@ def status_to_md_block(status: dict[str, Any], *, image_rel_paths=None,
         f"reposts={status.get('reposts') or status.get('retweets')} "
         f"replies={status.get('replies')} views={status.get('views')}",
         "",
-        fx.status_text(status) or "_(无文本)_",
+        strip_boundary_markers(fx.status_text(status)) or "_(无文本)_",
         "",
     ]
     if image_rel_paths:
@@ -309,7 +310,7 @@ def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]
             "url": st.get("url"),
             "author": (st.get("author") or {}).get("screen_name") if isinstance(st.get("author"), dict) else None,
             "created_at": st.get("created_at"),
-            "text": fx.status_text(st),
+            "text": strip_boundary_markers(fx.status_text(st)),
             "likes": st.get("likes"), "reposts": st.get("reposts") or st.get("retweets"),
             "replies": st.get("replies"), "views": st.get("views"),
             "images": [p.get("url") for p in fx.iter_photos(st) if p.get("url")],
@@ -320,6 +321,7 @@ def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]
     root = bundle.get("root_status") or {}
     return {
         "schema_version": "argo-tweet/1.0",
+        "content_trust": CONTENT_TRUST_UNTRUSTED,
         "status_id": status_id,
         "mode": mode,
         "entry_url": root.get("url"),

@@ -150,46 +150,38 @@ def extract_fetch_evidence(fetch_result: dict[str, Any]) -> Optional[dict[str, A
     seo_signals: dict[str, Any] = {}
     try:
         from content_signals import (compute_content_quality, score_clickbait,
+                                     score_grounding_delta,
                                      score_title_body_consistency,
                                      score_template_repetition)
         qual = compute_content_quality(content, title)
         evidence = dict(qual)
-        # SEO/低质信号（2026-09-27 新增）：三个信号与 absorption 互补——
-        # absorption 量「有没有可抽取的证据块」，这三个量「这些内容是不是
-        # 为了被检索而制造的」。标题党/文不对题/模板化都会拉低吸收分，
-        # 因为它们是「看起来有内容、实际不可用」的典型形态。
+        # SEO/低质信号（2026-09-27 新增；2026-11-30 增补 grounding 差集验货）：
+        # absorption 量「有没有可抽取的证据块」，这些信号量「内容是不是空洞/洗稿/
+        # 为检索制造的」。grounding_gap 在 31 条标定集上 AUC=0.882、零误杀。
         seo_signals = {
             "clickbait": score_clickbait(title),
             "title_body": score_title_body_consistency(title, content),
             "template": score_template_repetition(content),
+            "grounding": score_grounding_delta(content, title=title),
         }
     except Exception as e:  # pragma: no cover - 防御降级
         _log(f"compute_content_quality 失败: {type(e).__name__}")
 
-    # 低质折扣：三项都只降不升（乘子 ≤1），且各自设下限，避免单个信号
-    # 就抹掉全部吸收分——假阳性代价高于漏放。
-    #
-    # 权重按 2026-09-27 标定数据重排（tests/golden/lowquality_calibration.json）：
-    #   title_body  AUC 0.643 最佳门槛 0.697 最佳F1 0.714 → 主力，折扣最深
-    #   clickbait   AUC 0.643 最佳门槛 0.075 最佳F1 0.444 → 辅助，门槛保持 0.5
-    #   template    AUC 0.500（=随机）                      → 降为纯旁挂，见下
-    #
-    # template 的折扣从 ×0.85 撤掉：它在本仓口径下与随机猜测无差别（正常技术
-    # 长文 0.833 vs 农场 0.875），却要对每一篇句式平行的正常长文都扣 15%——
-    # 那是**确定的伤害换不到的收益**。信号仍照常计算并输出（可观测、未来可
-    # 替换为真句法分析），但不再参与折扣计算。若将来接入 POS/依存句法并跑出
-    # AUC>0.75，这里是恢复点。
+    # 低质折扣：各项只降不升（乘子 ≤1），避免单个信号抹掉全部吸收分。
     absorption = evidence.get("absorption_score")
     if absorption is not None and seo_signals:
         discount = 1.0
         cb = seo_signals.get("clickbait") or {}
         tb = seo_signals.get("title_body") or {}
+        gd = seo_signals.get("grounding") or {}
         if cb.get("score", 0) >= 0.5:
             discount *= 0.90                      # 标题党（弱信号）：-10%
         if tb.get("mismatch"):
             # 文不对题按覆盖度线性折扣：coverage=0 → ×0.7，coverage=0.5 → ×0.85
             cov = float(tb.get("coverage") or 0.0)
             discount *= (0.70 + 0.30 * min(cov / 0.5, 1.0))
+        if gd.get("is_ungrounded"):
+            discount *= 0.85                      # 差集验货空洞/复读（AUC 0.882, 零误杀）：-15%
         absorption = round(max(0.0, float(absorption) * discount), 3)
 
     return {
