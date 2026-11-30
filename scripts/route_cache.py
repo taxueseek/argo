@@ -94,6 +94,18 @@ def _route_state_fingerprint() -> str:
     try:
         from config import config_stamp
         parts = [f"cfg={config_stamp():.0f}"]
+        # 内容摘要补位（2026-11-30）：mtime 会被 `touch -r` / `cp -p` / tar
+        # 还原，也能被「读到旧配置的那次运行」掩盖——实测改完 domain combo
+        # 后仍有旧决策被命中。摘要只认字节，121 KB 读+哈希约 0.47 ms，且
+        # 进程内按 stat 记忆，代价在路由缓存面前可忽略。
+        try:
+            from config import CONFIG_PATH
+            from config_cache import _config_content_digest
+            _dg = _config_content_digest(CONFIG_PATH.stat())
+            if _dg:
+                parts.append("cfgd=" + _dg)
+        except Exception:
+            pass
     except Exception:
         return ""
     try:

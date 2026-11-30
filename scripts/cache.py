@@ -49,9 +49,11 @@ from cache_guard import (
     assert_not_degraded,
     assert_not_failed_state,  # 写入守卫（2026-09-27 拆出；失败态守卫 2026-09-29 增补）
 )
-from cache_key_vdom import cache_key_vdom  # 引擎级垂直域维度（--domain/--sub_domain）
+from cache_key_vdom import cache_key_vdom, combo_policy_stamp  # 缓存键维度（垂直域 + 策略指纹）
 from cli_io import dumps
 from except_sets import IO_BENIGN, SHAPE_BENIGN
+
+
 
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
@@ -818,8 +820,15 @@ class SearchCache:
              mode: str = "auto", depth: str = "fast", kind: str = "combo",
              since: str | None = None, until: str | None = None,
              **vdom) -> str:
-        """生成缓存键。max_results 不参与 key（柔性命中）；kind 区分 combo/engine/fetch。"""
+        """生成缓存键。max_results 不参与 key；kind 区分 combo/engine/fetch。
+
+        combo 类额外带策略指纹（见 cache_key_vdom.combo_policy_stamp）。
+        """
         raw = f"{kind}|{normalize_query(query)}|{engine}|{domain}|{mode}|{depth}"
+        if kind == "combo":
+            _stamp = combo_policy_stamp()
+            if _stamp:
+                raw += f"|policy={_stamp}"
         for tag, val in (("since", since), ("until", until), *cache_key_vdom(vdom)):
             if val:
                 raw += f"|{tag}={val}"
@@ -933,12 +942,12 @@ class SearchCache:
 
     def _write(self, key: str, query: str, engine: str, max_results: int,
                value: dict, domain: str, ttl: int,
-               mode: str = "", depth: str = "") -> None:
+               mode: str = "", depth: str = "", policy: str = "") -> None:
         if self._disabled():
             return
         self._miss_memo = (0.0, frozenset())
         payload = {**value, "_domain": domain, "_ttl": ttl, "_ts": time.time(),
-                   "_max_results": max_results}
+                   "_max_results": max_results, "_policy": policy}
         self._l1.set(key, payload)
         self._l2.set(key, query, engine, max_results, payload, domain=domain,
                      ttl=ttl, mode=mode, depth=depth)
@@ -975,9 +984,13 @@ class SearchCache:
                 try:
                     similar = self._l2.find_similar(query, engine, domain,
                                                     mode=mode, depth=depth)
+                    _policy_now = combo_policy_stamp()
                     for cand in similar:
                         s_hit = self._l2.get(cand["key"])
                         if s_hit is None:
+                            continue
+                        # 软命中候选是别的键，可能来自旧策略：指纹不同即跳过。
+                        if (s_hit.get("_policy") or "") != _policy_now:
                             continue
                         sres = s_hit.get("results")
                         if isinstance(sres, list) and not sres:
@@ -1060,7 +1073,7 @@ class SearchCache:
             if recovered_degraded:
                 effective_ttl = min(effective_ttl, RECOVERED_DEGRADED_TTL)
         self._write(key, query, engine, max_results, results, domain, effective_ttl,
-                    mode=mode, depth=depth)
+                    mode=mode, depth=depth, policy=combo_policy_stamp())
 
     def _adaptive_ttl(self, query: str, engine: str, domain: str,
                       base_ttl: int, result_list: list,

@@ -51,6 +51,7 @@ tests/test_explicit_only_gate.py
 tests/test_feed_engine.py
 tests/test_fetch_contract_gate.py
 tests/test_fetch_zhihu_answer.py
+tests/test_finance_geo_exemption.py
 tests/test_followup_fixes.py
 tests/test_gate_manifest.py
 tests/test_grounding_and_next_actions.py

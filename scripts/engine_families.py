@@ -419,6 +419,39 @@ def family_of(engine: str, spec: dict[str, Any] | None = None) -> str:
     return _ENGINE_FAMILY_OVERRIDES.get(engine, DEFAULT_FAMILY)
 
 
+# 财经口径域：行情、财务数值、公告、宏观、财经快讯。geo 保底源对它们不适用。
+_FINANCE_DOMAINS = frozenset({
+    "stock_query", "us_stock", "us_fundamentals", "fund_query",
+    "futures_market", "financial_news", "cls_telegraph_search",
+    "em_news_search", "jin10_flash", "macro_data", "fx_query",
+})
+
+
+def is_finance_domain(domain: dict[str, Any] | None) -> bool:
+    """域是否按财经口径交付。
+
+    用途：query_understanding 的 geo 特征对「含地名的公司名」会误判为地理
+    查询（宁德时代 / 北京银行 / 上海机场），而 must_keep 会把
+    local_openstreetmap 提到 combo 前部。combo 预算只有 2 位，POI 源一旦占位
+    就挤掉 eastmoney —— 实测 2026-11-30「宁德时代 三季度 毛利率」按
+    combo=[sina_quote, local_openstreetmap] 只交付 1 条行情快照，而
+    eastmoney 单跑 5 条研报/快讯。
+
+    判据取「域名单 + 主源族」双保险：域名单覆盖显式声明，主源族兜住新增
+    财经域（primary 属 finance_market / finance_macro 即视为财经口径）。
+    """
+    d = domain or {}
+    if d.get("name") in _FINANCE_DOMAINS:
+        return True
+    prim = d.get("primary")
+    if isinstance(prim, str) and prim:
+        try:
+            return family_of(prim) in ("finance_market", "finance_macro")
+        except Exception:  # 族表异常不应改变路由（保守按非财经处理）
+            return False
+    return False
+
+
 # ── 语言维度（2026-09-07 从 route.py 三张手写冻结表忠实推导收紧）──────────
 # 语义：查询语言 lang 下，engine_langs 不含 lang 且不含 "*" → 该引擎对该
 # 语言无召回价值（语言重排移尾 / ja-ko 组合过滤 / research 语言 boost /

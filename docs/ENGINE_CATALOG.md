@@ -545,7 +545,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `futures_market` | `shfe` | `shfe`、`anysearch` |
 | `us_fundamentals` | `sec_companyfacts` | `sec_companyfacts`、`anysearch` |
 | `us_stock` | `finviz` | `finviz`、`exa`、`yahoo_finance`、`seeking_alpha`、`anysearch`、`eastmoney`、`tencent_kline` |
-| `stock_query` | `sina_quote` | `sina_quote`、`tencent_quote`、`em_flow`、`eastmoney`、`anysearch` |
+| `stock_query` | `sina_quote` | `sina_quote`、`eastmoney`、`em_flow`、`tencent_quote`、`anysearch` |
 | `fx_query` | `fx_rate` | `fx_rate`、`cfets`、`eastmoney`、`frankfurter`、`anysearch` |
 | `macro_data` | `fred` | `fred`、`worldbank`、`eurostat`、`fx_rate`、`frankfurter`、`anysearch` |
 | `chem_search` | `pubchem` | `pubchem`、`openalex` |

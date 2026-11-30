@@ -130,6 +130,7 @@ from route_lang import (  # noqa: E402
 )
 from paid_policy import insert_hedge
 from route_primary import promote_executable_primary
+from engine_families import is_finance_domain
 from route_combo import (  # noqa: E402
     _expand_local_search,
     _general_fallback,
@@ -406,7 +407,10 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
             confidence = 0.8
 
     # P0-001：geo 查询追加 OpenStreetMap（模态卡域跳过，避免稀释结构化路径）
-    if not _pure_combo:
+    # 财经域豁免：A 股公司名普遍含地名（宁德时代/北京银行/上海机场），geo 特征
+    # 会误判为地理查询；POI 源一旦进入预算位就会挤掉 eastmoney（2026-11-30：
+    # 「宁德时代 三季度 毛利率」交付 1 条行情快照 vs 修后 8 条）。
+    if not _pure_combo and not is_finance_domain(domain):
         engines_combo = _maybe_add_geo_engine(engines_combo, features, enabled)
 
     # P1-1：多意图补充——次域 primary 在预算内补充（追加尾部，不占主位）。

@@ -330,7 +330,16 @@ def build_domain_must_keep(
     """组装域级保底列表（地理特征 + 垂直域主源 + modal_card/geo_places 专属项）。"""
     must_keep: list[str] = []
     if (features or {}).get("has_geo") and "local_openstreetmap" in enabled and not pure_combo:
-        must_keep.append("local_openstreetmap")
+        # 财经域豁免：公司名含地名（宁德时代/北京银行）会触发 geo 特征，
+        # must_keep 把 POI 提到 combo 前部后挤掉 eastmoney（口径同
+        # engine_families.is_finance_domain）。
+        try:
+            from engine_families import is_finance_domain
+            _finance = is_finance_domain(domain)
+        except ImportError:  # pragma: no cover
+            _finance = False
+        if not _finance:
+            must_keep.append("local_openstreetmap")
     if domain.get("name") in _VERTICAL_KEEP:
         p = domain.get("primary")
         if p and p not in must_keep and (p in enabled or pure_combo) and not is_dead_fn(p):

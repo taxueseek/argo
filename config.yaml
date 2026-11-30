@@ -318,12 +318,18 @@ domains:
   - (?i)\b(AAPL|TSLA|NVDA|MSFT|GOOG|GOOGL|AMZN|META|AMD|NFLX)\b
   primary: finviz
   early_stop_min_results: 1
-- desc: A股/港股行情与资金流（答案型快照，1 条即可 early-stop）
+- desc: A股/港股行情、资金流与财务数值（行情快照 + 资讯口径双地）
+  # 2026-11-30 调组合顺序：2026-10-25 已给本域加「毛利率/营收/净利润」
+  # 财务数值问法，但组合首位只被行情快照填满（「宁德时代 218.800 ↑+1.35%」，
+  # 恒 1 条），eastmoney 守位次 4 从未参与——实测「宁德时代 三季度 毛利率」
+  # 默认交付 1 条且与问法无关，而 eastmoney 单跑 5 条研报/快讯（193ms）。
+  # 把 eastmoney 提到位次 2 补时效语义（与 fx_query 同位次同理由），
+  # tencent_quote 退位次 4 作港股/美股行情备份。
   engines_combo:
   - sina_quote
-  - tencent_quote
-  - em_flow
   - eastmoney
+  - em_flow
+  - tencent_quote
   - anysearch
   fallback: anysearch
   name: stock_query
@@ -345,7 +351,10 @@ domains:
     unless: '(?i)(美股|NASDAQ|NYSE|纳斯达克|标普|10-?[KQ]|\bSEC\b|EDGAR|怎么写|模板|格式|范文|入门|公告)'
   primary: sina_quote
   quote: true
-  early_stop_min_results: 1
+  # early_stop=3：行情快照 1 条即满，不抬阈值 eastmoney 永远没机会；3 条
+  # 以上（行情 + 至少 2 条资讯）才收工。纯行情问法多等 eastmoney 一次
+  # 193ms，换来最新公告/研报。
+  early_stop_min_results: 3
   # 源保底分（score_floors）：行情快照是「答案型」结果，标题是数字而非网页，
   # token 覆盖率天然低；权威/时效保底避免被陈旧新闻页压制。
   # 由 search.local_five_dim_rerank 统一消费，新源改这里不改排序代码。

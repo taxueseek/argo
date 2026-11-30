@@ -24,7 +24,7 @@
     <text x="16" y="92" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B">domain</text>
     <text x="16" y="112" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#34D399">stock_query</text>
     <text x="16" y="142" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B">engines</text>
-    <text x="16" y="162" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#CBD5E1">sina · tencent</text>
+    <text x="16" y="162" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#CBD5E1">sina · eastmoney</text>
     <text x="16" y="192" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B">result shape</text>
     <text x="16" y="212" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif" font-size="13" fill="#94A3B8">报价快照 · early-stop</text>
   </g>

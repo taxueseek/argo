@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Iterable
 
 # kwargs 名 → 键内短名。顺序固定，保证键的构造是确定性的。
@@ -43,6 +44,30 @@ def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
         if isinstance(val, str) and val:
             out.append((tag, val))
     return out
+
+
+# combo 缓存键的策略指纹：域配置（config.yaml）与路由实现任一变化即换键。
+# 2026-11-30 实测：给 stock_query 补 eastmoney 后，同一查询默认路径仍返回
+# 1 条行情快照，只有 --no-cache 才看到 8 条——旧结果被当成新策略的答案。
+POLICY_STAMP_FILES: tuple[str, ...] = (
+    "config.yaml",
+    "scripts/route.py",
+    "scripts/route_combo.py",
+    "scripts/route_policy.py",
+    "scripts/engine_families.py",
+)
+
+
+def combo_policy_stamp(root: str | None = None) -> str:
+    """策略指纹（文件 mtime 取最大）；取不到任何文件时返回空串=不加该维度。"""
+    base = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    newest = 0.0
+    for rel in POLICY_STAMP_FILES:
+        try:
+            newest = max(newest, os.path.getmtime(os.path.join(base, rel)))
+        except OSError:
+            continue
+    return f"{newest:.0f}" if newest > 0 else ""
 
 
 def has_vdom(vdom: dict[str, Any] | None) -> bool:
