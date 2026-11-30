@@ -15,7 +15,11 @@ python3 scripts/release.py sync
 
 # 3. 校验并发布（支持 --json 输出覆盖度与红线审计报告）
 python3 scripts/release.py check --json
-python3 scripts/release.py publish 2.10.1 --yes
+python3 scripts/release.py publish <新版本号> --yes
+
+# 4. npm 传播完成后同步 Official MCP Registry（io.github.taxueseek/argo）
+mcp-publisher validate && mcp-publisher publish
+# 若提示 401 token expired，先执行一次交互登录：mcp-publisher login github
 ```
 
 `bump --dry-run` 只打印将改的每一处，不落盘。`publish --dry-run` 只打印将要执行的步骤。
@@ -65,6 +69,8 @@ CI 配置）。`MANIFEST.in` 里 `recursive-exclude tests *` 负责排除。
 
 - **npm 由本地脚本发**：CI 的 release 工作流里 npm 步骤因无 `NPM_TOKEN` 会跳过，GitHub Release 与资产照常。要改回 CI 发，配 `NPM_TOKEN` 即可。
 - **npm CDN 传播 3-4 分钟**：`publish` 里已做轮询（默认 300s，`--wait` 可调），期间查不到新版本是正常现象，**不要重发**。
+- **Official MCP Registry 双向校验**：`mcp-publisher publish` 会在服务端拉取 npm 上对应版本的 `argo-search` 包，校验其 `package.json` 必须包含 `"mcpName": "io.github.taxueseek/argo"` 且与 `server.json` 版本一致。因此必须等 npm 发包并传播可见后再执行 `mcp-publisher publish`。
+- **`mcpName` 只能随新版本上 npm**（2026-11-30 实测）：npm 上已发布的 `argo-search@2.20.0` **没有** `mcpName` 字段（`npm view argo-search@2.20.0 mcpName` 为空）。本地给 2.20.0 补字段不会改变已发布包，直接 `mcp-publisher publish` 会因服务端拉到的旧包缺字段而失败。正确顺序是：先发一个带 `mcpName` 的新版本（如 2.20.1），等 CDN 传播完成，再 `mcp-publisher publish`；`server.json` 的 `version` 与 `packages[].version` 同步到该版本。
 - **解释器**：用 `python3.14` 跑（3.15 没有 pytest 与 PyYAML）。脚本检测到缺 PyYAML 会提示。
 - **build 模块**：`build_release_assets.sh` 打 wheel/sdist 需要 `.venv` 里有
   `build`（CI 的 release 工作流会 `uv pip install build`）。缺失时脚本会走
