@@ -103,6 +103,7 @@ tests/test_silent_catch_gate.py
 tests/test_skill_registry_contract.py
 tests/test_smart_inference.py
 tests/test_source_discovery.py
+tests/test_source_independence_gate.py
 tests/test_spec_contracts.py
 tests/test_state_literal_drift.py
 tests/test_state_machines_plan_b.py

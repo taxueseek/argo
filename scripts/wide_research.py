@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 from cite_bind import check_report  # noqa: E402
+from source_independence import cluster_sources  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
 
@@ -346,12 +347,15 @@ def evaluate_gates(
     caveats: list[str],
     unanswered: list[str],
     cite_bind: dict[str, Any] | None = None,
+    independence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。
 
     cite_bind 传入时把引用句绑定结果并入门禁：hard_failure（dangling /
     unsupported / quote_mismatch）落 failures→low，needs_review 落 warnings
     →medium。无引用锚点的纯叙述句只提示复核，不凭空指控伪造。
+    independence 传入时把来源独立性审计并入门禁：转载通稿聚成单簇后，
+    独立性总和 <2 或簇数 <2 记 warning→medium；真正独立的来源行为不变。
     """
     failures: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
@@ -410,10 +414,44 @@ def evaluate_gates(
                 "detail": f"{counts['needs_review']} citation sentence(s) lack a checkable numeric or quoted anchor; review manually.",
             })
 
+    if independence is not None:
+        score = float(independence.get("total_independence") or 0.0)
+        clusters = int(independence.get("independent_cluster_count") or 0)
+        if len(sources) >= 2 and (score < 2.0 or clusters < 2):
+            warnings.append({
+                "id": "syndication_inflated_consensus",
+                "detail": (
+                    f"{len(sources)} ledger sources collapse to {clusters} independent "
+                    f"cluster(s) with total independence {score:.2f}; treat consensus as "
+                    "single-source and find an independent primary"
+                ),
+            })
+
     cap = (engine_states.CONCLUSION_CAP_LOW if failures
            else (engine_states.CONCLUSION_CAP_MEDIUM if warnings
                  else engine_states.CONCLUSION_CAP_HIGH))
     return {"passed": not failures, "conclusion_cap": cap, "failures": failures, "warnings": warnings}
+
+
+def annotate_source_independence(
+    ledger: list[dict[str, Any]], independence: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """把来源独立性审计结果摊回账本：每个 source_keys 条目带分数与同源自标注。"""
+    assignments = independence.get("assignments") or {}
+    for row in ledger:
+        annotated: list[dict[str, Any]] = []
+        for key in row.get("source_keys") or []:
+            record = assignments.get(key) or {}
+            root = str(record.get("root") or "")
+            item: dict[str, Any] = {
+                "key": key,
+                "independence": float(record.get("independence") or 1.0),
+            }
+            if root and root != key:
+                item["same_source_as"] = root
+            annotated.append(item)
+        row["source_independence"] = annotated
+    return ledger
 
 
 def render_report(
@@ -426,10 +464,18 @@ def render_report(
     conclusion_cap: str = "",
     caveats: list[str] | None = None,
     unanswered: list[str] | None = None,
+    independence: dict[str, Any] | None = None,
 ) -> str:
     """对齐插件 renderReport 的报告骨架（含顶层结论封顶与显式 Unresolved 区）。"""
-    bibliography = "\n".join(f"- [{s['key']}] {s['title']} — {s['url']}" for s in sources) \
-        or "- No valid source entries were returned."
+    assignments = (independence or {}).get("assignments") or {}
+    bibliography_lines: list[str] = []
+    for s in sources:
+        record = assignments.get(s["key"]) or {}
+        root = str(record.get("root") or "")
+        suffix = f"（同源自 [{root}]，独立性 {float(record.get('independence') or 1.0):.2f}）" \
+            if root and root != s["key"] else ""
+        bibliography_lines.append(f"- [{s['key']}] {s['title']} — {s['url']}{suffix}")
+    bibliography = "\n".join(bibliography_lines) or "- No valid source entries were returned."
     unresolved_parts: list[str] = []
     if caveats:
         unresolved_parts.append("### Caveats & conflicts\n" + "\n".join(f"- {c}" for c in caveats))
@@ -485,6 +531,9 @@ def cmd_merge(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser()
     results = load_track_results(run_dir, tracks or None)
     sources, ledger = build_ledger(results)
+    # 来源独立性审计默认开启：只下调虚假共识，真正独立来源行为不变。
+    independence = cluster_sources(sources)
+    annotate_source_independence(ledger, independence)
 
     caveats: list[str] = []
     unanswered: list[str] = []
@@ -533,7 +582,19 @@ def cmd_merge(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"wide_research: 引用绑定结果写盘失败: {exc}", file=sys.stderr)
             return 2
-    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind)
+
+    # 独立性明细落盘供复核；pointer 输出只带统计，不把聚类明细灌回主会话。
+    independence_path: str | None = None
+    ind_file = run_dir / "source-independence.json"
+    try:
+        tmp_ind = ind_file.with_suffix(".json.tmp")
+        tmp_ind.write_text(json.dumps(independence, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_ind.replace(ind_file)
+        independence_path = str(ind_file)
+    except OSError as exc:
+        print(f"wide_research: 来源独立性审计结果写盘失败: {exc}", file=sys.stderr)
+        return 2
+    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind, independence)
 
     # 覆盖停滞传感器接线（波次收尾 = 每次 merge 记一轮）：经 run_dir 状态文件
     # 跨轮续算，gate 本体（evaluate_gates/evaluate_dossier_gates）零改动。
@@ -627,14 +688,21 @@ def cmd_merge(args: argparse.Namespace) -> int:
             conclusion_cap=gates["conclusion_cap"],
             caveats=caveats,
             unanswered=unanswered,
+            independence=independence,
         )
         report_path = persist_report(run_dir, args.question or "wide-research", report)
 
+    independence_stats = {
+        "score": independence["total_independence"],
+        "cluster_count": independence["independent_cluster_count"],
+    }
     stats = {
         "plannedTracks": len(ledger),
         "completedTracks": sum(1 for r in ledger if not r["error"]),
         "failedTracks": sum(1 for r in ledger if r["error"]),
         "sourceCount": len(sources),
+        "independentSourceScore": independence_stats["score"],
+        "independentClusters": independence_stats["cluster_count"],
     }
     if pointer_only and report_path:
         print(dumps({
@@ -650,6 +718,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
             "stall_state": stall_state,
             "report_path": report_path,
             "cite_bind_path": cite_bind_path,
+            "source_independence_path": independence_path,
             "cite_bind_verdicts": cite_bind["verdicts"] if cite_bind else None,
             "citations_for_review": (cite_bind["verdicts"]["needs_review"] if cite_bind else 0),
         }))
@@ -670,6 +739,8 @@ def cmd_merge(args: argparse.Namespace) -> int:
         "report_path": report_path,
         "cite_bind": cite_bind,
         "cite_bind_path": cite_bind_path,
+        "source_independence": independence,
+        "source_independence_path": independence_path,
     }))
     return 1 if cite_bind and cite_bind["hard_failure"] else 0
 
