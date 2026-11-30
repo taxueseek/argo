@@ -60,6 +60,21 @@ _IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
 )
 
 
+def _clamp_for_budget(timeout: float, engine: str = "reverse_image") -> float:
+    """引擎预算绑定时的单次请求超时（multipart / GET 直连 curl_cffi 的专用夹）。
+
+    反搜图的两处 curl_cffi 直连（SauceNAO multipart、trace.moe GET）按指纹档
+    轮询，每档都拿满声明 timeout——两档串起来最坏是 2×引擎预算（2026-11-30
+    实测：预算 2s、声明 4s，授予等待合计 8s）。夹紧后第二档只能拿到剩余量；
+    未绑定预算时原样返回（测试直调 builder 行为不变）。
+    """
+    try:
+        from engine_budget import clamp_timeout
+    except ImportError:  # pragma: no cover - 模块缺失时不阻断取数
+        return timeout
+    return clamp_timeout(timeout, engine)
+
+
 def _image_input_error(engine: str, query: str) -> list[dict[str, Any]]:
     """输入既不是图片 URL 也不是可读本地图片时的可读错误。"""
     return [{
@@ -219,18 +234,25 @@ def _saucenao_post_file(params: list[tuple[str, str]], data: bytes, filename: st
     last: Exception | None = None
     for fp in ("chrome", "safari"):
         try:
+            to = _clamp_for_budget(timeout, engine)
+        except Exception as e:
+            # 预算已尽：再起一档只是多一条注定超时的记录（BudgetExhausted
+            # 是 TimeoutError 子类，归因仍按失败上抛）。
+            last = e
+            break
+        try:
             if mime_body is not None:
                 resp = cr.post(_SAUCENAO_ENDPOINT, params=params,
                                multipart=mime_body,
                                headers={"Accept": "application/json",
                                         "Referer": "https://saucenao.com/"},
-                               timeout=timeout, impersonate=fp, proxies=proxies)
+                               timeout=to, impersonate=fp, proxies=proxies)
             else:
                 resp = cr.post(_SAUCENAO_ENDPOINT, params=params,
                                files={"file": (filename, data, mime)},
                                headers={"Accept": "application/json",
                                         "Referer": "https://saucenao.com/"},
-                               timeout=timeout, impersonate=fp, proxies=proxies)
+                               timeout=to, impersonate=fp, proxies=proxies)
         except Exception as e:
             last = e
             continue
@@ -833,9 +855,14 @@ def _tracemoe_get(image_url: str, timeout: float, engine: str) -> str | None:
     last: Exception | None = None
     for fp in ("chrome", "safari"):
         try:
+            to = _clamp_for_budget(timeout, engine)
+        except Exception as e:
+            last = e
+            break
+        try:
             resp = cr.get(_TRACEMOE_ENDPOINT, params={"url": image_url},
                           headers={"Accept": "application/json"},
-                          timeout=timeout, impersonate=fp, proxies=proxies)
+                          timeout=to, impersonate=fp, proxies=proxies)
         except Exception as e:
             last = e
             continue

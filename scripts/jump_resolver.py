@@ -47,6 +47,22 @@ _BATCH_CAP = 16
 _BATCH_WORKERS = 8
 
 
+def _clamp_for_budget(timeout: float, engine: str = "jump_resolver") -> float:
+    """引擎预算绑定时的单次请求超时。
+
+    解链在 `engines_base.html_fetch` 里是**逐条串行**的（results[:n]），而它既不
+    走 http_open 也不看剩余预算——一次 8s 的超时可以把「整次引擎调用」的墙钟
+    放大 n 倍（2026-11-30 实测：绑定 2s 预算、串行 5 条解链实际 40s）。这里复用
+    engine_budget 的同一道闸：未绑定预算时原样返回，fetch / research / 直调
+    builder 等行为零变化。
+    """
+    try:
+        from engine_budget import clamp_timeout
+    except ImportError:  # pragma: no cover - 模块缺失时不阻断解链
+        return timeout
+    return clamp_timeout(timeout, engine)
+
+
 def is_jump_url(u: str) -> bool:
     return any(m in (u or "") for m in JUMP_MARKERS)
 
@@ -139,7 +155,7 @@ def _fetch_no_redirect(url: str, timeout: float,
         })
         opener = urllib.request.build_opener(_NoRedirectHandler)
         try:
-            with opener.open(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=_clamp_for_budget(timeout)) as resp:
                 return resp.status, dict(resp.headers), ""
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers or {}), ""
@@ -155,8 +171,10 @@ def _fetch_no_redirect(url: str, timeout: float,
     last_err: Exception | None = None
     for fp in profiles:
         try:
-            resp = cr.get(url, timeout=timeout, allow_redirects=False,
-                          proxies=proxies, impersonate=fp)
+            # 每个指纹档都按「此刻」的剩余预算夹：第一档吃掉大部分预算后，
+            # 第二档不该再拿满声明值（否则双档 = 2×预算）。
+            resp = cr.get(url, timeout=_clamp_for_budget(timeout),
+                          allow_redirects=False, proxies=proxies, impersonate=fp)
         except Exception as e:
             last_err = e
             continue
@@ -220,11 +238,17 @@ def resolve_jump_urls(urls: list[str], timeout: float = 2.5,
         return {}
     profiles = profiles or ["chrome131"]
     workers = max(1, min(_BATCH_WORKERS, len(uniq)))
+    # 子线程不继承 thread-local 的截止时间，必须显式透传（engine_budget.propagate）：
+    # 否则批量解链的每个线程都按声明超时跑，父线程的预算闸形同虚设。
+    try:
+        from engine_budget import propagate
+    except ImportError:  # pragma: no cover
+        propagate = None
+    _one = lambda u: _resolve_core(u, timeout, profiles)
+    job = propagate(_one) if propagate is not None else _one
     with ThreadPoolExecutor(max_workers=workers,
                             thread_name_prefix="jump-resolve") as ex:
-        targets = dict(zip(uniq, ex.map(lambda u: _resolve_core(u, timeout,
-                                                                profiles),
-                                        uniq)))
+        targets = dict(zip(uniq, ex.map(job, uniq)))
     out: dict[str, str] = {}
     for src, target in targets.items():
         if not target:

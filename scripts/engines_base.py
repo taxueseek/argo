@@ -1064,10 +1064,21 @@ def _build_html_engine(spec: dict[str, Any]) -> Any:
                 continue
         if _resolve_redir and results:
             from jump_resolver import is_jump_url, resolve_jump_url
+            # 逐条串行解链是「一次引擎调用 × n 次请求」的典型扇出：解链器自己
+            # 已按 engine_budget 夹紧单次超时（见 jump_resolver._clamp_for_budget），
+            # 这里再在起每条之前看一眼剩余量——不足 MIN_ATTEMPT_S 直接跳过，省掉
+            # 一条注定超时、还会把「预算已尽」伪装成网络失败的空转。
+            try:
+                from engine_budget import remaining, MIN_ATTEMPT_S
+            except ImportError:  # pragma: no cover
+                remaining, MIN_ATTEMPT_S = (lambda: None), 0.0
             kept = []
             for r in results[:n]:
                 u = str(r.get("url") or "")
                 if is_jump_url(u):
+                    left = remaining()
+                    if left is not None and left < MIN_ATTEMPT_S:
+                        continue
                     real = resolve_jump_url(u, _tls_profiles)
                     if not real:
                         continue  # 解不开的跳转壳 = 不可核验信源，P0 也会滤它

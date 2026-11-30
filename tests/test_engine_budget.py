@@ -390,3 +390,126 @@ def test_mcp_stdio_exchange_shares_remaining_budget(monkeypatch):
     finally:
         ch._proc.stdout.close()
         os.close(w_fd)
+
+
+# ── 9. 解链与反搜图直连纳入预算（2026-11-30 复核）────────────────────────────
+
+def _hang_server():
+    """本地只 accept、不回包的 TCP 服务端：请求必然走到超时，不依赖外网。"""
+    import socket
+    import threading
+
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(16)
+    port = srv.getsockname()[1]
+
+    def _loop():
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=lambda c=conn: time.sleep(5),
+                             daemon=True).start()
+
+    threading.Thread(target=_loop, daemon=True).start()
+    return srv, port
+
+
+def test_jump_resolve_serial_stays_inside_budget(monkeypatch):
+    """html_fetch 的逐条串行解链不得把单次引擎调用放大 n 倍。
+
+    修复前（2026-11-30 实测）：绑定 2s 预算、声明 8s，单条实际 8.04s；
+    串行 5 条 40.03s——解链器既不走 http_open 也不看剩余预算。
+    """
+    import jump_resolver
+
+    monkeypatch.setattr(net_proxy, "resolve_proxy", lambda *a, **k: None)
+    srv, port = _hang_server()
+    try:
+        url = f"http://127.0.0.1:{port}/shell"
+        with eb.bind_budget(0.8):
+            t0 = time.monotonic()
+            for _ in range(4):
+                assert jump_resolver.resolve_jump_url(url, timeout=8.0) == ""
+            wall = time.monotonic() - t0
+        # 修复前 4 × 8s = 32s
+        assert wall <= 0.8 + 0.8, f"预算 0.8s，实际墙钟 {wall:.2f}s"
+    finally:
+        srv.close()
+
+
+def test_resolve_jump_urls_batch_inherits_budget(monkeypatch):
+    """批量解链的 ThreadPoolExecutor 子线程必须继承父线程截止时间。
+
+    不 propagate 时每个工作线程都是「未绑定预算」，按声明超时各自跑满。
+    """
+    import jump_resolver
+
+    monkeypatch.setattr(net_proxy, "resolve_proxy", lambda *a, **k: None)
+    srv, port = _hang_server()
+    try:
+        urls = [f"http://127.0.0.1:{port}/s{i}" for i in range(6)]
+        with eb.bind_budget(0.8):
+            t0 = time.monotonic()
+            assert jump_resolver.resolve_jump_urls(urls, timeout=2.5) == {}
+            wall = time.monotonic() - t0
+        # 修复前 6 条并发各拿满 2.5s → 墙钟 ≈2.5s
+        assert wall <= 0.8 + 0.8, f"预算 0.8s，实际墙钟 {wall:.2f}s"
+    finally:
+        srv.close()
+
+
+def test_reverse_image_saucenao_dual_profile_respects_budget(monkeypatch):
+    """SauceNAO multipart 双指纹轮询：每档只能拿剩余预算，不是各拿满声明值。"""
+    cr = pytest.importorskip("curl_cffi.requests")
+    import engines_builders_reverse_image as ri
+
+    grants: list[float] = []
+
+    class _Resp:
+        status_code = 500
+        text = "blocked"
+
+    def fake_post(*a, **kw):
+        grants.append(float(kw["timeout"]))
+        raise TimeoutError("simulated hang")
+
+    monkeypatch.setattr(net_proxy, "resolve_proxy", lambda *a, **k: None)
+    monkeypatch.setattr(cr, "post", fake_post)
+
+    with eb.bind_budget(1.0):
+        out, err = ri._saucenao_post_file(
+            [("q", "1")], b"\x89PNG", "a.png", "image/png",
+            timeout=4.0, engine="saucenao")
+    assert out is None
+    # 修复前 [4.0, 4.0] 合计 8.0s（预算 1s）；现在每档都不得超过剩余量
+    assert grants and all(g <= 1.0 + 1e-6 for g in grants), grants
+    assert sum(grants) <= 2.5, grants
+
+
+def test_reverse_image_tracemoe_dual_profile_respects_budget(monkeypatch):
+    """trace.moe GET 双指纹同口径：第二档不得再拿满声明值。"""
+    cr = pytest.importorskip("curl_cffi.requests")
+    import engines_builders_reverse_image as ri
+
+    grants: list[float] = []
+
+    class _Resp:
+        status_code = 500
+        text = "blocked"
+
+    def fake_get(*a, **kw):
+        grants.append(float(kw["timeout"]))
+        return _Resp()
+
+    monkeypatch.setattr(net_proxy, "resolve_proxy", lambda *a, **k: None)
+    monkeypatch.setattr(cr, "get", fake_get)
+
+    with eb.bind_budget(1.0):
+        assert ri._tracemoe_get("https://example.com/a.png", timeout=4.0,
+                                engine="animetrace") is None
+    assert grants and all(g <= 1.0 + 1e-6 for g in grants), grants
+    assert sum(grants) <= 2.5, grants
