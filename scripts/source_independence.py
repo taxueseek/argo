@@ -9,6 +9,7 @@
      尾斜杠与 fragment 等同一资源的 URL 变体。
   2. 正文 shingle 相似度：复用 cache_similarity.query_similarity（字符 3-gram
      MinHash），同站或跨站转载同一通稿时高相似。短正文或弱相似不聚类，避免误伤。
+     去空白后逐字相同、且不少于 8 个字符的正文不受这条长度门槛限制。
   3. 通讯社/转载特征：以通讯社电头开头或带明确转载标记，且正文足够相似时
      聚为一簇。只用标记做弱信号，不因标记本身把不同内容硬并。
 
@@ -27,6 +28,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,7 @@ from cli_io import dumps  # noqa: E402
 from url_canon import canonical_url  # noqa: E402
 
 MIN_TEXT_LENGTH = 40
+EXACT_MIN_LENGTH = 8
 SIMILARITY_THRESHOLD = 0.82
 WIRE_THRESHOLD = 0.55
 
@@ -58,6 +61,11 @@ def _source_text(source: dict[str, Any]) -> str:
     claim = str(source.get("claim") or "")
     excerpt = str(source.get("excerpt") or "")
     return f"{claim} {excerpt}".strip()
+
+
+def _exact_key(text: str) -> str:
+    """逐字相同的判据：NFKC 后去掉全部空白。短于 8 字不参与，避免「同上」互粘。"""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
 
 
 def _has_repost_marker(text: str) -> bool:
@@ -114,6 +122,18 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [_source_text(s) for s in rows]
     has_wire = [_has_wire_signal(s) for s in rows]
     eligible = [len(t) >= MIN_TEXT_LENGTH for t in texts]
+
+    seen_exact: dict[str, int] = {}
+    for i, text in enumerate(texts):
+        key = _exact_key(text)
+        if len(key) < EXACT_MIN_LENGTH:
+            continue
+        prior = seen_exact.get(key)
+        if prior is None:
+            seen_exact[key] = i
+            continue
+        uf.union(prior, i)
+        signals.append({"keys": f"{rows[prior]['key']},{rows[i]['key']}", "signal": "exact_text"})
 
     for i in range(len(rows)):
         if not eligible[i]:

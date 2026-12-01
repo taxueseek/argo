@@ -17,7 +17,8 @@
    "hard_failure": bool, "truncated": bool}
 
 同句内每一个引用标记都要能对上账本。数字与引号对照的是该句已解析来源
-claim/excerpt 的并集，不把锚点指派给句中第一个标记。findings 最多保留
+claim/excerpt 的并集，不把锚点指派给句中第一个标记。正负号和量级单位
+（%、亿、万、千、倍）属于数字串。findings 最多保留
 40 条，且样本里要能看见硬失败；verdicts 与 hard_failure 覆盖全部句子。
 
 引用标记的写法：单个 [S1]；括号组 [S1, S2] / [S1-S3] / [S1/S2] 组内每个
@@ -59,22 +60,34 @@ _CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
 
 # 数字与紧邻单位/货币符号一起提取；带年份、百分比、金额、小数、千分位、
-# 版本、比率等完整数字串。多段点号串（12.01.2024、1.2.3）整体成一个 token，
-# 不能只取前半段去匹配。单个数字且后接中文字符/空格的标签型数字
-# （Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
+# 版本、比率等完整数字串。正负号属于数字：-18% 不得命中 +18% 或 18%。
+# 紧挨数字的连字符若前面还是数字（2024-2025）是区间，不是负号。
+# 多段点号串（12.01.2024、1.2.3）整体成一个 token，不能只取前半段去匹配。
+# 单个数字且后接中文字符/空格的标签型数字（Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
 _NUMBER_RE = re.compile(
-    r"(?:[$¥￥€£]\s*)?\d[\d,]*(?:\.\d+)*\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
+    r"(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*"
+    r"\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
 )
 _NUMERIC_UNITS = "%％亿万千百bpspp倍人元美元件次年月日季度Q"
+# 改变数量级的尾巴。18 不得命中 18%，100 不得命中 100亿。年/月/日/元不在此列。
+_MAGNITUDE_TAIL = set("%％亿万千倍")
+_SIGNS = set("+-")
 _NUMERIC_LAYOUT_RE = re.compile(
     rf"(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
     rf"|(?<=[{_NUMERIC_UNITS}])[ \t]+(?=[{_NUMERIC_UNITS}])"
 )
+_SIGN_SPACE_RE = re.compile(r"(?<!\d)([+-])[ \t]+(?=\d)")
+_UNICODE_MINUS_RE = re.compile(r"[−﹣](?=\d)")
 
 
 def _normalize_numeric_layout(text: str) -> str:
-    """只折叠数字与单位间的排版空白，不把相邻独立数字拼成一个数。"""
-    return _NUMERIC_LAYOUT_RE.sub("", unicodedata.normalize("NFKC", text))
+    """折叠数字与单位间的排版空白，并把粘连的正负号收成 ASCII。
+
+    不把相邻独立数字拼成一个数，也不把「2024 - 2025」收成负数。
+    """
+    text = _UNICODE_MINUS_RE.sub("-", unicodedata.normalize("NFKC", text))
+    text = _SIGN_SPACE_RE.sub(r"\1", text)
+    return _NUMERIC_LAYOUT_RE.sub("", text)
 
 # 标签型数字上下文：版本、步骤、序号、章节等非断言数字。
 _LABEL_CONTEXT_RE = re.compile(
@@ -178,7 +191,12 @@ def _unparsed_citations(sentence: str) -> list[str]:
 
 
 def _contains_number(body: str, token: str) -> bool:
-    """完整数字串命中。拒绝「18%」命中「118%」、「100」命中「1000」或「100.5」。"""
+    """完整数字串命中。
+
+    拒绝四类「看起来包含」：更长的数字（18% / 118%，100 / 1000 或 100.5）、
+    符号相反或被丢掉的正负号（18% / -18%）、以及少写的量级单位（100 / 100亿）。
+    数字之间的连字符（2024-2025）不是负号。
+    """
     start = 0
     while True:
         index = body.find(token, start)
@@ -191,7 +209,13 @@ def _contains_number(body: str, token: str) -> bool:
         longer_after = after.isdigit() or (
             after in {".", ","} and after_at + 1 < len(body) and body[after_at + 1].isdigit()
         )
-        if not longer_before and not longer_after:
+        signed_extension = (
+            before in _SIGNS
+            and not token[:1] in _SIGNS
+            and not (index >= 2 and body[index - 2].isdigit())
+        )
+        magnitude_extension = after in _MAGNITUDE_TAIL and token[-1:] not in _MAGNITUDE_TAIL
+        if not longer_before and not longer_after and not signed_extension and not magnitude_extension:
             return True
         start = index + 1
 
@@ -223,7 +247,12 @@ def _store_finding(findings: list[dict[str, Any]], finding: dict[str, Any]) -> b
     return True
 
 
-def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
+def check_report(
+    text: str,
+    sources: list[dict[str, Any]],
+    *,
+    review_narrative: bool = True,
+) -> dict[str, Any]:
     """逐句核验引用绑定。返回结构化判定，供 CLI 与 wide_research.merge 共用。
 
     规则（机械、可解释）：
@@ -235,6 +264,9 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
       不静默跳过；同一句另有悬空标记时取更严的 dangling。
     - 悬空与锚点缺失同时出现时，判定取更严的一档，原因两条都保留。
     - 以上全过 → auto_pass。
+    - review_narrative=False 时，已解析的纯叙述句不计入（caveat / 未决项
+      里的「见 [S1]」不单独把整份报告降到 medium）。悬空、伪造数字、错引号
+      和看不懂的写法仍然计入。
     """
     findings: list[dict[str, Any]] = []
     counts = {"auto_pass": 0, "needs_review": 0, VERDICT_UNSUPPORTED: 0,
@@ -251,7 +283,6 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
         # 防 [S1] 与 [1] 里的编号被识别成数字断言。
         stripped = _UNPARSED_CITE_RE.sub("", _MARKER_RE.sub("", raw_sentence))
         sentence = _normalize_numeric_layout(_clip(stripped))
-        total += 1
 
         resolved: list[dict[str, Any]] = []
         dangling: list[str] = []
@@ -265,6 +296,9 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
         body = "\n".join(_source_text(source) for source in resolved)
         numeric = _numeric_claims(sentence)
         quoted = _quoted_claims(sentence)
+        if not review_narrative and not dangling and not numeric and not quoted and not unparsed:
+            continue
+        total += 1
         hit: list[str] = []
         reasons: list[str] = []
         if dangling:
@@ -295,6 +329,34 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
         if _store_finding(findings, finding):
             truncated = True
 
+    hard = counts["dangling"] + counts[VERDICT_UNSUPPORTED] + counts["quote_mismatch"]
+    return {
+        "total": total,
+        "verdicts": counts,
+        "findings": findings,
+        "hard_failure": hard > 0,
+        "truncated": truncated,
+    }
+
+
+def combine_reports(*results: dict[str, Any] | None) -> dict[str, Any]:
+    """合并正文与附录两次核验。计数相加；明细仍最多 40 条，且保留硬失败样本。"""
+    counts = {"auto_pass": 0, "needs_review": 0, VERDICT_UNSUPPORTED: 0,
+              "dangling": 0, "quote_mismatch": 0}
+    findings: list[dict[str, Any]] = []
+    total = 0
+    truncated = False
+    for result in results:
+        if not result:
+            continue
+        total += int(result.get("total") or 0)
+        verdicts = result.get("verdicts") or {}
+        for key in counts:
+            counts[key] += int(verdicts.get(key) or 0)
+        truncated = truncated or bool(result.get("truncated"))
+        for finding in result.get("findings") or []:
+            if _store_finding(findings, finding):
+                truncated = True
     hard = counts["dangling"] + counts[VERDICT_UNSUPPORTED] + counts["quote_mismatch"]
     return {
         "total": total,

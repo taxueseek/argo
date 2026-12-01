@@ -503,13 +503,15 @@ export function evaluateGates(output) {
     warnings.push({ id: 'content_farm_dominant', detail: `${farmHits.length} sources originate from content farms or SEO scraper mirrors; evidence quality severely degraded.` })
   }
 
-  // 引用句绑定（插件侧只核标记存在性；数字/引号绑定在 Python merge --cite-bind）。
-  // 正文里的 [S1]、[S1, S2] 组内每个键都要在账本里；账本不带 key（如 workbench
-  // 只传 url）时无从绑定，跳过而不误判。围栏/行内代码里的方括号不是引用。
+  // 插件侧只核标记是否在账本。数字/引号与转载聚类在 Python merge。
+  // 无 key（workbench 只传 url）无从绑定，跳过。围栏与行内代码不是引用。
+  // 键齐全的单源不是交叉印证。caveat 与未决项会进报告，悬空标记同样失败。
   const ledgerKeys = new Set(sources.map(s => String(s.key || '').toUpperCase()).filter(Boolean))
-  const citeText = `${output.executiveSummary || ''}\n${output.answer || ''}`
-  if (ledgerKeys.size > 0 && citeText.trim()) {
-    const stripped = citeText.replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ')
+  if (ledgerKeys.size === 1) {
+    warnings.push({ id: 'single_source', detail: 'Only one keyed source is in the ledger; a single source is not cross-verification.' })
+  }
+  const scanCites = (text) => {
+    const stripped = String(text || '').replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ')
     const dangling = new Set()
     let markerCount = 0
     for (const group of stripped.matchAll(/\[\s*([SN]\d+(?:\s*[,，/、\-–—]\s*[SN]\d+)*)\s*\]/gi)) {
@@ -519,22 +521,21 @@ export function evaluateGates(output) {
       }
     }
     const unsupported = [...stripped.matchAll(/\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[【(（]\s*[SN]\d+\s*[】)）]/gi)]
+    return { dangling, markerCount, unsupported }
+  }
+  if (ledgerKeys.size > 0) {
+    const body = scanCites(`${output.executiveSummary || ''}\n${output.answer || ''}`)
+    const extra = scanCites([...(output.caveats || []), ...(output.unansweredQuestions || [])].join('\n'))
+    const dangling = new Set([...body.dangling, ...extra.dangling])
     if (dangling.size > 0) {
-      failures.push({
-        id: 'citation_bind_failed',
-        detail: `${dangling.size} citation marker(s) not in ledger: ${[...dangling].slice(0, 8).join(', ')}; do not publish until the report citations are patched`,
-      })
+      failures.push({ id: 'citation_bind_failed', detail: `${dangling.size} citation marker(s) not in ledger: ${[...dangling].slice(0, 8).join(', ')}; do not publish until the report citations are patched` })
     }
-    if (markerCount === 0 && unsupported.length === 0) {
-      warnings.push({
-        id: 'citation_bind_no_anchors',
-        detail: 'report text contains no recognizable citation markers; citation binding could not verify anything',
-      })
-    } else if (unsupported.length > 0) {
-      warnings.push({
-        id: 'citation_bind_needs_review',
-        detail: `${unsupported.length} citation form(s) use unsupported markers; review manually`,
-      })
+    const bodyText = `${output.executiveSummary || ''}\n${output.answer || ''}`.trim()
+    const unsupportedCount = body.unsupported.length + extra.unsupported.length
+    if (bodyText && body.markerCount === 0 && body.unsupported.length === 0) {
+      warnings.push({ id: 'citation_bind_no_anchors', detail: 'report text contains no recognizable citation markers; citation binding could not verify anything' })
+    } else if (unsupportedCount > 0) {
+      warnings.push({ id: 'citation_bind_needs_review', detail: `${unsupportedCount} citation form(s) use unsupported markers; review manually` })
     }
   }
 

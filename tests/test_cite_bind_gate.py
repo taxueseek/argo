@@ -182,6 +182,34 @@ class TestCiteBindCli(unittest.TestCase):
             self.assertEqual(out["cite_bind"]["verdicts"]["dangling"], 1)
             self.assertEqual(out["quality_gate_results"]["conclusion_cap"], "low")
 
+    def test_merge_cite_bind_caveat_number_is_a_hard_failure(self):
+        """正文通过、caveat 里的伪造数字会进落盘报告，门禁必须看到。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            self._setup_run(tmp)
+            answer = "年报显示营收同比 +18% [S1]。"
+            proc = self._run_merge(
+                tmp, answer, "--answer", answer,
+                "--caveats", "备忘称营收同比 +99% [S1]。",
+            )
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["cite_bind"]["verdicts"]["unsupported"], 1)
+            self.assertEqual(out["quality_gate_results"]["conclusion_cap"], "low")
+
+    def test_merge_cite_bind_narrative_caveat_keeps_high(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._setup_run(tmp)
+            answer = "年报显示营收同比 +18% [S1]。"
+            proc = self._run_merge(
+                tmp, answer, "--answer", answer,
+                "--caveats", "口径说明见 [S1]。",
+                "--pointer-only",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["quality_gate_results"]["conclusion_cap"], "high")
+            self.assertEqual(out["citations_for_review"], 0)
+
     def test_merge_cli_cite_bind_clean_answer_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             self._setup_run(tmp)
@@ -265,6 +293,55 @@ class TestCiteBindMarkerForms(unittest.TestCase):
                 result = check_report(text, sources)
                 self.assertEqual(result["verdicts"]["auto_pass"], 1)
                 self.assertFalse(result["hard_failure"])
+
+    def test_sign_and_magnitude_are_part_of_the_number(self):
+        """2026-12-01 实测：-18% 命中 +18%，18 命中 18%，100 命中 100亿，全是 auto_pass。"""
+        plus = [{"key": "S1", "url": "https://a.example/x", "claim": "营收同比 +18%", "excerpt": ""}]
+        negated = check_report("营收同比 -18% [S1]。", plus)
+        self.assertEqual(negated["verdicts"]["unsupported"], 1)
+        self.assertTrue(negated["hard_failure"])
+        unsigned = check_report("营收同比 18% [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收同比 -18%", "excerpt": "",
+        }])
+        self.assertEqual(unsigned["verdicts"]["unsupported"], 1)
+        same = check_report("营收同比 +18% [S1]。", plus)
+        self.assertEqual(same["verdicts"]["auto_pass"], 1)
+        spaced = check_report("营收同比 + 18% [S1]。", plus)
+        self.assertEqual(spaced["verdicts"]["auto_pass"], 1)
+        uminus = check_report("营收同比 −18% [S1]。", plus)
+        self.assertEqual(uminus["verdicts"]["unsupported"], 1)
+        year = check_report("区间 2024-2025 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "覆盖 2024-2025", "excerpt": "",
+        }])
+        self.assertEqual(year["verdicts"]["auto_pass"], 1)
+        self.assertFalse(year["hard_failure"])
+        bare = check_report("读数 18 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "利润率 18%", "excerpt": "",
+        }])
+        self.assertEqual(bare["verdicts"]["unsupported"], 1)
+        percent = check_report("利润率 18% [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "利润率 18%", "excerpt": "",
+        }])
+        self.assertEqual(percent["verdicts"]["auto_pass"], 1)
+        scaled = check_report("营收 100 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收 100亿元", "excerpt": "",
+        }])
+        self.assertEqual(scaled["verdicts"]["unsupported"], 1)
+        with_unit = check_report("营收 100 亿元 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收 100亿元", "excerpt": "",
+        }])
+        self.assertEqual(with_unit["verdicts"]["auto_pass"], 1)
+
+    def test_appendix_narrative_is_not_counted(self):
+        skipped = check_report("口径说明见 [S1]。", SOURCES, review_narrative=False)
+        self.assertEqual(skipped["total"], 0)
+        self.assertFalse(skipped["hard_failure"])
+        kept = check_report("口径说明见 [S1]。", SOURCES)
+        self.assertEqual(kept["verdicts"]["needs_review"], 1)
+        forged = check_report("营收同比 +99% [S1]。", SOURCES, review_narrative=False)
+        self.assertEqual(forged["verdicts"]["unsupported"], 1)
+        dangling = check_report("另见 [S99]。", SOURCES, review_narrative=False)
+        self.assertEqual(dangling["verdicts"]["dangling"], 1)
 
     def test_numeric_normalization_does_not_join_separate_numbers(self):
         sources = [{"key": "S1", "url": "https://a.example/x",

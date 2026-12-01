@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
-from cite_bind import check_report  # noqa: E402
+from cite_bind import check_report, combine_reports  # noqa: E402
 from source_independence import cluster_sources  # noqa: E402
 from url_canon import canonical_url  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
@@ -582,7 +582,14 @@ def cmd_merge(args: argparse.Namespace) -> int:
     cite_bind: dict[str, Any] | None = None
     cite_bind_path: str | None = None
     if getattr(args, "cite_bind", False):
-        cite_bind = check_report("\n".join(p for p in (summary, answer) if p), sources)
+        # 正文按句复核，含无锚点叙述。caveat 与未决项会进落盘报告，只并入硬失败
+        # 和看不懂的写法；「见 [S1]」这种纯叙述不把已通过的正文降到 medium。
+        primary = check_report("\n".join(p for p in (summary, answer) if p), sources)
+        appendix = "\n".join([*caveats, *unanswered])
+        cite_bind = combine_reports(
+            primary,
+            check_report(appendix, sources, review_narrative=False) if appendix.strip() else None,
+        )
         bind_file = run_dir / "cite-bind.json"
         try:
             tmp_bind = bind_file.with_suffix(".json.tmp")

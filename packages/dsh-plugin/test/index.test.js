@@ -242,6 +242,45 @@ test('evaluateGates: nonempty report without citations warns instead of silent p
   assert.ok(gates.warnings.some(w => w.id === 'citation_bind_no_anchors'))
 })
 
+test('evaluateGates: one keyed source is not cross-verification', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 1, failedTracks: 0, sourceCount: 1 },
+    sources: [LEDGER[0]],
+    caveats: [], unansweredQuestions: [],
+    answer: '营收同比 +18% [S1]。',
+  })
+  assert.equal(gates.passed, true)
+  assert.equal(gates.conclusion_cap, 'medium')
+  assert.equal(gates.failures.length, 0)
+  assert.ok(gates.warnings.some(w => w.id === 'single_source'))
+})
+
+test('evaluateGates: dangling citation in a caveat fails to low', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER,
+    caveats: ['另一备忘来自 [S99]。'],
+    unansweredQuestions: [],
+    answer: '营收同比 +18% [S1]。',
+  })
+  assert.equal(gates.passed, false)
+  assert.equal(gates.conclusion_cap, 'low')
+  assert.ok(gates.failures.some(f => f.id === 'citation_bind_failed' && /S99/.test(f.detail)))
+})
+
+test('evaluateGates: narrative caveat does not erase a cited answer', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER,
+    caveats: ['口径说明见 [S1]。'],
+    unansweredQuestions: [],
+    answer: '营收同比 +18% [S1]。',
+  })
+  assert.equal(gates.conclusion_cap, 'high')
+  assert.ok(!gates.warnings.some(w => w.id === 'citation_bind_no_anchors'))
+  assert.ok(!gates.warnings.some(w => w.id === 'single_source'))
+})
+
 test('evaluateGates: unsupported citation forms warn instead of silent pass', () => {
   const gates = evaluateGates({
     stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },

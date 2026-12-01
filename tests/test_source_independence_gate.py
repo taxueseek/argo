@@ -121,6 +121,33 @@ class TestClusterSources(unittest.TestCase):
         self.assertEqual(result["total_independence"], 1.0)
         self.assertEqual(result["assignments"]["S2"]["root"], "S1")
 
+    def test_identical_text_below_shingle_floor_is_one_source(self):
+        """短于 40 字的逐字相同正文此前独立性为 2.0，两家转载同一句就能到 high。"""
+        text = "央行宣布加息25个基点并强调数据。"
+        self.assertLess(len(text), 40)
+        self.assertGreaterEqual(len(text), 8)
+        sources = [
+            _source("S1", "https://a.example/a", text),
+            _source("S2", "https://b.example/b", "央行宣布加息25个基点并强调数据。"),
+        ]
+        result = cluster_sources(sources)
+        self.assertEqual(result["independent_cluster_count"], 1)
+        self.assertEqual(result["total_independence"], 1.0)
+        self.assertTrue(any(s["signal"] == "exact_text" for s in result["signals"]))
+        spaced = cluster_sources([
+            _source("S1", "https://a.example/a", "营收同比 +18%"),
+            _source("S2", "https://b.example/b", "营收同比+18%"),
+        ])
+        self.assertEqual(spaced["independent_cluster_count"], 1)
+
+    def test_tiny_identical_text_stays_separate(self):
+        sources = [
+            _source("S1", "https://a.example/a", "同上"),
+            _source("S2", "https://b.example/b", "同上"),
+        ]
+        result = cluster_sources(sources)
+        self.assertEqual(result["independent_cluster_count"], 2)
+
     def test_short_weak_similarity_does_not_cluster(self):
         sources = [
             _source("S1", "https://a.example/a", "短句甲"),
