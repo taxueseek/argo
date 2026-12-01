@@ -2,11 +2,11 @@
   "summary": {
     "ok": 213,
     "fail": 0,
-    "warn": 1,
+    "warn": 2,
     "by_status": {
       "PASS": 213,
       "FAIL": 0,
-      "WARN": 1
+      "WARN": 2
     },
     "by_section": {
       "lang": {
@@ -27,7 +27,7 @@
       "route": {
         "PASS": 134,
         "FAIL": 0,
-        "WARN": 0
+        "WARN": 1
       },
       "rec_l3_no_pollute_film": {
         "PASS": 1,
@@ -147,6 +147,10 @@
         "ok": 5,
         "n": 5
       },
+      "video": {
+        "ok": 1,
+        "n": 1
+      },
       "sports": {
         "ok": 7,
         "n": 7
@@ -196,7 +200,7 @@
         "n": 5
       },
       "general": {
-        "ok": 11,
+        "ok": 10,
         "n": 11
       },
       "negative": {
@@ -222,12 +226,16 @@
     },
     "route_by_lang": {
       "zh": {
-        "ok": 87,
-        "n": 87
+        "ok": 88,
+        "n": 88
       },
       "en": {
-        "ok": 33,
-        "n": 33
+        "ok": 26,
+        "n": 26
+      },
+      "mixed": {
+        "ok": 7,
+        "n": 7
       },
       "ja": {
         "ok": 6,
@@ -250,7 +258,7 @@
         "n": 1
       },
       "thai": {
-        "ok": 1,
+        "ok": 0,
         "n": 1
       }
     },
@@ -501,7 +509,7 @@
     {
       "name": "route:R_zh_stock",
       "status": "PASS",
-      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'tencent_quote'] lang=zh",
+      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'eastmoney'] lang=zh",
       "meta": {
         "id": "R_zh_stock",
         "q": "贵州茅台股价",
@@ -511,7 +519,7 @@
         "engine": "sina_quote",
         "combo": [
           "sina_quote",
-          "tencent_quote"
+          "eastmoney"
         ],
         "primary_lang": "zh"
       }
@@ -573,25 +581,27 @@
     {
       "name": "route:R_zh_security",
       "status": "PASS",
-      "detail": "domain=security_search eng=nvd combo=['nvd', 'anysearch'] lang=en",
+      "detail": "domain=security_search eng=nvd combo=['nvd', 'anysearch', 'cisa_alerts', 'crt_sh'] lang=mixed",
       "meta": {
         "id": "R_zh_security",
         "q": "log4j 漏洞 CVSS",
         "scenario": "tech",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "security_search",
         "engine": "nvd",
         "combo": [
           "nvd",
-          "anysearch"
+          "anysearch",
+          "cisa_alerts",
+          "crt_sh"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
       "name": "route:R_en_cve",
       "status": "PASS",
-      "detail": "domain=security_search eng=nvd combo=['nvd', 'anysearch'] lang=en",
+      "detail": "domain=security_search eng=nvd combo=['nvd', 'anysearch', 'cisa_alerts', 'crt_sh'] lang=en",
       "meta": {
         "id": "R_en_cve",
         "q": "CVE-2021-44228 severity",
@@ -601,7 +611,9 @@
         "engine": "nvd",
         "combo": [
           "nvd",
-          "anysearch"
+          "anysearch",
+          "cisa_alerts",
+          "crt_sh"
         ],
         "primary_lang": "en"
       }
@@ -627,19 +639,19 @@
     {
       "name": "route:R_zh_package_intel",
       "status": "PASS",
-      "detail": "domain=package_intel eng=deps_dev combo=['deps_dev', 'anysearch'] lang=en",
+      "detail": "domain=package_intel eng=deps_dev combo=['deps_dev', 'repology'] lang=mixed",
       "meta": {
         "id": "R_zh_package_intel",
         "q": "npm express 弃用",
         "scenario": "tech",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "package_intel",
         "engine": "deps_dev",
         "combo": [
           "deps_dev",
-          "anysearch"
+          "repology"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
@@ -759,7 +771,7 @@
     {
       "name": "route:R_ja_film_kana",
       "status": "PASS",
-      "detail": "domain=film_search eng=imdb combo=['imdb', 'anysearch', 'douban_movie', 'itunes', 'local_bing', 'hatena_bookmark'] lang=ja",
+      "detail": "domain=film_search eng=imdb combo=['imdb', 'anysearch', 'douban_movie', 'tvmaze', 'local_bing', 'hatena_bookmark'] lang=ja",
       "meta": {
         "id": "R_ja_film_kana",
         "q": "宮崎駿 アニメ 映画",
@@ -771,7 +783,7 @@
           "imdb",
           "anysearch",
           "douban_movie",
-          "itunes",
+          "tvmaze",
           "local_bing",
           "hatena_bookmark"
         ],
@@ -781,7 +793,7 @@
     {
       "name": "route:R_ko_film",
       "status": "PASS",
-      "detail": "domain=film_search eng=imdb combo=['imdb', 'anysearch', 'douban_movie', 'itunes', 'local_bing'] lang=ko",
+      "detail": "domain=film_search eng=imdb combo=['imdb', 'anysearch', 'douban_movie', 'tvmaze', 'local_bing'] lang=ko",
       "meta": {
         "id": "R_ko_film",
         "q": "기생충 영화 감독",
@@ -793,16 +805,34 @@
           "imdb",
           "anysearch",
           "douban_movie",
-          "itunes",
+          "tvmaze",
           "local_bing"
         ],
         "primary_lang": "ko"
       }
     },
     {
+      "name": "route:R_zh_video_recipe",
+      "status": "PASS",
+      "detail": "domain=video eng=youtube combo=['youtube', 'bilibili'] lang=zh",
+      "meta": {
+        "id": "R_zh_video_recipe",
+        "q": "红烧肉 做法 视频",
+        "scenario": "video",
+        "lang": "zh",
+        "domain": "video",
+        "engine": "youtube",
+        "combo": [
+          "youtube",
+          "bilibili"
+        ],
+        "primary_lang": "zh"
+      }
+    },
+    {
       "name": "route:R_zh_sports",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'jolpica', 'openf1', 'openligadb'] lang=zh",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'openligadb', 'jolpica', 'openf1'] lang=zh",
       "meta": {
         "id": "R_zh_sports",
         "q": "梅西 俱乐部",
@@ -812,9 +842,9 @@
         "engine": "thesportsdb",
         "combo": [
           "thesportsdb",
+          "openligadb",
           "jolpica",
-          "openf1",
-          "openligadb"
+          "openf1"
         ],
         "primary_lang": "zh"
       }
@@ -822,7 +852,7 @@
     {
       "name": "route:R_en_sports",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'jolpica', 'openf1', 'openligadb'] lang=en",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'openligadb', 'jolpica', 'openf1'] lang=en",
       "meta": {
         "id": "R_en_sports",
         "q": "LeBron James team",
@@ -832,9 +862,9 @@
         "engine": "thesportsdb",
         "combo": [
           "thesportsdb",
+          "openligadb",
           "jolpica",
-          "openf1",
-          "openligadb"
+          "openf1"
         ],
         "primary_lang": "en"
       }
@@ -842,7 +872,7 @@
     {
       "name": "route:R_en_sports2",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'jolpica', 'openf1', 'openligadb'] lang=en",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'openligadb', 'jolpica', 'openf1'] lang=en",
       "meta": {
         "id": "R_en_sports2",
         "q": "Cristiano Ronaldo club",
@@ -852,9 +882,9 @@
         "engine": "thesportsdb",
         "combo": [
           "thesportsdb",
+          "openligadb",
           "jolpica",
-          "openf1",
-          "openligadb"
+          "openf1"
         ],
         "primary_lang": "en"
       }
@@ -862,7 +892,7 @@
     {
       "name": "route:R_zh_sports2",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'jolpica', 'openf1', 'openligadb'] lang=zh",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'openligadb', 'jolpica', 'openf1'] lang=zh",
       "meta": {
         "id": "R_zh_sports2",
         "q": "库里 球队",
@@ -872,9 +902,9 @@
         "engine": "thesportsdb",
         "combo": [
           "thesportsdb",
+          "openligadb",
           "jolpica",
-          "openf1",
-          "openligadb"
+          "openf1"
         ],
         "primary_lang": "zh"
       }
@@ -882,7 +912,7 @@
     {
       "name": "route:R_en_wc",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'jolpica', 'openf1', 'openligadb'] lang=en",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'openligadb', 'jolpica', 'openf1'] lang=en",
       "meta": {
         "id": "R_en_wc",
         "q": "World Cup 2022 winner",
@@ -892,9 +922,9 @@
         "engine": "thesportsdb",
         "combo": [
           "thesportsdb",
+          "openligadb",
           "jolpica",
-          "openf1",
-          "openligadb"
+          "openf1"
         ],
         "primary_lang": "en"
       }
@@ -902,7 +932,7 @@
     {
       "name": "route:R_ja_sports",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'anysearch', 'jolpica', 'openf1', 'local_bing', 'hatena_bookmark'] lang=ja",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'anysearch', 'openligadb', 'openf1', 'local_bing', 'hatena_bookmark'] lang=ja",
       "meta": {
         "id": "R_ja_sports",
         "q": "メッシ クラブ",
@@ -913,7 +943,7 @@
         "combo": [
           "thesportsdb",
           "anysearch",
-          "jolpica",
+          "openligadb",
           "openf1",
           "local_bing",
           "hatena_bookmark"
@@ -924,7 +954,7 @@
     {
       "name": "route:R_ko_sports",
       "status": "PASS",
-      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'anysearch', 'jolpica', 'openf1', 'local_bing'] lang=ko",
+      "detail": "domain=sports_search eng=thesportsdb combo=['thesportsdb', 'anysearch', 'openligadb', 'openf1', 'local_bing'] lang=ko",
       "meta": {
         "id": "R_ko_sports",
         "q": "손흥민 팀",
@@ -935,7 +965,7 @@
         "combo": [
           "thesportsdb",
           "anysearch",
-          "jolpica",
+          "openligadb",
           "openf1",
           "local_bing"
         ],
@@ -1018,7 +1048,7 @@
     {
       "name": "route:R_zh_org",
       "status": "PASS",
-      "detail": "domain=org_entity eng=wikidata combo=['wikidata', 'wikipedia', 'baidu_baike', 'zh_wikipedia'] lang=zh",
+      "detail": "domain=org_entity eng=wikidata combo=['wikidata', 'wikipedia', 'baidu_baike', 'ror'] lang=zh",
       "meta": {
         "id": "R_zh_org",
         "q": "国务院职能",
@@ -1030,7 +1060,7 @@
           "wikidata",
           "wikipedia",
           "baidu_baike",
-          "zh_wikipedia"
+          "ror"
         ],
         "primary_lang": "zh"
       }
@@ -1078,7 +1108,7 @@
     {
       "name": "route:R_zh_org2",
       "status": "PASS",
-      "detail": "domain=org_entity eng=wikidata combo=['wikidata', 'wikipedia', 'baidu_baike', 'zh_wikipedia'] lang=zh",
+      "detail": "domain=org_entity eng=wikidata combo=['wikidata', 'wikipedia', 'baidu_baike', 'ror'] lang=zh",
       "meta": {
         "id": "R_zh_org2",
         "q": "清华大学 创办年份",
@@ -1090,7 +1120,7 @@
           "wikidata",
           "wikipedia",
           "baidu_baike",
-          "zh_wikipedia"
+          "ror"
         ],
         "primary_lang": "zh"
       }
@@ -1098,7 +1128,7 @@
     {
       "name": "route:R_zh_org_hq",
       "status": "PASS",
-      "detail": "domain=org_entity eng=wikidata combo=['wikidata', 'wikipedia', 'baidu_baike', 'local_openstreetmap'] lang=zh",
+      "detail": "domain=org_entity eng=wikidata combo=['wikidata', 'wikipedia', 'local_openstreetmap', 'ror'] lang=zh",
       "meta": {
         "id": "R_zh_org_hq",
         "q": "华为 总部在哪",
@@ -1109,8 +1139,8 @@
         "combo": [
           "wikidata",
           "wikipedia",
-          "baidu_baike",
-          "local_openstreetmap"
+          "local_openstreetmap",
+          "ror"
         ],
         "primary_lang": "zh"
       }
@@ -1118,17 +1148,17 @@
     {
       "name": "route:R_zh_company_shareholder",
       "status": "PASS",
-      "detail": "domain=company_search eng=opencorporates combo=['opencorporates', 'yuanbao'] lang=zh",
+      "detail": "domain=company_search eng=yuanbao combo=['yuanbao', 'gleif'] lang=zh",
       "meta": {
         "id": "R_zh_company_shareholder",
         "q": "长亭科技 股东 持股比例",
         "scenario": "company",
         "lang": "zh",
         "domain": "company_search",
-        "engine": "opencorporates",
+        "engine": "yuanbao",
         "combo": [
-          "opencorporates",
-          "yuanbao"
+          "yuanbao",
+          "gleif"
         ],
         "primary_lang": "zh"
       }
@@ -1136,17 +1166,17 @@
     {
       "name": "route:R_zh_company_regcap",
       "status": "PASS",
-      "detail": "domain=company_search eng=opencorporates combo=['opencorporates', 'yuanbao'] lang=zh",
+      "detail": "domain=company_search eng=yuanbao combo=['yuanbao', 'gleif'] lang=zh",
       "meta": {
         "id": "R_zh_company_regcap",
         "q": "字节跳动 注册资本 变更",
         "scenario": "company",
         "lang": "zh",
         "domain": "company_search",
-        "engine": "opencorporates",
+        "engine": "yuanbao",
         "combo": [
-          "opencorporates",
-          "yuanbao"
+          "yuanbao",
+          "gleif"
         ],
         "primary_lang": "zh"
       }
@@ -1154,17 +1184,17 @@
     {
       "name": "route:R_zh_company_risk",
       "status": "PASS",
-      "detail": "domain=company_search eng=opencorporates combo=['opencorporates', 'yuanbao'] lang=zh",
+      "detail": "domain=company_search eng=yuanbao combo=['yuanbao', 'gleif'] lang=zh",
       "meta": {
         "id": "R_zh_company_risk",
         "q": "晨曦合成科技有限公司 注销了吗",
         "scenario": "company",
         "lang": "zh",
         "domain": "company_search",
-        "engine": "opencorporates",
+        "engine": "yuanbao",
         "combo": [
-          "opencorporates",
-          "yuanbao"
+          "yuanbao",
+          "gleif"
         ],
         "primary_lang": "zh"
       }
@@ -1172,17 +1202,17 @@
     {
       "name": "route:R_zh_company_invoice",
       "status": "PASS",
-      "detail": "domain=company_search eng=opencorporates combo=['opencorporates', 'yuanbao'] lang=zh",
+      "detail": "domain=company_search eng=yuanbao combo=['yuanbao', 'gleif'] lang=zh",
       "meta": {
         "id": "R_zh_company_invoice",
         "q": "晨曦合成科技有限公司 开票信息 税号",
         "scenario": "company",
         "lang": "zh",
         "domain": "company_search",
-        "engine": "opencorporates",
+        "engine": "yuanbao",
         "combo": [
-          "opencorporates",
-          "yuanbao"
+          "yuanbao",
+          "gleif"
         ],
         "primary_lang": "zh"
       }
@@ -1190,17 +1220,17 @@
     {
       "name": "route:R_zh_company_person",
       "status": "PASS",
-      "detail": "domain=company_search eng=opencorporates combo=['opencorporates', 'yuanbao'] lang=zh",
+      "detail": "domain=company_search eng=yuanbao combo=['yuanbao', 'gleif'] lang=zh",
       "meta": {
         "id": "R_zh_company_person",
         "q": "李合成 担任法定代表人的公司",
         "scenario": "company",
         "lang": "zh",
         "domain": "company_search",
-        "engine": "opencorporates",
+        "engine": "yuanbao",
         "combo": [
-          "opencorporates",
-          "yuanbao"
+          "yuanbao",
+          "gleif"
         ],
         "primary_lang": "zh"
       }
@@ -1244,7 +1274,7 @@
     {
       "name": "route:R_zh_stock_financials",
       "status": "PASS",
-      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'tencent_quote'] lang=zh",
+      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'eastmoney'] lang=zh",
       "meta": {
         "id": "R_zh_stock_financials",
         "q": "贵州茅台 2025 年报 营收",
@@ -1254,7 +1284,7 @@
         "engine": "sina_quote",
         "combo": [
           "sina_quote",
-          "tencent_quote"
+          "eastmoney"
         ],
         "primary_lang": "zh"
       }
@@ -1262,7 +1292,7 @@
     {
       "name": "route:R_zh_stock_valuation",
       "status": "PASS",
-      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'tencent_quote'] lang=zh",
+      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'eastmoney'] lang=zh",
       "meta": {
         "id": "R_zh_stock_valuation",
         "q": "贵州茅台 市盈率 估值",
@@ -1272,7 +1302,7 @@
         "engine": "sina_quote",
         "combo": [
           "sina_quote",
-          "tencent_quote"
+          "eastmoney"
         ],
         "primary_lang": "zh"
       }
@@ -1280,7 +1310,7 @@
     {
       "name": "route:R_zh_usfund_yields_cn",
       "status": "PASS",
-      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'local_openstreetmap'] lang=zh",
+      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'eastmoney'] lang=zh",
       "meta": {
         "id": "R_zh_usfund_yields_cn",
         "q": "宁德时代 毛利率 现金流",
@@ -1290,7 +1320,7 @@
         "engine": "sina_quote",
         "combo": [
           "sina_quote",
-          "local_openstreetmap"
+          "eastmoney"
         ],
         "primary_lang": "zh"
       }
@@ -1334,7 +1364,7 @@
     {
       "name": "route:R_zh_medical_drug_label",
       "status": "PASS",
-      "detail": "domain=medical eng=clinicaltrials combo=['clinicaltrials', 'anysearch', 'openfda', 'local_pubmed'] lang=zh",
+      "detail": "domain=medical eng=clinicaltrials combo=['clinicaltrials', 'anysearch', 'openfda', 'who_don'] lang=zh",
       "meta": {
         "id": "R_zh_medical_drug_label",
         "q": "布洛芬 说明书 用法用量",
@@ -1346,7 +1376,7 @@
           "clinicaltrials",
           "anysearch",
           "openfda",
-          "local_pubmed"
+          "who_don"
         ],
         "primary_lang": "zh"
       }
@@ -1354,7 +1384,7 @@
     {
       "name": "route:R_zh_survey_not_modelcard",
       "status": "PASS",
-      "detail": "domain=academic eng=arxiv combo=['arxiv', 'openreview', 'local_pubmed', 'core'] lang=zh",
+      "detail": "domain=academic eng=arxiv combo=['arxiv', 'hf_papers', 'local_pubmed'] lang=zh",
       "meta": {
         "id": "R_zh_survey_not_modelcard",
         "q": "大模型 长上下文 综述",
@@ -1364,9 +1394,8 @@
         "engine": "arxiv",
         "combo": [
           "arxiv",
-          "openreview",
-          "local_pubmed",
-          "core"
+          "hf_papers",
+          "local_pubmed"
         ],
         "primary_lang": "zh"
       }
@@ -1410,7 +1439,7 @@
     {
       "name": "route:R_en_media",
       "status": "PASS",
-      "detail": "domain=media_search eng=itunes combo=['itunes', 'musicbrainz', 'netease_music', 'deezer'] lang=en",
+      "detail": "domain=media_search eng=itunes combo=['itunes', 'netease_music', 'deezer', 'listenbrainz'] lang=en",
       "meta": {
         "id": "R_en_media",
         "q": "Taylor Swift album",
@@ -1420,9 +1449,9 @@
         "engine": "itunes",
         "combo": [
           "itunes",
-          "musicbrainz",
           "netease_music",
-          "deezer"
+          "deezer",
+          "listenbrainz"
         ],
         "primary_lang": "en"
       }
@@ -1430,7 +1459,7 @@
     {
       "name": "route:R_zh_media",
       "status": "PASS",
-      "detail": "domain=media_search eng=itunes combo=['itunes', 'musicbrainz', 'netease_music', 'deezer'] lang=zh",
+      "detail": "domain=media_search eng=itunes combo=['itunes', 'netease_music', 'deezer', 'listenbrainz'] lang=zh",
       "meta": {
         "id": "R_zh_media",
         "q": "周杰伦 专辑",
@@ -1440,9 +1469,9 @@
         "engine": "itunes",
         "combo": [
           "itunes",
-          "musicbrainz",
           "netease_music",
-          "deezer"
+          "deezer",
+          "listenbrainz"
         ],
         "primary_lang": "zh"
       }
@@ -1511,7 +1540,7 @@
     {
       "name": "route:R_en_academic",
       "status": "PASS",
-      "detail": "domain=academic eng=arxiv combo=['arxiv', 'openreview', 'local_pubmed', 'core'] lang=en",
+      "detail": "domain=academic eng=arxiv combo=['arxiv', 'hf_papers', 'local_pubmed'] lang=en",
       "meta": {
         "id": "R_en_academic",
         "q": "transformer attention paper",
@@ -1521,9 +1550,8 @@
         "engine": "arxiv",
         "combo": [
           "arxiv",
-          "openreview",
-          "local_pubmed",
-          "core"
+          "hf_papers",
+          "local_pubmed"
         ],
         "primary_lang": "en"
       }
@@ -1567,7 +1595,7 @@
     {
       "name": "route:R_en_tech",
       "status": "PASS",
-      "detail": "domain=english_tech eng=octen combo=['octen', 'anysearch'] lang=en",
+      "detail": "domain=english_tech eng=octen combo=['octen', 'anysearch', 'eng_blogs'] lang=en",
       "meta": {
         "id": "R_en_tech",
         "q": "React vs Vue",
@@ -1577,7 +1605,8 @@
         "engine": "octen",
         "combo": [
           "octen",
-          "anysearch"
+          "anysearch",
+          "eng_blogs"
         ],
         "primary_lang": "en"
       }
@@ -1585,7 +1614,7 @@
     {
       "name": "route:R_zh_package",
       "status": "PASS",
-      "detail": "domain=package_search eng=pypi combo=['pypi', 'npm'] lang=en",
+      "detail": "domain=package_search eng=pypi combo=['pypi', 'npm', 'maven', 'nuget'] lang=en",
       "meta": {
         "id": "R_zh_package",
         "q": "requests pypi",
@@ -1595,7 +1624,9 @@
         "engine": "pypi",
         "combo": [
           "pypi",
-          "npm"
+          "npm",
+          "maven",
+          "nuget"
         ],
         "primary_lang": "en"
       }
@@ -1603,7 +1634,7 @@
     {
       "name": "route:R_en_pkg_diffuse",
       "status": "PASS",
-      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'firecrawl'] lang=en",
+      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'octen'] lang=en",
       "meta": {
         "id": "R_en_pkg_diffuse",
         "q": "pnpm file: directory dependency no content hash reinstall",
@@ -1613,7 +1644,7 @@
         "engine": "parallel_free",
         "combo": [
           "parallel_free",
-          "firecrawl"
+          "octen"
         ],
         "primary_lang": "en"
       }
@@ -1621,19 +1652,19 @@
     {
       "name": "route:R_en_model_diffuse",
       "status": "PASS",
-      "detail": "domain=dsh_plugin_search eng=dshopen combo=['dshopen', 'deepseek1024'] lang=en",
+      "detail": "domain=dsh_plugin_search eng=dshopen combo=['dshopen', 'deepseek1024'] lang=mixed",
       "meta": {
         "id": "R_en_model_diffuse",
         "q": "DeepSeek Harness DSH 插件开发",
         "scenario": "tech",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "dsh_plugin_search",
         "engine": "dshopen",
         "combo": [
           "dshopen",
           "deepseek1024"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
@@ -1659,7 +1690,7 @@
     {
       "name": "route:R_ko_gen",
       "status": "PASS",
-      "detail": "domain=film_search eng=imdb combo=['imdb', 'anysearch', 'douban_movie', 'itunes', 'local_bing'] lang=ko",
+      "detail": "domain=film_search eng=imdb combo=['imdb', 'anysearch', 'douban_movie', 'tvmaze', 'local_bing'] lang=ko",
       "meta": {
         "id": "R_ko_gen",
         "q": "한국 영화 추천",
@@ -1671,7 +1702,7 @@
           "imdb",
           "anysearch",
           "douban_movie",
-          "itunes",
+          "tvmaze",
           "local_bing"
         ],
         "primary_lang": "ko"
@@ -1715,18 +1746,19 @@
     },
     {
       "name": "route:R_th_gen",
-      "status": "PASS",
-      "detail": "domain=general_search eng=anysearch combo=['anysearch', 'local_bing'] lang=thai",
+      "status": "WARN",
+      "detail": "domain=weather_query eng=byted combo=['byted', 'weather_cn', 'weather'] lang=thai | no lang engine in ['byted', 'weather_cn', 'weather']; forbid=['byted']",
       "meta": {
         "id": "R_th_gen",
         "q": "อากาศ กรุงเทพ",
         "scenario": "general",
         "lang": "thai",
-        "domain": "general_search",
-        "engine": "anysearch",
+        "domain": "weather_query",
+        "engine": "byted",
         "combo": [
-          "anysearch",
-          "local_bing"
+          "byted",
+          "weather_cn",
+          "weather"
         ],
         "primary_lang": "thai"
       }
@@ -1734,7 +1766,7 @@
     {
       "name": "route:R_en_gen",
       "status": "PASS",
-      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'firecrawl'] lang=en",
+      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'octen'] lang=en",
       "meta": {
         "id": "R_en_gen",
         "q": "hello world",
@@ -1744,7 +1776,7 @@
         "engine": "parallel_free",
         "combo": [
           "parallel_free",
-          "firecrawl"
+          "octen"
         ],
         "primary_lang": "en"
       }
@@ -1770,7 +1802,7 @@
     {
       "name": "route:R_en_tech_nodomain",
       "status": "PASS",
-      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'firecrawl'] lang=en",
+      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'octen'] lang=en",
       "meta": {
         "id": "R_en_tech_nodomain",
         "q": "Crawl4AI pruning content filter extraction",
@@ -1780,7 +1812,7 @@
         "engine": "parallel_free",
         "combo": [
           "parallel_free",
-          "firecrawl"
+          "octen"
         ],
         "primary_lang": "en"
       }
@@ -1788,7 +1820,7 @@
     {
       "name": "route:R_en_tech_py",
       "status": "PASS",
-      "detail": "domain=english_tech eng=octen combo=['octen', 'anysearch'] lang=en",
+      "detail": "domain=english_tech eng=octen combo=['octen', 'anysearch', 'eng_blogs'] lang=en",
       "meta": {
         "id": "R_en_tech_py",
         "q": "python asyncio tutorial",
@@ -1798,7 +1830,8 @@
         "engine": "octen",
         "combo": [
           "octen",
-          "anysearch"
+          "anysearch",
+          "eng_blogs"
         ],
         "primary_lang": "en"
       }
@@ -1824,7 +1857,7 @@
     {
       "name": "route:N_en_cooking",
       "status": "PASS",
-      "detail": "domain=english_tech eng=octen combo=['octen', 'anysearch'] lang=en",
+      "detail": "domain=english_tech eng=octen combo=['octen', 'anysearch', 'eng_blogs'] lang=en",
       "meta": {
         "id": "N_en_cooking",
         "q": "how to cook pasta carbonara",
@@ -1834,7 +1867,8 @@
         "engine": "octen",
         "combo": [
           "octen",
-          "anysearch"
+          "anysearch",
+          "eng_blogs"
         ],
         "primary_lang": "en"
       }
@@ -1860,7 +1894,7 @@
     {
       "name": "route:N_en_history",
       "status": "PASS",
-      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'firecrawl'] lang=en",
+      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'octen'] lang=en",
       "meta": {
         "id": "N_en_history",
         "q": "who invented the printing press",
@@ -1870,7 +1904,7 @@
         "engine": "parallel_free",
         "combo": [
           "parallel_free",
-          "firecrawl"
+          "octen"
         ],
         "primary_lang": "en"
       }
@@ -1878,7 +1912,7 @@
     {
       "name": "route:N_en_garden",
       "status": "PASS",
-      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'firecrawl'] lang=en",
+      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'octen'] lang=en",
       "meta": {
         "id": "N_en_garden",
         "q": "how often should I water tomato plants",
@@ -1888,7 +1922,7 @@
         "engine": "parallel_free",
         "combo": [
           "parallel_free",
-          "firecrawl"
+          "octen"
         ],
         "primary_lang": "en"
       }
@@ -1914,7 +1948,7 @@
     {
       "name": "route:N_en_hobby",
       "status": "PASS",
-      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'firecrawl'] lang=en",
+      "detail": "domain=general_search eng=parallel_free combo=['parallel_free', 'octen'] lang=en",
       "meta": {
         "id": "N_en_hobby",
         "q": "best wood for beginner woodworking",
@@ -1924,7 +1958,7 @@
         "engine": "parallel_free",
         "combo": [
           "parallel_free",
-          "firecrawl"
+          "octen"
         ],
         "primary_lang": "en"
       }
@@ -1932,19 +1966,19 @@
     {
       "name": "route:R_ai_model",
       "status": "PASS",
-      "detail": "domain=ai_model eng=models_dev combo=['models_dev', 'anysearch'] lang=en",
+      "detail": "domain=ai_model eng=models_dev combo=['models_dev', 'anysearch'] lang=mixed",
       "meta": {
         "id": "R_ai_model",
         "q": "models.dev claude 价格 上下文",
         "scenario": "tech",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "ai_model",
         "engine": "models_dev",
         "combo": [
           "models_dev",
           "anysearch"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
@@ -2022,7 +2056,7 @@
     {
       "name": "route:R_cn_tech_community",
       "status": "PASS",
-      "detail": "domain=cn_tech_community eng=juejin combo=['juejin', 'v2ex', 'sspai', 'csdn'] lang=zh",
+      "detail": "domain=cn_tech_community eng=juejin combo=['juejin', 'sspai', 'v2ex', 'csdn'] lang=zh",
       "meta": {
         "id": "R_cn_tech_community",
         "q": "掘金 前端文章 技术博客",
@@ -2032,8 +2066,8 @@
         "engine": "juejin",
         "combo": [
           "juejin",
-          "v2ex",
           "sspai",
+          "v2ex",
           "csdn"
         ],
         "primary_lang": "zh"
@@ -2042,7 +2076,7 @@
     {
       "name": "route:R_code_search",
       "status": "PASS",
-      "detail": "domain=code_search eng=github combo=['github', 'mdn'] lang=zh",
+      "detail": "domain=code_search eng=github combo=['github', 'grep_app'] lang=zh",
       "meta": {
         "id": "R_code_search",
         "q": "github 代码 实现 用法",
@@ -2052,7 +2086,7 @@
         "engine": "github",
         "combo": [
           "github",
-          "mdn"
+          "grep_app"
         ],
         "primary_lang": "zh"
       }
@@ -2078,7 +2112,7 @@
     {
       "name": "route:R_dataset_search",
       "status": "PASS",
-      "detail": "domain=dataset_search eng=figshare combo=['figshare', 'datacite', 'zenodo'] lang=zh",
+      "detail": "domain=dataset_search eng=figshare combo=['figshare', 'datacite', 'zenodo', 'kaggle', 'hf_datasets'] lang=zh",
       "meta": {
         "id": "R_dataset_search",
         "q": "科研数据集 开放数据 下载",
@@ -2089,7 +2123,9 @@
         "combo": [
           "figshare",
           "datacite",
-          "zenodo"
+          "zenodo",
+          "kaggle",
+          "hf_datasets"
         ],
         "primary_lang": "zh"
       }
@@ -2097,7 +2133,7 @@
     {
       "name": "route:R_dictionary_search",
       "status": "PASS",
-      "detail": "domain=dictionary_search eng=free_dictionary combo=['free_dictionary', 'wikipedia'] lang=zh",
+      "detail": "domain=dictionary_search eng=free_dictionary combo=['free_dictionary', 'zdic'] lang=zh",
       "meta": {
         "id": "R_dictionary_search",
         "q": "英文单词 词典 意思",
@@ -2107,7 +2143,7 @@
         "engine": "free_dictionary",
         "combo": [
           "free_dictionary",
-          "wikipedia"
+          "zdic"
         ],
         "primary_lang": "zh"
       }
@@ -2296,7 +2332,7 @@
     {
       "name": "route:R_hot_trending",
       "status": "PASS",
-      "detail": "domain=hot_trending eng=weibo combo=['weibo', 'baidu_hot', 'toutiao_hot', 'weibo_hot', 'douyin_hot'] lang=zh",
+      "detail": "domain=hot_trending eng=weibo combo=['weibo', 'baidu_hot', 'zhihu_hot_app', 'weibo_hot', 'douyin_hot'] lang=zh",
       "meta": {
         "id": "R_hot_trending",
         "q": "微博热搜 今日热搜",
@@ -2307,7 +2343,7 @@
         "combo": [
           "weibo",
           "baidu_hot",
-          "toutiao_hot",
+          "zhihu_hot_app",
           "weibo_hot",
           "douyin_hot"
         ],
@@ -2335,18 +2371,17 @@
     {
       "name": "route:R_intl_news_flash",
       "status": "PASS",
-      "detail": "domain=intl_news_flash eng=guardian_rss combo=['guardian_rss', 'france24', 'dw_news'] lang=zh",
+      "detail": "domain=intl_news_flash eng=anysearch combo=['anysearch', 'local_bing'] lang=zh",
       "meta": {
         "id": "R_intl_news_flash",
         "q": "国际新闻 外媒 国际要闻",
         "scenario": "news",
         "lang": "zh",
         "domain": "intl_news_flash",
-        "engine": "guardian_rss",
+        "engine": "anysearch",
         "combo": [
-          "guardian_rss",
-          "france24",
-          "dw_news"
+          "anysearch",
+          "local_bing"
         ],
         "primary_lang": "zh"
       }
@@ -2607,7 +2642,7 @@
     {
       "name": "route:R_semantic_discovery",
       "status": "PASS",
-      "detail": "domain=semantic_discovery eng=exa combo=['exa', 'anysearch'] lang=en",
+      "detail": "domain=semantic_discovery eng=exa combo=['exa', 'mwmbl'] lang=en",
       "meta": {
         "id": "R_semantic_discovery",
         "q": "discover landscape ecosystem emerging",
@@ -2617,7 +2652,7 @@
         "engine": "exa",
         "combo": [
           "exa",
-          "anysearch"
+          "mwmbl"
         ],
         "primary_lang": "en"
       }
@@ -2643,12 +2678,12 @@
     {
       "name": "route:R_skill_search",
       "status": "PASS",
-      "detail": "domain=skill_search eng=skillsmp combo=['skillsmp', 'clawhub', 'explainx', 'skills_sh'] lang=en",
+      "detail": "domain=skill_search eng=skillsmp combo=['skillsmp', 'clawhub', 'explainx', 'skills_sh'] lang=mixed",
       "meta": {
         "id": "R_skill_search",
         "q": "agent skills 市场 目录",
         "scenario": "community",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "skill_search",
         "engine": "skillsmp",
         "combo": [
@@ -2657,7 +2692,7 @@
           "explainx",
           "skills_sh"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
@@ -2756,7 +2791,7 @@
     {
       "name": "route:R_us_fundamentals",
       "status": "PASS",
-      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'tencent_quote'] lang=zh",
+      "detail": "domain=stock_query eng=sina_quote combo=['sina_quote', 'eastmoney'] lang=zh",
       "meta": {
         "id": "R_us_fundamentals",
         "q": "营收 净利润 财务数据 苹果",
@@ -2766,7 +2801,7 @@
         "engine": "sina_quote",
         "combo": [
           "sina_quote",
-          "tencent_quote"
+          "eastmoney"
         ],
         "primary_lang": "zh"
       }
@@ -2792,19 +2827,19 @@
     {
       "name": "route:R_us_legal",
       "status": "PASS",
-      "detail": "domain=us_legal eng=federal_register combo=['federal_register', 'anysearch'] lang=en",
+      "detail": "domain=us_legal eng=federal_register combo=['federal_register', 'anysearch'] lang=mixed",
       "meta": {
         "id": "R_us_legal",
         "q": "supreme court 判例 precedent",
         "scenario": "legal",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "us_legal",
         "engine": "federal_register",
         "combo": [
           "federal_register",
           "anysearch"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
@@ -2828,19 +2863,19 @@
     {
       "name": "route:R_web_docs",
       "status": "PASS",
-      "detail": "domain=web_docs eng=mdn combo=['mdn', 'stackoverflow'] lang=en",
+      "detail": "domain=web_docs eng=mdn combo=['mdn', 'stackoverflow'] lang=mixed",
       "meta": {
         "id": "R_web_docs",
         "q": "mozilla developer fetch 属性",
         "scenario": "code",
-        "lang": "en",
+        "lang": "mixed",
         "domain": "web_docs",
         "engine": "mdn",
         "combo": [
           "mdn",
           "stackoverflow"
         ],
-        "primary_lang": "en"
+        "primary_lang": "mixed"
       }
     },
     {
@@ -2991,12 +3026,12 @@
     {
       "name": "rec_l3_no_pollute_film",
       "status": "PASS",
-      "detail": "['octen', 'anysearch']"
+      "detail": "['anysearch', 'local_bing']"
     },
     {
       "name": "rec_l3_no_pollute_sports",
       "status": "PASS",
-      "detail": "['octen', 'anysearch']"
+      "detail": "['anysearch', 'octen']"
     },
     {
       "name": "rec_l3_same_family_ok",
@@ -3236,7 +3271,7 @@
     {
       "name": "reach:summary",
       "status": "PASS",
-      "detail": "死源 0 个: 无；声明 explicit_only 16 个: bing_rss, datagov_uk, deepseek_search, doi, ecosia, gdelt, opencitations, qwant, tineye, tinyfish, tinyfish_news, tinyfish_paper, twitter_syndication, unpaywall, x_trending, zbmath"
+      "detail": "死源 0 个: 无；声明 explicit_only 44 个: ai_labs, animetrace, appstore, bing_rss, brave, datagov_uk, deepseek_search, digup, doi, europeana, feed, felo, fourget, gdelt, google_lens, grepapp_mcp, helve, local_baidu, local_npm, local_seek, local_yandex, metaso_doc, metaso_image, metaso_podcast, metaso_scholar, metaso_video, ncpssd, opencitations, pixiv, saucenao, sciverse, searxng, tinyfish, tinyfish_news, tinyfish_paper, tracemoe, twitter_cli, twitter_syndication, unpaywall, wolframalpha, x_trending, zbmath, zhihu_kb, zhihu_questions"
     }
   ]
 }

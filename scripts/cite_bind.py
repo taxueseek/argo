@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""cite_bind.py — 报告引用句绑定核验（方案 A，hyperresearch citecheck 的 Argo 原创实现）。
+
+机器侧只做确定性判定，不判断事实真伪：报告里的每个引用标记必须
+指向账本里真实存在的来源，数字断言必须完整出现在来源 claim/excerpt，
+引号断言必须逐字出现在来源正文。判定不了的一律 needs_review 或硬失败，
+禁止「看起来对」就放行。
+
+用法：
+  python3 scripts/cite_bind.py --report report.md --ledger ledger.json
+  python3 scripts/cite_bind.py --text "..." --sources '[{"key":"S1",...}]'
+
+输出 JSON（stdout）：
+  {"total": N, "verdicts": {"auto_pass":..,"needs_review":..,
+    "unsupported":..,"dangling":..,"quote_mismatch":..},
+   "findings":[{sentence, marker, resolved_url, verdict, reason}, ...],
+   "hard_failure": bool, "truncated": bool}
+
+同句内每一个引用标记都要能对上账本。数字与引号对照的是该句已解析来源
+claim/excerpt 的并集，不把锚点指派给句中第一个标记。findings 最多保留
+40 条，且样本里要能看见硬失败；verdicts 与 hard_failure 覆盖全部句子。
+
+引用标记的写法：单个 [S1]；括号组 [S1, S2] / [S1-S3] / [S1/S2] 组内每个
+键都要对上账本。写法不受支持但形似引用的 [1]、[^1]、【S1】、(S1) 不再
+静默跳过，记 needs_review 提示人工复核——门禁只降级，不放行它看不懂的东西。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from cli_io import dumps  # noqa: E402
+import engine_states  # noqa: E402
+
+# 引用键：S1、S12（wide ledger）；N、N12（dossier 全局来源）。
+_MARKER_KEY = r"[SN]\d+"
+# 括号组：[S1]、[S1, S2]、[S1-S3]、[S1/S2]。findall 取整个组，再拆成键。
+_MARKER_RE = re.compile(
+    r"\[\s*(" + _MARKER_KEY + r"(?:\s*[,，/、\-–—]\s*" + _MARKER_KEY + r")*)\s*\]",
+    re.I,
+)
+# 形似引用但不按账本键写法：纯数字方括号（含脚注）与全角/圆括号包裹的键。
+_UNPARSED_CITE_RE = re.compile(
+    r"\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[\【(（]\s*" + _MARKER_KEY + r"\s*[\】)）]",
+    re.I,
+)
+# 围栏代码块与行内代码：其中的 arr[1]、[S1] 字面量不是引用断言。
+_CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+
+# 引号内容：中文直角引号、弯引号、英文双引号。单引号与短词组不做数字/引号断言。
+_QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
+
+# 数字与紧邻单位/货币符号一起提取；带年份、百分比、金额、小数、千分位、
+# 版本、比率等完整数字串。多段点号串（12.01.2024、1.2.3）整体成一个 token，
+# 不能只取前半段去匹配。单个数字且后接中文字符/空格的标签型数字
+# （Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
+_NUMBER_RE = re.compile(
+    r"(?:[$¥￥€£]\s*)?\d[\d,]*(?:\.\d+)*\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
+)
+_NUMERIC_UNITS = "%％亿万千百bpspp倍人元美元件次年月日季度Q"
+_NUMERIC_LAYOUT_RE = re.compile(
+    rf"(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
+    rf"|(?<=[{_NUMERIC_UNITS}])[ \t]+(?=[{_NUMERIC_UNITS}])"
+)
+
+
+def _normalize_numeric_layout(text: str) -> str:
+    """只折叠数字与单位间的排版空白，不把相邻独立数字拼成一个数。"""
+    return _NUMERIC_LAYOUT_RE.sub("", unicodedata.normalize("NFKC", text))
+
+# 标签型数字上下文：版本、步骤、序号、章节等非断言数字。
+_LABEL_CONTEXT_RE = re.compile(
+    r"(?:step|version|v|gpt|claude|ieee|iso|rfc|http|https|第|章节|页|图|表|条|款|项|公司|型号|编号|"
+    r"code|model|api|sdk|python|node|java|chrome|windows|ios|android)\s*[-#]?\s*$",
+    re.I,
+)
+
+VERDICT_UNSUPPORTED = engine_states.PROBE_UNSUPPORTED
+
+_MAX_FINDINGS = 40
+_MAX_SENTENCE = 500
+_HARD_VERDICTS = ("dangling", VERDICT_UNSUPPORTED, "quote_mismatch")
+# 一句一个判定。悬空标记优先于锚点未命中：标记对不上时，数字再对也不能放行。
+_VERDICT_RANK = {
+    "auto_pass": 0,
+    "needs_review": 1,
+    "quote_mismatch": 2,
+    VERDICT_UNSUPPORTED: 3,
+    "dangling": 4,
+}
+
+
+def _clip(text: str, limit: int = _MAX_SENTENCE) -> str:
+    text = " ".join(str(text).split())
+    return text[:limit]
+
+
+def _source_text(source: dict[str, Any]) -> str:
+    """ledger source 的可核验文本：claim + excerpt；缺 excerpt 时仅 claim。"""
+    parts = [str(source.get("claim") or "")]
+    excerpt = str(source.get("excerpt") or "")
+    if excerpt and excerpt != "No excerpt supplied.":
+        parts.append(excerpt)
+    return "\n".join(parts)
+
+
+def _sentences(text: str) -> list[str]:
+    """按中英文句末标点切句，保留引用标记所在的完整句。"""
+    chunks = re.split(r"(?<=[。！？!?；;\n])", text)
+    return [s.strip() for s in chunks if s.strip()]
+
+
+def _is_label_like(sentence: str, start: int, end: int) -> bool:
+    before = sentence[max(0, start - 24):start]
+    token = sentence[start:end].strip()
+    if _LABEL_CONTEXT_RE.search(before):
+        return True
+    # 单独的个位数且紧跟中文名词（如「3 个来源」描述性计数，不是事实断言）
+    if re.fullmatch(r"\d", token) and end < len(sentence):
+        tail = sentence[end:end + 2]
+        if re.match(r"[\s个项条份页章节]", tail):
+            return True
+    return False
+
+
+def _numeric_claims(sentence: str) -> list[str]:
+    """抽取数字断言；要求完整数字串（含单位）能在来源文本里逐字命中。"""
+    out: list[str] = []
+    for match in _NUMBER_RE.finditer(sentence):
+        token = match.group(0).strip()
+        if not token or _is_label_like(sentence, match.start(), match.end()):
+            continue
+        # 单位是数字串的一部分；末尾空格去掉即可，单位前文已含
+        if token not in out:
+            out.append(token)
+    return out[:6]  # 单句最多核 6 个数字，防止病理输入拖慢门禁
+
+
+def _quoted_claims(sentence: str) -> list[str]:
+    out: list[str] = []
+    for groups in _QUOTE_RE.findall(sentence):
+        for content in groups:
+            if content and content not in out:
+                out.append(content)
+    return out[:6]
+
+
+def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | None:
+    key = marker.upper()
+    for source in sources:
+        if str(source.get("key") or "").upper() == key:
+            return source
+    return None
+
+
+def _unique_markers(sentence: str) -> list[str]:
+    """拆出句内全部引用键；括号组 [S1, S2] 拆成 S1、S2 两个键。"""
+    markers: list[str] = []
+    for group in _MARKER_RE.findall(sentence):
+        for raw in re.findall(_MARKER_KEY, group, re.I):
+            key = raw.upper()
+            if key not in markers:
+                markers.append(key)
+    return markers
+
+
+def _unparsed_citations(sentence: str) -> list[str]:
+    """形似引用但不按账本键写法的片段，如 [1]、[^1]、【S1】、(S1)。"""
+    return [m for m in _UNPARSED_CITE_RE.findall(sentence)][:4]
+
+
+def _contains_number(body: str, token: str) -> bool:
+    """完整数字串命中。拒绝「18%」命中「118%」、「100」命中「1000」或「100.5」。"""
+    start = 0
+    while True:
+        index = body.find(token, start)
+        if index < 0:
+            return False
+        before = body[index - 1] if index else ""
+        after_at = index + len(token)
+        after = body[after_at] if after_at < len(body) else ""
+        longer_before = before.isdigit() or (before in {".", ","} and index >= 2 and body[index - 2].isdigit())
+        longer_after = after.isdigit() or (
+            after in {".", ","} and after_at + 1 < len(body) and body[after_at + 1].isdigit()
+        )
+        if not longer_before and not longer_after:
+            return True
+        start = index + 1
+
+
+def _anchor_issue(body: str, numeric: list[str], quoted: list[str]) -> tuple[str | None, str]:
+    """锚点对照已解析来源的并集。正文为空时不把缺数字说成伪造。"""
+    body = _normalize_numeric_layout(body)
+    if not body.strip():
+        return "needs_review", "来源无 claim/excerpt，无法机器核验"
+    for token in numeric:
+        if not _contains_number(body, token):
+            return VERDICT_UNSUPPORTED, f"数字串「{token}」未在来源 claim/excerpt 完整出现"
+    for quote in quoted:
+        if quote not in body:
+            return "quote_mismatch", f"引号内容「{_clip(quote, 60)}」未在来源 claim/excerpt 逐字出现"
+    return None, ""
+
+
+def _store_finding(findings: list[dict[str, Any]], finding: dict[str, Any]) -> bool:
+    """明细最多 40 条。超出后仍用硬失败替换样本里的软判定，避免样本全是通过句。"""
+    if len(findings) < _MAX_FINDINGS:
+        findings.append(finding)
+        return False
+    if finding["verdict"] in _HARD_VERDICTS:
+        for index in range(len(findings) - 1, -1, -1):
+            if findings[index]["verdict"] not in _HARD_VERDICTS:
+                findings[index] = finding
+                break
+    return True
+
+
+def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
+    """逐句核验引用绑定。返回结构化判定，供 CLI 与 wide_research.merge 共用。
+
+    规则（机械、可解释）：
+    - 句内每一个引用标记都要在账本里有 key；任一悬空 → dangling（硬失败）。
+    - 数字与引号对照该句已解析来源 claim/excerpt 的并集，不指派给第一个标记。
+    - 并集里缺完整数字串 → unsupported；缺逐字引号 → quote_mismatch。
+    - 来源正文为空，或纯叙述没有数字/引号锚点 → needs_review（警告）。
+    - 引用写法不受支持（[1]、[^1]、【S1】、(S1)）→ needs_review（警告），
+      不静默跳过；同一句另有悬空标记时取更严的 dangling。
+    - 悬空与锚点缺失同时出现时，判定取更严的一档，原因两条都保留。
+    - 以上全过 → auto_pass。
+    """
+    findings: list[dict[str, Any]] = []
+    counts = {"auto_pass": 0, "needs_review": 0, VERDICT_UNSUPPORTED: 0,
+              "dangling": 0, "quote_mismatch": 0}
+    total = 0
+    truncated = False
+
+    for raw_sentence in _sentences(_CODE_RE.sub(" ", text)):
+        markers = _unique_markers(raw_sentence)
+        unparsed = _unparsed_citations(raw_sentence)
+        if not markers and not unparsed:
+            continue
+        # 去掉句内引用标记与不受支持的引用写法后再做数字/引号判定，
+        # 防 [S1] 与 [1] 里的编号被识别成数字断言。
+        stripped = _UNPARSED_CITE_RE.sub("", _MARKER_RE.sub("", raw_sentence))
+        sentence = _normalize_numeric_layout(_clip(stripped))
+        total += 1
+
+        resolved: list[dict[str, Any]] = []
+        dangling: list[str] = []
+        for marker in markers:
+            source = _resolve(sources, marker)
+            if source is None:
+                dangling.append(marker)
+            else:
+                resolved.append(source)
+
+        body = "\n".join(_source_text(source) for source in resolved)
+        numeric = _numeric_claims(sentence)
+        quoted = _quoted_claims(sentence)
+        hit: list[str] = []
+        reasons: list[str] = []
+        if dangling:
+            hit.append("dangling")
+            reasons.append("引用标记 " + "、".join(dangling) + " 在来源账本中无对应条目")
+        if resolved:
+            issue, why = _anchor_issue(body, numeric, quoted)
+            if issue:
+                hit.append(issue)
+                reasons.append(why)
+        if unparsed:
+            hit.append("needs_review")
+            reasons.append("引用写法 " + "、".join(unparsed) + " 不受支持，无法机器核验")
+        if not hit and not numeric and not quoted:
+            # 纯叙述句且来源有正文：机器不判语义，标待复核而非自动放行。
+            hit.append("needs_review")
+            reasons.append("纯叙述句无数字/引号锚点，需人工复核语义")
+
+        verdict = max(hit, key=_VERDICT_RANK.__getitem__) if hit else "auto_pass"
+        counts[verdict] += 1
+        finding = {
+            "sentence": sentence,
+            "marker": dangling[0] if dangling else (markers[0] if markers else unparsed[0]),
+            "resolved_url": str(resolved[0].get("url") or "") if resolved else "",
+            "verdict": verdict,
+            "reason": "；".join(reasons) or "数字与引号锚点逐字命中来源 claim/excerpt",
+        }
+        if _store_finding(findings, finding):
+            truncated = True
+
+    hard = counts["dangling"] + counts[VERDICT_UNSUPPORTED] + counts["quote_mismatch"]
+    return {
+        "total": total,
+        "verdicts": counts,
+        "findings": findings,
+        "hard_failure": hard > 0,
+        "truncated": truncated,
+    }
+
+
+def load_sources(raw: str | Path | None, inline: str = "") -> list[dict[str, Any]]:
+    """ledger JSON：接受数组或 {"sources": [...]} / {"ledger": {...}}。"""
+    text = ""
+    if inline:
+        text = inline
+    elif raw:
+        text = Path(raw).expanduser().read_text(encoding="utf-8")
+    if not text.strip():
+        return []
+    data = json.loads(text)
+    if isinstance(data, dict):
+        data = data.get("sources") or data.get("ledger") or []
+    if not isinstance(data, list):
+        raise ValueError("ledger 须为 JSON 数组或含 sources/ledger 键的对象")
+    return [s for s in data if isinstance(s, dict)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    src = parser.add_mutually_exclusive_group()
+    src.add_argument("--report", help="报告 Markdown 文件")
+    src.add_argument("--text", default="", help="直接传报告正文（测试用）")
+    led = parser.add_mutually_exclusive_group()
+    led.add_argument("--ledger", help="来源账本 JSON 文件")
+    led.add_argument("--sources", default="", help="直接传账本 JSON 数组")
+    args = parser.parse_args(argv)
+
+    try:
+        text = Path(args.report).expanduser().read_text(encoding="utf-8") if args.report else args.text
+        sources = load_sources(args.ledger, args.sources)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"cite-bind: 输入不可读: {exc}", file=sys.stderr)
+        return 2
+
+    result = check_report(text, sources)
+    print(dumps(result))
+    return 1 if result["hard_failure"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

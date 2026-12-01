@@ -102,6 +102,24 @@ class TestSourcesAndLedger(unittest.TestCase):
         self.assertEqual(ledger[0]["source_keys"], ["S1"])
         self.assertEqual(ledger[1]["source_keys"], ["S2"])
 
+    def test_ledger_preserves_case_distinct_paths_and_queries(self):
+        results = [
+            normalize_track_result({"sources": [
+                {"title": "A", "url": "https://EX.com/About?doc=Ab12", "claim": "c1"},
+            ]}, "t1"),
+            normalize_track_result({"sources": [
+                {"title": "B", "url": "https://ex.com/about?doc=ab12", "claim": "c2"},
+                {"title": "A2", "url": "https://ex.com/About?doc=Ab12#frag", "claim": "c3"},
+            ]}, "t2"),
+        ]
+        sources, ledger = build_ledger(results)
+        self.assertEqual([s["url"] for s in sources], [
+            "https://EX.com/About?doc=Ab12",
+            "https://ex.com/about?doc=ab12",
+        ])
+        self.assertEqual(ledger[0]["source_keys"], ["S1"])
+        self.assertEqual(ledger[1]["source_keys"], ["S2"])
+
     def test_failed_track_keeps_error(self):
         result = normalize_track_result({"error": "worker died"}, "t9")
         self.assertEqual(result["error"], "worker died")
@@ -403,11 +421,19 @@ class TestCli(unittest.TestCase):
                 "track_id": "t1",
                 "summary": "一手核验完成",
                 "findings": ["关键指标同比 +18%"],
+                # 两个独立出处：单源账本按来源独立性门禁只能到 medium，
+                # 本测试要的基线是 high，才能证明定稿流程没有把 cap 降下去。
                 "sources": [{
                     "title": "官方年报",
                     "url": "https://example.org/report-2026",
                     "source_type": "official",
                     "claim": "指标同比 +18%",
+                    "confidence": "high",
+                }, {
+                    "title": "独立媒体复核",
+                    "url": "https://example.net/independent-review",
+                    "source_type": "news",
+                    "claim": "南方多地迎来强降雨，气象部门发布暴雨橙色预警并提醒居民注意出行安全。",
                     "confidence": "high",
                 }],
             }), encoding="utf-8")
@@ -441,10 +467,6 @@ class TestCli(unittest.TestCase):
             self.assertEqual(out2["quality_gate_results"]["conclusion_cap"], "high")
             self.assertTrue(out2["stall_state"].get("finalized_readonly"))
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_merge_rerender_same_evidence_does_not_false_stall(self):
         """同证据重渲染不计轮：重复 merge 不误报停滞、cap 不降（2026-11-29 回归）。
 
@@ -464,7 +486,11 @@ if __name__ == "__main__":
             tracks_dir.mkdir()
             (tracks_dir / "t1.json").write_text(json.dumps({
                 "track_id": "t1", "summary": "s",
-                "sources": [{"title": "A", "url": "https://x.com/a", "claim": "c", "confidence": "high"}],
+                "sources": [
+                    {"title": "A", "url": "https://x.com/a", "claim": "c", "confidence": "high"},
+                    {"title": "B", "url": "https://x.org/b", "claim": "独立出处的另一篇报道",
+                     "confidence": "high"},
+                ],
                 "findings": ["f1"], "disagreements": [], "gaps": [],
             }), encoding="utf-8")
             tracks = json.dumps([{"id": "t1", "title": "T1", "question": "q1"}])
@@ -488,7 +514,11 @@ if __name__ == "__main__":
         def _write_track(td: Path, tid: str, url: str, finding: str):
             (td / f"{tid}.json").write_text(json.dumps({
                 "track_id": tid, "summary": "s",
-                "sources": [{"title": "A", "url": url, "claim": "c", "confidence": "high"}],
+                "sources": [
+                    {"title": "A", "url": url, "claim": "c", "confidence": "high"},
+                    {"title": "B", "url": "https://x.org/primary", "claim": "独立出处的另一篇报道",
+                     "confidence": "high"},
+                ],
                 "findings": [finding], "disagreements": [], "gaps": [],
             }), encoding="utf-8")
 
@@ -518,3 +548,7 @@ if __name__ == "__main__":
             self.assertTrue(rerender["stall_state"].get("finalized_readonly"))
             self.assertIn("coverage_stalled",
                           [w["id"] for w in rerender["quality_gate_results"]["warnings"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -503,6 +503,41 @@ export function evaluateGates(output) {
     warnings.push({ id: 'content_farm_dominant', detail: `${farmHits.length} sources originate from content farms or SEO scraper mirrors; evidence quality severely degraded.` })
   }
 
+  // 引用句绑定（插件侧只核标记存在性；数字/引号绑定在 Python merge --cite-bind）。
+  // 正文里的 [S1]、[S1, S2] 组内每个键都要在账本里；账本不带 key（如 workbench
+  // 只传 url）时无从绑定，跳过而不误判。围栏/行内代码里的方括号不是引用。
+  const ledgerKeys = new Set(sources.map(s => String(s.key || '').toUpperCase()).filter(Boolean))
+  const citeText = `${output.executiveSummary || ''}\n${output.answer || ''}`
+  if (ledgerKeys.size > 0 && citeText.trim()) {
+    const stripped = citeText.replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ')
+    const dangling = new Set()
+    let markerCount = 0
+    for (const group of stripped.matchAll(/\[\s*([SN]\d+(?:\s*[,，/、\-–—]\s*[SN]\d+)*)\s*\]/gi)) {
+      markerCount += 1
+      for (const key of group[1].match(/[SN]\d+/gi) || []) {
+        if (!ledgerKeys.has(key.toUpperCase())) dangling.add(key.toUpperCase())
+      }
+    }
+    const unsupported = [...stripped.matchAll(/\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[【(（]\s*[SN]\d+\s*[】)）]/gi)]
+    if (dangling.size > 0) {
+      failures.push({
+        id: 'citation_bind_failed',
+        detail: `${dangling.size} citation marker(s) not in ledger: ${[...dangling].slice(0, 8).join(', ')}; do not publish until the report citations are patched`,
+      })
+    }
+    if (markerCount === 0 && unsupported.length === 0) {
+      warnings.push({
+        id: 'citation_bind_no_anchors',
+        detail: 'report text contains no recognizable citation markers; citation binding could not verify anything',
+      })
+    } else if (unsupported.length > 0) {
+      warnings.push({
+        id: 'citation_bind_needs_review',
+        detail: `${unsupported.length} citation form(s) use unsupported markers; review manually`,
+      })
+    }
+  }
+
 
   const recomputedValues = output.recomputedValues || []
   const recomputeExpected = output.recomputeExpected === true
@@ -934,6 +969,8 @@ export function createWideResearchTool(ctx, config, options = {}) {
           localSources,
           recomputedValues,
           recomputeExpected,
+          answer: synthesis.answer,
+          executiveSummary: synthesis.executiveSummary,
         }),
       }
       const fullReport = renderReport(output.executiveSummary, synthesis.answer, sources, warnings, {

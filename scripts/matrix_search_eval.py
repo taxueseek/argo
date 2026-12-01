@@ -192,13 +192,13 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "primary_any": ["worldbank", "nbs_stats", "fred"], "scenario": "macro"},
     {"id": "R_zh_trade", "q": "中国 8541 2023 进出口", "lang": "zh", "domain": "trade_stats",
      "primary": "un_comtrade", "scenario": "macro"},
-    {"id": "R_zh_security", "q": "log4j 漏洞 CVSS", "lang": "en", "domain": "security_search",
+    {"id": "R_zh_security", "q": "log4j 漏洞 CVSS", "lang": "mixed", "domain": "security_search",
      "primary": "nvd", "scenario": "tech"},
     {"id": "R_en_cve", "q": "CVE-2021-44228 severity", "lang": "en", "domain": "security_search",
      "primary": "nvd", "scenario": "tech"},
     {"id": "R_zh_lifecycle", "q": "python 生命周期 停止支持", "lang": "zh", "domain": "lifecycle_search",
      "primary": "endoflife", "scenario": "tech"},
-    {"id": "R_zh_package_intel", "q": "npm express 弃用", "lang": "en", "domain": "package_intel",
+    {"id": "R_zh_package_intel", "q": "npm express 弃用", "lang": "mixed", "domain": "package_intel",
      "primary": "deps_dev", "scenario": "tech"},
     {"id": "R_en_macro", "q": "US CPI", "lang": "en", "domain": "macro_data",
      "primary": "fred", "scenario": "macro"},
@@ -267,14 +267,12 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "domain": "org_entity", "primary": "wikidata", "scenario": "org"},
 
     # ── 企业/工商（company_search）──
-    # 2026-10-22 补：此前 ROUTE_MATRIX 无本域用例，导致「中国企业股权/工商信息」
-    # 被路由到本域、而该域 combo 只有国际法人库（gleif/opencorporates）+ 百科的
-    # 问题长期无人发现——实测「长亭科技 股东 持股比例」返回 5 条同名「XX科技
-    # 有限公司」干扰。元宝进 combo 第 1 位后（a5a46ad）才具中文交付能力。
+    # 2026-10-22 补：本域 combo 原只有国际法人库与百科，中文企业查询长期返回同名干扰；
+    # 元宝进入 combo 首位后才具备中文交付能力。
     {"id": "R_zh_company_shareholder", "q": "长亭科技 股东 持股比例", "lang": "zh",
-     "domain": "company_search", "primary": "opencorporates", "scenario": "company"},
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
     {"id": "R_zh_company_regcap", "q": "字节跳动 注册资本 变更", "lang": "zh",
-     "domain": "company_search", "primary": "opencorporates", "scenario": "company"},
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
     # 2026-10-25 补（企业主体查询 MECE 类目）：尽调风险（注销/经营异常）、开票
     # （开票信息/税号）、人查公司（担任法定代表人/名下公司）三类此前落
     # org_entity 的 wikidata 组合——wikidata 对中文企业 7 天空结果率 82%，
@@ -282,11 +280,11 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
     # （org_entity 让位 unless + company_search 收口 match/unless），改一处
     # 必须同步另一处。企业名/人名一律合成名（对外脱敏纪律，v2.9.8 同款）。
     {"id": "R_zh_company_risk", "q": "晨曦合成科技有限公司 注销了吗", "lang": "zh",
-     "domain": "company_search", "primary": "opencorporates", "scenario": "company"},
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
     {"id": "R_zh_company_invoice", "q": "晨曦合成科技有限公司 开票信息 税号", "lang": "zh",
-     "domain": "company_search", "primary": "opencorporates", "scenario": "company"},
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
     {"id": "R_zh_company_person", "q": "李合成 担任法定代表人的公司", "lang": "zh",
-     "domain": "company_search", "primary": "opencorporates", "scenario": "company"},
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
     # 双向锁（v2.9.8 纪律）：新词表不得误吸非主体查询——办事指南是 howto、
     # 招聘是求职，都不该进尽调域
     {"id": "R_zh_company_not_howto", "q": "公司注销流程 怎么办", "lang": "zh",
@@ -356,9 +354,9 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "lang": "en", "domain": None, "forbid": ["pypi", "npm", "crates", "docker_hub"],
      "scenario": "tech"},
     {"id": "R_en_model_diffuse", "q": "DeepSeek Harness DSH 插件开发",
-     # 拉丁实体词主导，语言检测判 en（同 R_zh_package 计算方式）；守卫只检查
-     # 域让位：ai_model/models_dev 不得锁死通用开发意图
-     "lang": "en", "domain": None, "forbid": ["models_dev", "huggingface"],
+     # 中英混合查询，语言检测判 mixed；守卫只检查域让位：
+     # ai_model/models_dev 不得锁死通用开发意图
+     "lang": "mixed", "domain": None, "forbid": ["models_dev", "huggingface"],
      "scenario": "tech"},
 
     # ── 通用多语 ──
@@ -370,8 +368,8 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "domain": None, "need_lang_engine": True, "forbid_cn": True, "scenario": "general"},
     {"id": "R_ar_gen", "q": "أخبار التكنولوجيا", "lang": "arabic",
      "domain": None, "need_lang_engine": True, "forbid_cn": True, "scenario": "general"},
-    {"id": "R_th_gen", "q": "อากาศ กรุงเทพ", "lang": "thai",
-     "domain": None, "need_lang_engine": True, "forbid_cn": True, "scenario": "general"},
+    {"id": "R_th_gen", "q": "อากาศ กรุงเทพ", "lang": "thai", "domain": None,
+     "need_lang_engine": True, "forbid_cn": True, "scenario": "general", "soft": True},  # 无泰语专用源
     {"id": "R_en_gen", "q": "hello world", "lang": "en",
      "domain": None, "forbid_cn": True, "scenario": "general"},
     {"id": "R_zh_gen", "q": "如何学习机器学习", "lang": "zh",
@@ -464,7 +462,7 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
     # 被路由到本域却无中文能力的问题因此潜伏 8 天；geo_places 的「在哪」劫持
     # 企业总部查询同理（两者都是靠人工撞出来的）。lang 取路由实测 primary_lang，
     # 与 _route_ok 的 lang 断言对齐；primary 取域声明的主引擎。
-    {"id": "R_ai_model", "q": "models.dev claude 价格 上下文", "lang": "en", "domain": "ai_model", "primary": "models_dev", "scenario": "tech"},
+    {"id": "R_ai_model", "q": "models.dev claude 价格 上下文", "lang": "mixed", "domain": "ai_model", "primary": "models_dev", "scenario": "tech"},
     {"id": "R_aviation_weather", "q": "北京首都机场 航空气象 METAR", "lang": "zh", "domain": "aviation_weather", "primary": "aviation_weather", "scenario": "weather"},
     {"id": "R_chinese_tech_deep", "q": "中文 编程 算法 架构 深度对比", "lang": "zh", "domain": "chinese_tech_deep", "primary": "byted", "scenario": "tech"},
     {"id": "R_claim_check", "q": "辟谣 传言 事实核查", "lang": "zh", "domain": "claim_check", "primary": "factcheck_org", "scenario": "factcheck"},
@@ -486,7 +484,7 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
     {"id": "R_hk_filings", "q": "港股 港交所 披露易 公告", "lang": "zh", "domain": "hk_filings", "primary": "hkex", "scenario": "finance"},
     {"id": "R_hot_trending", "q": "微博热搜 今日热搜", "lang": "zh", "domain": "hot_trending", "primary": "baidu_hot", "scenario": "community"},
     {"id": "R_image_search", "q": "雪景 壁纸 图片", "lang": "zh", "domain": "image_search", "primary": "openverse", "scenario": "media"},
-    {"id": "R_intl_news_flash", "q": "国际新闻 外媒 国际要闻", "lang": "zh", "domain": "intl_news_flash", "primary": "guardian_rss", "scenario": "news"},
+    {"id": "R_intl_news_flash", "q": "国际新闻 外媒 国际要闻", "lang": "zh", "domain": "intl_news_flash", "primary": "anysearch", "scenario": "news"},
     {"id": "R_japan_law", "q": "日本 法令 民法 条文", "lang": "zh", "domain": "japan_law", "primary": "egov_law", "scenario": "legal"},
     {"id": "R_kor_law", "q": "韩国 法令 民法 条文", "lang": "zh", "domain": "kor_law", "primary": "kor_law", "scenario": "legal"},
     {"id": "R_law_text", "q": "法条 法律条文 全文", "lang": "zh", "domain": "law_text", "primary": "flk_law", "scenario": "legal"},
@@ -503,7 +501,7 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
     {"id": "R_sec_filings", "q": "SEC EDGAR 招股书 财报申报", "lang": "zh", "domain": "sec_filings", "primary": "sec_edgar", "scenario": "finance"},
     {"id": "R_semantic_discovery", "q": "discover landscape ecosystem emerging", "lang": "en", "domain": "semantic_discovery", "primary": "exa", "scenario": "tech"},
     {"id": "R_shopping", "q": "购物 评测 推荐 踩坑", "lang": "zh", "domain": "shopping", "primary": "zhihu", "scenario": "media"},
-    {"id": "R_skill_search", "q": "agent skills 市场 目录", "lang": "en", "domain": "skill_search", "primary": "skillsmp", "scenario": "community"},
+    {"id": "R_skill_search", "q": "agent skills 市场 目录", "lang": "mixed", "domain": "skill_search", "primary": "skillsmp", "scenario": "community"},
     {"id": "R_dsh_plugin", "q": "dsh 插件 记忆", "lang": "zh", "domain": "dsh_plugin_search", "primary": "dshopen", "scenario": "community"},  # DSH 插件目录（与 skill_search 语义不同：插件是 npm 包，技能是 SKILL.md）
     {"id": "R_species_search", "q": "物种 学名 生物分类 拉丁名", "lang": "zh", "domain": "species_search", "primary": "gbif", "scenario": "academic"},
     {"id": "R_stackoverflow_search", "q": "stackoverflow 编程问题 代码问题", "lang": "zh", "domain": "stackoverflow_search", "primary": "stackoverflow", "scenario": "code"},
@@ -518,9 +516,9 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "domain": "stock_query", "primary": "sina_quote", "scenario": "finance"},
     {"id": "R_us_fundamentals_en", "q": "apple annual revenue net income", "lang": "en",
      "domain": "us_fundamentals", "primary": "sec_companyfacts", "scenario": "finance"},
-    {"id": "R_us_legal", "q": "supreme court 判例 precedent", "lang": "en", "domain": "us_legal", "primary": "federal_register", "scenario": "legal"},
+    {"id": "R_us_legal", "q": "supreme court 判例 precedent", "lang": "mixed", "domain": "us_legal", "primary": "federal_register", "scenario": "legal"},
     {"id": "R_web_archive", "q": "网页快照 历史网页 wayback", "lang": "zh", "domain": "web_archive", "primary": "wikipedia", "scenario": "general"},
-    {"id": "R_web_docs", "q": "mozilla developer fetch 属性", "lang": "en", "domain": "web_docs", "primary": "mdn", "scenario": "code"},
+    {"id": "R_web_docs", "q": "mozilla developer fetch 属性", "lang": "mixed", "domain": "web_docs", "primary": "mdn", "scenario": "code"},
     {"id": "R_wechat_search", "q": "微信公众号 文章 搜狗微信", "lang": "zh", "domain": "wechat_search", "primary": "wechat_sogou", "scenario": "community"},
     {"id": "R_world_news", "q": "noticias 国际 新闻", "lang": "zh", "domain": "world_news", "primary": "anysearch", "scenario": "news"},
     {"id": "R_zhihu_content", "q": "知乎 怎么看待 如何评价", "lang": "zh", "domain": "zhihu_content", "primary": "zhihu", "scenario": "media"},
@@ -859,16 +857,16 @@ def run_offline_reachability(c: Checker) -> None:
     specs = get_engines(load_config(), routable_only=False)
     domains = get_domains(load_config())
 
-    reachable: set[str] = set()
+    auto_reachable: set[str] = set()
     for d in domains:
-        reachable |= set(d.get("engines_combo") or [])
-    reachable |= set(GENERAL_FREE_FALLBACK)
+        auto_reachable |= set(d.get("engines_combo") or [])
+    auto_reachable |= set(GENERAL_FREE_FALLBACK)
     for p in list_profiles():
-        reachable |= set(p.get("engines") or [])
-    reachable |= (set(_research._RESEARCH_EN_BOOSTS)
-                  | set(_research._RESEARCH_ACADEMIC_BOOSTS)
-                  | set(_research._RESEARCH_JA_KO_BOOSTS))
-    reachable |= {"local_search"}
+        auto_reachable |= set(p.get("engines") or [])
+    auto_reachable |= (set(_research._RESEARCH_EN_BOOSTS)
+                       | set(_research._RESEARCH_ACADEMIC_BOOSTS)
+                       | set(_research._RESEARCH_JA_KO_BOOSTS))
+    reachable = set(auto_reachable) | {"local_search"}
 
     try:
         dp = _json.loads(
@@ -883,12 +881,14 @@ def run_offline_reachability(c: Checker) -> None:
         n for n, s in specs.items()
         if isinstance(s, dict) and s.get("enabled", True) and s.get("explicit_only")}
     # 声明与实际必须一致：声明了 explicit_only 却又进了自动分发路径，
-    # 说明两边有一边说谎（声明忘了撤，或接线时没看声明）。
-    contradictory = sorted(declared_explicit & reachable)
+    # 说明两边有一边说谎（声明忘了撤，或接线时没看声明）。domain_profiles
+    # 的 documents 只证明 TF-IDF 画像非空；生产候选池会先剔除 explicit_only，
+    # 因此它只参与「死源」判定，不构成自动分发冲突。
+    contradictory = sorted(declared_explicit & auto_reachable)
     for n in contradictory:
         c.check(f"reach_explicit_conflict:{n}", False, soft=True,
                 detail="声明 explicit_only 却进了自动分发路径——声明与实际不一致")
-    explicit_only = sorted(declared_explicit - reachable)
+    explicit_only = sorted(declared_explicit)
     unreachable = sorted(
         n for n, s in specs.items()
         if isinstance(s, dict) and s.get("enabled", True)

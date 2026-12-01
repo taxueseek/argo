@@ -151,6 +151,8 @@ def test_explicit_only_not_also_auto_routed():
     """声明与实际必须一致：声明 explicit_only 又进了自动路径就是有一边说谎。"""
     from config import load_config, get_engines, get_domains
     from engine_policy import GENERAL_FREE_FALLBACK
+    from topic_research_profiles import list_profiles
+    import research as _research
 
     public_cfg = load_config(include_local=False)
     specs = get_engines(public_cfg, routable_only=False)
@@ -159,6 +161,11 @@ def test_explicit_only_not_also_auto_routed():
     auto = set(GENERAL_FREE_FALLBACK)
     for d in get_domains(public_cfg):
         auto |= set(d.get("engines_combo") or [])
+    for p in list_profiles():
+        auto |= set(p.get("engines") or [])
+    auto |= (set(_research._RESEARCH_EN_BOOSTS)
+             | set(_research._RESEARCH_ACADEMIC_BOOSTS)
+             | set(_research._RESEARCH_JA_KO_BOOSTS))
     conflict = sorted(declared & auto)
     assert not conflict, f"既声明 explicit_only 又在自动路径上: {conflict}"
 
