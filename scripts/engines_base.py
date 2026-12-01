@@ -542,17 +542,26 @@ def _note_http_failure(engine: str, status: int, body: str) -> None:
 
     判定委托给 engine_failure.classify（唯一来源）。此前这里复刻了一份状态码
     分支表，与 classify 在 97/201 个状态码上给出不同答案（503 一边说限流、
-    一边说上游改版），同一引擎的归因会随「你看哪个界面」而变。
+    一边说上游改版），同一引擎的归因会随「你看哪个界面」而变。响应体写入
+    寄存器前过内容安全门禁；命中只留占位说明，category/reason 仍由原文得出。
     """
+    raw = body or ""
+    note = "[失败响应体含潜在对抗性内容，已隔离]"
+    try:
+        from content_security import body_is_hostile
+        if not body_is_hostile(raw):
+            note = ""
+    except Exception:  # 门禁不可用时按隔离处理，不放行原文
+        pass
     try:
         from engine_failure import classify
     except ImportError:  # 模块缺失时退化为最小事实，不猜类别
         note_failure(engine, _st.FAILURE_UNKNOWN, f"http-{status}",
-                     (body or "")[:120], status=status)
+                     note or raw[:120], status=status)
         return
-    res = classify(status_code=status, output=(body or "")[:2000])
+    res = classify(status_code=status, output=raw[:2000])
     note_failure(engine, res["category"], res["reason"],
-                 res.get("evidence") or (body or "")[:120], status=status)
+                 note or res.get("evidence") or raw[:120], status=status)
 
 
 @contextmanager

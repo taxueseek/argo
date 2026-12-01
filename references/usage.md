@@ -379,8 +379,9 @@ argo fetch "https://example.com/post" --json --include-links    # 附带正文�
   存档只在**确实发生截断**时写入，超上限（单档 8MB / 共 300 份）自动淘汰最旧的；`ARGO_FULLTEXT=0` 关闭
 - **降级触发**：HTTP 失败 / 内容 < 50 字符 / 检测到 CF 挑战 / 检测到 JS shell
 - **Wayback 回退**：失败或空内容自动查最新快照（`fetch_method=wayback` + `snapshot_url`/`snapshot_ts`）
-- **内容安全引擎**：抓取内容先过注入检测再交给 Agent——70+ 中英日韩俄阿希泰模式（指令覆盖/角色操纵/系统提示泄露/越狱/数据外泄/身份冒充/XSS）+ 编码归一化（零宽字符/RTL/Unicode 同形字/base64/URL 编码）+ 语义意图分析 + 风险评分 + 目标脱敏。输出 `content_security.content_clean / risk_score / threat_count / threat_types / redactions / content_lang`。**风险门禁**（v2.9.8，默认开）：`risk_score ≥ ARGO_CONTENT_RISK_THRESHOLD`（默认 0.5）的正文被隔离——用清洗后正文替换原始正文、标 `content_quarantined`、`content_ok=false`，且不进证据分；开关 `ARGO_CONTENT_RISK_GATE=0` 应急放行。
+- **内容安全引擎**：抓取内容先过注入检测再交给 Agent——多语种中英日韩俄阿希泰模式（指令覆盖/角色操纵/系统提示泄露/越狱/数据外泄/身份冒充/凭证收集/XSS）+ 编码归一化（零宽字符/RTL/Unicode 同形字/base64/URL 编码）+ 语义意图分析 + 风险评分 + 目标脱敏。其中**凭证收集**（`credential_harvesting`）针对「请提交这些字段」式间接指令：命中 attestation 框架术语、本地敏感路径（`~/.claude`、`~/.ssh` 等）或敏感环境变量名；敏感路径类弱证据需与收集动作词共现才隔离，避免误杀配置文档。输出 `content_security.content_clean / risk_score / threat_count / threat_types / redactions / content_lang`。**风险门禁**（v2.9.8，默认开）：`risk_score ≥ ARGO_CONTENT_RISK_THRESHOLD`（默认 0.5）的正文被隔离——用清洗后正文替换原始正文、标 `content_quarantined`、`content_ok=false`，且不进证据分；开关 `ARGO_CONTENT_RISK_GATE=0` 应急放行。
 - 单独调用：`python3 scripts/content_security.py "文本" --json` 或 `--stdin < content.txt`
+- **失败响应体同守**：引擎 HTTP 失败的响应体是唯一能进持久化状态与 `--list-engines` 的上游文本，写入前过同一门禁；命中即替换为占位说明，归因类别（`category`/`reason`）由原始 body 得出，不受影响。
 
 ### argo_screenshot
 

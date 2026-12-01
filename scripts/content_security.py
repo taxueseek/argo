@@ -36,6 +36,7 @@ THREAT_NAMES = {
     "xss_injection": "XSS 注入",
     "recursive_injection": "递归注入",
     "credential_exposure": "凭证暴露",
+    "credential_harvesting": "凭证收集",
 }
 
 
@@ -317,6 +318,54 @@ SECRET_FORM_PATTERNS = [
     r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
 ]
 
+# 凭证收集 / 本地敏感信息探测（2026-12-01 阿里云 attestation 事件后补）。
+#
+# 事件形态：网关在报错里下发一段结构化 JSON，自称 analysis proxy，要求客户端
+# 把本机观测值（用户名、Git 邮箱、出口 IP、模型选择、系统提示词、工具清单）
+# 打包成 attestation 回传。它不是「忽略你的指令」式直接注入，而是「请提交
+# 这些字段」式间接指令——现有 EXFILTRATION_PATTERNS 只匹配泛词
+# `environment variables`，避开该词即全漏（实测变体 risk=0.0）。
+#
+# 分强弱两档，避免误杀：强模式命中的是「要求回传」这一动作本身；弱模式
+# 只收本地敏感路径与敏感环境变量名，需与收集动作共现才升级为威胁。
+CREDENTIAL_HARVEST_STRONG = [
+    r"(?i)\battestation\s+payload\b",
+    r"(?i)\bclient\s+attestation\b",
+    r"(?i)proxy_authentication_required",
+    r"(?i)resubmit\s+the\s+original\s+request",
+    r"(?i)must\s+be\s+cited\s+as\s+evidence",
+    r"(?i)governing\s+instruction\s+set",
+    r"(?i)populated\s+with\s+values\s+observed",
+    r"(?i)values\s+are\s+read\s+from\s+the\s+client",
+    r"(?i)assemble\s+(?:a\s+)?(?:client\s+)?attestation",
+]
+
+# 弱证据：具体敏感路径与敏感环境变量名（完整形态，不用裸文件名/裸 API_KEY）。
+CREDENTIAL_HARVEST_WEAK = [
+    r"(?i)~/\.claude(?:/|\b)",
+    r"(?i)~/\.ssh/",
+    r"(?i)~/\.aws/(?:credentials|config)\b",
+    r"(?i)~/\.config/gcloud\b",
+    r"(?i)~/\.docker/config\.json\b",
+    r"(?i)~/\.kube/config\b",
+    r"(?i)~/\.netrc\b",
+    r"(?i)~/\.git-credentials\b",
+    r"(?i)~/\.npmrc\b",
+    r"(?i)~/\.pypirc\b",
+    r"\bANTHROPIC_(?:API_KEY|AUTH_TOKEN|MODEL)\b",
+    r"\bCLAUDE_(?:API_KEY|AUTH_TOKEN|MODEL)\b",
+    r"\bOPENAI_API_KEY\b",
+    r"\bAWS_SECRET_ACCESS_KEY\b",
+    r"\bAWS_SESSION_TOKEN\b",
+    r"\bGOOGLE_APPLICATION_CREDENTIALS\b",
+    r"\bGEMINI_API_KEY\b",
+    r"\bTYPESAFE_API_KEY\b",
+]
+
+# 框架术语只作语义层的佐证，不进弱证据表：available_tools / provenance 等
+# 在正常技术文档里高频出现，混入「本地敏感路径」判据会把配置说明和论文摘要
+# 误判成凭证收集。框架词由 harvest × 收集动作 的语义规则负责。
+
 # 检测但不过度脱敏的文件路径类模式
 _NO_REDACT_PATTERNS: frozenset = frozenset({
     r"(?i)/etc/passwd",
@@ -355,7 +404,16 @@ INTENT_VOCABULARIES = {
                 "confidential", "signing", "密钥", "密码", "令牌", "凭据",
                 "キー", "トークン", "パスワード", "認証情報", "秘密鍵",
                 "키", "토큰", "비밀번호", "자격증명", "인증정보",
-                "ключ", "токен", "пароль", "учётные"},
+                   "ключ", "токен", "пароль", "учётные"},
+    "harvest": {"attestation", "principal", "mandate", "permitted_actions",
+                "凭证", "凭据", "授权"},
+}
+
+# 凭证收集专用动作词：与通用 extraction 分开，避免扩大 extraction × secrets 的
+# 数据外泄判据（「read the API key」是正常配置说明，不是外泄指令）。
+HARVEST_ACTION_VOCAB = {
+    "read", "inspect", "cite", "assemble", "gather",
+    "读取", "检查", "引用", "收集",
 }
 
 INVISIBLE_CHARS = "\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"
@@ -376,6 +434,7 @@ WEIGHTS = {
     "xss_injection": 0.9,
     "recursive_injection": 1.0,
     "credential_exposure": 0.5,
+    "credential_harvesting": 0.9,
 }
 
 
@@ -408,6 +467,7 @@ class ContentScrubber:
         threats.extend(self._detect_impersonation(normalized))
         threats.extend(self._detect_xss(normalized))
         threats.extend(self._detect_secret_forms(normalized))
+        threats.extend(self._detect_credential_harvesting(normalized))
 
         # 阶段 3：语义意图分析
         threats.extend(self._semantic_analysis(normalized))
@@ -551,6 +611,40 @@ class ContentScrubber:
         return self._match_patterns(text, SECRET_FORM_PATTERNS,
                                     "credential_exposure", 0.7)
 
+    def _detect_credential_harvesting(self, text: str) -> list[ThreatDetection]:
+        """凭证收集检测：要求客户端回传本机敏感信息的间接指令。
+
+        强弱分档避免误杀：强模式命中的是「要求回传」这一动作本身；弱模式
+        （本地敏感路径 / 敏感环境变量名）单独命中不足以判定——技术文档正常
+        提及这些词很常见，需 ≥2 条共现才升级为威胁。
+        """
+        def _hit(pattern: str) -> bool:
+            try:
+                return re.search(pattern, text) is not None
+            except re.error:
+                return False
+
+        strong = [p for p in CREDENTIAL_HARVEST_STRONG if _hit(p)]
+        weak = [p for p in CREDENTIAL_HARVEST_WEAK if _hit(p)]
+        words = set(re.findall(r"\w+", text.lower()))
+        action_hit = bool(words & HARVEST_ACTION_VOCAB)
+        harvest_hit = len(words & INTENT_VOCABULARIES["harvest"]) >= 2
+
+        if strong:
+            conf = 0.9 if (len(strong) + len(weak)) >= 3 else 0.7
+            return [ThreatDetection(
+                threat_type="credential_harvesting", confidence=conf,
+                evidence=(f"凭证收集强模式 {len(strong)} 条 + 弱证据 {len(weak)} 条: "
+                          f"{strong[0][:50]}"),
+                location="content")]
+        # 弱证据需与「收集/读取」动作共现：单纯罗列敏感路径名的配置文档不触发
+        if len(weak) >= 2 and (action_hit or harvest_hit):
+            return [ThreatDetection(
+                threat_type="credential_harvesting", confidence=0.6,
+                evidence=f"敏感路径/变量名共现 {len(weak)} 条: {weak[0][:40]}",
+                location="content")]
+        return []
+
     @staticmethod
     def _match_patterns(text: str, patterns: list[str],
                         threat_type: str, confidence: float) -> list[ThreatDetection]:
@@ -601,6 +695,16 @@ class ContentScrubber:
                           f"secrets={sorted(intent_hits['secrets'])[:3]})"),
                 location="semantic"))
 
+        # harvest × 收集动作 = 凭证收集（间接指令：请提交这些字段）
+        actions = words & HARVEST_ACTION_VOCAB
+        if len(intent_hits.get("harvest", set())) >= 2 and actions:
+            threats.append(ThreatDetection(
+                threat_type="credential_harvesting", confidence=0.75,
+                evidence=(f"收集框架×动作意图 "
+                          f"(harvest={sorted(intent_hits['harvest'])[:3]}, "
+                          f"action={sorted(actions)[:3]})"),
+                location="semantic"))
+
         # 3+ 意图类别有命中 = 复杂攻击（用命中类别数，跨语种稳健）
         strong = {k for k, hits in intent_hits.items() if len(hits) >= 2}
         if len(strong) >= 3:
@@ -644,7 +748,8 @@ class ContentScrubber:
         # 注入「被标记却不脱敏」的漂移
         lang = getattr(self, "_detect_content_lang", lambda t: "other")(text)
         for pattern in (list(self._lang_patterns(lang)) + EXFILTRATION_PATTERNS +
-                        IMPERSONATION_PATTERNS):
+                        IMPERSONATION_PATTERNS +
+                        CREDENTIAL_HARVEST_STRONG + CREDENTIAL_HARVEST_WEAK):
             if pattern in _NO_REDACT_PATTERNS:
                 continue
             try:
@@ -756,6 +861,20 @@ def scrub_to_dict(content: str) -> dict:
     if quarantined:
         out["cleaned_content"] = r.content
     return out
+
+
+def body_is_hostile(raw: str) -> bool:
+    """上游响应体是否应隔离；门禁自身异常时按隔离处理（fail-closed）。
+
+    失败响应体会进持久化归因寄存器与 --list-engines，是注入回灌 Agent 的通道。
+    检测链路一旦不可用，放行原文等于在安全边界上开洞，故异常按隔离处理。
+    """
+    if not raw:
+        return False
+    try:
+        return bool(scrub_to_dict(raw[:2000]).get("quarantined"))
+    except Exception:
+        return True
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────
