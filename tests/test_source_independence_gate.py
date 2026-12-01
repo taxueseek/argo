@@ -19,7 +19,13 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from source_independence import _has_wire_signal, cluster_sources  # noqa: E402
+from cache_similarity import query_similarity  # noqa: E402
+from source_independence import (  # noqa: E402
+    SIMILARITY_THRESHOLD,
+    WIRE_THRESHOLD,
+    _has_wire_signal,
+    cluster_sources,
+)
 from wide_research import evaluate_gates, render_report  # noqa: E402
 
 
@@ -266,6 +272,66 @@ class TestWireHeadWindow(unittest.TestCase):
         self.assertTrue(_has_wire_signal({"claim": "新华社北京1月1日电，央行加息。", "excerpt": ""}))
         # 对照：没有电头也没有转载标记 → 弱信号不亮
         self.assertFalse(_has_wire_signal({"claim": long_claim, "excerpt": SYNDICATED_TEXT}))
+
+
+class TestEnglishWireHead(unittest.TestCase):
+    """英文通讯社电头此前不在弱信号词表里：sim 0.75 的路透同稿只靠 0.82 的硬门槛，
+    转载被算成两个独立出处，虚假共识照常到 high。"""
+
+    BASE_EN = (
+        "The central bank raised its benchmark rate by 25 basis points on Tuesday, "
+        "the third consecutive increase this year, as policymakers moved to tame "
+        "persistent inflation that has stayed above the target range for months."
+    )
+
+    def test_english_wire_head_with_partial_similarity_clusters(self):
+        text_a = "Reuters reported: " + self.BASE_EN + " Officials said more hikes are possible."
+        text_b = self.BASE_EN.replace("Tuesday", "Wednesday") + " Analysts expect the trend to continue."
+        sim = query_similarity(text_a, text_b)
+        # 必须落在「硬门槛以下、电头门槛以上」，证明是靠电头弱信号聚的类
+        self.assertLess(sim, SIMILARITY_THRESHOLD)
+        self.assertGreaterEqual(sim, WIRE_THRESHOLD)
+        result = cluster_sources([
+            _source("S1", "https://a.example/news", text_a),
+            _source("S2", "https://b.example/news", text_b),
+        ])
+        self.assertEqual(result["independent_cluster_count"], 1)
+        self.assertTrue(any(s["signal"] == "wire_syndication" for s in result["signals"]))
+
+    def test_common_english_wire_heads_are_recognized(self):
+        for head in ("(AP) - ", "By Reuters ", "According to Bloomberg, ", "AFP - ",
+                    "(Reuters) - ", "Bloomberg reported ", "DPA reported ", "Xinhua reported ",
+                    "Per AP, ", "Kyodo News reported "):
+            with self.subTest(head=head):
+                self.assertTrue(_has_wire_signal({"claim": head + "Rates rose on Tuesday.", "excerpt": ""}))
+
+    def test_ordinary_english_openings_are_not_wire_heads(self):
+        """电头只认「通讯社名 + 报道动词/破折号」的形态，普通正文开头不误亮。"""
+        for claim in ("AP tests were cancelled.", "Approvals rose sharply.",
+                      "Bloomberg terminal users saw delays.", "Apple reported record sales.",
+                      "Company DPA compliance rules were updated.", "The central bank raised rates."):
+            with self.subTest(claim=claim):
+                self.assertFalse(_has_wire_signal({"claim": claim, "excerpt": ""}))
+
+    def test_wire_head_alone_does_not_merge_different_articles(self):
+        """电头只是弱信号：两条都带电头但正文不同 → 不得仅因电头硬并。"""
+        sources = [
+            _source("S1", "https://a.example/news",
+                    "Reuters reported: The company posted a record quarterly profit driven by strong demand."),
+            _source("S2", "https://b.example/news",
+                    "Reuters reported: Lawmakers passed a new bill on data privacy after months of debate."),
+        ]
+        result = cluster_sources(sources)
+        self.assertEqual(result["independent_cluster_count"], 2)
+
+    def test_repost_marker_at_tail_is_seen(self):
+        """「来源：」「Originally published by」在聚合页通常落在文末，只看开头会漏。"""
+        cn = "央行周二将基准利率上调25个基点，为年内第三次加息，决策者试图遏制通胀。市场普遍预计后续仍有加息空间。"
+        self.assertTrue(_has_wire_signal({"claim": cn, "excerpt": "相关阅读。 来源：新华网"}))
+        en = "The bank raised rates by 25 bps on Tuesday. "
+        self.assertTrue(_has_wire_signal({"claim": en, "excerpt": en + " Originally published by Reuters."}))
+        # 对照：开头结尾都没有标记 → 不亮
+        self.assertFalse(_has_wire_signal({"claim": cn, "excerpt": "更多细节请参阅官方公告。"}))
 
 
 if __name__ == "__main__":

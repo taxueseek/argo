@@ -50,11 +50,28 @@ _WIRE_HEAD_RE = re.compile(
     r"共同社|韩联社|中央社|澎湃新闻|财联社)"
     r"(?:.{0,20}?(?:电|讯|消息|报道|获悉|称|发布)|\s|[：:，,、]|\d{4}年)"
 )
-_REPOST_MARKERS = (
-    "转载", "转自", "摘自", "编译自", "译自", "综合自",
-    "来源：", "来源:", "原文：", "原文:", "援引", "据援引",
-    "reposted from", "via @", "credit:", "courtesy",
+# 英文通讯社电头：此前只认中文电头，英文同稿（路透/AP/法新社/彭博/dpa/塔斯社等）
+# 即便 sim 0.75 也只靠 0.82 的硬门槛，转载被算成多个独立出处。同样只做弱信号。
+# 短名（AP、AFP、ANI）与可作普通词的名字（Bloomberg）要求后接报道动词或破折号，
+# 避免「AP tests」「Approvals」这类正文开头误亮。
+_WIRE_HEAD_EN_RE = re.compile(
+    r"^\s*(?:\(?(?:Reuters|TASS|Xinhua|Kyodo|Yonhap|Jiji|DPA|dpa)\)?"
+    r"(?:\s*[-–—:|]|\s+(?:reported|news|said|writes?|contributed)\b|\s*$)"
+    r"|\(?(?:AP|AFP|ANI|EFE|ANSA|Bloomberg|Associated\s+Press|Agence\s+France-Presse|"
+    r"AP\s+News|Bloomberg\s+News|Kyodo\s+News)\)?\s*(?:[-–—:|]|reported\b|said\b)"
+    r"|(?:According\s+to|Per)\s+(?:Reuters|the\s+AP|AP|AFP|Bloomberg|DPA|TASS|Xinhua|ANI|Kyodo|Yonhap)\b"
+    r"|By\s+(?:Reuters|AP|AFP|Bloomberg|Associated\s+Press|TASS|Xinhua)\b)",
+    re.I,
 )
+_REPOST_MARKERS = (
+    "转载", "转自", "摘自", "编译自", "译自", "综合自", "来源：", "来源:", "来源｜", "来源 |",
+    "原文：", "原文:", "援引", "据援引",
+    "reposted from", "via @", "credit:", "courtesy",
+    "originally published", "originally appeared", "syndicated from",
+    "republished from", "reprinted from", "with files from",
+)
+# 英文标记按小写比对：文末的「Originally published by」首字母常大写。
+_REPOST_MARKERS_LOWER = tuple(m.lower() for m in _REPOST_MARKERS)
 
 
 def _source_text(source: dict[str, Any]) -> str:
@@ -69,16 +86,23 @@ def _exact_key(text: str) -> str:
 
 
 def _has_repost_marker(text: str) -> bool:
-    return any(marker in text for marker in _REPOST_MARKERS)
+    lowered = text.lower()
+    return any(marker in lowered for marker in _REPOST_MARKERS_LOWER)
 
 
 def _has_wire_signal(source: dict[str, Any]) -> bool:
     """电头只认 claim 与 excerpt 各自的开头：合并后 claim 在前会把 excerpt 的
-    电头推出 160 字窗口，弱信号就永远点不着。"""
+    电头推出 160 字窗口，弱信号就永远点不着。转载标记同时看正文开头与结尾——
+    「来源：」「Originally published by」在聚合页通常落在文末。"""
     head_hit = any(
-        _WIRE_HEAD_RE.search(str(source.get(field) or "")[:160]) for field in ("claim", "excerpt")
+        _WIRE_HEAD_RE.search(str(source.get(field) or "")[:160])
+        or _WIRE_HEAD_EN_RE.search(str(source.get(field) or "")[:160])
+        for field in ("claim", "excerpt")
     )
-    return head_hit or _has_repost_marker(_source_text(source)[:200])
+    if head_hit:
+        return True
+    body = _source_text(source)
+    return _has_repost_marker(body[:200]) or _has_repost_marker(body[-160:])
 
 
 class _UnionFind:
