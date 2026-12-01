@@ -19,6 +19,10 @@
 同句内每一个引用标记都要能对上账本。数字与引号对照的是该句已解析来源
 claim/excerpt 的并集，不把锚点指派给句中第一个标记。findings 最多保留
 40 条，且样本里要能看见硬失败；verdicts 与 hard_failure 覆盖全部句子。
+
+引用标记的写法：单个 [S1]；括号组 [S1, S2] / [S1-S3] / [S1/S2] 组内每个
+键都要对上账本。写法不受支持但形似引用的 [1]、[^1]、【S1】、(S1) 不再
+静默跳过，记 needs_review 提示人工复核——门禁只降级，不放行它看不懂的东西。
 """
 
 from __future__ import annotations
@@ -35,17 +39,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 
-# 引用标记：[S1]、[S12]（wide ledger）；[N]、[N12]（dossier 全局来源）。
-_MARKER_RE = re.compile(r"\[(S\d+|N\d+)\]", re.I)
+# 引用键：S1、S12（wide ledger）；N、N12（dossier 全局来源）。
+_MARKER_KEY = r"[SN]\d+"
+# 括号组：[S1]、[S1, S2]、[S1-S3]、[S1/S2]。findall 取整个组，再拆成键。
+_MARKER_RE = re.compile(
+    r"\[\s*(" + _MARKER_KEY + r"(?:\s*[,，/、\-–—]\s*" + _MARKER_KEY + r")*)\s*\]",
+    re.I,
+)
+# 形似引用但不按账本键写法：纯数字方括号（含脚注）与全角/圆括号包裹的键。
+_UNPARSED_CITE_RE = re.compile(
+    r"\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[\【(（]\s*" + _MARKER_KEY + r"\s*[\】)）]",
+    re.I,
+)
+# 围栏代码块与行内代码：其中的 arr[1]、[S1] 字面量不是引用断言。
+_CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 
 # 引号内容：中文直角引号、弯引号、英文双引号。单引号与短词组不做数字/引号断言。
 _QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
 
 # 数字与紧邻单位/货币符号一起提取；带年份、百分比、金额、小数、千分位、
-# 版本、比率等完整数字串。单个数字且后接中文字符/空格的标签型数字
+# 版本、比率等完整数字串。多段点号串（12.01.2024、1.2.3）整体成一个 token，
+# 不能只取前半段去匹配。单个数字且后接中文字符/空格的标签型数字
 # （Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
 _NUMBER_RE = re.compile(
-    r"(?:[$￥€£]\s*)?\d[\d,]*(?:\.\d+)?\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
+    r"(?:[$￥€£]\s*)?\d[\d,]*(?:\.\d+)*\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
 )
 
 # 标签型数字上下文：版本、步骤、序号、章节等非断言数字。
@@ -134,12 +151,19 @@ def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | Non
 
 
 def _unique_markers(sentence: str) -> list[str]:
+    """拆出句内全部引用键；括号组 [S1, S2] 拆成 S1、S2 两个键。"""
     markers: list[str] = []
-    for raw in _MARKER_RE.findall(sentence):
-        key = raw.upper()
-        if key not in markers:
-            markers.append(key)
+    for group in _MARKER_RE.findall(sentence):
+        for raw in re.findall(_MARKER_KEY, group, re.I):
+            key = raw.upper()
+            if key not in markers:
+                markers.append(key)
     return markers
+
+
+def _unparsed_citations(sentence: str) -> list[str]:
+    """形似引用但不按账本键写法的片段，如 [1]、[^1]、【S1】、(S1)。"""
+    return [m for m in _UNPARSED_CITE_RE.findall(sentence)][:4]
 
 
 def _contains_number(body: str, token: str) -> bool:
@@ -195,6 +219,8 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
     - 数字与引号对照该句已解析来源 claim/excerpt 的并集，不指派给第一个标记。
     - 并集里缺完整数字串 → unsupported；缺逐字引号 → quote_mismatch。
     - 来源正文为空，或纯叙述没有数字/引号锚点 → needs_review（警告）。
+    - 引用写法不受支持（[1]、[^1]、【S1】、(S1)）→ needs_review（警告），
+      不静默跳过；同一句另有悬空标记时取更严的 dangling。
     - 悬空与锚点缺失同时出现时，判定取更严的一档，原因两条都保留。
     - 以上全过 → auto_pass。
     """
@@ -204,12 +230,14 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
     total = 0
     truncated = False
 
-    for raw_sentence in _sentences(text):
+    for raw_sentence in _sentences(_CODE_RE.sub(" ", text)):
         markers = _unique_markers(raw_sentence)
-        if not markers:
+        unparsed = _unparsed_citations(raw_sentence)
+        if not markers and not unparsed:
             continue
-        # 去掉句内引用标记后再做数字/引号判定，防 [S1] 里的编号被识别成数字断言。
-        stripped = _MARKER_RE.sub("", raw_sentence)
+        # 去掉句内引用标记与不受支持的引用写法后再做数字/引号判定，
+        # 防 [S1] 与 [1] 里的编号被识别成数字断言。
+        stripped = _UNPARSED_CITE_RE.sub("", _MARKER_RE.sub("", raw_sentence))
         sentence = _clip(stripped)
         total += 1
 
@@ -235,6 +263,9 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
             if issue:
                 hit.append(issue)
                 reasons.append(why)
+        if unparsed:
+            hit.append("needs_review")
+            reasons.append("引用写法 " + "、".join(unparsed) + " 不受支持，无法机器核验")
         if not hit and not numeric and not quoted:
             # 纯叙述句且来源有正文：机器不判语义，标待复核而非自动放行。
             hit.append("needs_review")
@@ -244,7 +275,7 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
         counts[verdict] += 1
         finding = {
             "sentence": sentence,
-            "marker": dangling[0] if dangling else markers[0],
+            "marker": dangling[0] if dangling else (markers[0] if markers else unparsed[0]),
             "resolved_url": str(resolved[0].get("url") or "") if resolved else "",
             "verdict": verdict,
             "reason": "；".join(reasons) or "数字与引号锚点逐字命中来源 claim/excerpt",

@@ -181,6 +181,56 @@ test('evaluateGates: clean run caps at high', () => {
   assert.equal(gates.failures.length, 0)
 })
 
+// 2026-12-01 复审：插件是本机默认研究路径，合成正文的 [S n] 引用此前完全不核验。
+const LEDGER = [
+  { key: 'S1', confidence: 'high', url: 'https://a.com', claim: '营收 +18%' },
+  { key: 'S2', confidence: 'high', url: 'https://b.com', claim: '规范要求 TLS 1.3' },
+]
+
+test('evaluateGates: dangling citation marker in answer fails to low', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '营收同比 +18% [S1]。\n另一结论来自 [S9]。',
+  })
+  assert.equal(gates.passed, false)
+  assert.equal(gates.conclusion_cap, 'low')
+  const failure = gates.failures.find(f => f.id === 'citation_bind_failed')
+  assert.ok(failure)
+  assert.match(failure.detail, /S9/)
+})
+
+test('evaluateGates: comma group checks every key', () => {
+  const ok = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '营收 +18%，规范要求 TLS 1.3 [S1, S2]。',
+  })
+  assert.equal(ok.conclusion_cap, 'high')
+  const bad = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '结论 [S1, S99]。',
+  })
+  assert.ok(bad.failures.some(f => f.id === 'citation_bind_failed' && /S99/.test(f.detail)))
+})
+
+test('evaluateGates: code blocks are not citations and keyless ledgers are skipped', () => {
+  const codeOk = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '```js\nconst x = [S42]\n```\n行内 `arr[S7]` 是代码。',
+  })
+  assert.equal(codeOk.conclusion_cap, 'high')
+  // workbench 只传 url 不传 key：无从绑定，不能把正文里的标记全判成悬空
+  const keyless = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 1 },
+    answer: '正文 [S1]。',
+    sources: [{ key: undefined, url: 'https://a.com', title: 't', confidence: 'high' }], caveats: [], unansweredQuestions: [],
+  })
+  assert.equal(keyless.conclusion_cap, 'high')
+})
+
 test('normalizeSource: only http(s) urls enter the ledger', () => {
   const http = normalizeSource({ title: 't', url: 'https://a.com/x', claim: 'c' })
   assert.equal(http.url, 'https://a.com/x')

@@ -12,9 +12,10 @@
   3. 通讯社/转载特征：以通讯社电头开头或带明确转载标记，且正文足够相似时
      聚为一簇。只用标记做弱信号，不因标记本身把不同内容硬并。
 
-每簇给一个 root（簇内按账本顺序最早者），root 独立性 1.0，成员 1/簇大小。
-wide_research.evaluate_gates 据此把「多源交叉印证」改成「不同簇的独立性
-总和 ≥ 2」，虚假共识降 cap 到 medium；真正独立来源不改变行为。
+每簇给一个 root（簇内按账本顺序最早者）。簇内每个成员（含 root）记
+1/簇大小，一簇合计 1.0；total_independence 是各簇之和，等于「独立出处数」。
+wide_research.evaluate_gates 据此把「多源交叉印证」改成「独立性总和 ≥ 2」，
+虚假共识（含单源）降 cap 到 medium；真正独立来源不改变行为。
 
 用法：
     python3 scripts/source_independence.py --sources '<sources JSON>'
@@ -71,6 +72,15 @@ def _has_repost_marker(text: str) -> bool:
     return any(marker in text for marker in _REPOST_MARKERS)
 
 
+def _has_wire_signal(source: dict[str, Any]) -> bool:
+    """电头只认 claim 与 excerpt 各自的开头：合并后 claim 在前会把 excerpt 的
+    电头推出 160 字窗口，弱信号就永远点不着。"""
+    head_hit = any(
+        _WIRE_HEAD_RE.search(str(source.get(field) or "")[:160]) for field in ("claim", "excerpt")
+    )
+    return head_hit or _has_repost_marker(_source_text(source)[:200])
+
+
 class _UnionFind:
     def __init__(self, size: int) -> None:
         self.parent = list(range(size))
@@ -111,7 +121,7 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
 
     texts = [_source_text(s) for s in rows]
     hosts = [_host(str(s.get("url") or "")) for s in rows]
-    has_wire = [bool(_WIRE_HEAD_RE.search(t[:160])) or _has_repost_marker(t[:200]) for t in texts]
+    has_wire = [_has_wire_signal(s) for s in rows]
     eligible = [len(t) >= MIN_TEXT_LENGTH for t in texts]
 
     for i in range(len(rows)):

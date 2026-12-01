@@ -403,11 +403,19 @@ class TestCli(unittest.TestCase):
                 "track_id": "t1",
                 "summary": "一手核验完成",
                 "findings": ["关键指标同比 +18%"],
+                # 两个独立出处：单源账本按来源独立性门禁只能到 medium，
+                # 本测试要的基线是 high，才能证明定稿流程没有把 cap 降下去。
                 "sources": [{
                     "title": "官方年报",
                     "url": "https://example.org/report-2026",
                     "source_type": "official",
                     "claim": "指标同比 +18%",
+                    "confidence": "high",
+                }, {
+                    "title": "独立媒体复核",
+                    "url": "https://example.net/independent-review",
+                    "source_type": "news",
+                    "claim": "南方多地迎来强降雨，气象部门发布暴雨橙色预警并提醒居民注意出行安全。",
                     "confidence": "high",
                 }],
             }), encoding="utf-8")
@@ -460,7 +468,11 @@ class TestCli(unittest.TestCase):
             tracks_dir.mkdir()
             (tracks_dir / "t1.json").write_text(json.dumps({
                 "track_id": "t1", "summary": "s",
-                "sources": [{"title": "A", "url": "https://x.com/a", "claim": "c", "confidence": "high"}],
+                "sources": [
+                    {"title": "A", "url": "https://x.com/a", "claim": "c", "confidence": "high"},
+                    {"title": "B", "url": "https://x.org/b", "claim": "独立出处的另一篇报道",
+                     "confidence": "high"},
+                ],
                 "findings": ["f1"], "disagreements": [], "gaps": [],
             }), encoding="utf-8")
             tracks = json.dumps([{"id": "t1", "title": "T1", "question": "q1"}])
@@ -484,7 +496,11 @@ class TestCli(unittest.TestCase):
         def _write_track(td: Path, tid: str, url: str, finding: str):
             (td / f"{tid}.json").write_text(json.dumps({
                 "track_id": tid, "summary": "s",
-                "sources": [{"title": "A", "url": url, "claim": "c", "confidence": "high"}],
+                "sources": [
+                    {"title": "A", "url": url, "claim": "c", "confidence": "high"},
+                    {"title": "B", "url": "https://x.org/primary", "claim": "独立出处的另一篇报道",
+                     "confidence": "high"},
+                ],
                 "findings": [finding], "disagreements": [], "gaps": [],
             }), encoding="utf-8")
 

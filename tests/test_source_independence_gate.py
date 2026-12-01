@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from source_independence import cluster_sources  # noqa: E402
+from source_independence import _has_wire_signal, cluster_sources  # noqa: E402
 from wide_research import evaluate_gates, render_report  # noqa: E402
 
 
@@ -190,6 +190,44 @@ class TestIndependenceCli(unittest.TestCase):
             self.assertEqual(out["stats"]["independentClusters"], 2)
             self.assertEqual(out["source_independence"]["total_independence"], 2.0)
             self.assertTrue(Path(out["source_independence_path"]).exists())
+
+
+class TestSingleSourceGate(unittest.TestCase):
+    """2026-12-01 复审：SKILL 承诺「单源孤证 → medium」，此前单源账本实际到 high。"""
+
+    def test_single_source_caps_medium_via_gate(self):
+        source = _source("S1", "https://a.example/only", SYNDICATED_TEXT)
+        result = cluster_sources([source])
+        self.assertEqual(result["total_independence"], 1.0)
+        gates = evaluate_gates([source], _ledger([source]), [], [], independence=result)
+        self.assertIn("syndication_inflated_consensus", [w["id"] for w in gates["warnings"]])
+        self.assertEqual(gates["conclusion_cap"], "medium")
+        self.assertTrue(gates["passed"])
+
+    def test_merge_cli_single_source_caps_medium(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks_dir = Path(tmp) / "tracks"
+            _cli_track(tracks_dir, [_source("S1", "https://a.example/only", SYNDICATED_TEXT)])
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--question", "Q", "--pointer-only"],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["stats"]["independentSourceScore"], 1.0)
+            self.assertEqual(out["conclusion_cap"], "medium")
+
+
+class TestWireHeadWindow(unittest.TestCase):
+    def test_wire_head_in_excerpt_is_seen_even_when_claim_is_long(self):
+        """电头在 excerpt 开头、claim 在前且 ≥160 字：旧实现按合并正文前 160 字找电头，
+        claim 把电头推出窗口，弱信号永远点不着。"""
+        long_claim = "南方多地迎来强降雨天气，气象部门发布暴雨橙色预警。" * 8
+        self.assertGreaterEqual(len(long_claim), 160)
+        self.assertTrue(_has_wire_signal({"claim": long_claim, "excerpt": "据路透社消息，央行加息。"}))
+        self.assertTrue(_has_wire_signal({"claim": "新华社北京1月1日电，央行加息。", "excerpt": ""}))
+        # 对照：没有电头也没有转载标记 → 弱信号不亮
+        self.assertFalse(_has_wire_signal({"claim": long_claim, "excerpt": SYNDICATED_TEXT}))
 
 
 if __name__ == "__main__":

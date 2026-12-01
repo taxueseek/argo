@@ -215,5 +215,68 @@ class TestCiteBindCli(unittest.TestCase):
             self.assertEqual(json.loads(bad.stdout)["verdicts"]["unsupported"], 1)
 
 
+class TestCiteBindMarkerForms(unittest.TestCase):
+    """2026-12-01 复审回归：旧门禁只认 [S1]，其他常见写法整句静默跳过（total=0 即放行）。"""
+
+    def test_comma_group_is_split_and_every_key_checked(self):
+        both = check_report("营收同比 +18% [S1, S2]。", SOURCES)
+        self.assertEqual(both["total"], 1)
+        self.assertEqual(both["verdicts"]["auto_pass"], 1)
+        # 组内只要有一个键对不上账本就是悬空，不能因为 S1 对上就放行整组
+        forged = check_report("营收同比 +18% [S1, S99]。", SOURCES)
+        self.assertTrue(forged["hard_failure"])
+        self.assertEqual(forged["verdicts"]["dangling"], 1)
+        self.assertEqual(forged["findings"][0]["marker"], "S99")
+
+    def test_range_and_slash_groups_are_parsed(self):
+        for text in ("营收同比 +18% [S1-S2]。", "营收同比 +18% [S1/S2]。", "营收同比 +18% [S1，S2]。"):
+            with self.subTest(text=text):
+                result = check_report(text, SOURCES)
+                self.assertEqual(result["total"], 1, text)
+                self.assertEqual(result["verdicts"]["auto_pass"], 1, text)
+
+    def test_unsupported_citation_forms_are_flagged_not_skipped(self):
+        for text in ("营收同比 +99% [1]。", "营收同比 +99% [^1]。", "营收同比 +99% 【S1】。", "营收同比 +99% (S1)。"):
+            with self.subTest(text=text):
+                result = check_report(text, SOURCES)
+                self.assertEqual(result["total"], 1, text)
+                self.assertFalse(result["hard_failure"], text)
+                self.assertEqual(result["verdicts"]["needs_review"], 1, text)
+                self.assertIn("不受支持", result["findings"][0]["reason"])
+        # 看不懂的写法与悬空同时出现取更严一档
+        mixed = check_report("营收同比 +18% [S99] 与 [1]。", SOURCES)
+        self.assertEqual(mixed["verdicts"]["dangling"], 1)
+
+    def test_code_blocks_are_not_citations(self):
+        text = "```js\nconst x = arr[1]\n```\n行内 `list[S1]` 是代码。\n营收同比 +18% [S1]。"
+        result = check_report(text, SOURCES)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["verdicts"]["auto_pass"], 1)
+
+    def test_multi_segment_number_matches_whole_token(self):
+        sources = [{"key": "S1", "url": "https://a.example/x", "claim": "发布于 12.01.2024", "excerpt": ""}]
+        exact = check_report("产品于 12.01.2024 发布 [S1]。", sources)
+        self.assertEqual(exact["verdicts"]["auto_pass"], 1)
+        forged = check_report("产品于 12.01.2025 发布 [S1]。", sources)
+        self.assertEqual(forged["verdicts"]["unsupported"], 1)
+
+
+class TestCiteBindZeroAnchors(unittest.TestCase):
+    def test_gate_warns_when_no_marker_recognized(self):
+        """开了门禁却一个标记都认不出：无从判定不是通过，必须落 warning 降 medium。"""
+        gates = evaluate_gates(SOURCES, [_ledger_row("S1", "S2")], [], [],
+                               cite_bind=check_report("全文没有任何引用标记。", SOURCES))
+        ids = [w["id"] for w in gates["warnings"]]
+        self.assertIn("citation_bind_no_anchors", ids)
+        self.assertEqual(gates["conclusion_cap"], "medium")
+        self.assertTrue(gates["passed"])
+
+    def test_gate_silent_when_markers_present(self):
+        gates = evaluate_gates(SOURCES, [_ledger_row("S1", "S2")], [], [],
+                               cite_bind=check_report("营收同比 +18% [S1]。", SOURCES))
+        self.assertNotIn("citation_bind_no_anchors", [w["id"] for w in gates["warnings"]])
+        self.assertEqual(gates["conclusion_cap"], "high")
+
+
 if __name__ == "__main__":
     unittest.main()

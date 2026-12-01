@@ -353,9 +353,11 @@ def evaluate_gates(
 
     cite_bind 传入时把引用句绑定结果并入门禁：hard_failure（dangling /
     unsupported / quote_mismatch）落 failures→low，needs_review 落 warnings
-    →medium。无引用锚点的纯叙述句只提示复核，不凭空指控伪造。
+    →medium，正文零引用标记记 citation_bind_no_anchors→medium。无引用锚点
+    的纯叙述句只提示复核，不凭空指控伪造。
     independence 传入时把来源独立性审计并入门禁：转载通稿聚成单簇后，
-    独立性总和 <2 或簇数 <2 记 warning→medium；真正独立的来源行为不变。
+    独立性总和 <2 或簇数 <2 记 warning→medium；单源账本同样落这条
+    warning；真正独立的来源行为不变。
     """
     failures: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
@@ -413,11 +415,18 @@ def evaluate_gates(
                 "id": "citation_bind_needs_review",
                 "detail": f"{counts['needs_review']} citation sentence(s) lack a checkable numeric or quoted anchor; review manually.",
             })
+        if not int(cite_bind.get("total") or 0):
+            # 开了门禁却一个引用标记都没有：无从判定不等于通过，按待复核降档。
+            warnings.append({
+                "id": "citation_bind_no_anchors",
+                "detail": "report text contains no recognizable citation markers; --cite-bind could not verify anything",
+            })
 
     if independence is not None:
         score = float(independence.get("total_independence") or 0.0)
         clusters = int(independence.get("independent_cluster_count") or 0)
-        if len(sources) >= 2 and (score < 2.0 or clusters < 2):
+        # 单源也走同一条判据：一个出处的独立性总和 1.0 < 2，本就不构成交叉印证。
+        if sources and (score < 2.0 or clusters < 2):
             warnings.append({
                 "id": "syndication_inflated_consensus",
                 "detail": (
