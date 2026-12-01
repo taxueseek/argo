@@ -26,6 +26,9 @@ function normalizeNumeric(text) {
   return text
     .normalize('NFKC')
     .replace(/[−﹣](?=\d)/g, '-')
+    // 18 percent / 18 per cent / 18 pct 与 18% 同一个数；1,000 与 1000 同一个数（与 Python 镜像）
+    .replace(/(?<=\d)[ \t]*(?:-[ \t]*)?(?:percent|per[ \t]+cent|pct)\b/gi, '%')
+    .replace(/(?<=\d),(?=\d{3}(?!\d))/g, '')
     .replace(/(?<=\d)\s*([-–—])\s*(?=\d)/g, '$1')
     .replace(/(?<!\d)([+-])[ \t]+(?=\d)/g, '$1')
     .replace(LAYOUT_RE, '')

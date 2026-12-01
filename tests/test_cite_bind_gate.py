@@ -423,5 +423,46 @@ class TestCiteBindZeroAnchors(unittest.TestCase):
         self.assertEqual(gates["conclusion_cap"], "high")
 
 
+class TestNumericLayoutNormalization(unittest.TestCase):
+    """千分位与百分号拼写是排版差异，不是伪造：报告 1,000 / 18 percent 引来源 1000 / 18%
+    此前被判 unsupported 硬失败（退出码 1），把正常报告整份拦下。"""
+
+    @staticmethod
+    def _one(claim: str) -> list[dict]:
+        return [{"key": "S1", "url": "https://example.org/x", "claim": claim, "excerpt": ""}]
+
+    def test_thousands_separator_is_not_a_forgery(self):
+        for claim, text in (("Revenue was 1000.", "Revenue was 1,000 [S1]。"),
+                            ("Revenue was 1,000.", "Revenue was 1000 [S1]。"),
+                            ("Revenue was 1,000.", "Revenue was 1,000 [S1]。"),
+                            ("Profit 1,234,567 元。", "利润 1234567元 [S1]。")):
+            with self.subTest(text=text):
+                result = check_report(text, self._one(claim))
+                self.assertFalse(result["hard_failure"], text)
+                self.assertEqual(result["verdicts"]["auto_pass"], 1, text)
+
+    def test_percent_spelling_is_not_a_forgery(self):
+        for claim, text in (("Growth was 18%.", "Growth was 18 percent [S1]."),
+                            ("Growth was 18 percent.", "Growth was 18% [S1]."),
+                            ("Growth was 18 per cent.", "Growth was 18 pct [S1]."),
+                            ("Growth was 18%.", "an 18-percent increase [S1].")):
+            with self.subTest(text=text):
+                result = check_report(text, self._one(claim))
+                self.assertFalse(result["hard_failure"], text)
+                self.assertEqual(result["verdicts"]["auto_pass"], 1, text)
+
+    def test_normalization_still_rejects_real_fabrications(self):
+        """不成组的逗号（1,00、1,0000）不是千分位；改了单位（18 → 18 percent、
+        18% → percentage points）仍然判伪造。"""
+        for claim, text in (("Revenue was 1,00.", "Revenue was 100 [S1]."),
+                            ("Revenue was 1000.", "Revenue was 1,0000 [S1]。"),
+                            ("Growth was 18.", "Growth was 18 percent [S1]."),
+                            ("Growth was 18%.", "Growth was 18 percentage points [S1].")):
+            with self.subTest(text=text):
+                result = check_report(text, self._one(claim))
+                self.assertTrue(result["hard_failure"], text)
+                self.assertEqual(result["verdicts"]["unsupported"], 1, text)
+
+
 if __name__ == "__main__":
     unittest.main()

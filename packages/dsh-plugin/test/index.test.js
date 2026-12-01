@@ -328,6 +328,27 @@ test('evaluateGates: omitted plus sign still matches the signed source', () => {
   assert.equal(gates.failures.length, 0)
 })
 
+test('evaluateGates: thousands separators and percent spelling are layout, not forgeries', () => {
+  const run = (claim, answer) => evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: [{ ...LEDGER[0], claim }, LEDGER[1]], caveats: [], unansweredQuestions: [], answer,
+  })
+  // 1,000 vs 1000 and 18 percent vs 18% previously failed to low as unsupported numbers
+  for (const [claim, answer] of [
+    ['营收 1000 元', '营收 1,000 元 [S1]。'],
+    ['营收 1,000 元', '营收 1000 元 [S1]。'],
+    ['增长 18%', '增长 18 percent [S1]。'],
+    ['增长 18 percent', '增长 18% [S1]。'],
+  ]) {
+    const gates = run(claim, answer)
+    assert.equal(gates.failures.length, 0, answer)
+    assert.equal(gates.conclusion_cap, 'high', answer)
+  }
+  // malformed comma groups and changed units are still rejected
+  assert.ok(run('营收 100 元', '营收 1,00 元 [S1]。').failures.some(f => f.id === 'citation_bind_failed'))
+  assert.ok(run('增长 18%', '增长 18 percentage points [S1]。').failures.some(f => f.id === 'citation_bind_failed'))
+})
+
 test('evaluateGates: identical claims are not cross-verification', () => {
   const claim = '央行宣布加息25个基点并强调数据。'
   const gates = evaluateGates({

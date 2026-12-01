@@ -91,14 +91,22 @@ _NUMERIC_LAYOUT_RE = re.compile(
 )
 _SIGN_SPACE_RE = re.compile(r"(?<!\d)([+-])[ \t]+(?=\d)")
 _UNICODE_MINUS_RE = re.compile(r"[−﹣](?=\d)")
+# 千分位逗号：1,000 与 1000 是同一个数，不能因排版差异判伪造。只认「前面是数字、
+# 后面恰好三位且不再跟数字」的逗号，12,34 与 1,0000 这类不成组的写法不动。
+_THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+# 百分号拼写：18 percent / 18 per cent / 18 pct / 18-percent 与 18% 是同一个数。
+_PERCENT_WORD_RE = re.compile(r"(?<=\d)[ \t]*(?:-[ \t]*)?(?:percent|per[ \t]+cent|pct)\b", re.I)
 
 
 def _normalize_numeric_layout(text: str) -> str:
     """折叠数字与单位间的排版空白，并把粘连的正负号收成 ASCII。
 
     不把相邻独立数字拼成一个数，也不把「2024 - 2025」收成负数。
+    千分位逗号与百分号拼写在这里归一，报告与来源两侧走同一条规则。
     """
     text = _UNICODE_MINUS_RE.sub("-", unicodedata.normalize("NFKC", text))
+    text = _PERCENT_WORD_RE.sub("%", text)
+    text = _THOUSANDS_RE.sub("", text)
     # 先收区间空白，避免「2024 - 2025」被收成负数 -2025。
     text = _RANGE_SPACE_RE.sub(r"\1", text)
     text = _SIGN_SPACE_RE.sub(r"\1", text)
