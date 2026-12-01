@@ -19,7 +19,7 @@ description: 多轨并行深度研究与取证编排。当问题需要多视角�
 1. **摸底定轨**：问题陌生时先跑一次 `argo search` 定边界，再拆互补不重叠轨道（按证据类型、语言市场或利益相关方），存在前置依赖写 `depends_on`。轨数、并发与信源上限单源见 `references/research-protocol.md`。
 2. **选对管道**：DSH 宿主直调 `wide_research` 工具（带 `toolFilter` 硬白名单）；其余宿主走 `scripts/wide_research.py stage/merge` 确定性管道，worker 仅调 `argo search`、`argo fetch` 与读文件，禁止递归套娃。
 3. **一手核验与预算折返**：每轨优先一手来源，SERP 跳转链（`baidu/s`、`sogou/link`）须解析正文再入账，仅 `http(s)` URL 进账本。单轨逼近步数或时间预算时立即交回已核验部分结果与 `gaps`，禁止空转重试。
-4. **门禁封顶与未决显式化**：收齐轨道后由门禁自动封顶结论强度（无来源或全轨失败 → `low`；存在警告、单源孤证或未解矛盾 → `medium`；不同独立出处交叉印证且无警告 → `high`）。`merge` 默认审计来源独立性，同稿转载只算一个出处，单源与虚假共识都降 `medium`，明细落 `source-independence.json`。定稿前对带综合正文的报告加 `wide_research.py merge --cite-bind`，逐句核验每一个引用标记（`[S1]` 与 `[S1, S2]` 组都认；`[1]`、`【S1】` 等写法看不懂就记待复核，不静默跳过），数字与引号锚点对照该句已解析来源的并集；硬失败降 `low` 并非零退出，无锚点叙述句只提示复核。所有冲突与缺失数据必须写入 `## Unresolved`，禁止强行弥合。DSH 宿主的 `wide_research` 工具只核引用标记是否在账本（悬空即 `low`），不跑来源独立性与数字/引号绑定。
+4. **门禁封顶与未决显式化**：收齐轨道后由门禁自动封顶结论强度（无来源或全轨失败 → `low`；存在警告、单源孤证或未解矛盾 → `medium`；不同独立出处交叉印证且无警告 → `high`）。`merge` 默认审计来源独立性，同稿转载只算一个出处，单源与虚假共识都降 `medium`，明细落 `source-independence.json`。定稿前对带综合正文的报告加 `wide_research.py merge --cite-bind`，逐句核验每一个引用标记（`[S1]` 与 `[S1, S2]` 组都认；`[1]`、`【S1】` 等写法看不懂就记待复核，不静默跳过），数字与引号锚点对照该句已解析来源的并集；硬失败降 `low` 并非零退出，无锚点叙述句只提示复核。所有冲突与缺失数据必须写入 `## Unresolved`，禁止强行弥合。DSH 宿主的 `wide_research` 工具核引用标记是否在账本（悬空即 `low`），零标记或不支持的写法降 `medium`；不跑来源独立性与数字/引号绑定。
 5. **指针式交付**：顶部 `Executive summary` 限 2 句总纲加 `conclusion_cap`。报告落盘后优先指针回传（`wide_research.py merge --write-report --pointer-only` 或 DSH 默认 `delivery_mode=pointer`），主对话只输出文件路径、总纲与关键未决项，避免长报告挤占上下文。
 
 ## Worker 返回结构（逐轨收齐）

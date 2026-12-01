@@ -219,7 +219,7 @@ test('evaluateGates: code blocks are not citations and keyless ledgers are skipp
   const codeOk = evaluateGates({
     stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
     sources: LEDGER, caveats: [], unansweredQuestions: [],
-    answer: '```js\nconst x = [S42]\n```\n行内 `arr[S7]` 是代码。',
+    answer: '```js\nconst x = [S42]\n```\n行内 `arr[S7]` 是代码。\n营收 +18% [S1]。',
   })
   assert.equal(codeOk.conclusion_cap, 'high')
   // workbench 只传 url 不传 key：无从绑定，不能把正文里的标记全判成悬空
@@ -229,6 +229,29 @@ test('evaluateGates: code blocks are not citations and keyless ledgers are skipp
     sources: [{ key: undefined, url: 'https://a.com', title: 't', confidence: 'high' }], caveats: [], unansweredQuestions: [],
   })
   assert.equal(keyless.conclusion_cap, 'high')
+})
+
+test('evaluateGates: nonempty report without citations warns instead of silent pass', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '这是一份没有任何引用标记的综合正文。',
+  })
+  assert.equal(gates.passed, true)
+  assert.equal(gates.conclusion_cap, 'medium')
+  assert.ok(gates.warnings.some(w => w.id === 'citation_bind_no_anchors'))
+})
+
+test('evaluateGates: unsupported citation forms warn instead of silent pass', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '结论见 [1] 与 【S2】。',
+  })
+  assert.equal(gates.passed, true)
+  assert.equal(gates.conclusion_cap, 'medium')
+  assert.ok(gates.warnings.some(w => w.id === 'citation_bind_needs_review'))
+  assert.ok(!gates.warnings.some(w => w.id === 'citation_bind_no_anchors'))
 })
 
 test('normalizeSource: only http(s) urls enter the ledger', () => {

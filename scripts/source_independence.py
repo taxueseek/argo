@@ -8,7 +8,7 @@
   1. canonical URL：复用 url_canon.canonical_url，折叠追踪参数、www、AMP、
      尾斜杠与 fragment 等同一资源的 URL 变体。
   2. 正文 shingle 相似度：复用 cache_similarity.query_similarity（字符 3-gram
-     MinHash），跨站转载同一通稿时高相似。短正文或弱相似不聚类，避免误伤。
+     MinHash），同站或跨站转载同一通稿时高相似。短正文或弱相似不聚类，避免误伤。
   3. 通讯社/转载特征：以通讯社电头开头或带明确转载标记，且正文足够相似时
      聚为一簇。只用标记做弱信号，不因标记本身把不同内容硬并。
 
@@ -29,7 +29,6 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -53,13 +52,6 @@ _REPOST_MARKERS = (
     "来源：", "来源:", "原文：", "原文:", "援引", "据援引",
     "reposted from", "via @", "credit:", "courtesy",
 )
-
-
-def _host(url: str) -> str:
-    try:
-        return (urlparse(url).hostname or "").lower()
-    except ValueError:
-        return ""
 
 
 def _source_text(source: dict[str, Any]) -> str:
@@ -120,7 +112,6 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
             by_url[key] = i
 
     texts = [_source_text(s) for s in rows]
-    hosts = [_host(str(s.get("url") or "")) for s in rows]
     has_wire = [_has_wire_signal(s) for s in rows]
     eligible = [len(t) >= MIN_TEXT_LENGTH for t in texts]
 
@@ -128,7 +119,7 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
         if not eligible[i]:
             continue
         for j in range(i + 1, len(rows)):
-            if not eligible[j] or hosts[i] == hosts[j]:
+            if not eligible[j]:
                 continue
             sim = query_similarity(texts[i], texts[j])
             if sim >= SIMILARITY_THRESHOLD or (
@@ -151,7 +142,7 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
     for cluster_id, members in enumerate(ordered, 1):
         root_key = str(rows[members[0]]["key"])
         score = 1.0 / len(members)
-        total_independence += score
+        total_independence += score * len(members)
         cluster_rows.append({
             "id": cluster_id,
             "root": root_key,
@@ -199,7 +190,6 @@ def _load_sources(raw: str) -> list[dict[str, Any]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", default="", help="来源 JSON 数组（含 key/url/claim/excerpt）")
-    parser.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     args = parser.parse_args(argv)
     try:
         sources = _load_sources(args.sources)

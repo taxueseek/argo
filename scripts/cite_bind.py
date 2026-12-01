@@ -31,6 +31,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -62,8 +63,18 @@ _QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
 # 不能只取前半段去匹配。单个数字且后接中文字符/空格的标签型数字
 # （Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
 _NUMBER_RE = re.compile(
-    r"(?:[$￥€£]\s*)?\d[\d,]*(?:\.\d+)*\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
+    r"(?:[$¥￥€£]\s*)?\d[\d,]*(?:\.\d+)*\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
 )
+_NUMERIC_UNITS = "%％亿万千百bpspp倍人元美元件次年月日季度Q"
+_NUMERIC_LAYOUT_RE = re.compile(
+    rf"(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
+    rf"|(?<=[{_NUMERIC_UNITS}])[ \t]+(?=[{_NUMERIC_UNITS}])"
+)
+
+
+def _normalize_numeric_layout(text: str) -> str:
+    """只折叠数字与单位间的排版空白，不把相邻独立数字拼成一个数。"""
+    return _NUMERIC_LAYOUT_RE.sub("", unicodedata.normalize("NFKC", text))
 
 # 标签型数字上下文：版本、步骤、序号、章节等非断言数字。
 _LABEL_CONTEXT_RE = re.compile(
@@ -187,6 +198,7 @@ def _contains_number(body: str, token: str) -> bool:
 
 def _anchor_issue(body: str, numeric: list[str], quoted: list[str]) -> tuple[str | None, str]:
     """锚点对照已解析来源的并集。正文为空时不把缺数字说成伪造。"""
+    body = _normalize_numeric_layout(body)
     if not body.strip():
         return "needs_review", "来源无 claim/excerpt，无法机器核验"
     for token in numeric:
@@ -238,7 +250,7 @@ def check_report(text: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
         # 去掉句内引用标记与不受支持的引用写法后再做数字/引号判定，
         # 防 [S1] 与 [1] 里的编号被识别成数字断言。
         stripped = _UNPARSED_CITE_RE.sub("", _MARKER_RE.sub("", raw_sentence))
-        sentence = _clip(stripped)
+        sentence = _normalize_numeric_layout(_clip(stripped))
         total += 1
 
         resolved: list[dict[str, Any]] = []

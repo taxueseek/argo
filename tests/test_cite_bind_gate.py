@@ -253,6 +253,26 @@ class TestCiteBindMarkerForms(unittest.TestCase):
         self.assertEqual(result["total"], 1)
         self.assertEqual(result["verdicts"]["auto_pass"], 1)
 
+    def test_numeric_matching_ignores_layout_and_fullwidth_differences(self):
+        sources = [{"key": "S1", "url": "https://a.example/x",
+                    "claim": "2026 年营收 100 亿元，利润率 18％", "excerpt": ""}]
+        for text in (
+            "2026年营收100亿元 [S1]。",
+            "2026 年营收 100亿元 [S1]。",
+            "利润率 18% [S1]。",
+        ):
+            with self.subTest(text=text):
+                result = check_report(text, sources)
+                self.assertEqual(result["verdicts"]["auto_pass"], 1)
+                self.assertFalse(result["hard_failure"])
+
+    def test_numeric_normalization_does_not_join_separate_numbers(self):
+        sources = [{"key": "S1", "url": "https://a.example/x",
+                    "claim": "数值为 1 2", "excerpt": ""}]
+        result = check_report("数值为 12 [S1]。", sources)
+        self.assertEqual(result["verdicts"]["unsupported"], 1)
+        self.assertTrue(result["hard_failure"])
+
     def test_multi_segment_number_matches_whole_token(self):
         sources = [{"key": "S1", "url": "https://a.example/x", "claim": "发布于 12.01.2024", "excerpt": ""}]
         exact = check_report("产品于 12.01.2024 发布 [S1]。", sources)

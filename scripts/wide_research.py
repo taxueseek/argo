@@ -44,6 +44,7 @@ from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 from cite_bind import check_report  # noqa: E402
 from source_independence import cluster_sources  # noqa: E402
+from url_canon import canonical_url  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
 
@@ -259,7 +260,7 @@ def build_ledger(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], l
     for result in results:
         keys: list[str] = []
         for source in result["sources"]:
-            normalized = source["url"].lower().split("#", 1)[0].rstrip("/")
+            normalized = canonical_url(source["url"])
             if normalized in seen:
                 continue
             seen.add(normalized)

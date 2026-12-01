@@ -511,15 +511,29 @@ export function evaluateGates(output) {
   if (ledgerKeys.size > 0 && citeText.trim()) {
     const stripped = citeText.replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ')
     const dangling = new Set()
+    let markerCount = 0
     for (const group of stripped.matchAll(/\[\s*([SN]\d+(?:\s*[,，/、\-–—]\s*[SN]\d+)*)\s*\]/gi)) {
+      markerCount += 1
       for (const key of group[1].match(/[SN]\d+/gi) || []) {
         if (!ledgerKeys.has(key.toUpperCase())) dangling.add(key.toUpperCase())
       }
     }
+    const unsupported = [...stripped.matchAll(/\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[【(（]\s*[SN]\d+\s*[】)）]/gi)]
     if (dangling.size > 0) {
       failures.push({
         id: 'citation_bind_failed',
         detail: `${dangling.size} citation marker(s) not in ledger: ${[...dangling].slice(0, 8).join(', ')}; do not publish until the report citations are patched`,
+      })
+    }
+    if (markerCount === 0 && unsupported.length === 0) {
+      warnings.push({
+        id: 'citation_bind_no_anchors',
+        detail: 'report text contains no recognizable citation markers; citation binding could not verify anything',
+      })
+    } else if (unsupported.length > 0) {
+      warnings.push({
+        id: 'citation_bind_needs_review',
+        detail: `${unsupported.length} citation form(s) use unsupported markers; review manually`,
       })
     }
   }

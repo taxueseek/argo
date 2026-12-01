@@ -102,6 +102,24 @@ class TestSourcesAndLedger(unittest.TestCase):
         self.assertEqual(ledger[0]["source_keys"], ["S1"])
         self.assertEqual(ledger[1]["source_keys"], ["S2"])
 
+    def test_ledger_preserves_case_distinct_paths_and_queries(self):
+        results = [
+            normalize_track_result({"sources": [
+                {"title": "A", "url": "https://EX.com/About?doc=Ab12", "claim": "c1"},
+            ]}, "t1"),
+            normalize_track_result({"sources": [
+                {"title": "B", "url": "https://ex.com/about?doc=ab12", "claim": "c2"},
+                {"title": "A2", "url": "https://ex.com/About?doc=Ab12#frag", "claim": "c3"},
+            ]}, "t2"),
+        ]
+        sources, ledger = build_ledger(results)
+        self.assertEqual([s["url"] for s in sources], [
+            "https://EX.com/About?doc=Ab12",
+            "https://ex.com/about?doc=ab12",
+        ])
+        self.assertEqual(ledger[0]["source_keys"], ["S1"])
+        self.assertEqual(ledger[1]["source_keys"], ["S2"])
+
     def test_failed_track_keeps_error(self):
         result = normalize_track_result({"error": "worker died"}, "t9")
         self.assertEqual(result["error"], "worker died")

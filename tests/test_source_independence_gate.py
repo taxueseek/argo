@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """方案 B 来源独立性审计回归：转载通稿降档，真正独立来源保持 high。
 
-验收锚：五个域名转载同一通稿必须聚成一簇、独立性总和 0.2，门禁记
+验收锚：五个域名转载同一通稿必须聚成一簇、独立性总和 1.0，门禁记
 syndication_inflated_consensus 并把 cap 降到 medium；两篇独立原文保持 2.0
 与 high。canonical URL 变体与通讯社弱信号也必须有确定行为。
 """
@@ -70,7 +70,7 @@ class TestClusterSources(unittest.TestCase):
     def test_five_domain_syndication_collapses_to_one_cluster(self):
         sources = [_source(f"S{i}", f"https://site{i}.example/news/{i}") for i in range(1, 6)]
         result = cluster_sources(sources)
-        self.assertEqual(result["total_independence"], 0.2)
+        self.assertEqual(result["total_independence"], 1.0)
         self.assertEqual(result["independent_cluster_count"], 1)
         self.assertEqual(result["clusters"][0]["members"], ["S1", "S2", "S3", "S4", "S5"])
         self.assertEqual(result["assignments"]["S3"]["root"], "S1")
@@ -109,6 +109,17 @@ class TestClusterSources(unittest.TestCase):
         result = cluster_sources(sources)
         self.assertEqual(result["independent_cluster_count"], 1)
         self.assertTrue(any(s["signal"] == "wire_syndication" for s in result["signals"]))
+
+    def test_same_host_similar_articles_are_one_source(self):
+        text = "同一家公司发布两份内容相同的公告，说明业务进展与未来计划。" * 2
+        sources = [
+            _source("S1", "https://example.com/Report", text),
+            _source("S2", "https://example.com/report", text),
+        ]
+        result = cluster_sources(sources)
+        self.assertEqual(result["independent_cluster_count"], 1)
+        self.assertEqual(result["total_independence"], 1.0)
+        self.assertEqual(result["assignments"]["S2"]["root"], "S1")
 
     def test_short_weak_similarity_does_not_cluster(self):
         sources = [
@@ -164,7 +175,7 @@ class TestIndependenceCli(unittest.TestCase):
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             out = json.loads(proc.stdout)
-            self.assertEqual(out["stats"]["independentSourceScore"], 0.2)
+            self.assertEqual(out["stats"]["independentSourceScore"], 1.0)
             self.assertEqual(out["stats"]["independentClusters"], 1)
             self.assertIn("syndication_inflated_consensus",
                           [w["id"] for w in out["quality_gate_results"]["warnings"]])
