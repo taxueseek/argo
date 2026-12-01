@@ -504,8 +504,8 @@ export function evaluateGates(output) {
     warnings.push({ id: 'content_farm_dominant', detail: `${farmHits.length} sources originate from content farms or SEO scraper mirrors; evidence quality severely degraded.` })
   }
 
-  // 无 key（workbench 只传 url）无从绑定。引号与模糊转载聚类仍只在 Python merge。
-  // 数字的负号与量级单位、以及逐字相同的正文，与 Python 同一条规则。
+  // 无 key（workbench 只传 url）无从绑定。模糊转载聚类仍只在 Python merge。
+  // 数字的负号、量级词、区间和引号逐字，与 Python 同一条规则。
   const ledgerKeys = new Set(sources.map(s => String(s.key || '').toUpperCase()).filter(Boolean))
   if (ledgerKeys.size === 1) {
     warnings.push({ id: 'single_source', detail: 'Only one keyed source is in the ledger; a single source is not cross-verification.' })
@@ -517,10 +517,12 @@ export function evaluateGates(output) {
     const extra = scanCitations([...(output.caveats || []), ...(output.unansweredQuestions || [])].join('\n'), sources)
     const dangling = new Set([...body.dangling, ...extra.dangling])
     const numericMisses = [...body.numericMisses, ...extra.numericMisses]
-    if (dangling.size > 0 || numericMisses.length > 0) {
+    const quoteMisses = [...(body.quoteMisses || []), ...(extra.quoteMisses || [])]
+    if (dangling.size > 0 || numericMisses.length > 0 || quoteMisses.length > 0) {
       const bits = []
       if (dangling.size > 0) bits.push(`${dangling.size} citation marker(s) not in ledger: ${[...dangling].slice(0, 8).join(', ')}`)
       if (numericMisses.length > 0) bits.push(`number(s) not in cited source: ${numericMisses.slice(0, 4).join(', ')}`)
+      if (quoteMisses.length > 0) bits.push(`quote(s) not in cited source: ${quoteMisses.slice(0, 2).join(', ')}`)
       failures.push({ id: 'citation_bind_failed', detail: `${bits.join('; ')}; do not publish until the report citations are patched` })
     }
     const bodyText = `${output.executiveSummary || ''}\n${output.answer || ''}`.trim()

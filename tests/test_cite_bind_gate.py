@@ -338,6 +338,22 @@ class TestCiteBindMarkerForms(unittest.TestCase):
             "key": "S1", "url": "https://a.example/x", "claim": "营收 100亿元", "excerpt": "",
         }])
         self.assertEqual(with_unit["verdicts"]["auto_pass"], 1)
+        english = check_report("营收 18 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收 18 million", "excerpt": "",
+        }])
+        self.assertEqual(english["verdicts"]["unsupported"], 1)
+        english_ok = check_report("营收 18 million [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收 18 million", "excerpt": "",
+        }])
+        self.assertEqual(english_ok["verdicts"]["auto_pass"], 1)
+        ranged = check_report("年份 2024 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "覆盖 2024-2025", "excerpt": "",
+        }])
+        self.assertEqual(ranged["verdicts"]["unsupported"], 1)
+        compact = check_report("营收 18 [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收 18bn", "excerpt": "",
+        }])
+        self.assertEqual(compact["verdicts"]["unsupported"], 1)
 
     def test_appendix_narrative_is_not_counted(self):
         skipped = check_report("口径说明见 [S1]。", SOURCES, review_narrative=False)

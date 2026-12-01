@@ -1,12 +1,14 @@
 /*
- * cite-check.js — 插件侧引用核对。只覆盖已经实测会放行的两类：
- * 数字的负号与量级单位，以及去空白后逐字相同的正文。
- * 引号逐字匹配和字符 3-gram 转载聚类仍只在 Python merge。
+ * cite-check.js — 插件侧引用核对。覆盖已经实测会放行的几类：
+ * 数字的负号、量级词、区间、引号逐字，以及去空白后逐字相同的正文。
+ * 字符 3-gram 转载聚类仍只在 Python merge。
  */
 
 const MARKER_RE = /\[\s*([SN]\d+(?:\s*[,，/、\-–—]\s*[SN]\d+)*)\s*\]/gi
 const UNPARSED_RE = /\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[【(（]\s*[SN]\d+\s*[】)）]/gi
-const NUMBER_RE = /(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]))?/gi
+const NUMBER_RE = /(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*(?:[-–—]\d[\d,]*(?:\.\d+)*)?(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]|million|billion|trillion|thousand|bn|mn|[mbk]\b))?/gi
+const MAGNITUDE_WORDS = ['million', 'billion', 'trillion', 'thousand']
+const QUOTE_RE = /「([^」]{2,})」|“([^”]{2,})”|"([^"]{2,})"/g
 const LABEL_RE = /(?:step|version|v|gpt|claude|ieee|iso|rfc|http|https|第|章节|页|图|表|条|款|项|公司|型号|编号|code|model|api|sdk|python|node|java|chrome|windows|ios|android)\s*[-#]?\s*$/i
 const LAYOUT_UNITS = '%％亿万千百bpspp倍人元美元件次年月日季度Q'
 const LAYOUT_RE = new RegExp(
@@ -21,6 +23,7 @@ function normalizeNumeric(text) {
   return text
     .normalize('NFKC')
     .replace(/[−﹣](?=\d)/g, '-')
+    .replace(/(?<=\d)\s*([-–—])\s*(?=\d)/g, '$1')
     .replace(/(?<!\d)([+-])[ \t]+(?=\d)/g, '$1')
     .replace(LAYOUT_RE, '')
 }
@@ -35,6 +38,20 @@ function sourceText(source) {
 function isLabel(sentence, start, end, token) {
   if (LABEL_RE.test(sentence.slice(Math.max(0, start - 24), start))) return true
   return /^\d$/.test(token) && /[\s个项条份页章节]/.test(sentence.slice(end, end + 2))
+}
+
+function magnitudeExtension(body, probe, after, afterAt) {
+  if (MAGNITUDE.has(after) && !MAGNITUDE.has(probe[probe.length - 1])) return true
+  if (/[A-Za-z]/.test(after) && /(?:bn|mn|[mbk])$/i.test(probe)) return true
+  const rest = body.slice(after === ' ' ? afterAt + 1 : afterAt)
+  for (const word of MAGNITUDE_WORDS) {
+    if (rest.startsWith(word) && !probe.toLowerCase().endsWith(word)) {
+      const tail = rest[word.length]
+      if (!tail || !/[A-Za-z]/.test(tail)) return true
+    }
+  }
+  if (/^(?:bn|mn|[mbk])(?![A-Za-z])/i.test(body.slice(afterAt)) && !/(?:bn|mn|[mbk])(?![A-Za-z])/i.test(probe.slice(-3))) return true
+  return '-–—'.includes(after) && afterAt + 1 < body.length && /\d/.test(body[afterAt + 1]) && !/\d[-–—]\d/.test(probe)
 }
 
 function containsNumber(body, token) {
@@ -52,7 +69,7 @@ function containsNumber(body, token) {
     const longerAfter = /\d/.test(after) || ((after === '.' || after === ',') && afterAt + 1 < body.length && /\d/.test(body[afterAt + 1]))
     const rangeHyphen = before === '-' && index >= 2 && /\d/.test(body[index - 2])
     const minusBefore = before === '-' && !rangeHyphen
-    const magnitude = MAGNITUDE.has(after) && !MAGNITUDE.has(probe[probe.length - 1])
+    const magnitude = magnitudeExtension(body, probe, after, afterAt)
     const signOk = requireMinus ? minusBefore : !minusBefore
     if (!longerBefore && !longerAfter && !magnitude && signOk) return true
     start = index + 1
@@ -60,7 +77,7 @@ function containsNumber(body, token) {
   return false
 }
 
-function numericMissesIn(text, sources) {
+function anchorMisses(text, sources) {
   MARKER_RE.lastIndex = 0
   UNPARSED_RE.lastIndex = 0
   NUMBER_RE.lastIndex = 0
@@ -69,7 +86,8 @@ function numericMissesIn(text, sources) {
     const key = String(source?.key || '').toUpperCase()
     if (key) byKey.set(key, source)
   }
-  const misses = []
+  const numericMisses = []
+  const quoteMisses = []
   for (const sentence of text.split(/(?<=[。！？!?；;\n])/).map(item => item.trim()).filter(Boolean)) {
     const resolved = []
     for (const group of sentence.matchAll(MARKER_RE)) {
@@ -89,11 +107,20 @@ function numericMissesIn(text, sources) {
       const token = match[0].trim()
       if (!token || seen.has(token) || isLabel(stripped, match.index, match.index + match[0].length, token)) continue
       seen.add(token)
-      if (!containsNumber(body, token)) misses.push(token)
+      if (!containsNumber(body, token)) numericMisses.push(token)
       if (seen.size >= 6) break
     }
+    QUOTE_RE.lastIndex = 0
+    const seenQuotes = new Set()
+    for (const match of stripped.matchAll(QUOTE_RE)) {
+      const quote = match.slice(1).find(Boolean)
+      if (!quote || seenQuotes.has(quote)) continue
+      seenQuotes.add(quote)
+      if (!body.includes(quote)) quoteMisses.push(quote)
+      if (seenQuotes.size >= 6) break
+    }
   }
-  return misses
+  return { numericMisses, quoteMisses }
 }
 
 export function scanCitations(text, sources) {
@@ -113,7 +140,7 @@ export function scanCitations(text, sources) {
     dangling,
     markerCount,
     unsupported: [...stripped.matchAll(UNPARSED_RE)],
-    numericMisses: ledgerKeys.size ? numericMissesIn(stripped, sources) : [],
+    ...(ledgerKeys.size ? anchorMisses(stripped, sources) : { numericMisses: [], quoteMisses: [] }),
   }
 }
 

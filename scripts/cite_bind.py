@@ -18,7 +18,8 @@
 
 同句内每一个引用标记都要能对上账本。数字与引号对照的是该句已解析来源
 claim/excerpt 的并集，不把锚点指派给句中第一个标记。正负号和量级单位
-（%、亿、万、千、倍）属于数字串。findings 最多保留
+（%、亿、万、千、倍，以及 million/billion/trillion/thousand、bn/mn、紧挨的 m/b/k）属于数字串。
+区间整体成一个 token，单独的一端不得命中 2024-2025。findings 最多保留
 40 条，且样本里要能看见硬失败；verdicts 与 hard_failure 覆盖全部句子。
 
 引用标记的写法：单个 [S1]；括号组 [S1, S2] / [S1-S3] / [S1/S2] 组内每个
@@ -67,8 +68,13 @@ _QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
 # 单个数字且后接中文字符/空格的标签型数字（Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
 _NUMBER_RE = re.compile(
     r"(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*"
-    r"\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4])?"
+    r"(?:[-–—]\d[\d,]*(?:\.\d+)*)?"
+    r"(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]"
+    r"|million|billion|trillion|thousand|bn|mn|[mbk]\b))?"
 )
+_MAGNITUDE_WORDS = ("million", "billion", "trillion", "thousand")
+_COMPACT_SUFFIX_RE = re.compile(r"(?i)(?:bn|mn|[mbk])(?![A-Za-z])")
+_RANGE_SPACE_RE = re.compile(r"(?<=\d)\s*([-–—])\s*(?=\d)")
 _NUMERIC_UNITS = "%％亿万千百bpspp倍人元美元件次年月日季度Q"
 # 改变数量级的尾巴。18 不得命中 18%，100 不得命中 100亿。年/月/日/元不在此列。
 _MAGNITUDE_TAIL = set("%％亿万千倍")
@@ -87,6 +93,8 @@ def _normalize_numeric_layout(text: str) -> str:
     不把相邻独立数字拼成一个数，也不把「2024 - 2025」收成负数。
     """
     text = _UNICODE_MINUS_RE.sub("-", unicodedata.normalize("NFKC", text))
+    # 先收区间空白，避免「2024 - 2025」被收成负数 -2025。
+    text = _RANGE_SPACE_RE.sub(r"\1", text)
     text = _SIGN_SPACE_RE.sub(r"\1", text)
     return _NUMERIC_LAYOUT_RE.sub("", text)
 
@@ -191,6 +199,23 @@ def _unparsed_citations(sentence: str) -> list[str]:
     return [m for m in _UNPARSED_CITE_RE.findall(sentence)][:4]
 
 
+def _magnitude_extension(body: str, probe: str, after: str, after_at: int) -> bool:
+    """18 不得命中 18 million / 18bn / 18%，2024 不得命中 2024-2025。"""
+    if after in _MAGNITUDE_TAIL and probe[-1:] not in _MAGNITUDE_TAIL:
+        return True
+    if after.isalpha() and _COMPACT_SUFFIX_RE.search(probe[-3:]):
+        return True
+    word_at = after_at + 1 if after == " " else after_at
+    for word in _MAGNITUDE_WORDS:
+        if body.startswith(word, word_at) and not probe.lower().endswith(word):
+            end = word_at + len(word)
+            if end == len(body) or not body[end].isalpha():
+                return True
+    if _COMPACT_SUFFIX_RE.match(body, after_at) and not _COMPACT_SUFFIX_RE.search(probe[-3:]):
+        return True
+    return after in "-–—" and after_at + 1 < len(body) and body[after_at + 1].isdigit() and not re.search(r"\d[-–—]\d", probe)
+
+
 def _contains_number(body: str, token: str) -> bool:
     """完整数字串命中。
 
@@ -215,7 +240,7 @@ def _contains_number(body: str, token: str) -> bool:
         )
         range_hyphen = before == "-" and index >= 2 and body[index - 2].isdigit()
         minus_before = before == "-" and not range_hyphen
-        magnitude_extension = after in _MAGNITUDE_TAIL and probe[-1:] not in _MAGNITUDE_TAIL
+        magnitude_extension = _magnitude_extension(body, probe, after, after_at)
         sign_ok = minus_before if require_minus else not minus_before
         if not longer_before and not longer_after and not magnitude_extension and sign_ok:
             return True

@@ -289,6 +289,35 @@ test('evaluateGates: negated number and bare magnitude fail to low', () => {
   assert.ok(bare.failures.some(f => f.id === 'citation_bind_failed' && /100/.test(f.detail)))
 })
 
+test('evaluateGates: english magnitude, range and forged quote fail to low', () => {
+  const base = { stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 }, caveats: [], unansweredQuestions: [] }
+  const million = evaluateGates({
+    ...base,
+    sources: [
+      { key: 'S1', confidence: 'high', url: 'https://a.com', claim: '营收 18 million' },
+      { key: 'S2', confidence: 'high', url: 'https://b.com', claim: '另一份独立说明，讨论税率与口径差异。' },
+    ],
+    answer: '营收 18 [S1]。',
+  })
+  assert.equal(million.conclusion_cap, 'low')
+  const ranged = evaluateGates({
+    ...base,
+    sources: [
+      { key: 'S1', confidence: 'high', url: 'https://a.com', claim: '覆盖 2024-2025' },
+      { key: 'S2', confidence: 'high', url: 'https://b.com', claim: '另一份独立说明，讨论税率与口径差异。' },
+    ],
+    answer: '年份 2024 [S1]。',
+  })
+  assert.equal(ranged.conclusion_cap, 'low')
+  const quote = evaluateGates({
+    ...base,
+    sources: LEDGER,
+    answer: '文中称「并不存在的原话」[S1]。',
+  })
+  assert.equal(quote.conclusion_cap, 'low')
+  assert.ok(quote.failures.some(f => f.id === 'citation_bind_failed' && /并不存在的原话/.test(f.detail)))
+})
+
 test('evaluateGates: omitted plus sign still matches the signed source', () => {
   const gates = evaluateGates({
     stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
