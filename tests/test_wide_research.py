@@ -441,10 +441,6 @@ class TestCli(unittest.TestCase):
             self.assertEqual(out2["quality_gate_results"]["conclusion_cap"], "high")
             self.assertTrue(out2["stall_state"].get("finalized_readonly"))
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_merge_rerender_same_evidence_does_not_false_stall(self):
         """同证据重渲染不计轮：重复 merge 不误报停滞、cap 不降（2026-11-29 回归）。
 
@@ -518,3 +514,7 @@ if __name__ == "__main__":
             self.assertTrue(rerender["stall_state"].get("finalized_readonly"))
             self.assertIn("coverage_stalled",
                           [w["id"] for w in rerender["quality_gate_results"]["warnings"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

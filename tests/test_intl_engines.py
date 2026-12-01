@@ -515,10 +515,6 @@ class TestConfigDrivenEngines(unittest.TestCase):
             self.assertIn(name, self.reg, f"{name} 未注册")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSearchMySite(_BuilderCase):
     HTML = """<html><body>
 <div class="search-result sms-b-72">
@@ -735,3 +731,7 @@ class TestNewEnginesRegistered(unittest.TestCase):
         for name in ("searchmysite", "lieu", "opensky", "electricity_maps",
                      "usda", "tatoeba", "figshare", "tencent_kline", "qq_music"):
             self.assertIn(name, reg, f"{name} 未注册")
+
+
+if __name__ == "__main__":
+    unittest.main()

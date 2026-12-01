@@ -68,6 +68,7 @@ tests/test_intl_engines.py
 tests/test_launch_passthrough_alignment.py
 tests/test_local_intent.py
 tests/test_local_search_registry.py
+tests/test_main_block_position_gate.py
 tests/test_mcp_article_job.py
 tests/test_mcp_consolidated_tools.py
 tests/test_mcp_schema_maas_compliance.py
