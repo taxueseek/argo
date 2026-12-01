@@ -4,8 +4,11 @@
  * 字符 3-gram 转载聚类仍只在 Python merge。
  */
 
-const MARKER_RE = /\[\s*([SN]\d+(?:\s*[,，/、\-–—]\s*[SN]\d+)*)\s*\]/gi
-const UNPARSED_RE = /\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[【(（]\s*[SN]\d+\s*[】)）]/gi
+// 与 Python cite_bind._MARKER_RE / _UNPARSED_CITE_RE 保持镜像：包裹符只是排版差异，
+// (S1, S2)、（S1）、【S1，S2】里的键同样对账本核验；纯数字方括号 [1]、[^1]、[1-3] 记 unsupported。
+const MARKER_RE = /[\[【(（]\s*([SN]\s?\d+(?:\s*[,，/、;；&＆\-–—]\s*[SN]\s?\d+)*)\s*[\]】)）]/gi
+const UNPARSED_RE = /\[\s*\^?\d+(?:\s*[,，;；/、\-–—]\s*\^?\d+)*\s*\]/gi
+const MARKER_KEY_RE = /[SN]\s?\d+/gi
 const NUMBER_RE = /(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*(?:[-–—]\d[\d,]*(?:\.\d+)*)?(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]|million|billion|trillion|thousand|bn|mn|[mbk]\b))?/gi
 const MAGNITUDE_WORDS = ['million', 'billion', 'trillion', 'thousand']
 const QUOTE_RE = /「([^」]{2,})」|“([^”]{2,})”|"([^"]{2,})"/g
@@ -88,11 +91,12 @@ function anchorMisses(text, sources) {
   }
   const numericMisses = []
   const quoteMisses = []
-  for (const sentence of text.split(/(?<=[。！？!?；;\n])/).map(item => item.trim()).filter(Boolean)) {
+  // 分号落在引用组内部（[S1; S2]）时不切，与 Python _sentences 镜像
+  for (const sentence of text.split(/(?<=[。！？!?\n])|(?<=[;；])(?!\s*(?:[SN]\s?)?\d+\s*[\]】)）])/).map(item => item.trim()).filter(Boolean)) {
     const resolved = []
     for (const group of sentence.matchAll(MARKER_RE)) {
-      for (const key of group[1].match(/[SN]\d+/gi) || []) {
-        const source = byKey.get(key.toUpperCase())
+      for (const key of group[1].match(MARKER_KEY_RE) || []) {
+        const source = byKey.get(key.replace(/\s+/g, '').toUpperCase())
         if (source && !resolved.includes(source)) resolved.push(source)
       }
     }
@@ -132,8 +136,9 @@ export function scanCitations(text, sources) {
   let markerCount = 0
   for (const group of stripped.matchAll(MARKER_RE)) {
     markerCount += 1
-    for (const key of group[1].match(/[SN]\d+/gi) || []) {
-      if (!ledgerKeys.has(key.toUpperCase())) dangling.add(key.toUpperCase())
+    for (const key of group[1].match(MARKER_KEY_RE) || []) {
+      const normalized = key.replace(/\s+/g, '').toUpperCase()
+      if (!ledgerKeys.has(normalized)) dangling.add(normalized)
     }
   }
   return {

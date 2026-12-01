@@ -381,6 +381,28 @@ test('evaluateGates: unsupported citation forms warn instead of silent pass', ()
   assert.ok(!gates.warnings.some(w => w.id === 'citation_bind_no_anchors'))
 })
 
+test('evaluateGates: bracket-wrapped citation keys resolve against the ledger instead of being skipped', () => {
+  const run = answer => evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [], answer,
+  })
+  // (S1, S99) / [S99; S1] / （S99） previously vanished entirely — dangling keys escaped the gate
+  for (const answer of ['营收同比 +18% (S1, S99)。', '营收同比 +18% [S99; S1]。', '营收同比 +18% （S99）。']) {
+    const gates = run(answer)
+    assert.equal(gates.passed, false, answer)
+    assert.ok(gates.failures.some(f => f.id === 'citation_bind_failed' && f.detail.includes('S99')), answer)
+  }
+  // resolved keys are verified normally: matching number keeps high, forged number fails
+  const ok = run('营收同比 +18% (S1)。')
+  assert.equal(ok.conclusion_cap, 'high')
+  assert.ok(!ok.warnings.some(w => w.id === 'citation_bind_needs_review'))
+  assert.equal(run('营收同比 +99% (S1)。').passed, false)
+  // pure numeric range form still maps to no ledger key → needs review, not skipped
+  const range = run('结论见 [1-3]。')
+  assert.equal(range.conclusion_cap, 'medium')
+  assert.ok(range.warnings.some(w => w.id === 'citation_bind_needs_review'))
+})
+
 test('normalizeSource: only http(s) urls enter the ledger', () => {
   const http = normalizeSource({ title: 't', url: 'https://a.com/x', claim: 'c' })
   assert.equal(http.url, 'https://a.com/x')

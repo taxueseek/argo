@@ -264,7 +264,9 @@ class TestCiteBindMarkerForms(unittest.TestCase):
                 self.assertEqual(result["verdicts"]["auto_pass"], 1, text)
 
     def test_unsupported_citation_forms_are_flagged_not_skipped(self):
-        for text in ("营收同比 +99% [1]。", "营收同比 +99% [^1]。", "营收同比 +99% 【S1】。", "营收同比 +99% (S1)。"):
+        """纯数字方括号无法映射到账本键：脚注、区间、分号、斜杠等写法都要记 needs_review。"""
+        for text in ("营收同比 +99% [1]。", "营收同比 +99% [^1]。", "营收同比 +99% [1-3]。",
+                     "营收同比 +99% [1; 2]。", "营收同比 +99% [1/2]。"):
             with self.subTest(text=text):
                 result = check_report(text, SOURCES)
                 self.assertEqual(result["total"], 1, text)
@@ -274,6 +276,29 @@ class TestCiteBindMarkerForms(unittest.TestCase):
         # 看不懂的写法与悬空同时出现取更严一档
         mixed = check_report("营收同比 +18% [S99] 与 [1]。", SOURCES)
         self.assertEqual(mixed["verdicts"]["dangling"], 1)
+
+    def test_bracket_wrapped_keys_resolve_against_ledger(self):
+        """圆括号 / 全角括号 / 全角方括号只是排版差异，键能对上账本就按账本核验。
+        旧实现只认 [...]，(S1, S99)、[S99; S1] 整句静默跳过，组内悬空键直接逃过门禁。"""
+        for text in ("营收同比 +18% (S1)。", "营收同比 +18% （S1）。", "营收同比 +18% 【S1】。",
+                     "营收同比 +18% (S1, S2)。", "营收同比 +18% [S1; S2]。", "营收同比 +18% [S1 & S2]。",
+                     "营收同比 +18% (S1-S2)。", "营收同比 +18% 【S1，S2】。", "营收同比 +18% [S 1]。"):
+            with self.subTest(text=text):
+                result = check_report(text, SOURCES)
+                self.assertEqual(result["total"], 1, text)
+                self.assertEqual(result["verdicts"]["auto_pass"], 1, text)
+        # 组内悬空键必须被抓到，而不是随整组静默跳过
+        for marker, bad in (("(S1, S99)", "S99"), ("[S99; S1]", "S99"), ("（S99）", "S99"),
+                           ("【S1，S99】", "S99"), ("(S 99)", "S99")):
+            with self.subTest(marker=marker):
+                result = check_report(f"营收同比 +18% {marker}。", SOURCES)
+                self.assertTrue(result["hard_failure"], marker)
+                self.assertEqual(result["verdicts"]["dangling"], 1, marker)
+                self.assertEqual(result["findings"][0]["marker"], bad, marker)
+        # 包裹符里的键解析出来后数字照常核验：伪造数字不再只降到 medium
+        forged = check_report("营收同比 +99% (S1)。", SOURCES)
+        self.assertTrue(forged["hard_failure"])
+        self.assertEqual(forged["verdicts"]["unsupported"], 1)
 
     def test_code_blocks_are_not_citations(self):
         text = "```js\nconst x = arr[1]\n```\n行内 `list[S1]` 是代码。\n营收同比 +18% [S1]。"

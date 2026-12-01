@@ -22,9 +22,11 @@ claim/excerpt 的并集，不把锚点指派给句中第一个标记。正负号
 区间整体成一个 token，单独的一端不得命中 2024-2025。findings 最多保留
 40 条，且样本里要能看见硬失败；verdicts 与 hard_failure 覆盖全部句子。
 
-引用标记的写法：单个 [S1]；括号组 [S1, S2] / [S1-S3] / [S1/S2] 组内每个
-键都要对上账本。写法不受支持但形似引用的 [1]、[^1]、【S1】、(S1) 不再
-静默跳过，记 needs_review 提示人工复核——门禁只降级，不放行它看不懂的东西。
+引用标记的写法：单个 [S1]；括号组 [S1, S2] / [S1-S3] / [S1/S2] / [S1; S2] /
+[S1 & S2] 组内每个键都要对上账本。圆括号、全角括号与全角方括号只是排版差异，
+(S1, S2)、（S1）、【S1，S2】同样按账本核验。无法映射到账本键的纯数字方括号
+[1]、[^1]、[1-3]、[1; 2] 不静默跳过，记 needs_review 提示人工复核——
+门禁只降级，不放行它看不懂的东西。
 """
 
 from __future__ import annotations
@@ -42,16 +44,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 
-# 引用键：S1、S12（wide ledger）；N、N12（dossier 全局来源）。
-_MARKER_KEY = r"[SN]\d+"
-# 括号组：[S1]、[S1, S2]、[S1-S3]、[S1/S2]。findall 取整个组，再拆成键。
+# 引用键：S1、S12（wide ledger）；N、N12（dossier 全局来源）。键内允许一个排版空白（[S 1]）。
+_MARKER_KEY = r"[SN]\s?\d+"
+# 括号组：[S1]、[S1, S2]、[S1-S3]、[S1/S2]、[S1; S2]、[S1 & S2]。findall 取整个组，再拆成键。
+# 包裹符只是排版差异：圆括号 (S1, S2)、全角括号（S1）、全角方括号【S1，S2】里的键同样
+# 能对上账本，按账本核验；此前这些写法整句静默跳过，组内的悬空键（(S1, S99)）直接逃过门禁。
+_MARKER_SEPARATORS = r"\s*[,，/、;；&＆\-–—]\s*"
 _MARKER_RE = re.compile(
-    r"\[\s*(" + _MARKER_KEY + r"(?:\s*[,，/、\-–—]\s*" + _MARKER_KEY + r")*)\s*\]",
+    r"[\[【(（]\s*(" + _MARKER_KEY + r"(?:" + _MARKER_SEPARATORS + _MARKER_KEY + r")*)\s*[\]】)）]",
     re.I,
 )
-# 形似引用但不按账本键写法：纯数字方括号（含脚注）与全角/圆括号包裹的键。
+# 形似引用但无法映射到账本键的写法：纯数字方括号，含脚注、区间与各种分隔符
+# （[1]、[^1]、[1, 2]、[1-3]、[1; 2]）。记 needs_review，不静默跳过。
 _UNPARSED_CITE_RE = re.compile(
-    r"\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[\【(（]\s*" + _MARKER_KEY + r"\s*[\】)）]",
+    r"\[\s*\^?\d+(?:\s*[,，;；/、\-–—]\s*\^?\d+)*\s*\]",
     re.I,
 )
 # 围栏代码块与行内代码：其中的 arr[1]、[S1] 字面量不是引用断言。
@@ -135,8 +141,11 @@ def _source_text(source: dict[str, Any]) -> str:
 
 
 def _sentences(text: str) -> list[str]:
-    """按中英文句末标点切句，保留引用标记所在的完整句。"""
-    chunks = re.split(r"(?<=[。！？!?；;\n])", text)
+    """按中英文句末标点切句，保留引用标记所在的完整句。
+
+    分号落在引用组内部（[S1; S2]、[1; 2]）时不切：切开后两半都认不出，整组静默跳过，
+    组内的悬空键 [S99; S1] 会逃过门禁。"""
+    chunks = re.split(r"(?<=[。！？!?\n])|(?<=[;；])(?!\s*(?:[SN]\s?)?\d+\s*[\]】)）])", text, flags=re.I)
     return [s.strip() for s in chunks if s.strip()]
 
 
@@ -184,18 +193,18 @@ def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | Non
 
 
 def _unique_markers(sentence: str) -> list[str]:
-    """拆出句内全部引用键；括号组 [S1, S2] 拆成 S1、S2 两个键。"""
+    """拆出句内全部引用键；括号组 [S1, S2] / (S1; S2) 拆成 S1、S2 两个键。"""
     markers: list[str] = []
     for group in _MARKER_RE.findall(sentence):
         for raw in re.findall(_MARKER_KEY, group, re.I):
-            key = raw.upper()
+            key = re.sub(r"\s+", "", raw).upper()
             if key not in markers:
                 markers.append(key)
     return markers
 
 
 def _unparsed_citations(sentence: str) -> list[str]:
-    """形似引用但不按账本键写法的片段，如 [1]、[^1]、【S1】、(S1)。"""
+    """形似引用但无法映射到账本键的片段，如 [1]、[^1]、[1-3]、[1; 2]。"""
     return [m for m in _UNPARSED_CITE_RE.findall(sentence)][:4]
 
 
@@ -287,8 +296,9 @@ def check_report(
     - 数字与引号对照该句已解析来源 claim/excerpt 的并集，不指派给第一个标记。
     - 并集里缺完整数字串 → unsupported；缺逐字引号 → quote_mismatch。
     - 来源正文为空，或纯叙述没有数字/引号锚点 → needs_review（警告）。
-    - 引用写法不受支持（[1]、[^1]、【S1】、(S1)）→ needs_review（警告），
-      不静默跳过；同一句另有悬空标记时取更严的 dangling。
+    - 纯数字方括号等无法映射到账本键的写法（[1]、[^1]、[1-3]）→ needs_review
+      （警告），不静默跳过；同一句另有悬空标记时取更严的 dangling。
+      圆括号 / 全角括号包裹的键 (S1)、（S1）、【S1，S2】按账本正常核验。
     - 悬空与锚点缺失同时出现时，判定取更严的一档，原因两条都保留。
     - 以上全过 → auto_pass。
     - review_narrative=False 时，已解析的纯叙述句不计入（caveat / 未决项
