@@ -268,6 +268,65 @@ test('evaluateGates: dangling citation in a caveat fails to low', () => {
   assert.ok(gates.failures.some(f => f.id === 'citation_bind_failed' && /S99/.test(f.detail)))
 })
 
+test('evaluateGates: negated number and bare magnitude fail to low', () => {
+  const negated = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '营收同比 -18% [S1]。',
+  })
+  assert.equal(negated.conclusion_cap, 'low')
+  assert.ok(negated.failures.some(f => f.id === 'citation_bind_failed' && /-18%/.test(f.detail)))
+  const bare = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: [
+      { key: 'S1', confidence: 'high', url: 'https://a.com', claim: '营收 100亿元' },
+      { key: 'S2', confidence: 'high', url: 'https://b.com', claim: '另一份独立说明，讨论税率与口径差异。' },
+    ],
+    caveats: [], unansweredQuestions: [],
+    answer: '营收 100 [S1]。',
+  })
+  assert.equal(bare.conclusion_cap, 'low')
+  assert.ok(bare.failures.some(f => f.id === 'citation_bind_failed' && /100/.test(f.detail)))
+})
+
+test('evaluateGates: omitted plus sign still matches the signed source', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER, caveats: [], unansweredQuestions: [],
+    answer: '营收同比增长 18% [S1]。',
+  })
+  assert.equal(gates.conclusion_cap, 'high')
+  assert.equal(gates.failures.length, 0)
+})
+
+test('evaluateGates: identical claims are not cross-verification', () => {
+  const claim = '央行宣布加息25个基点并强调数据。'
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: [
+      { key: 'S1', confidence: 'high', url: 'https://a.com/1', claim },
+      { key: 'S2', confidence: 'high', url: 'https://b.com/2', claim },
+    ],
+    caveats: [], unansweredQuestions: [],
+    answer: '央行宣布加息25个基点并强调数据 [S1]。',
+  })
+  assert.equal(gates.passed, true)
+  assert.equal(gates.conclusion_cap, 'medium')
+  assert.ok(gates.warnings.some(w => w.id === 'syndication_inflated_consensus'))
+})
+
+test('evaluateGates: forged number in a caveat fails to low', () => {
+  const gates = evaluateGates({
+    stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },
+    sources: LEDGER,
+    caveats: ['备忘称营收同比 +99% [S1]。'],
+    unansweredQuestions: [],
+    answer: '营收同比 +18% [S1]。',
+  })
+  assert.equal(gates.conclusion_cap, 'low')
+  assert.ok(gates.failures.some(f => f.id === 'citation_bind_failed' && /99%/.test(f.detail)))
+})
+
 test('evaluateGates: narrative caveat does not erase a cited answer', () => {
   const gates = evaluateGates({
     stats: { completedTracks: 2, failedTracks: 0, sourceCount: 2 },

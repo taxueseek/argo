@@ -306,6 +306,13 @@ class TestCiteBindMarkerForms(unittest.TestCase):
         self.assertEqual(unsigned["verdicts"]["unsupported"], 1)
         same = check_report("营收同比 +18% [S1]。", plus)
         self.assertEqual(same["verdicts"]["auto_pass"], 1)
+        # 正号可省略。上一版把「增长 18%」引用「+18%」判成伪造，这是回退。
+        growth = check_report("营收同比增长 18% [S1]。", plus)
+        self.assertEqual(growth["verdicts"]["auto_pass"], 1)
+        plus_on_unsigned = check_report("营收同比 +18% [S1]。", [{
+            "key": "S1", "url": "https://a.example/x", "claim": "营收同比 18%", "excerpt": "",
+        }])
+        self.assertEqual(plus_on_unsigned["verdicts"]["auto_pass"], 1)
         spaced = check_report("营收同比 + 18% [S1]。", plus)
         self.assertEqual(spaced["verdicts"]["auto_pass"], 1)
         uminus = check_report("营收同比 −18% [S1]。", plus)

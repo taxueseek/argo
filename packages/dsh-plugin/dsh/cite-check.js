@@ -1,0 +1,135 @@
+/*
+ * cite-check.js — 插件侧引用核对。只覆盖已经实测会放行的两类：
+ * 数字的负号与量级单位，以及去空白后逐字相同的正文。
+ * 引号逐字匹配和字符 3-gram 转载聚类仍只在 Python merge。
+ */
+
+const MARKER_RE = /\[\s*([SN]\d+(?:\s*[,，/、\-–—]\s*[SN]\d+)*)\s*\]/gi
+const UNPARSED_RE = /\[\s*\^?\d+(?:\s*[,，]\s*\^?\d+)*\s*\]|[【(（]\s*[SN]\d+\s*[】)）]/gi
+const NUMBER_RE = /(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]))?/gi
+const LABEL_RE = /(?:step|version|v|gpt|claude|ieee|iso|rfc|http|https|第|章节|页|图|表|条|款|项|公司|型号|编号|code|model|api|sdk|python|node|java|chrome|windows|ios|android)\s*[-#]?\s*$/i
+const LAYOUT_UNITS = '%％亿万千百bpspp倍人元美元件次年月日季度Q'
+const LAYOUT_RE = new RegExp(
+  `(?<=[0-9$¥￥€£])[ \\t]+(?=[${LAYOUT_UNITS}])|(?<=[${LAYOUT_UNITS}])[ \\t]+(?=[${LAYOUT_UNITS}])`,
+  'g',
+)
+const MAGNITUDE = new Set(['%', '％', '亿', '万', '千', '倍'])
+const EXACT_MIN = 8
+
+function normalizeNumeric(text) {
+  LAYOUT_RE.lastIndex = 0
+  return text
+    .normalize('NFKC')
+    .replace(/[−﹣](?=\d)/g, '-')
+    .replace(/(?<!\d)([+-])[ \t]+(?=\d)/g, '$1')
+    .replace(LAYOUT_RE, '')
+}
+
+function sourceText(source) {
+  const claim = String(source?.claim || '')
+  const excerpt = String(source?.excerpt || '')
+  if (!excerpt || excerpt === 'No excerpt supplied.') return claim
+  return `${claim}\n${excerpt}`
+}
+
+function isLabel(sentence, start, end, token) {
+  if (LABEL_RE.test(sentence.slice(Math.max(0, start - 24), start))) return true
+  return /^\d$/.test(token) && /[\s个项条份页章节]/.test(sentence.slice(end, end + 2))
+}
+
+function containsNumber(body, token) {
+  const requireMinus = token.startsWith('-')
+  const probe = token.startsWith('+') || token.startsWith('-') ? token.slice(1) : token
+  if (!probe) return false
+  let start = 0
+  while (start <= body.length) {
+    const index = body.indexOf(probe, start)
+    if (index < 0) return false
+    const before = index ? body[index - 1] : ''
+    const afterAt = index + probe.length
+    const after = afterAt < body.length ? body[afterAt] : ''
+    const longerBefore = /\d/.test(before) || ((before === '.' || before === ',') && index >= 2 && /\d/.test(body[index - 2]))
+    const longerAfter = /\d/.test(after) || ((after === '.' || after === ',') && afterAt + 1 < body.length && /\d/.test(body[afterAt + 1]))
+    const rangeHyphen = before === '-' && index >= 2 && /\d/.test(body[index - 2])
+    const minusBefore = before === '-' && !rangeHyphen
+    const magnitude = MAGNITUDE.has(after) && !MAGNITUDE.has(probe[probe.length - 1])
+    const signOk = requireMinus ? minusBefore : !minusBefore
+    if (!longerBefore && !longerAfter && !magnitude && signOk) return true
+    start = index + 1
+  }
+  return false
+}
+
+function numericMissesIn(text, sources) {
+  MARKER_RE.lastIndex = 0
+  UNPARSED_RE.lastIndex = 0
+  NUMBER_RE.lastIndex = 0
+  const byKey = new Map()
+  for (const source of sources || []) {
+    const key = String(source?.key || '').toUpperCase()
+    if (key) byKey.set(key, source)
+  }
+  const misses = []
+  for (const sentence of text.split(/(?<=[。！？!?；;\n])/).map(item => item.trim()).filter(Boolean)) {
+    const resolved = []
+    for (const group of sentence.matchAll(MARKER_RE)) {
+      for (const key of group[1].match(/[SN]\d+/gi) || []) {
+        const source = byKey.get(key.toUpperCase())
+        if (source && !resolved.includes(source)) resolved.push(source)
+      }
+    }
+    if (!resolved.length) continue
+    UNPARSED_RE.lastIndex = 0
+    MARKER_RE.lastIndex = 0
+    const stripped = normalizeNumeric(sentence.replace(UNPARSED_RE, '').replace(MARKER_RE, ''))
+    const body = normalizeNumeric(resolved.map(sourceText).join('\n'))
+    const seen = new Set()
+    NUMBER_RE.lastIndex = 0
+    for (const match of stripped.matchAll(NUMBER_RE)) {
+      const token = match[0].trim()
+      if (!token || seen.has(token) || isLabel(stripped, match.index, match.index + match[0].length, token)) continue
+      seen.add(token)
+      if (!containsNumber(body, token)) misses.push(token)
+      if (seen.size >= 6) break
+    }
+  }
+  return misses
+}
+
+export function scanCitations(text, sources) {
+  MARKER_RE.lastIndex = 0
+  UNPARSED_RE.lastIndex = 0
+  const ledgerKeys = new Set((sources || []).map(source => String(source?.key || '').toUpperCase()).filter(Boolean))
+  const stripped = String(text || '').replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ')
+  const dangling = new Set()
+  let markerCount = 0
+  for (const group of stripped.matchAll(MARKER_RE)) {
+    markerCount += 1
+    for (const key of group[1].match(/[SN]\d+/gi) || []) {
+      if (!ledgerKeys.has(key.toUpperCase())) dangling.add(key.toUpperCase())
+    }
+  }
+  return {
+    dangling,
+    markerCount,
+    unsupported: [...stripped.matchAll(UNPARSED_RE)],
+    numericMisses: ledgerKeys.size ? numericMissesIn(stripped, sources) : [],
+  }
+}
+
+export function exactIndependentCount(sources) {
+  const groups = new Map()
+  let solos = 0
+  for (const source of sources || []) {
+    if (!String(source?.key || '').trim()) continue
+    const key = `${source.claim || ''} ${source.excerpt || ''}`.trim().normalize('NFKC').replace(/\s+/g, '')
+    if (key.length < EXACT_MIN) {
+      solos += 1
+      continue
+    }
+    const bucket = groups.get(key) || []
+    bucket.push(source.key)
+    groups.set(key, bucket)
+  }
+  return groups.size + solos
+}

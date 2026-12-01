@@ -60,7 +60,8 @@ _CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
 
 # 数字与紧邻单位/货币符号一起提取；带年份、百分比、金额、小数、千分位、
-# 版本、比率等完整数字串。正负号属于数字：-18% 不得命中 +18% 或 18%。
+# 版本、比率等完整数字串。负号必须一致：-18% 不得命中 +18% 或 18%，
+# 18% 不得命中 -18%。正号可省略：+18% 与 18% 互相命中。
 # 紧挨数字的连字符若前面还是数字（2024-2025）是区间，不是负号。
 # 多段点号串（12.01.2024、1.2.3）整体成一个 token，不能只取前半段去匹配。
 # 单个数字且后接中文字符/空格的标签型数字（Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
@@ -193,29 +194,30 @@ def _unparsed_citations(sentence: str) -> list[str]:
 def _contains_number(body: str, token: str) -> bool:
     """完整数字串命中。
 
-    拒绝四类「看起来包含」：更长的数字（18% / 118%，100 / 1000 或 100.5）、
-    符号相反或被丢掉的正负号（18% / -18%）、以及少写的量级单位（100 / 100亿）。
-    数字之间的连字符（2024-2025）不是负号。
+    负号必须一致，正号可以不写。更长的数字（18% / 118%，100 / 1000 或 100.5）
+    和少写的量级单位（100 / 100亿）仍然拒绝。数字之间的连字符（2024-2025）不是负号。
     """
+    require_minus = token[:1] == "-"
+    probe = token[1:] if token[:1] in _SIGNS else token
+    if not probe:
+        return False
     start = 0
     while True:
-        index = body.find(token, start)
+        index = body.find(probe, start)
         if index < 0:
             return False
         before = body[index - 1] if index else ""
-        after_at = index + len(token)
+        after_at = index + len(probe)
         after = body[after_at] if after_at < len(body) else ""
         longer_before = before.isdigit() or (before in {".", ","} and index >= 2 and body[index - 2].isdigit())
         longer_after = after.isdigit() or (
             after in {".", ","} and after_at + 1 < len(body) and body[after_at + 1].isdigit()
         )
-        signed_extension = (
-            before in _SIGNS
-            and not token[:1] in _SIGNS
-            and not (index >= 2 and body[index - 2].isdigit())
-        )
-        magnitude_extension = after in _MAGNITUDE_TAIL and token[-1:] not in _MAGNITUDE_TAIL
-        if not longer_before and not longer_after and not signed_extension and not magnitude_extension:
+        range_hyphen = before == "-" and index >= 2 and body[index - 2].isdigit()
+        minus_before = before == "-" and not range_hyphen
+        magnitude_extension = after in _MAGNITUDE_TAIL and probe[-1:] not in _MAGNITUDE_TAIL
+        sign_ok = minus_before if require_minus else not minus_before
+        if not longer_before and not longer_after and not magnitude_extension and sign_ok:
             return True
         start = index + 1
 
