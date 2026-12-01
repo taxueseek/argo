@@ -243,6 +243,13 @@ def check_external_credits_in_notes(root: Path, ver: str) -> list[str]:
     """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。"""
     if _ver_tuple(ver) <= _CREDITS_LEGACY_MAX_VER:
         return []
+    # 版本号不超过最新 tag，说明该版已发布：致谢已随该版发出，不该用发布后新
+    # 涌入的贡献者倒查已发布版本的说明。bump 是发版链第一步（见 docs/RELEASING.md），
+    # 所以「上一版已发、下一版未 bump」是常态窗口，不挡住就会整个窗口常红。
+    # 下一轮 bump 把 ver 抬到最新 tag 之上，门禁随之恢复。
+    latest = _latest_tag(root)
+    if latest and _ver_tuple(latest.lstrip("v")) >= _ver_tuple(ver):
+        return []
     notes = root / f"docs/RELEASE_NOTES_v{ver}.md"
     if not notes.is_file():
         return []

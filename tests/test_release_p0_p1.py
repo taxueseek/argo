@@ -140,6 +140,29 @@ def test_external_credits_draft_and_release_notes_gate(tmp_path, monkeypatch):
     assert release_audit.check_external_credits_in_notes(tmp_path, "2.19.0") == []
 
 
+def test_external_credits_gate_skips_already_released_version(tmp_path, monkeypatch):
+    """已发布版本不用发布后的贡献者倒查说明：发版后到下次 bump 之间门禁必须绿。
+
+    bump 是发版链第一步（docs/RELEASING.md），所以上一版已发、下一版未 bump
+    是常态窗口；若不按最新 tag 设闸，窗口内每来一位外部贡献者就会让已发布版本
+    的说明「缺致谢」而常红。
+    """
+    fake_credits = {"base_tag": "v2.21.0", "contributors": ["Cursor"], "refs": []}
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/RELEASE_NOTES_v2.21.0.md").write_text(
+        "# Argo v2.21.0\n\n## Acknowledgments\n- Thanks to @OMSociety.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(release_audit, "collect_external_credits", lambda _r: fake_credits)
+    # 版本号等于最新 tag：已发布，跳过（不因发布后的 @Cursor 倒查）
+    monkeypatch.setattr(release_audit, "_latest_tag", lambda _r: "v2.21.0")
+    assert release_audit.check_external_credits_in_notes(tmp_path, "2.21.0") == []
+    # 版本号高于最新 tag：未发布，照常核查
+    monkeypatch.setattr(release_audit, "_latest_tag", lambda _r: "v2.20.0")
+    missing = release_audit.check_external_credits_in_notes(tmp_path, "2.21.0")
+    assert len(missing) == 1 and "@Cursor" in missing[0]
+
+
 def test_real_repo_collect_external_credits_finds_pr59_coauthor():
     """真实仓库 v2.19.0..HEAD 应自动识别出 PR #59 的 Co-authored-by 贡献者。
 
