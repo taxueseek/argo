@@ -81,7 +81,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 - **AI 検索統合**：キー不要チャネル（`tavily_free`、`parallel_free`、`anysearch`）に加え、**DeepSeek Search**・**Tencent Yuanbao (混元)**・**Metaso**・**Bocha**・**Tavily**・**Exa** などの主要 AI 検索を単一インターフェースで統合ルーティング。
 - **19 個の MCP ツール**（`argo_search`、`argo_fetch`、`argo_research`、`argo_evidence`、`argo_local_search` など）、3 つの独立 Skill（`argo`、`argo-wide-research`、`local-seek`）および内部パイプライン（`local-search`、`ego-search`、`js-run`）を搭載。
 - **DSH プラグイン**（`dsh plugin --profile web add argo-search`）は 18 個のネイティブツール・35 個の挙動スイッチ・並列リサーチを提供（詳細は [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)）。
-- **Antigravity + `agy-tune` 連携**：Argo の圧縮出力（`--yaml` で 39.8%–46.7% 削減、`local-seek --block` で 1 ホップ境界取得）と [agy-tune](https://github.com/taxueseek/agy-tune) の実行時ガード（ピークコンテキスト 44.8% 削減）を組み合わせ、長時間の調査・開発セッションでもコンテキスト膨張を抑えます。
+- **Antigravity + `agy-tune` 連携**：上流の Argo（`--yaml` で 39.8%–46.7% 削減、`local-seek --outline` / `--block` で 1 ホップ行範囲特定）と [agy-tune](https://github.com/taxueseek/agy-tune) の約 4.5 ms ネイティブ C `read_file` ガード（ピークコンテキスト **-44.8%**・キャッシュ読み込み **-62.9%**）を連携。導入：`npx -y agy-tune install`（または `agy plugin install https://github.com/taxueseek/agy-tune`）。
 - 詳細ドキュメント：[docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 | バージョン | 主な変更点 |

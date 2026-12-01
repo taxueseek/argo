@@ -210,7 +210,8 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 在 **Antigravity**（CLI 与桌面端）中运行时，Argo 可与 [agy-tune](https://github.com/taxueseek/agy-tune) 形成「源头减负 + 运行期防膨胀」协同：
 - **检索与输出源头减负（Argo）**：`argo search --yaml` 保留全部证据链接的同时将载荷再压缩 **39.8%–46.7%**，`local-seek --block` 一跳直达函数或章节边界（耗时降 **47.5%**），`--pointer-only` 将完整报告落盘仅回传紧凑指针。
-- **文件读取与会话运行期守卫（`agy-tune`）**：通过先定位后切片规则与约 4.5 ms 原生 `read_file` 守卫拦截整文件误读，同题 A/B 实测将宽范围多文件排查峰值上下文再降 **44.8%**，让搜索、读码与核验全程保持低 Token 与低延迟。
+- **文件读取与会话运行期守卫（`agy-tune`）**：通过先定位后切片规则与约 4.5 ms 原生 C/Python `read_file` 守卫（250 行 / 32 KB 双上限、自动钳位 200 行、60 秒去重、免重启 `pause`/`status`）拦截整文件误读，同题 A/B 实测峰值上下文降 **44.8%**、缓存读取降 **62.9%**。
+- **端到端协作与一键安装**：上游用 `argo seek --outline` / `--block` 精准定位行号，中游由 `agy-tune` 守护每次 `read_file` 并用 `npx -y agy-tune audit` 追踪省流趋势。安装：`npx -y agy-tune install`（或 `agy plugin install https://github.com/taxueseek/agy-tune`）。
 
 ---
 

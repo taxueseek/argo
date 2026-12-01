@@ -214,7 +214,8 @@ The built-in **Argo Workbench** provides a browser UI with 5 modes (Web Search, 
 
 When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively with [agy-tune](https://github.com/taxueseek/agy-tune) to keep long research and coding sessions fast and token-lean from both ends:
 - **Upstream compression (Argo)**: `argo search --yaml` trims web payloads by **39.8%–46.7%** with lossless citations, `local-seek --block` returns exact function/section line ranges in one hop (**-47.5% latency**), and `--pointer-only` keeps full dossiers on disk.
-- **Runtime guard (`agy-tune`)**: enforces targeted slice reads via a ~4.5 ms native `read_file` guard hook and Desktop allowlist routing, cutting peak multi-file investigation context by **44.8%** in A/B benchmarks—turning search, reading, and verification into one low-latency, low-token workflow.
+- **Runtime guard (`agy-tune`)**: enforces targeted slice reads via a ~4.5 ms native C/Python `read_file` guard hook (250 lines / 32 KB cap, auto-clamp to 200 lines, 60 s dedup, instant `pause`/`status`) and Desktop allowlist routing, cutting peak multi-file investigation context by **44.8%** and cache reads by **62.9%** in A/B benchmarks.
+- **End-to-end workflow & install**: use `argo seek --outline` / `--block` to locate exact lines upstream, let `agy-tune` guard every `read_file` call in runtime, and track session savings with `npx -y agy-tune audit`. Install: `npx -y agy-tune install` (or `agy plugin install https://github.com/taxueseek/agy-tune`).
 
 ---
 

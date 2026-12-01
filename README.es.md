@@ -81,7 +81,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 - **Agregación de Búsqueda IA**: combina canales gratuitos sin clave (`tavily_free`, `parallel_free`, `anysearch`) con **DeepSeek Search**, **Tencent Yuanbao (Hunyuan)**, **Metaso**, **Bocha**, **Tavily** y **Exa** bajo un mismo enrutador.
 - **19 herramientas MCP** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, etc.), 3 Skills independientes (`argo`, `argo-wide-research`, `local-seek`) y módulos internos (`local-search`, `ego-search`, `js-run`).
 - **Plugin DSH** (`dsh plugin --profile web add argo-search`) con 18 herramientas nativas, 35 interruptores de comportamiento y orquestación paralela ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
-- **Sinergia Antigravity + `agy-tune`**: combina las salidas compactas de Argo (`--yaml` -39.8% a -46.7%, `local-seek --block` en 1 salto) con el guardia en tiempo de ejecución de [agy-tune](https://github.com/taxueseek/agy-tune) (-44.8% de contexto pico) para sesiones largas rápidas y económicas.
+- **Sinergia Antigravity + `agy-tune`**: combina las salidas compactas de Argo (`--yaml` -39.8% a -46.7%, `local-seek --outline` / `--block` en 1 salto) con el guardia nativo C de `read_file` (~4.5 ms) de [agy-tune](https://github.com/taxueseek/agy-tune) (**-44.8%** de contexto pico, **-62.9%** de lecturas de caché). Instalación: `npx -y agy-tune install` (o `agy plugin install https://github.com/taxueseek/agy-tune`).
 - Documentación completa: [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 | Versión | Novedades |
