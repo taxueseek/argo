@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.21.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.22.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 | Versión | Novedades |
 | :--- | :--- |
+| **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
 | **v2.21.0** | **Budget-bounded execution, domain-aware BM25 relevance, staged deep |
 | **v2.20.0** | **Reliability over expansion: zero new sources, honest reporting end |
 | **v2.19.0** | **What's New**: |
@@ -98,9 +99,11 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 | **v2.13.0** | Consolidación documental, máquina de 22 estados SSOT, gracia de despacho |
 
 <details>
-<summary>Resumen de la versión v2.21.0</summary>
+<summary>Resumen de la versión v2.22.0</summary>
 
-### Capacidades actuales (v2.21.0)
+### Capacidades actuales (v2.22.0)
+
+v2.22.0 activa por defecto el reordenamiento contrastivo en dos pasadas sin E/S de red adicional (`ARGO_LOOP_RERANK`, con mejoras positivas en 6/6 grupos sobre 285 consultas BEIR: hasta +3.70 pts nDCG@10 en búsqueda general y +2.08 pts adicionales sobre BM25 académico con < 1 ms/consulta; `ARGO_LOOP_RERANK=0` revierte a una pasada y se elimina el antiguo `ARGO_ADAPTIVE_TAIL`), aplica una puerta de seguridad fail-closed a títulos, fragmentos y resúmenes con atenuación contextual a nivel de oración para evitar falsos positivos en guías técnicas y tutoriales de configuración, incorpora validación de citas (`--cite-bind`) y auditoría de independencia de fuentes activa por defecto en `argo-wide-research` de forma unificada entre CLI y plugin DSH, corrige bloqueos del disyuntor semiabierto ante sondeos vacíos, separa omisiones programadas de fallos reales, actualiza los registros a schema v2 con anonimización PII fail-closed y aislamiento de tráfico de evaluación, y añade respaldo de caché caducada ante fallos de actualización (gracias a @Cursor y @Claude Code).
 
 v2.21.0 extiende el presupuesto de tiempo real hasta la capa de conexión y subprocesos (redirecciones múltiples, reutilización del pool, RSS, curl, reintentos de desafío JS, respaldo local y MCP stdio), activa por defecto BM25 por dominio (`ARGO_RELEVANCE_BM25`) en resúmenes académicos y médicos (SciFact +17.8% / NFCorpus +2.3%, con guardas de anclaje y anti-stuffing), incorpora investigación profunda por etapas, dos nuevas fuentes sin clave (`youtube` y `appstore`, total 316), `content_trust` / `next_actions` / `grounding_delta` unificados en CLI y MCP, corrección de rutas financieras frente a topónimos (1 → 5–8 resultados) con caché sensible a políticas, los PR #61/#62 del plugin DSH (gracias a @OMSociety) y `mcpName` para Official MCP Registry.
 
@@ -109,6 +112,10 @@ v2.20.0 no añade nuevas fuentes: el foco pasa de la expansión de capacidades a
 v2.19.0 añade salida YAML compacta para agentes (`argo search --yaml`, con reducción del 39.8%–46.7% en tamaño sin pérdida de evidencia) y `--schema` sin conexión; mejora la búsqueda local de código con expansión de identificadores (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1), priorización de definiciones principales, bloques en un paso con `--block` (-47.5% de latencia) y búsqueda estructural sintáctica (`ast-grep` opcional); incorpora analítica SQL de solo lectura `argo table`, indexación local de imágenes (`ARGO_LOCAL_IMAGE=1`), correcciones en tendencias y mejoras continuas del plugin DSH mediante `plugin-fast-adapt`.
 
 v2.18.0 unifica la entrada orientada a agentes, el despacho especializado de URL y las mejoras comunitarias de búsqueda social: añade `--agent` y enrutamiento `--intent` (`intent_router.py`), despacho unificado (`fetch_dispatch.py` para WeChat, X, arXiv y PDF), `local-seek` modular (`--outline` con rangos y `--symbol-body`) conectado directamente a Argo Workbench (`local-inspect` y `note-study`), selección incremental de pruebas L2 (`affected_tests.py`) y 4 PRs de `@OMSociety` (#52/#53/#54/#55: lectura exacta de respuestas de Zhihu con `--answer-offset`, búsqueda verificada en X con fallback FxTwitter (313→314), retención de metadatos de imagen en `--fields agent` e inicialización del directorio de bloqueo en DSH) conservando la autoría original.
+
+### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
+
+See [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
 

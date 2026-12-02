@@ -1,7 +1,7 @@
 ---
 name: argo
 description: Multi-engine search, web/PDF fetch & evidence verification for AI agents (300+ sources, 18 languages, MCP/CLI). 统一搜索、网页抓取、深度研究与证据核验，覆盖学术、新闻、金融、代码与多语垂直域。
-version: 2.21.0
+version: 2.22.0
 triggers:
   - 搜索
   - 查一下

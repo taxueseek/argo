@@ -27,7 +27,7 @@
   <a href="https://glama.ai/mcp/servers/taxueseek/argo"><img alt="taxueseek/argo MCP server" src="https://glama.ai/mcp/servers/taxueseek/argo/badges/score.svg"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.21.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.22.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -225,6 +225,7 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 
 | Version | Highlights |
 | :--- | :--- |
+| **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
 | **v2.21.0** | **Budget-bounded execution, domain-aware BM25 relevance, staged deep |
 | **v2.20.0** | **Reliability over expansion: zero new sources, honest reporting end |
 | **v2.19.0** | **What's New**: |
@@ -237,9 +238,11 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 | **v2.13.0** | Documentation consolidation, 22-state-machine SSOT, dispatch tail grace |
 
 <details>
-<summary>v2.21.0 Release Summary &amp; Capability Snapshot</summary>
+<summary>v2.22.0 Release Summary &amp; Capability Snapshot</summary>
 
-### Capabilities (v2.21.0)
+### Capabilities (v2.22.0)
+
+v2.22.0 enables in-process two-pass contrastive reranking (`ARGO_LOOP_RERANK`) by default (6/6 positive gains across 285 BEIR queries, up to +3.70 pts nDCG@10 on general search and +2.08 pts on top of academic BM25 with < 1 ms/query overhead; set `ARGO_LOOP_RERANK=0` to fall back, obsolete `ARGO_ADAPTIVE_TAIL` removed), enforces fail-closed content security across search titles, snippets, and summaries with sentence-level context downgrade to eliminate false positives on security writeups and configuration tutorials, adds citation-binding (`--cite-bind`) and default-on source-independence gates to `argo-wide-research` across CLI and DSH plugin paths, fixes half-open circuit breaker stalls on empty probes, splits scheduled skips from engine failures in search attribution, upgrades usage logs to schema v2 with fail-closed PII scrubbing and eval-traffic isolation, and adds stale-cache fallback on refresh failure (thanks @Cursor and @Claude Code).
 
 v2.21.0 enforces end-to-end wall-clock budgets down to the connection and subprocess layers (covering multi-hop redirects, connection-pool reuse, RSS feeds, curl/reverse-image/redirect resolvers, JS-challenge retries, local-search fallback, variant recall waves, and MCP stdio), enables domain-default BM25 relevance (`ARGO_RELEVANCE_BM25`) on academic and medical pools (SciFact +17.8% / NFCorpus +2.3% nDCG@10, with anti-stuffing and anchor guards), adds staged deep research with counter-evidence protection, ships two new keyless sources (`youtube` and `appstore`, total 316), standardizes `content_trust: "untrusted"`, `next_actions`, and `grounding_delta` across CLI and MCP, fixes finance routing against city-name geo hijacks (1 quote → 5–8 results) with policy-aware combo cache invalidation, adopts DSH plugin PR #61/#62 (thanks @OMSociety), and adds `mcpName` for Official MCP Registry verification.
 
@@ -248,6 +251,10 @@ v2.20.0 shifts the focus from capability expansion to underlying reliability —
 v2.19.0 delivers Agent-native compact YAML output (`argo search --yaml`, reducing payload size by 39.8%–46.7% with lossless evidence) and offline `--schema` self-description; upgrades local code search with identifier-aware full-text indexing (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1 symbol hits), core-definition ranking, `--block` one-hop enclosing boundaries (-47.5% latency), and syntax-aware structural matching (`ast-grep` optional); adds `argo table` read-only SQL analytics with PDF table extraction and local image indexing (`ARGO_LOCAL_IMAGE=1`); fixes hot-topic aggregation issues, polishes the DSH plugin (`plugin-fast-adapt` continuous adaptation), and strengthens cross-platform launching and release preflight.
 
 v2.18.0 unifies Agent-first entrypoints, specialized URL fetching, and community social-retrieval upgrades: adds `--agent` and `--intent` routing (`intent_router.py`), unified URL dispatch (`fetch_dispatch.py` for WeChat, X tweets, arXiv papers, and PDFs), modular `local-seek` (`--outline` spans and `--symbol-body` one-hop reads) wired directly into Argo Workbench (`/argo/api/local-inspect` and `/argo/api/note-study`), L2 change-aware test selection (`affected_tests.py`), and four community PRs from `@OMSociety` (#52/#53/#54/#55: exact Zhihu answer fetch with `--answer-offset`, verified X keyword routing &amp; single-tweet FxTwitter fallback bringing total sources to 314, agent-tier image metadata retention, and DSH lock directory initialization).
+
+### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
+
+See [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
 
