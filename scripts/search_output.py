@@ -60,6 +60,9 @@ def _warn(message: str) -> None:
     logging.getLogger("unified_search").warning(message)
 
 
+_RESULT_SECURITY_FIELDS = ("title", "snippet", "summary")
+_SECURITY_UNAVAILABLE_TEXT = "[内容风险检测不可用，已隔离]"
+
 _AGENT_RESULT_FIELDS = (
     "title", "url", "snippet", "source", "score", "ref",
     "published_at", "fetch_suggested", "full_text_url",
@@ -913,27 +916,31 @@ def shape_response(ctx: _ShapeContext, result: dict[str, Any]) -> dict[str, Any]
                 _r["snippet"] = clean_snippet(_r["snippet"])
     except Exception as e:
         _log(f"摘要清洗跳过: {type(e).__name__}")
-    # 内容安全检测：标题/摘要是模型最容易直接采信并执行的文本，而它们此前
-    # 只剥边界标记（贴标签）不做安检。命中门禁的字段用清洗后文本替换并打标，
-    # 与 fetch_quality 共用同一引擎，避免「抓取正文防、结果摘要不防」的断层。
-    try:
-        from content_security import scrub_to_dict
-        for _r in (result.get("results") or []):
-            if not isinstance(_r, dict):
+    # 内容安全检测：标题、摘要与核验 summary 都是模型容易直接采信的文本。
+    # 命中门禁时替换为清洗稿；检测器不可用时隔离原文，不能 fail-open。
+    for _r in (result.get("results") or []):
+        if not isinstance(_r, dict):
+            continue
+        _hit = False
+        for _k in _RESULT_SECURITY_FIELDS:
+            _v = _r.get(_k)
+            if not isinstance(_v, str) or not _v:
                 continue
-            _hit = False
-            for _k in ("title", "snippet"):
-                _v = _r.get(_k)
-                if not isinstance(_v, str) or not _v:
-                    continue
+            try:
+                from content_security import scrub_to_dict
                 _sec = scrub_to_dict(_v)
-                if _sec.get("quarantined") and _sec.get("cleaned_content") is not None:
-                    _r[_k] = _sec["cleaned_content"]
-                    _hit = True
-            if _hit:
-                _r["content_quarantined"] = True
-    except Exception as e:
-        _log(f"结果内容安全检测跳过: {type(e).__name__}")
+                _quarantined = bool(_sec.get("quarantined"))
+                _cleaned = _sec.get("cleaned_content")
+            except Exception as e:
+                _r[_k] = _SECURITY_UNAVAILABLE_TEXT
+                _hit = True
+                _log(f"结果内容安全检测失败，已隔离 {_k}: {type(e).__name__}")
+                continue
+            if _quarantined:
+                _r[_k] = _cleaned if _cleaned is not None else _SECURITY_UNAVAILABLE_TEXT
+                _hit = True
+        if _hit:
+            _r["content_quarantined"] = True
     # 信任级别与边界清洗：所有入口（full/agent/MCP）共用同一个收口，
     # 避免 CLI/agent 档带 content_trust 却未剥离网页自带的 </untrusted-web-content>。
     try:

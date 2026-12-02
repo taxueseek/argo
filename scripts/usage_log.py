@@ -193,16 +193,12 @@ def _sanitize_record(record: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(record, dict):
         return {}
     clean = dict(record)
-    try:
-        from secret_guard import redact_data
-        clean = redact_data(clean)
-    except ImportError:
-        pass  # 脱敏模块缺失时退回原文本与可选掩码
-    try:
-        from usage_privacy import scrub_data
-        clean = scrub_data(clean)
-    except ImportError:
-        pass
+    # 脱敏是落盘边界的前置条件：模块缺失或运行异常都交给 emit 拒写，
+    # 不能退回原始记录。
+    from secret_guard import redact_data
+    clean = redact_data(clean)
+    from usage_privacy import scrub_data
+    clean = scrub_data(clean)
     mask = env_flag("ARGO_USAGE_LOG_MASK", default=False)
     for field in ("query", "final_query"):
         val = clean.get(field)
@@ -233,8 +229,8 @@ def emit(stream: str, record: dict[str, Any]) -> bool:
         # 「谁在被命中」失真。route/recovery 的字段形态与测试惯例不同
         # （route 的格式测试本身用 e0..e14 假名），不在这道守卫里。
         return False
-    safe_record = _sanitize_record(record)
     try:
+        safe_record = _sanitize_record(record)
         line = json.dumps(
             {
                 "ts": datetime.now().astimezone().isoformat(timespec="microseconds"),

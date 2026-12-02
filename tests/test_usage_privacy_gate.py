@@ -82,3 +82,18 @@ def test_mask_mode_still_available(tmp_path, monkeypatch):
     rec = json.loads((tmp_path / "usage_log" / "query.jsonl")
                      .read_text(encoding="utf-8").splitlines()[-1])
     assert rec["query"].startswith("[masked:8:") and "北京" not in rec["query"]
+
+
+def test_emit_sanitizer_failure_returns_false_without_writing(tmp_path, monkeypatch):
+    """脱敏器运行时异常不得逃出 emit，也不得把原始记录落盘。"""
+    log_dir = tmp_path / "usage_log"
+    monkeypatch.setenv("ARGO_USAGE_LOG_DIR", str(log_dir))
+    monkeypatch.setenv("ARGO_USAGE_LOG", "1")
+    monkeypatch.setattr(sys, "argv", [str(ROOT / "scripts" / "search_cli.py")])
+
+    def _boom(_data):
+        raise RuntimeError("scrubber down")
+
+    monkeypatch.setattr(usage_privacy, "scrub_data", _boom)
+    assert usage_log.emit("query", {"query": "敏感查询", "engines_used": []}) is False
+    assert not (log_dir / "query.jsonl").exists()
