@@ -44,9 +44,6 @@ def test_deep_parallel_branch_has_tail_grace():
         "deep 档全量并行未传 tail_grace_s：慢源会独占墙钟"
         "（实测 tail_wait 9490ms / 整批 10s）"
     )
-    assert "tail_grace_fn=straggler_tail_fn" in branch, (
-        "deep 档全量并行未传 tail_grace_fn：按引擎分层的尾宽不生效"
-    )
 
 
 def test_biorxiv_keyword_query_short_circuits():

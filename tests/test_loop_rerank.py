@@ -18,8 +18,8 @@ import search_rank  # noqa: E402
 
 
 class TestLoopRerank(unittest.TestCase):
-    def test_default_off_is_bit_exact_passthrough(self) -> None:
-        """默认关闭时 1-pass 行为逐位不变，且 general 域仍返回 None。"""
+    def test_default_on_and_escape_hatch_off_is_bit_exact_passthrough(self) -> None:
+        """默认开启；显式 ARGO_LOOP_RERANK=0 时退回 1-pass 且 general 域返回 None。"""
         docs = [
             ("Python asyncio event loop guide", "Coroutines tasks and futures in Python 3.12."),
             ("Asyncio best practices", "Use TaskGroup and structured concurrency for reliability."),
@@ -29,6 +29,12 @@ class TestLoopRerank(unittest.TestCase):
         ]
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("ARGO_LOOP_RERANK", None)
+            self.assertTrue(loop_rerank.loop_rerank_enabled())
+            scores = rank_signals.ranking_relevance_scores("python asyncio", docs, domain="general")
+            self.assertIsNotNone(scores)
+            assert scores is not None
+            self.assertEqual(len(scores), len(docs))
+        with patch.dict(os.environ, {"ARGO_LOOP_RERANK": "0"}, clear=False):
             self.assertFalse(loop_rerank.loop_rerank_enabled())
             self.assertIsNone(
                 rank_signals.ranking_relevance_scores("python asyncio", docs, domain="general")

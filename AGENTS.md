@@ -38,9 +38,8 @@
 - `ARGO_USAGE_LOG_MASK`：使用日志原文掩码（query/final_query 落盘改存长度与哈希摘要）
 - `ARGO_LOCAL_IMAGE`：本地图片检索。需要 macOS + swiftc + numpy
 - `ARGO_RRF_WEIGHTED`：加权 RRF 融合。默认开；`=0` 作为逃生开关回退等权 RRF
+- `ARGO_LOOP_RERANK`：进程内双遍对比重排（Loop-Rerank + LoopCD）。默认开；`=0` 作为逃生开关回退 1-pass
 - `ARGO_SEMANTIC_EVIDENCE`：可选语义证据层。需配置 key
-- `ARGO_ADAPTIVE_TAIL`：尾宽分层。三轮 A/B 未证实收益，保留用于复现
-- `ARGO_LOOP_RERANK`：进程内双遍对比重排（Loop-Rerank + LoopCD）。默认关，显式 opt-in 保持 1-pass 逐位兼容
 - `ARGO_GENERAL_FALLBACK_STATIC` / `ARGO_GENERAL_FALLBACK_LEGACY`：静态兜底链。
   用于逐位复现历史行为或固定 A/B 臂
 - `ARGO_DAEMON`：search 自动拉起 daemon。显式 opt-in

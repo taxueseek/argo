@@ -804,7 +804,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 
-### 行为调参（42）
+### 行为调参（41）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -825,7 +825,6 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_IMAGE_LOCAL_ROOTS` | 反搜图允许读取的本地目录（`os.pathsep` 分隔） | 默认空=不限目录（本机 CLI 由人直接调用）；MCP 宿主里设成收图目录，模型便只能把落盘的那几张图送去反搜，群消息无法驱动它读任意本地文件 |
 | `ARGO_TRACEMOE_PROXY` | trace.moe 反搜图的出口代理覆盖（api.trace.moe 按出口 IP 限频） | 默认空=直连；共享机场节点被别的客户端打到 429 时设成代理端口 |
 | `ARGO_PAID_BUDGET_BYPASS` | 单次绕过月度预算 | =1 时显式/自动调用都不检查预算；用于临时排障，不改变配置 |
-| `ARGO_ADAPTIVE_TAIL` | 尾宽按 backup 引擎历史 P75 分层（快源等满/慢源早收工） | 默认关；=1 开启（2026-10-16 三轮交错 A/B 未证实收益，墙钟有改善但统计不显著） |
 | `ARGO_TAIL_COMPLETE_S` | 早停后台补全的收割宽限（秒）：弃置引擎宽限内完成则记学习器真实成绩并把交付合并进 L2 缓存 | 默认 3；0=关闭（回到纯丢弃）。CLI 由 atexit 等待、输出已先行；MCP/daemon 常驻进程自然收割。证据见 docs/QUALITY_OF_SLOW_SOURCES.md |
 | `ARGO_ADMISSION_TTL_S` | 引擎准入缓存 TTL（秒） | 默认 1s，控制熔断与探针状态在进程间的同步延迟 |
 | `ARGO_DAEMON` | 允许 search 在 daemon 不在位时自动后台拉起（显式 opt-in） | 默认关；=1 开启。`argo daemon start` 手动启动的实例不受此开关影响；`ARGO_NO_DAEMON=1` 优先 |
@@ -845,7 +844,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_NO_DAEMON` | 关闭 UDS 快路径，search 恒走常态冷进程 | 默认开快路径；=1 关闭 |
 | `ARGO_RELEVANCE_V2` | 相关性算子：CJK 二元组覆盖率 | 默认开；=0 退回旧单字覆盖率 |
 | `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`scripts/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
-| `ARGO_LOOP_RERANK` | 进程内双遍对比重排（Loop-Rerank + LoopCD，`scripts/loop_rerank.py`） | 默认关；=1 开启（BEIR 285 条 qrels 实测 6/6 组 nDCG@10 正增益，general 最高 +4.48 pts，academic 在 BM25 之上再涨 +2.09 pts，额外开销 < 1 ms/q） |
+| `ARGO_LOOP_RERANK` | 进程内双遍对比重排（Loop-Rerank + LoopCD，`scripts/loop_rerank.py`） | 默认开；=0 关闭退回 1-pass（BEIR 285 条 qrels 实测 6/6 组 nDCG@10 正增益，general 最高 +3.70 pts，academic 在 BM25 之上再涨 +2.08 pts，额外开销 < 1 ms/q） |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |

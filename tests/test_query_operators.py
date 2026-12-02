@@ -161,7 +161,6 @@ class TestPrepareMergesExcludeTerms(unittest.TestCase):
                                per_engine_budget_s=8.0, fast_budget_s=6.0,
                                auto_budget_s=10.0, deep_budget_s=15.0,
                                primary_grace_s=1.0, straggler_grace_s=0.5,
-                               straggler_tail_fn=lambda e: 0.5,
                                serial_stagger_s=0.25))
         from search_entry import _SearchRequest  # noqa: F401
         # prepare 的 exclude_terms 落在请求对象上（noise 过滤的输入）

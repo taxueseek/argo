@@ -32,8 +32,8 @@ _MAX_DF_RATIO = 0.60
 
 
 def loop_rerank_enabled() -> bool:
-    """双遍对比重排开关（默认关闭；=1 开启）。"""
-    return env_flag("ARGO_LOOP_RERANK", default=False)
+    """双遍对比重排开关（默认开；=0 关闭退回 1-pass）。"""
+    return env_flag("ARGO_LOOP_RERANK", default=True)
 
 
 def _is_informative_unit(unit: str) -> bool:
