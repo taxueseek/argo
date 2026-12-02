@@ -44,61 +44,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 
-# 引用键：S1、S12（wide ledger）；N、N12（dossier 全局来源）。键内允许一个排版空白（[S 1]）。
-_MARKER_KEY = r"[SN]\s?\d+"
-# 括号组：[S1]、[S1, S2]、[S1-S3]、[S1/S2]、[S1; S2]、[S1 & S2]。findall 取整个组，再拆成键。
-# 包裹符只是排版差异：圆括号 (S1, S2)、全角括号（S1）、全角方括号【S1，S2】里的键同样
-# 能对上账本，按账本核验；此前这些写法整句静默跳过，组内的悬空键（(S1, S99)）直接逃过门禁。
-_MARKER_SEPARATORS = r"\s*[,，/、;；&＆\-–—]\s*"
-_MARKER_RE = re.compile(
-    r"[\[【(（]\s*(" + _MARKER_KEY + r"(?:" + _MARKER_SEPARATORS + _MARKER_KEY + r")*)\s*[\]】)）]",
-    re.I,
+# 规则单一真源：与 packages/dsh-plugin/dsh/cite-rules.json 保持字节一致，
+# 由 tests/test_cite_bind_gate.py 机械门禁兜底，消除双端手工镜像正则漂移。
+_RULES: dict[str, Any] = json.loads(
+    (Path(__file__).resolve().parent / "cite_rules.json").read_text(encoding="utf-8")
 )
-# 形似引用但无法映射到账本键的写法：纯数字方括号，含脚注、区间与各种分隔符
-# （[1]、[^1]、[1, 2]、[1-3]、[1; 2]）。记 needs_review，不静默跳过。
-_UNPARSED_CITE_RE = re.compile(
-    r"\[\s*\^?\d+(?:\s*[,，;；/、\-–—]\s*\^?\d+)*\s*\]",
-    re.I,
-)
+
+_MARKER_KEY = _RULES["marker_key"]
+_MARKER_SEPARATORS = _RULES["marker_separators"]
+_MARKER_RE = re.compile(_RULES["marker_re"], re.I)
+_UNPARSED_CITE_RE = re.compile(_RULES["unparsed_cite_re"], re.I)
+_SENTENCE_SPLIT_RE = re.compile(_RULES["sentence_split_re"], re.I)
+_MARKER_RANGE_RE = re.compile(_RULES["marker_range_re"], re.I)
 # 围栏代码块与行内代码：其中的 arr[1]、[S1] 字面量不是引用断言。
 _CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-
-# 引号内容：中文直角引号、弯引号、英文双引号。单引号与短词组不做数字/引号断言。
-_QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
-
-# 数字与紧邻单位/货币符号一起提取；带年份、百分比、金额、小数、千分位、
-# 版本、比率等完整数字串。负号必须一致：-18% 不得命中 +18% 或 18%，
-# 18% 不得命中 -18%。正号可省略：+18% 与 18% 互相命中。
-# 紧挨数字的连字符若前面还是数字（2024-2025）是区间，不是负号。
-# 多段点号串（12.01.2024、1.2.3）整体成一个 token，不能只取前半段去匹配。
-# 单个数字且后接中文字符/空格的标签型数字（Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
-_NUMBER_RE = re.compile(
-    r"(?:(?<!\d)[+-])?(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*"
-    r"(?:[-–—]\d[\d,]*(?:\.\d+)*)?"
-    r"(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]"
-    r"|million|billion|trillion|thousand|bn|mn|[mbk]\b))?",
-    re.I,
-)
-_MAGNITUDE_WORDS = ("million", "billion", "trillion", "thousand")
-_COMPACT_SUFFIX_RE = re.compile(r"(?i)(?:bn|mn|[mbk])(?![A-Za-z])")
-_RANGE_SPACE_RE = re.compile(r"(?<=\d)\s*([-–—])\s*(?=\d)")
-_NUMERIC_UNITS = "%％亿万千百bpspp倍人元美元件次年月日季度Q"
-# 改变数量级的尾巴。18 不得命中 18%，100 不得命中 100亿。年/月/日/元不在此列。
-_MAGNITUDE_TAIL = set("%％亿万千倍")
+_QUOTE_RE = re.compile(_RULES["quote_re"])
+_NUMBER_RE = re.compile(_RULES["number_re"], re.I)
+_MAGNITUDE_WORDS = tuple(_RULES["magnitude_words"])
+_COMPACT_SUFFIX_RE = re.compile(_RULES["compact_suffix_re"], re.I)
+_RANGE_SPACE_RE = re.compile(_RULES["range_space_re"])
+_NUMERIC_UNITS = _RULES["numeric_units"]
+_MAGNITUDE_TAIL = set(_RULES["magnitude_tail"])
 _SIGNS = set("+-")
 _NUMERIC_LAYOUT_RE = re.compile(
     rf"(?<=[$¥￥€£])[ \t]+(?=[0-9+-])"
     rf"|(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
     rf"|(?<=[{_NUMERIC_UNITS}])[ \t]+(?=[{_NUMERIC_UNITS}])"
 )
-_SIGN_SPACE_RE = re.compile(r"(?<!\d)([+-])[ \t]+(?=[$¥￥€£\d])")
-_CURRENCY_SIGN_RE = re.compile(r"([$¥￥€£])([+-])(?=\d)")
-_UNICODE_MINUS_RE = re.compile(r"[−﹣](?=[$¥￥€£\d])")
-# 千分位逗号：1,000 与 1000 是同一个数，不能因排版差异判伪造。只认「前面是数字、
-# 后面恰好三位且不再跟数字」的逗号，12,34 与 1,0000 这类不成组的写法不动。
-_THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-# 百分号拼写：18 percent / 18 per cent / 18 pct / 18-percent 与 18% 是同一个数。
-_PERCENT_WORD_RE = re.compile(r"(?<=\d)[ \t]*(?:-[ \t]*)?(?:percent|per[ \t]+cent|pct)\b", re.I)
+_SIGN_SPACE_RE = re.compile(_RULES["sign_space_re"])
+_CURRENCY_SIGN_RE = re.compile(_RULES["currency_sign_re"])
+_UNICODE_MINUS_RE = re.compile(_RULES["unicode_minus_re"])
+_THOUSANDS_RE = re.compile(_RULES["thousands_re"])
+_PERCENT_WORD_RE = re.compile(_RULES["percent_word_re"], re.I)
+_LABEL_CONTEXT_RE = re.compile(_RULES["label_context_re"], re.I)
 
 
 def _normalize_numeric_layout(text: str) -> str:
@@ -115,13 +93,6 @@ def _normalize_numeric_layout(text: str) -> str:
     text = _SIGN_SPACE_RE.sub(r"\1", text)
     text = _NUMERIC_LAYOUT_RE.sub("", text)
     return _CURRENCY_SIGN_RE.sub(r"\2\1", text)
-
-# 标签型数字上下文：版本、步骤、序号、章节等非断言数字。
-_LABEL_CONTEXT_RE = re.compile(
-    r"(?:step|version|v|gpt|claude|ieee|iso|rfc|http|https|第|章节|页|图|表|条|款|项|公司|型号|编号|"
-    r"code|model|api|sdk|python|node|java|chrome|windows|ios|android)\s*[-#]?\s*$",
-    re.I,
-)
 
 VERDICT_UNSUPPORTED = engine_states.PROBE_UNSUPPORTED
 
@@ -157,12 +128,7 @@ def _sentences(text: str) -> list[str]:
 
     分号落在引用组内部（[S1; S2]、[S1; S2; S3]、[1; 2; 3]）时不切：切开后两半都认不出，
     整组静默跳过，组内的悬空键 [S1; S99; S2] 会逃过门禁。"""
-    chunks = re.split(
-        r"(?<=[。！？!?\n])|(?<=[;；])(?!\s*(?:[SN]\s?|\^)?\d+(?:\s*[,，/、;；&＆\-–—]\s*(?:[SN]\s?|\^)?\d+)*\s*[\]】)）])",
-        text,
-        flags=re.I,
-    )
-    return [s.strip() for s in chunks if s.strip()]
+    return [s.strip() for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]
 
 
 def _is_label_like(sentence: str, start: int, end: int) -> bool:
@@ -206,9 +172,6 @@ def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | Non
         if str(source.get("key") or "").upper() == key:
             return source
     return None
-
-
-_MARKER_RANGE_RE = re.compile(r"([SN])\s?(\d+)(?:\s*[-–—]\s*([SN])\s?(\d+))?", re.I)
 
 
 def _unique_markers(sentence: str) -> list[str]:

@@ -576,6 +576,18 @@ class TestCiteBindStructuralParityAndEdges(unittest.TestCase):
                 self.assertEqual(py_hard, expected_hard, f"Python mismatch on {name}")
                 self.assertEqual(node_results[name], expected_hard, f"Node mismatch on {name}")
 
+    def test_cite_rules_single_source_zero_drift(self) -> None:
+        """Python 与 DSH 插件共用同一份 cite_rules.json 声明，防止双端手工镜像正则再次漂移。"""
+        py_rules = ROOT / "scripts" / "cite_rules.json"
+        js_rules = ROOT / "packages" / "dsh-plugin" / "dsh" / "cite-rules.json"
+        self.assertTrue(py_rules.exists(), "缺少 scripts/cite_rules.json")
+        self.assertTrue(js_rules.exists(), "缺少 packages/dsh-plugin/dsh/cite-rules.json")
+        self.assertEqual(
+            py_rules.read_text(encoding="utf-8"),
+            js_rules.read_text(encoding="utf-8"),
+            "scripts/cite_rules.json 与 packages/dsh-plugin/dsh/cite-rules.json 发生漂移，请同步更新两份真源",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

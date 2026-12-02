@@ -536,90 +536,48 @@ def _parse_lines(raw: str) -> list[str]:
     return [line.strip() for line in raw.splitlines() if line.strip()][:12]
 
 
-def cmd_merge(args: argparse.Namespace) -> int:
-    tracks = normalize_tracks(args.tracks, 9) if args.tracks else []
-    run_dir = Path(args.run_dir).expanduser()
-    results = load_track_results(run_dir, tracks or None)
-    sources, ledger = build_ledger(results)
-    # 来源独立性审计默认开启：只下调虚假共识，真正独立来源行为不变。
-    independence = cluster_sources(sources)
-    annotate_source_independence(ledger, independence)
+def _write_json_atomic(path: Path, payload: Any, *, indent: int | None = 2) -> None:
+    """原子写 JSON 文件（写临时文件后 rename 覆盖，避免半写盘）。"""
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=indent), encoding="utf-8")
+    tmp.replace(path)
 
-    caveats: list[str] = []
-    unanswered: list[str] = []
+
+def _load_synthesis_inputs(
+    args: argparse.Namespace,
+) -> tuple[str, str, list[str], list[str]] | None:
+    """加载综合正文、摘要、caveats 与 unanswered；文件不可读或非法 JSON 返回 None。"""
     summary = args.summary or ""
     answer = args.answer or ""
-    if args.synthesis:
-        try:
-            raw = Path(args.synthesis).expanduser().read_text(encoding="utf-8")
-        except OSError as exc:
-            print(f"wide_research: synthesis 文件不可读: {exc}", file=sys.stderr)
-            return 2
-        try:
-            synth = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            print(f"wide_research: synthesis 不是合法 JSON: {exc}", file=sys.stderr)
-            return 2
-        summary = _clip(synth.get("executive_summary") or synth.get("executiveSummary"), CLIP["summary"]) or summary
-        answer = str(synth.get("answer") or answer)
-        caveats = [str(c)[:CLIP["disagreement"]] for c in (synth.get("caveats") or [])[:12]]
-        unanswered = [str(c)[:CLIP["gap"]] for c in (synth.get("unanswered_questions") or synth.get("unansweredQuestions") or [])[:12]]
-    else:
-        caveats = _parse_lines(args.caveats)
-        unanswered = _parse_lines(args.unanswered)
-
-    # 门禁必须核即将落盘的正文。未给 answer 时，报告会回退成轨道摘要；
-    # 若先核空 answer，轨道摘要里的悬空引用会在已通过的门禁后面进报告。
-    pointer_only = bool(getattr(args, "pointer_only", False))
-    write_report = bool(args.write_report or pointer_only)
-    if write_report and not answer:
-        answer = "\n\n".join(
-            f"### {row['track_id']}\n{row['summary']}"
-            + ("".join(f"\n- {f}" for f in row["findings"]))
-            for row in ledger if not row["error"]
-        )
-
-    cite_bind: dict[str, Any] | None = None
-    cite_bind_path: str | None = None
-    if getattr(args, "cite_bind", False):
-        # 正文按句复核，含无锚点叙述。caveat 与未决项会进落盘报告，只并入硬失败
-        # 和看不懂的写法；「见 [S1]」这种纯叙述不把已通过的正文降到 medium。
-        primary = check_report("\n".join(p for p in (summary, answer) if p), sources)
-        appendix = "\n".join([*caveats, *unanswered])
-        cite_bind = combine_reports(
-            primary,
-            check_report(appendix, sources, review_narrative=False) if appendix.strip() else None,
-        )
-        bind_file = run_dir / "cite-bind.json"
-        try:
-            tmp_bind = bind_file.with_suffix(".json.tmp")
-            tmp_bind.write_text(json.dumps(cite_bind, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp_bind.replace(bind_file)
-            cite_bind_path = str(bind_file)
-        except OSError as exc:
-            print(f"wide_research: 引用绑定结果写盘失败: {exc}", file=sys.stderr)
-            return 2
-
-    # 独立性明细落盘供复核；pointer 输出只带统计，不把聚类明细灌回主会话。
-    independence_path: str | None = None
-    ind_file = run_dir / "source-independence.json"
+    if not args.synthesis:
+        return summary, answer, _parse_lines(args.caveats), _parse_lines(args.unanswered)
     try:
-        tmp_ind = ind_file.with_suffix(".json.tmp")
-        tmp_ind.write_text(json.dumps(independence, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp_ind.replace(ind_file)
-        independence_path = str(ind_file)
+        raw = Path(args.synthesis).expanduser().read_text(encoding="utf-8")
     except OSError as exc:
-        print(f"wide_research: 来源独立性审计结果写盘失败: {exc}", file=sys.stderr)
-        return 2
-    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind, independence)
+        print(f"wide_research: synthesis 文件不可读: {exc}", file=sys.stderr)
+        return None
+    try:
+        synth = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"wide_research: synthesis 不是合法 JSON: {exc}", file=sys.stderr)
+        return None
+    summary = _clip(synth.get("executive_summary") or synth.get("executiveSummary"), CLIP["summary"]) or summary
+    answer = str(synth.get("answer") or answer)
+    caveats = [str(c)[:CLIP["disagreement"]] for c in (synth.get("caveats") or [])[:12]]
+    unanswered = [
+        str(c)[:CLIP["gap"]]
+        for c in (synth.get("unanswered_questions") or synth.get("unansweredQuestions") or [])[:12]
+    ]
+    return summary, answer, caveats, unanswered
 
-    # 覆盖停滞传感器接线（波次收尾 = 每次 merge 记一轮）：经 run_dir 状态文件
-    # 跨轮续算，gate 本体（evaluate_gates/evaluate_dossier_gates）零改动。
-    # 典型编排里 follow-up 只有补漏一轮，故阈值取 1——补漏轮零新增证据即
-    # 建议停止扩展检索。
-    # 进展判据映射（对齐传感器「重复不算进展」铁律）：opened=账本来源 URL、
-    # facts=findings。刻意不含完成轨 id：补漏轨是新 id 但复述旧证据时，
-    # 轨号增长不等于覆盖增长，判停滞必须只看证据增量。
+
+def _update_coverage_stall(
+    run_dir: Path,
+    sources: list[dict[str, Any]],
+    ledger: list[dict[str, Any]],
+    gates: dict[str, Any],
+) -> dict[str, Any]:
+    """跨轮续算覆盖停滞传感器；重渲染（无新轨且无新证据）不计停滞。"""
     stall_path = run_dir / "stall_state.json"
     tracker = CoverageStallTracker(max_stalled_rounds=1)
     saved_state: dict[str, Any] | None = None
@@ -631,23 +589,15 @@ def cmd_merge(args: argparse.Namespace) -> int:
             print(f"wide_research: 停滞状态文件不可读，按新传感器续算: {exc}", file=sys.stderr)
             saved_state = None
 
-    # 计轮判据：有新轨文件**或**新证据才算扩展轮；两者皆无 = 同证据重渲染
-    # （重复 merge 渲染账本/报告/定稿），不计数不计停滞。2026-11-29 探针
-    # 实锤的误报类：重渲染被当零进展轮会误报 coverage_stalled 并错降 cap，
-    # 且停滞触发过之后 synthesis 定稿会继承降档。按内容判定比 f34369a 的
-    # 「带 --synthesis 才豁免」更准——重渲染是否豁免与是否带 synthesis 无关，
-    # 补漏轮（新轨 + 旧证据）仍照常计轮报停滞，合法停滞在重渲染中如实保留。
-    if saved_state is not None:
-        seen_urls = set(saved_state.get("seen_opened") or [])
-        seen_facts = set(saved_state.get("seen_facts") or [])
-        seen_tracks = set(saved_state.get("seen_tracks") or [])
-        is_rerender = (
-            {row["track_id"] for row in ledger} <= seen_tracks
-            and {s.get("url") for s in sources if s.get("url")} <= seen_urls
-            and {f for row in ledger for f in row["findings"]} <= seen_facts
-        )
-    else:
-        is_rerender = False
+    track_ids = {row["track_id"] for row in ledger}
+    urls = {s.get("url") for s in sources if s.get("url")}
+    facts = {f for row in ledger for f in row["findings"]}
+    is_rerender = (
+        saved_state is not None
+        and track_ids <= set(saved_state.get("seen_tracks") or [])
+        and urls <= set(saved_state.get("seen_opened") or [])
+        and facts <= set(saved_state.get("seen_facts") or [])
+    )
 
     if is_rerender:
         snap = tracker.export_state()
@@ -670,18 +620,12 @@ def cmd_merge(args: argparse.Namespace) -> int:
         )
         try:
             blob = tracker.export_state()
-            # seen_tracks 旁路键：计轮判据的「新轨文件」一半。restore_state
-            # 只读已知键，旧格式文件缺此键 → 首轮按扩展轮处理，向后兼容。
-            blob["seen_tracks"] = sorted({row["track_id"] for row in ledger})
-            tmp_stall = stall_path.with_suffix(".json.tmp")
-            tmp_stall.write_text(json.dumps(blob, ensure_ascii=False),
-                                 encoding="utf-8")
-            tmp_stall.replace(stall_path)
+            blob["seen_tracks"] = sorted(track_ids)
+            _write_json_atomic(stall_path, blob, indent=None)
         except OSError as exc:
             print(f"wide_research: 停滞状态写盘失败（本轮不跨轮续算）: {exc}", file=sys.stderr)
+
     if stall_state.get("stop_recommended") and any(not row["error"] for row in ledger):
-        # 全失败轨（零完成轨）不报停滞：那已是 no_completed_tracks 失败闸的
-        # 领域，报「停止扩展」会误导编排器跳过对失败轨的补漏重试。
         gates["warnings"].append({
             "id": "coverage_stalled",
             "detail": (
@@ -691,6 +635,61 @@ def cmd_merge(args: argparse.Namespace) -> int:
         })
         if not gates["failures"]:
             gates["conclusion_cap"] = engine_states.CONCLUSION_CAP_MEDIUM
+    return stall_state
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
+    tracks = normalize_tracks(args.tracks, 9) if args.tracks else []
+    run_dir = Path(args.run_dir).expanduser()
+    results = load_track_results(run_dir, tracks or None)
+    sources, ledger = build_ledger(results)
+    # 来源独立性审计默认开启：只下调虚假共识，真正独立来源行为不变。
+    independence = cluster_sources(sources)
+    annotate_source_independence(ledger, independence)
+
+    loaded = _load_synthesis_inputs(args)
+    if loaded is None:
+        return 2
+    summary, answer, caveats, unanswered = loaded
+
+    # 门禁必须核即将落盘的正文；未给 answer 时回退轨道摘要，再跑引用核验。
+    pointer_only = bool(getattr(args, "pointer_only", False))
+    write_report = bool(args.write_report or pointer_only)
+    if write_report and not answer:
+        answer = "\n\n".join(
+            f"### {row['track_id']}\n{row['summary']}"
+            + ("".join(f"\n- {f}" for f in row["findings"]))
+            for row in ledger if not row["error"]
+        )
+
+    cite_bind: dict[str, Any] | None = None
+    cite_bind_path: str | None = None
+    if getattr(args, "cite_bind", False):
+        primary = check_report("\n".join(p for p in (summary, answer) if p), sources)
+        appendix = "\n".join([*caveats, *unanswered])
+        cite_bind = combine_reports(
+            primary,
+            check_report(appendix, sources, review_narrative=False) if appendix.strip() else None,
+        )
+        bind_file = run_dir / "cite-bind.json"
+        try:
+            _write_json_atomic(bind_file, cite_bind)
+            cite_bind_path = str(bind_file)
+        except OSError as exc:
+            print(f"wide_research: 引用绑定结果写盘失败: {exc}", file=sys.stderr)
+            return 2
+
+    independence_path: str | None = None
+    ind_file = run_dir / "source-independence.json"
+    try:
+        _write_json_atomic(ind_file, independence)
+        independence_path = str(ind_file)
+    except OSError as exc:
+        print(f"wide_research: 来源独立性审计结果写盘失败: {exc}", file=sys.stderr)
+        return 2
+
+    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind, independence)
+    stall_state = _update_coverage_stall(run_dir, sources, ledger, gates)
 
     warnings = [w["detail"] for w in gates["warnings"]]
     report = ""
@@ -709,17 +708,13 @@ def cmd_merge(args: argparse.Namespace) -> int:
         )
         report_path = persist_report(run_dir, args.question or "wide-research", report)
 
-    independence_stats = {
-        "score": independence["total_independence"],
-        "cluster_count": independence["independent_cluster_count"],
-    }
     stats = {
         "plannedTracks": len(ledger),
         "completedTracks": sum(1 for r in ledger if not r["error"]),
         "failedTracks": sum(1 for r in ledger if r["error"]),
         "sourceCount": len(sources),
-        "independentSourceScore": independence_stats["score"],
-        "independentClusters": independence_stats["cluster_count"],
+        "independentSourceScore": independence["total_independence"],
+        "independentClusters": independence["independent_cluster_count"],
     }
     if pointer_only and report_path:
         print(dumps({
