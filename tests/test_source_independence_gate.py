@@ -333,6 +333,36 @@ class TestEnglishWireHead(unittest.TestCase):
         # 对照：开头结尾都没有标记 → 不亮
         self.assertFalse(_has_wire_signal({"claim": cn, "excerpt": "更多细节请参阅官方公告。"}))
 
+    def test_city_date_english_wire_dateline_is_recognized(self):
+        """标准英文通讯社电头「CITY, Date (Reuters) -」/「NEW YORK (AP) —」应触发弱信号。"""
+        for head in (
+            "LONDON, Dec 1 (Reuters) - Global chip sales rose 18%.",
+            "NEW YORK (AP) — Markets rallied on Tuesday.",
+            "PARIS, Jan 12 (AFP) - Talks resumed in Geneva.",
+            "TOKYO (Kyodo) - The central bank held rates steady.",
+        ):
+            with self.subTest(head=head):
+                self.assertTrue(_has_wire_signal({"claim": "", "excerpt": head}))
+        # 普通括号提及机构名但不带电头破折号 → 不误亮
+        self.assertFalse(_has_wire_signal({"claim": "The report cited (Reuters) in its appendix.", "excerpt": ""}))
+
+    def test_placeholder_excerpt_does_not_collapse_independent_sources(self):
+        """默认占位符 'No excerpt supplied.' 不得让不同独立来源在 exact_text 里误聚为一簇。"""
+        sources = [
+            {"key": "S1", "url": "https://a.example/1", "claim": "Short", "excerpt": "No excerpt supplied."},
+            {"key": "S2", "url": "https://b.example/2", "claim": "Short", "excerpt": "No excerpt supplied."},
+        ]
+        result = cluster_sources(sources)
+        self.assertEqual(result["independent_cluster_count"], 2)
+
+    def test_exact_text_is_case_insensitive(self):
+        sources = [
+            {"key": "S1", "url": "https://a.example/1", "claim": "Revenue rose 18% YoY", "excerpt": ""},
+            {"key": "S2", "url": "https://b.example/2", "claim": "revenue rose 18% yoy", "excerpt": ""},
+        ]
+        result = cluster_sources(sources)
+        self.assertEqual(result["independent_cluster_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

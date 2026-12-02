@@ -73,10 +73,11 @@ _QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{2,})\"")
 # 多段点号串（12.01.2024、1.2.3）整体成一个 token，不能只取前半段去匹配。
 # 单个数字且后接中文字符/空格的标签型数字（Step 1、GPT-4、第 1 页）由 _is_label_like 排除。
 _NUMBER_RE = re.compile(
-    r"(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*"
+    r"(?:(?<!\d)[+-])?(?:[$¥￥€£]\s*)?(?:(?<!\d)[+-])?\d[\d,]*(?:\.\d+)*"
     r"(?:[-–—]\d[\d,]*(?:\.\d+)*)?"
     r"(?:\s*(?:%|％|亿|万|千|万分之|个百分点|pp|bps|倍|人|元|美元|件|次|年|月|日|季度|Q[1-4]"
-    r"|million|billion|trillion|thousand|bn|mn|[mbk]\b))?"
+    r"|million|billion|trillion|thousand|bn|mn|[mbk]\b))?",
+    re.I,
 )
 _MAGNITUDE_WORDS = ("million", "billion", "trillion", "thousand")
 _COMPACT_SUFFIX_RE = re.compile(r"(?i)(?:bn|mn|[mbk])(?![A-Za-z])")
@@ -86,11 +87,13 @@ _NUMERIC_UNITS = "%％亿万千百bpspp倍人元美元件次年月日季度Q"
 _MAGNITUDE_TAIL = set("%％亿万千倍")
 _SIGNS = set("+-")
 _NUMERIC_LAYOUT_RE = re.compile(
-    rf"(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
+    rf"(?<=[$¥￥€£])[ \t]+(?=[0-9+-])"
+    rf"|(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
     rf"|(?<=[{_NUMERIC_UNITS}])[ \t]+(?=[{_NUMERIC_UNITS}])"
 )
-_SIGN_SPACE_RE = re.compile(r"(?<!\d)([+-])[ \t]+(?=\d)")
-_UNICODE_MINUS_RE = re.compile(r"[−﹣](?=\d)")
+_SIGN_SPACE_RE = re.compile(r"(?<!\d)([+-])[ \t]+(?=[$¥￥€£\d])")
+_CURRENCY_SIGN_RE = re.compile(r"([$¥￥€£])([+-])(?=\d)")
+_UNICODE_MINUS_RE = re.compile(r"[−﹣](?=[$¥￥€£\d])")
 # 千分位逗号：1,000 与 1000 是同一个数，不能因排版差异判伪造。只认「前面是数字、
 # 后面恰好三位且不再跟数字」的逗号，12,34 与 1,0000 这类不成组的写法不动。
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
@@ -110,7 +113,8 @@ def _normalize_numeric_layout(text: str) -> str:
     # 先收区间空白，避免「2024 - 2025」被收成负数 -2025。
     text = _RANGE_SPACE_RE.sub(r"\1", text)
     text = _SIGN_SPACE_RE.sub(r"\1", text)
-    return _NUMERIC_LAYOUT_RE.sub("", text)
+    text = _NUMERIC_LAYOUT_RE.sub("", text)
+    return _CURRENCY_SIGN_RE.sub(r"\2\1", text)
 
 # 标签型数字上下文：版本、步骤、序号、章节等非断言数字。
 _LABEL_CONTEXT_RE = re.compile(
@@ -151,9 +155,13 @@ def _source_text(source: dict[str, Any]) -> str:
 def _sentences(text: str) -> list[str]:
     """按中英文句末标点切句，保留引用标记所在的完整句。
 
-    分号落在引用组内部（[S1; S2]、[1; 2]）时不切：切开后两半都认不出，整组静默跳过，
-    组内的悬空键 [S99; S1] 会逃过门禁。"""
-    chunks = re.split(r"(?<=[。！？!?\n])|(?<=[;；])(?!\s*(?:[SN]\s?)?\d+\s*[\]】)）])", text, flags=re.I)
+    分号落在引用组内部（[S1; S2]、[S1; S2; S3]、[1; 2; 3]）时不切：切开后两半都认不出，
+    整组静默跳过，组内的悬空键 [S1; S99; S2] 会逃过门禁。"""
+    chunks = re.split(
+        r"(?<=[。！？!?\n])|(?<=[;；])(?!\s*(?:[SN]\s?|\^)?\d+(?:\s*[,，/、;；&＆\-–—]\s*(?:[SN]\s?|\^)?\d+)*\s*[\]】)）])",
+        text,
+        flags=re.I,
+    )
     return [s.strip() for s in chunks if s.strip()]
 
 
@@ -200,14 +208,29 @@ def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | Non
     return None
 
 
+_MARKER_RANGE_RE = re.compile(r"([SN])\s?(\d+)(?:\s*[-–—]\s*([SN])\s?(\d+))?", re.I)
+
+
 def _unique_markers(sentence: str) -> list[str]:
-    """拆出句内全部引用键；括号组 [S1, S2] / (S1; S2) 拆成 S1、S2 两个键。"""
+    """拆出句内全部引用键；括号组 [S1, S2] / (S1; S2) 拆成各键，升序范围 [S1-S3] 展开中间键。"""
     markers: list[str] = []
     for group in _MARKER_RE.findall(sentence):
-        for raw in re.findall(_MARKER_KEY, group, re.I):
-            key = re.sub(r"\s+", "", raw).upper()
-            if key not in markers:
-                markers.append(key)
+        for match in _MARKER_RANGE_RE.finditer(group):
+            p1, n1_s, p2, n2_s = match.groups()
+            p1 = p1.upper()
+            n1 = int(n1_s)
+            if p2 and n2_s:
+                p2 = p2.upper()
+                n2 = int(n2_s)
+                if p1 == p2 and 0 < n2 - n1 <= 20:
+                    expanded = [f"{p1}{k}" for k in range(n1, n2 + 1)]
+                else:
+                    expanded = [f"{p1}{n1}", f"{p2}{n2}"]
+            else:
+                expanded = [f"{p1}{n1}"]
+            for key in expanded:
+                if key not in markers:
+                    markers.append(key)
     return markers
 
 
@@ -223,8 +246,9 @@ def _magnitude_extension(body: str, probe: str, after: str, after_at: int) -> bo
     if after.isalpha() and _COMPACT_SUFFIX_RE.search(probe[-3:]):
         return True
     word_at = after_at + 1 if after == " " else after_at
+    probe_lower = probe.lower()
     for word in _MAGNITUDE_WORDS:
-        if body.startswith(word, word_at) and not probe.lower().endswith(word):
+        if body[word_at:word_at + len(word)].lower() == word and not probe_lower.endswith(word):
             end = word_at + len(word)
             if end == len(body) or not body[end].isalpha():
                 return True
@@ -243,9 +267,11 @@ def _contains_number(body: str, token: str) -> bool:
     probe = token[1:] if token[:1] in _SIGNS else token
     if not probe:
         return False
+    body_lower = body.lower()
+    probe_lower = probe.lower()
     start = 0
     while True:
-        index = body.find(probe, start)
+        index = body_lower.find(probe_lower, start)
         if index < 0:
             return False
         before = body[index - 1] if index else ""
@@ -272,8 +298,9 @@ def _anchor_issue(body: str, numeric: list[str], quoted: list[str]) -> tuple[str
     for token in numeric:
         if not _contains_number(body, token):
             return VERDICT_UNSUPPORTED, f"数字串「{token}」未在来源 claim/excerpt 完整出现"
+    quote_body = " ".join(body.split()) if quoted else ""
     for quote in quoted:
-        if quote not in body:
+        if quote not in quote_body:
             return "quote_mismatch", f"引号内容「{_clip(quote, 60)}」未在来源 claim/excerpt 逐字出现"
     return None, ""
 

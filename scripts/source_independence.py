@@ -59,6 +59,8 @@ _WIRE_HEAD_EN_RE = re.compile(
     r"(?:\s*[-–—:|]|\s+(?:reported|news|said|writes?|contributed)\b|\s*$)"
     r"|\(?(?:AP|AFP|ANI|EFE|ANSA|Bloomberg|Associated\s+Press|Agence\s+France-Presse|"
     r"AP\s+News|Bloomberg\s+News|Kyodo\s+News)\)?\s*(?:[-–—:|]|reported\b|said\b)"
+    r"|[A-Z][A-Za-z0-9 .,'-]{1,36}\(\s*(?:Reuters|AP|AFP|ANI|EFE|ANSA|Bloomberg|DPA|TASS|"
+    r"Xinhua|Kyodo|Yonhap|Jiji|Associated\s+Press|Agence\s+France-Presse)\s*\)\s*[-–—:|]"
     r"|(?:According\s+to|Per)\s+(?:Reuters|the\s+AP|AP|AFP|Bloomberg|DPA|TASS|Xinhua|ANI|Kyodo|Yonhap)\b"
     r"|By\s+(?:Reuters|AP|AFP|Bloomberg|Associated\s+Press|TASS|Xinhua)\b)",
     re.I,
@@ -77,12 +79,14 @@ _REPOST_MARKERS_LOWER = tuple(m.lower() for m in _REPOST_MARKERS)
 def _source_text(source: dict[str, Any]) -> str:
     claim = str(source.get("claim") or "")
     excerpt = str(source.get("excerpt") or "")
+    if excerpt.strip() == "No excerpt supplied.":
+        excerpt = ""
     return f"{claim} {excerpt}".strip()
 
 
 def _exact_key(text: str) -> str:
-    """逐字相同的判据：NFKC 后去掉全部空白。短于 8 字不参与，避免「同上」互粘。"""
-    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+    """逐字相同的判据：NFKC + 小写后去掉全部空白。短于 8 字不参与，避免「同上」互粘。"""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).lower()
 
 
 def _has_repost_marker(text: str) -> bool:

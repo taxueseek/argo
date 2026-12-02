@@ -464,5 +464,118 @@ class TestNumericLayoutNormalization(unittest.TestCase):
                 self.assertEqual(result["verdicts"]["unsupported"], 1, text)
 
 
+class TestCiteBindStructuralParityAndEdges(unittest.TestCase):
+    """收口实测暴露的双端漏口，并加 Python ↔ Node 跨语言对拍门禁防镜像漂移。"""
+
+    @staticmethod
+    def _one(claim: str) -> list[dict]:
+        return [{"key": "S1", "url": "https://example.org/x", "claim": claim, "excerpt": ""}]
+
+    def test_uppercase_magnitude_suffix_and_word(self):
+        # 此前 Python _NUMBER_RE 缺 re.I，50M 抽成 50 后被 _magnitude_extension 拒杀
+        ok = check_report("Revenue hit 50M [S1].", self._one("Revenue hit 50M."))
+        self.assertFalse(ok["hard_failure"])
+        self.assertEqual(ok["verdicts"]["auto_pass"], 1)
+        # 大小写不同但量级相同视为一致
+        ci_ok = check_report("Revenue hit 50m [S1].", self._one("Revenue hit 50M."))
+        self.assertFalse(ci_ok["hard_failure"])
+        # 丢掉大写量级词（$50 vs $50 Million）不得漏放
+        dropped = check_report("Revenue hit $50 [S1].", self._one("Revenue hit $50 Million."))
+        self.assertTrue(dropped["hard_failure"])
+        self.assertEqual(dropped["verdicts"]["unsupported"], 1)
+
+    def test_semicolon_three_plus_citation_group_not_split(self):
+        sources = [
+            {"key": "S1", "url": "https://a.example/1", "claim": "营收增长 18%", "excerpt": ""},
+            {"key": "S2", "url": "https://b.example/2", "claim": "其他", "excerpt": ""},
+        ]
+        # 3 键分号组内含悬空键 S99，此前切句正则拦腰截断导致整句被静默跳过
+        res = check_report("营收增长 18% [S1; S99; S2]。", sources)
+        self.assertTrue(res["hard_failure"])
+        self.assertEqual(res["verdicts"]["dangling"], 1)
+
+    def test_range_citation_expands_middle_keys(self):
+        # 中间键 S2 缺账本 → dangling
+        missing = check_report(
+            "结论为 18% [S1-S3]。",
+            [
+                {"key": "S1", "url": "https://a.example/1", "claim": "增长 18%", "excerpt": ""},
+                {"key": "S3", "url": "https://c.example/3", "claim": "其他", "excerpt": ""},
+            ],
+        )
+        self.assertTrue(missing["hard_failure"])
+        self.assertEqual(missing["verdicts"]["dangling"], 1)
+        # 中间键 S2 在账本且包含数字 42% → 正常解析通过
+        present = check_report(
+            "结论为 42% [S1-S3]。",
+            [
+                {"key": "S1", "url": "https://a.example/1", "claim": "foo", "excerpt": ""},
+                {"key": "S2", "url": "https://b.example/2", "claim": "增长 42%", "excerpt": ""},
+                {"key": "S3", "url": "https://c.example/3", "claim": "bar", "excerpt": ""},
+            ],
+        )
+        self.assertFalse(present["hard_failure"])
+        self.assertEqual(present["verdicts"]["auto_pass"], 1)
+
+    def test_negative_currency_and_currency_space(self):
+        # 此前 -$18 在双端均被误判硬失败
+        neg_ok = check_report("Net loss was -$18 [S1].", self._one("Net loss was -$18."))
+        self.assertFalse(neg_ok["hard_failure"])
+        self.assertEqual(neg_ok["verdicts"]["auto_pass"], 1)
+        # 符号翻转 -$18 vs $18 仍判硬失败
+        neg_flip = check_report("Net gain was $18 [S1].", self._one("Net loss was -$18."))
+        self.assertTrue(neg_flip["hard_failure"])
+        # 货币符号与数字间空格按排版归一
+        space_ok = check_report("Cost is $ 100 [S1].", self._one("Cost is $100."))
+        self.assertFalse(space_ok["hard_failure"])
+
+    def test_multiline_source_quote_normalizes_whitespace(self):
+        res = check_report("报告指出「第一行 第二行」[S1]。", self._one("第一行\n第二行"))
+        self.assertFalse(res["hard_failure"])
+        self.assertEqual(res["verdicts"]["auto_pass"], 1)
+
+    def test_python_node_parity_contract(self):
+        """同一组边界样本跑 Python cite_bind 与 Node cite-check，硬失败判定必须一致。"""
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        cases = [
+            ("uppercase_50M_ok", "Revenue hit 50M [S1].", self._one("Revenue hit 50M."), False),
+            ("uppercase_Million_drop", "Revenue hit $50 [S1].", self._one("Revenue hit $50 Million."), True),
+            ("semicolon_3_dangling", "增长 18% [S1; S99; S2]。", self._one("增长 18%"), True),
+            ("range_middle_dangling", "增长 18% [S1-S3]。", [
+                {"key": "S1", "url": "https://a.example/1", "claim": "增长 18%", "excerpt": ""},
+                {"key": "S3", "url": "https://c.example/3", "claim": "其他", "excerpt": ""},
+            ], True),
+            ("neg_dollar_ok", "Net loss was -$18 [S1].", self._one("Net loss was -$18."), False),
+            ("neg_dollar_flip", "Net gain was $18 [S1].", self._one("Net loss was -$18."), True),
+            ("dollar_space_ok", "Cost is $ 100 [S1].", self._one("Cost is $100."), False),
+            ("empty_body_not_hard_fail", "营收增长 18% [S1]。", self._one(""), False),
+            ("multiline_quote_ok", "报告指出「第一行 第二行」[S1]。", self._one("第一行\n第二行"), False),
+        ]
+        node_script = (
+            "import { scanCitations } from './packages/dsh-plugin/dsh/cite-check.js'\n"
+            "import fs from 'node:fs'\n"
+            "const cases = JSON.parse(fs.readFileSync(0, 'utf8'))\n"
+            "const out = cases.map(([name, text, sources]) => {\n"
+            "  const r = scanCitations(text, sources)\n"
+            "  return [name, r.dangling.size > 0 || r.numericMisses.length > 0 || r.quoteMisses.length > 0]\n"
+            "})\n"
+            "console.log(JSON.stringify(out))\n"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", node_script],
+            input=json.dumps([[n, t, s] for n, t, s, _ in cases], ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(ROOT), timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        node_results = dict(json.loads(proc.stdout))
+        for name, text, sources, expected_hard in cases:
+            with self.subTest(case=name):
+                py_hard = check_report(text, sources)["hard_failure"]
+                self.assertEqual(py_hard, expected_hard, f"Python mismatch on {name}")
+                self.assertEqual(node_results[name], expected_hard, f"Node mismatch on {name}")
+
+
 if __name__ == "__main__":
     unittest.main()
