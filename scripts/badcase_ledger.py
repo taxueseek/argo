@@ -252,8 +252,23 @@ def _rows_from_query_log(path: Path) -> list[dict[str, Any]]:
             {str(k): str(v) for k, v in raw_eng_errors.items() if k and v}
             if isinstance(raw_eng_errors, dict) else {}
         )
+        # 调度跳过不是坏例（2026-12-02）：熔断冷却 / 缺密钥 / 预算跳过是调度层
+        # 决定，引擎没被调用。新日志已把它们移到 engine_skips；这里再按同一
+        # 口径清洗存量记录——否则历史 cooldown 噪音会被归成 rate_limited 根因。
+        kinds = [k for k in kinds if k not in _SKIP_ONLY_KINDS]
+        eng_errors = {k: v for k, v in eng_errors.items()
+                      if not v.startswith(_SKIP_ONLY_PREFIXES)}
+        raw_skips = r.get("engine_skips")
+        skips = (
+            {str(k): str(v) for k, v in raw_skips.items() if k and v}
+            if isinstance(raw_skips, dict) else {}
+        )
         errors = (raw_errors if isinstance(raw_errors, list)
                   else ([str(raw_errors)] if raw_errors else []))
+        # 整数计数的 errors 不含文本：清洗后若已无任何真实失败信号，计数本身
+        # 也不构成坏例证据（它数的就是那些调度跳过）。
+        if isinstance(raw_errors, int) and not kinds and not eng_errors:
+            errors = []
         if not errors and not kinds and not eng_errors and r.get("count"):
             continue  # 正常条目不是坏例
         if errors or kinds or eng_errors:
@@ -267,11 +282,20 @@ def _rows_from_query_log(path: Path) -> list[dict[str, Any]]:
                         "engine": ",".join(failed_engs or used[:3]),
                         "detail": " | ".join(parts)})
         else:
+            # 零结果且只有调度跳过：把「谁被跳过、为什么」写进 detail，
+            # 归因层才能把「源被冷却/缺密钥导致零结果」与「真无召回」分开。
+            skip_txt = ",".join(f"{k}={v[:40]}" for k, v in list(skips.items())[:3])
             out.append({"kind": "empty_result", "ts": r.get("ts", ""),
                         "query": r.get("query", ""),
                         "engine": ",".join(used[:3]),
-                        "detail": f"count=0, mode={r.get('mode')}"})
+                        "detail": f"count=0, mode={r.get('mode')}"
+                                  + (f" | skipped: {skip_txt}" if skip_txt else "")})
     return out
+
+
+# 调度层跳过的类别与明细前缀（与 search_attribution.split_called_and_skipped 同口径）
+_SKIP_ONLY_KINDS = frozenset({"cooldown", "dependency", "budget"})
+_SKIP_ONLY_PREFIXES = ("cooldown:", "dependency:", "budget:")
 
 
 def _rows_from_recovery_log(path: Path) -> list[dict[str, Any]]:
@@ -737,6 +761,16 @@ def main(argv: list[str] | None = None) -> int:
     p_lessons.add_argument("--out", default=None,
                            help="写出到文件（默认打印到 stdout）")
     args = ap.parse_args(argv)
+    if args.cmd != "ingest" and not getattr(args, "no_ingest", False):
+        # 读命令先自动入账（2026-12-02）：账本此前只靠手动 ingest，本机实测
+        # 8 天 / 24 笔提交零入账，「同一根因 3 天复发即升级硬规则」的闸门
+        # 整体停摆。读之前顺手把新日志吃进来，失败不拦读（账本仍是旧快照）。
+        try:
+            added = ingest().get("added", 0)
+            if added:
+                print(f"[badcase] 自动入账 {added} 条", file=sys.stderr)
+        except Exception as exc:  # 入账失败不应让 stats/overview 不可用
+            print(f"[badcase] 自动入账失败：{exc}", file=sys.stderr)
     if args.cmd == "ingest":
         print(json.dumps(ingest(), ensure_ascii=False))
     elif args.cmd == "list":

@@ -47,7 +47,8 @@ def top_engine_latency(engine_latency: dict[str, Any] | None,
 
 def usage_log_attribution(engine_latency: dict[str, Any] | None,
                           top_n: int = DEFAULT_TOP_N,
-                          engine_outcomes: Iterable[dict[str, Any]] | None = None
+                          engine_outcomes: Iterable[dict[str, Any]] | None = None,
+                          decision: dict[str, Any] | None = None
                           ) -> dict[str, Any]:
     """usage_log query 流的归因字段（慢源 Top-N + 各引擎交付条数 + 失败归类）。
 
@@ -57,23 +58,88 @@ def usage_log_attribution(engine_latency: dict[str, Any] | None,
     写入点不该跟着长（主管线有模块大小门禁，见模块 docstring）。
 
     失败类别只记「哪类」不记条数，``engine_errors`` 补齐「哪家引擎因何失败」。
+
+    调度跳过不算失败（2026-12-02 日志归因）：``skipped-*`` 结局是调度层的
+    决定（熔断冷却 / 缺密钥 / 预算 / 远端配额标记），引擎根本没被调用。
+    此前它们与真实失败同写进 ``failure_kinds`` / ``engine_errors``，坏例账本
+    把 ``cooldown`` 归成 rate_limited 根因——本机 370 条带错误记录里 79 条
+    是这类自噪音。现在三个字段恒在（schema 稳定），跳过单独落 ``engine_skips``，
+    ``errors`` 只数「被调用且失败」的引擎数。
     """
     outcomes = list(engine_outcomes) if engine_outcomes is not None else None
+    called, skips = split_called_and_skipped(outcomes)
     out: dict[str, Any] = {
         "engine_latency_top": top_engine_latency(engine_latency, top_n),
+        "errors": 0,
+        "failure_kinds": [],
+        "engine_errors": {},
+        "engine_skips": {},
     }
     counts = engine_result_counts(outcomes)
     if counts:
         out["engine_results"] = counts
-    kinds = failure_kinds(outcomes)
-    if kinds:
-        out["failure_kinds"] = kinds
-    errs = engine_errors(outcomes)
-    if errs:
-        out["engine_errors"] = errs
-    statuses = engine_error_status(outcomes)
+    out["failure_kinds"] = failure_kinds(called)
+    errs = engine_errors(called)
+    out["engine_errors"] = errs
+    out["errors"] = len(errs)
+    out["engine_skips"] = engine_skips(skips)
+    statuses = engine_error_status(called)
     if statuses:
         out["engine_error_status"] = statuses
+    out["route"] = route_from_decision(decision)
+    return out
+
+
+def route_from_decision(decision: dict[str, Any] | None) -> dict[str, Any]:
+    """路由决策要点 ``{engine, engines, confidence, domain, lang, reason}``。
+
+    随每条 query 落账（schema v2）：route.jsonl 是 1/20 采样，此前三分之二
+    的查询事后没法回溯「为什么选了这个引擎」。这里只取要点，features 全量
+    仍只在 route 流。
+    """
+    d = decision if isinstance(decision, dict) else {}
+    feats = d.get("features") if isinstance(d.get("features"), dict) else {}
+    engines = d.get("engines") or d.get("engines_combo") or []
+    engines = [str(e) for e in engines][:6] if isinstance(engines, list) else []
+    out = {
+        "engine": d.get("engine") or (engines[0] if engines else None),
+        "engines": engines,
+        "confidence": d.get("confidence"),
+        "domain": d.get("domain"),
+        "lang": feats.get("primary_lang") or feats.get("effective_lang"),
+        "reason": str(d.get("reason") or "")[:120],
+    }
+    return out
+
+
+def split_called_and_skipped(
+    engine_outcomes: Iterable[dict[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """把 outcome 分成「真调用过的」与「被调度跳过的」两组（保序）。"""
+    called: list[dict[str, Any]] = []
+    skips: list[dict[str, Any]] = []
+    for o in (engine_outcomes or []):
+        if not isinstance(o, dict):
+            continue
+        (skips if str(o.get("status") or "").startswith(
+            engine_states.OUTCOME_SKIPPED_PREFIX) else called).append(o)
+    return called, skips
+
+
+def engine_skips(skips: Iterable[dict[str, Any]] | None,
+                 limit: int = 8) -> dict[str, str]:
+    """按引擎提取调度跳过原因 ``{engine: "status: detail"}``（供零结果归因）。"""
+    out: dict[str, str] = {}
+    for o in (skips or []):
+        if not isinstance(o, dict):
+            continue
+        eng = str(o.get("engine") or "").strip()
+        if not eng or eng in out:
+            continue
+        detail = str(o.get("detail") or "").strip()
+        out[eng] = f"{o.get('status')}: {detail[:60]}" if detail else str(o.get("status"))
+        if len(out) >= limit:
+            break
     return out
 
 

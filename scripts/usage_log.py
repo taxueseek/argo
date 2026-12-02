@@ -7,10 +7,24 @@
   - 目录可注入：ARGO_USAGE_LOG_DIR 覆盖（测试隔离），默认 <状态目录>/usage_log/
   - 总开关：ARGO_USAGE_LOG=0 / false 完全关闭
   - 夹具守卫：query 与 cache_hit 流的 engines_used 出现注册表外引擎名即判测试夹具，整条拒写
-  - 脱敏：query 等敏感字段由调用方截断，本模块不放大
+  - 脱敏：密钥明文由 secret_guard.redact_data 擦；个人信息（邮箱/手机/身份证/
+    订单号/家目录/token 链接）由 usage_privacy 默认擦除、保留查询语义；整条
+    哈希掩码是更严的可选项（ARGO_USAGE_LOG_MASK=1）
+  - 评测隔离：入口脚本名含 eval/bench/regression/replay/benchmark/calibrate/
+    probe 的进程整条拒写；进程内可用 suppress() 显式关闭
 
-Schema（每条一行 JSON，UTF-8）：
-  {"ts": "...", "stream": "recovery", "version": 1, ...业务字段}
+Schema v2（2026-12-02，每条一行 JSON，UTF-8；version=2 标识）：
+  {"ts": "...", "stream": "query", "version": 2, ...业务字段}
+  query 流恒在的归因字段（此前有错误才出现，读端要猜字段有没有）：
+    errors          int   「被调用且失败」的引擎数；调度跳过不计
+    failure_kinds   list  失败类别
+    engine_errors   dict  {engine: "category: detail"}  只有真调用过的引擎
+    engine_skips    dict  {engine: "skipped-xxx: detail"} 调度跳过（冷却/缺密钥/预算）
+    route           dict  {engine, engines, confidence, domain, lang, reason}
+                          路由决策要点，随每条 query 落账；route.jsonl 仍是 1/20
+                          采样的详细流，两者字段同源
+  v1 记录（version=1）里 errors 可能是字符串列表、engine_errors 混有调度跳过，
+  读端 badcase_ledger 已按同一口径清洗存量。
 """
 
 from __future__ import annotations
@@ -26,7 +40,7 @@ from typing import Any
 import argo_paths as _paths
 from engine_env import env_flag  # 布尔开关统一判断（见 env_flag 的说明）
 
-_STREAM_VERSION = 1
+_STREAM_VERSION = 2
 
 # 单流体积上限与回缩目标。
 #
@@ -86,7 +100,41 @@ def stream_dir() -> Path:
 
 
 def _enabled() -> bool:
-    return env_flag("ARGO_USAGE_LOG")
+    return not _SUPPRESSED and not _is_eval_entry() and env_flag("ARGO_USAGE_LOG")
+
+
+# ── 评测流量隔离（2026-12-02）─────────────────────────────────────────────
+#
+# why：matrix_search_eval / replay_eval / regression_p0p1 / search_benchmark
+# 这类脚本在同进程里直接调 super_search / execute_search，真实网络调用照常
+# 写进生产 usage_log——本机 query 流里「今日热榜」74 条、「OpenAI」68 条、
+# 「trending」30 条全是评测词，坏例账本与自适应学习都在学评测集。
+# 子进程型的 bench（ab_eval / bench_general_pool）此前靠各自注入
+# ARGO_USAGE_LOG=0，新脚本忘写就漏。这里在唯一落盘口按入口名统一拦：
+# 入口脚本名含 eval / bench / regression / replay / benchmark / calibrate /
+# probe 之一即判评测进程，整条拒写。产品入口（search_cli / mcp_handlers /
+# daemon / research / watch）名字都不含这些词，test_usage_log_eval_isolation
+# 钉住这一点。进程内显式关掉用 suppress()。
+
+_SUPPRESSED = False
+_EVAL_ENTRY_TOKENS = ("eval", "bench", "regression", "replay",
+                     "benchmark", "calibrate", "probe")
+_PRODUCT_ENTRIES = ("search.py", "search_cli.py", "research.py", "mcp_server.py",
+                   "mcp_handlers.py", "daemon.py", "watch.py", "job.py",
+                   "settings_page.py", "local_seek.py", "local_seek_adapter.py",
+                   "x_search.py", "social_research.py")
+
+
+def suppress(flag: bool = True) -> None:
+    """进程内关闭使用日志落盘（评测 / 回放脚本在入口处调用）。"""
+    global _SUPPRESSED
+    _SUPPRESSED = bool(flag)
+
+
+def _is_eval_entry() -> bool:
+    import sys
+    name = os.path.basename(str(sys.argv[0] or "")).lower()
+    return any(tok in name for tok in _EVAL_ENTRY_TOKENS)
 
 
 # 引擎改名前的历史别名（表外但真实）：与 usage_log_clean._ALIAS_KEEP 同一账。
@@ -140,7 +188,8 @@ def _fixture_engines(record: dict[str, Any], stream: str = "query") -> list[str]
 def _sanitize_record(record: dict[str, Any]) -> dict[str, Any]:
     """落盘前脱敏：全记录过 redact_data（密钥明文可能被上游报错回显进
     engine_errors 等自由文本字段——query 两个字段此前单独脱敏是漏口），
-    再按需对 query 原文做不可逆长度+哈希掩码。"""
+    再过 usage_privacy 擦个人信息（默认开），最后按需对 query 原文做不可逆
+    长度+哈希掩码（ARGO_USAGE_LOG_MASK=1，更严的可选项）。"""
     if not isinstance(record, dict):
         return {}
     clean = dict(record)
@@ -149,6 +198,11 @@ def _sanitize_record(record: dict[str, Any]) -> dict[str, Any]:
         clean = redact_data(clean)
     except ImportError:
         pass  # 脱敏模块缺失时退回原文本与可选掩码
+    try:
+        from usage_privacy import scrub_data
+        clean = scrub_data(clean)
+    except ImportError:
+        pass
     mask = env_flag("ARGO_USAGE_LOG_MASK", default=False)
     for field in ("query", "final_query"):
         val = clean.get(field)

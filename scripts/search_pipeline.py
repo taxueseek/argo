@@ -903,8 +903,8 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
                 # 该字段却占 query 流 26.8% 体积（3121 个 URL / 213 KB），且
                 # 9c60ded 又在同一行追加 engine_results，越堆越胖。日志只记有人
                 # 读的事实；真要回放从 --archive 落盘，别在每条查询里带全文。
-                **usage_log_attribution(engine_latency, engine_outcomes=engine_outcomes),
-                "errors": len(_collect_errors(raw_results, engine_outcomes)),
+                **usage_log_attribution(engine_latency, engine_outcomes=engine_outcomes, decision=decision),
+                # errors 计数由 usage_log_attribution 给出（调度跳过落 engine_skips，不算错误）
                 "recovered": bool(recovery_info.get("recovered")) if recovery_info else False,
                 "early_stopped": bool(early_stopped),
                 "depth": depth, "mode": mode, "domain": domain,

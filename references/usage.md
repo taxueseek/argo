@@ -549,7 +549,7 @@ URL 就在 `results[].url` 里（`--fields agent` 也保留），零额外成本
 
 ## 隐私与本地数据（2026-10-29）
 
-- **使用日志默认开、明文落盘**：`<状态目录>/usage_log/query.jsonl` 逐条记录查询原文、引擎、耗时、结果数（`argo stats` 的唯一数据源，也是 `route`/`recovery` 等流的同目录邻居）。个人机无妨；企业/敏感查询一键关闭：`export ARGO_USAGE_LOG=0`（也接受 `false`，`env_flag` 统一解析）。改位置：`ARGO_USAGE_LOG_DIR=<目录>`。关闭后只是 `argo stats` 没有样本，搜索、路由、缓存全部照常。
+- **使用日志默认开、擦个人信息后落盘**：`<状态目录>/usage_log/query.jsonl` 逐条记录查询、引擎、耗时、结果数（`argo stats` 的唯一数据源，也是 `route`/`recovery` 等流的同目录邻居）。落盘前密钥明文过 `secret_guard`，邮箱 / 手机号 / 身份证 / ≥8 位订单号 / 家目录用户名 / 带 token 的链接由 `usage_privacy` 替换成占位符，查询语义保留（2026-12-02 起默认开，无开关）。评测脚本（入口名含 eval / bench / regression / replay / benchmark / calibrate / probe）整条拒写，不混进真实使用账。要求更严时一键关闭：`export ARGO_USAGE_LOG=0`（也接受 `false`，`env_flag` 统一解析）。改位置：`ARGO_USAGE_LOG_DIR=<目录>`。关闭后只是 `argo stats` 没有样本，搜索、路由、缓存全部照常。
 - **密钥**：只从 `~/.config/argo/env`（或 `ARGO_ENV_FILE`）读取；值不回显、不入日志，`paths --check` 只报键名个数。
 - **本机文件检索**：范围 = cwd（home/根目录/argo 安装树自动跳过）；显式 `--include-local` 时「找不到 seek.py」与「宽根跳过」都会给可归因提示，`--json` 下进 `warnings[]`。
 
@@ -766,7 +766,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_SEMANTIC_EVIDENCE` | 可选语义证据层（Gemini Decision 1 / TypeSafe JEV） | 默认关；配置 key 后可选开启 |
 | `ARGO_SERP_GUARD` | SERP 垃圾与壳链结果守卫（过滤无效跳转与空壳） | 默认开；=0 关闭 |
 | `ARGO_USAGE_LOG` | 本地使用日志流（JSONL，stats 统计数据源） | 默认开；=0 整体关闭 |
-| `ARGO_USAGE_LOG_MASK` | 使用日志原文脱敏掩码（仅留长度与 SHA-256 前 12 位摘要） | 默认关；=1 开启（未开启时仍自动过 `secret_guard` 凭据脱敏） |
+| `ARGO_USAGE_LOG_MASK` | 使用日志 query 原文整条哈希掩码（仅留长度与 SHA-256 前 12 位摘要），分析精度归零，只给「连查询词都不能留」的场景 | 默认关；=1 开启。不开时也已默认过 `secret_guard` 凭据脱敏 + `usage_privacy` 个人信息擦除（邮箱/手机/身份证/订单号/家目录/token 链接） |
 | `ARGO_UNPAYWALL_EMAIL` | Unpaywall 学术开放获取 API 的联系人邮箱 | 遵循 polite pool 规范 |
 | `ARGO_VIDEO_ASR_CMD` | 视频语音转写兜底命令模板（无字幕时调用） | 默认空，含 {url} 或自动追加 URL；shlex.split 执行 |
 | `ARGO_WOLFRAM_APPID` | WolframAlpha 知识计算引擎的 AppID | 缺省则跳过该引擎 |
@@ -1000,7 +1000,7 @@ argo quota --refresh  # 跳过 10 分钟缓存
 
 | 流 | 一条 = | 用途 |
 |----|--------|------|
-| `query` | 一次非缓存搜索的总账：query(截断60字)/count/elapsed_ms/engines_used/errors/recovered | 使用统计与命中率 |
+| `query` | 一次非缓存搜索的总账（schema v2）：query(擦个人信息,截断60字)/count/elapsed_ms/engines_used/recovered，归因字段恒在：errors(被调用且失败的引擎数)/failure_kinds/engine_errors({引擎:类别:细节})/engine_skips({引擎:调度跳过原因})/route(引擎组合、置信度、域、语言、理由) | 使用统计、命中率、坏例归因、路由回溯 |
 | `recovery` | 救援链触发概览 | 看救援是否过度 |
 | `route` | 路由采样（域/引擎/置信/语言） | 路由质量分析 |
 | `merge` | 本地数据融合概览 | 数据融合审计 |

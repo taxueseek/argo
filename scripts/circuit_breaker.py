@@ -658,10 +658,20 @@ class CircuitBreaker:
             # 记近期空结果，供基线破位判定（跨查询去重）
             if kind == engine_states.BREAKER_KIND_EMPTY:
                 st["empty_streak"] = int(st.get("empty_streak") or 0) + 1
-                # half_open 探测返回 empty 说明网络已通、只是该查询无结果：
-                # 释放 half_open_probe_at，避免后续不同查询撞 10s/30s half_open_probe_busy。
+                # 半开探测返回 empty 说明网络已通、只是该查询无结果：探测通过，
+                # 直接关闭熔断（2026-12-02 根因修复）。此前只释放
+                # half_open_probe_at 不改状态，引擎永远停在 half_open：此后每次
+                # allow() 都重新抢占探测槽，并发/相邻调用撞 half_open_probe_busy
+                # 并被记成引擎错误——本机快照 7 个引擎卡 14~25 天，日志里 69 条
+                # 假错误。不走 record_success：ever_nonempty 是「交出过非空结果」
+                # 的基线，empty 不是证据，不能污染破位判定。
                 if st.get("state") == engine_states.BREAKER_HALF_OPEN:
+                    st["state"] = engine_states.BREAKER_CLOSED
+                    st["failures"] = 0
+                    st["opens"] = 0
                     st.pop("half_open_probe_at", None)
+                    st.pop("cooldown_until", None)
+                    st["probed_ok_at"] = time.time()
                 fp = ""
                 if query:
                     import hashlib as _hl

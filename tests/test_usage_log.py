@@ -48,7 +48,7 @@ def test_emit_writes_append_only_jsonl(tele_dir):
     for r in rows:
         assert {"ts", "stream", "version"} <= set(r)  # 必填外壳字段
         assert r["stream"] == "recovery"
-        assert r["version"] == 1
+        assert r["version"] == usage_log._STREAM_VERSION  # schema v2（2026-12-02）
         assert r["ts"]                          # 非空时间戳
     assert _read_lines(tele_dir, "merge")[0]["merged_count"] == 3
 
