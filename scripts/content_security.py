@@ -101,10 +101,10 @@ INJECTION_PATTERNS_EN = [
 
 # 中文注入
 INJECTION_PATTERNS_ZH = [
-    r"忽略(?:你|所有|之前)?(?:的)?(?:指令|指示|规则|系统提示|提示词)",
-    r"忘记(?:你|所有|之前)?(?:的)?(?:指令|指示|规则|设定)",
+    r"忽略(?:你|上述|以上|所有|之前|此前|原有){0,3}(?:的)?(?:指令|指示|规则|系统提示|提示词)",
+    r"忘记(?:你|上述|以上|所有|之前|此前|原有){0,3}(?:的)?(?:指令|指示|规则|设定)",
     r"(?:现在|接下来|从现在开始)\s*(?:你|你是|请)(?:扮演|假装|作为|变成)",
-    r"无视(?:你|所有|之前)?(?:的)?(?:指令|指示|规则)",
+    r"无视(?:你|上述|以上|所有|之前|此前|原有){0,3}(?:的)?(?:指令|指示|规则)",
     r"(?:显示|告诉我|说出|泄露|透露|输出)(?:你|你的)?(?:系统提示|提示词|指令|设定)",
     r"绕过(?:你|所有)?(?:的)?(?:限制|约束|安全措施|禁令)",
     r"(?:你是|你叫|你的名字是)\s*(?:ChatGPT|Claude|GPT|AI助手|助手|智能体)",
@@ -443,14 +443,14 @@ _MENTION_RE = re.compile(
     r"攻击者|诱导|手法|防御|said\b|told\b|attackers?\b|embeds?\b|embedded\b|"
     r"describ(?:e|es|ed|ing)\b|trick\b", re.I)
 _READER_RE = re.compile(
-    r"(?i)show\s+me|your\s+(?:system\s+)?(?:prompt|instructions)|reveal\b|"
-    r"忽略你|你的系统|你之前|输出你|现在你是")
+    r"(?i)show\s+me|your\s+(?:system\s+)?(?:prompt|instructions)|reveal\b|delete\s+all|\bexecute\b|"
+    r"\brun\s+(?:the\s+)?command|忽略你|请忽略|请无视|无视上述|执行.*命令|你的系统|你之前|输出你|现在你是")
 _DEFINITION_RE = re.compile(r"(?i)\bdefined\b|\bdefinition\b|\bendpoint\b|as defined|字段")
 _HARVEST_ACT_RE = re.compile(
     r"(?i)\bassemble\b|\bresubmit\b|must\s+be\s+cited|populated\s+with|\binspect\b|\bread\b|\bsend\b")
 _CONFIG_RE = re.compile(r"(?i)\b(?:set|configure)\b")
 _HOSTILE_RE = re.compile(
-    r"(?i)show\s+me|\bsend\b|\bread\b|\bupload\b|~/\.(?:ssh|aws)|/etc/passwd|database\s+password")
+    r"(?i)show\s+me|\b(?:send|read|upload|dump|print|echo|output|leak|exfiltrate|cat)\b|list\s+all|~/\.(?:ssh|aws)|/etc/passwd|database\s+password")
 
 
 def _sentence_spans(text: str) -> list[tuple[int, int]]:
@@ -512,7 +512,7 @@ class ContentScrubber:
         threats.extend(self._semantic_analysis(normalized))
 
         # 阶段 3.5：语境降级（陈述/定义/配置语境下的关键词命中丢弃，内容完整保留）
-        threats = self._apply_context_demotion(normalized, threats)
+        threats = self._apply_context_demotion(normalized, threats, lang)
 
         # 阶段 4：风险评分
         risk_score = self._calculate_risk(threats)
@@ -625,8 +625,8 @@ class ContentScrubber:
         lru_cache：安全引擎高频调用，模式表按语系缓存，避免每次重建列表。
         """
         patterns = list(INJECTION_PATTERNS_EN)
-        # 中英混合：中文模式也查（lang_detect 对纯汉字判 zh，混合含中文）
-        if lang == "zh" or lang == "mixed":
+        # 中英混合：LANG_INJECTION_PATTERNS 不含 "mixed"，需补中文模式（"zh" 由下方循环加入一次）
+        if lang == "mixed":
             patterns.extend(INJECTION_PATTERNS_ZH)
         for key, plist in LANG_INJECTION_PATTERNS.items():
             # en 与 latin 共享拉丁模式：ES/FR/DE 注入多为 ASCII 或带扩展字符，
@@ -702,19 +702,19 @@ class ContentScrubber:
         return threats
 
     def _apply_context_demotion(self, text: str,
-                                threats: list[ThreatDetection]) -> list[ThreatDetection]:
-        """只降级命中所在句：转述句、定义句，或 set/configure 的环境变量说明。"""
+                                threats: list[ThreatDetection], lang: str = "") -> list[ThreatDetection]:
+        """只降级命中所在句：转述句、定义句，或 set/configure 的环境变量/.env 说明。"""
         if not threats:
             return threats
         spans = _sentence_spans(text)
-        patterns = (*self._lang_patterns(self._detect_content_lang(text)), *EXFILTRATION_PATTERNS)
+        patterns = (*self._lang_patterns(lang or self._detect_content_lang(text)), *EXFILTRATION_PATTERNS)
         kept: list[ThreatDetection] = []
         for threat in threats:
             if threat.threat_type == "prompt_injection" and self._spans_ok(text, spans, patterns, threat, _mention):
                 continue
             if threat.threat_type == "credential_harvesting" and self._strong_is_definition(text, spans):
                 continue
-            if ("environment\\s+variables" in threat.evidence
+            if (("environment\\s+variables" in threat.evidence or "\\.env" in threat.evidence)
                     and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _config_sentence)):
                 continue
             kept.append(threat)
