@@ -101,7 +101,7 @@ def _log(msg: str) -> None:
 
 
 def _load_data(force: bool = False) -> dict[str, Any]:
-    """加载数据：缓存新鲜则直接用，过期或缺失则下载。
+    """加载数据：缓存新鲜则直接用，过期或缺失则下载；非强制刷新失败时降级用旧缓存。
 
     新鲜判定：dataDate 距今 <= 2 天（genTime 每日 08:05，允许跨一天缓冲）。
     """
@@ -111,6 +111,11 @@ def _load_data(force: bool = False) -> dict[str, Any]:
         if _is_fresh(data_date):
             return cached
         _log(f"缓存过期（dataDate={data_date}），刷新中…")
+        try:
+            return _download(force=False)
+        except Exception as exc:
+            _log(f"刷新失败（{exc}），降级使用旧缓存（dataDate={data_date}）")
+            return cached
     return _download(force=force)
 
 
