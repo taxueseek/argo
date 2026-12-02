@@ -486,10 +486,12 @@ def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,
                              domain: str = "general",
                              ) -> list[float] | None:
     """精排相关性维度单一取值入口：V2 逃生门关或 BM25 关返回 None（回退覆盖率），
-    开时返回混合分；按域默认与混合算式各只有一个真源。"""
-    if not relevance_v2_enabled() or not relevance_bm25_enabled(domain):
+    开时返回混合分；ARGO_LOOP_RERANK=1 时对 1-pass 相关性做进程内双遍对比精炼。"""
+    if not relevance_v2_enabled():
         return None
-    return apply_bm25_relevance(query, docs, query_units=query_units)
+    base = apply_bm25_relevance(query, docs, query_units=query_units) if relevance_bm25_enabled(domain) else None
+    from loop_rerank import maybe_refine_scores
+    return maybe_refine_scores(query, docs, base, query_units, relevance_units, score_relevance)
 
 
 # ── 完整性维度（2026-09-27 重写：QSDM 信息/噪声比）───────────────────────────

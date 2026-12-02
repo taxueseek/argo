@@ -804,7 +804,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 
-### 行为调参（41）
+### 行为调参（42）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -845,6 +845,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_NO_DAEMON` | 关闭 UDS 快路径，search 恒走常态冷进程 | 默认开快路径；=1 关闭 |
 | `ARGO_RELEVANCE_V2` | 相关性算子：CJK 二元组覆盖率 | 默认开；=0 退回旧单字覆盖率 |
 | `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`scripts/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
+| `ARGO_LOOP_RERANK` | 进程内双遍对比重排（Loop-Rerank + LoopCD，`scripts/loop_rerank.py`） | 默认关；=1 开启（BEIR 285 条 qrels 实测 6/6 组 nDCG@10 正增益，general 最高 +4.48 pts，academic 在 BM25 之上再涨 +2.09 pts，额外开销 < 1 ms/q） |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |

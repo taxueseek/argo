@@ -21,7 +21,7 @@
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `scripts/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose` |
-| 提交前自检 | — | `bash scripts/pre-commit`（101 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `scripts/affected_tests.py` + `ego-search` 子技能测试 + 全量 DSH 插件 Node 测试，~11s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（102 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `scripts/affected_tests.py` + `ego-search` 子技能测试 + 全量 DSH 插件 Node 测试，~11s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `python3 -m pytest tests/ -q`（约 5 分钟，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
 | 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——98 条 4 片并行实测 ~8s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
@@ -40,6 +40,7 @@
 - `ARGO_RRF_WEIGHTED`：加权 RRF 融合。默认开；`=0` 作为逃生开关回退等权 RRF
 - `ARGO_SEMANTIC_EVIDENCE`：可选语义证据层。需配置 key
 - `ARGO_ADAPTIVE_TAIL`：尾宽分层。三轮 A/B 未证实收益，保留用于复现
+- `ARGO_LOOP_RERANK`：进程内双遍对比重排（Loop-Rerank + LoopCD）。默认关，显式 opt-in 保持 1-pass 逐位兼容
 - `ARGO_GENERAL_FALLBACK_STATIC` / `ARGO_GENERAL_FALLBACK_LEGACY`：静态兜底链。
   用于逐位复现历史行为或固定 A/B 臂
 - `ARGO_DAEMON`：search 自动拉起 daemon。显式 opt-in
