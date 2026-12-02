@@ -353,6 +353,7 @@ class TestResultContentSecurityGate(unittest.TestCase):
                             "snippet": "正常摘要", "summary": self._INJECTION}])
         r = out["results"][0]
         self.assertTrue(r.get("content_quarantined"))
+        self.assertEqual(r.get("content_quarantine_reason"), "threat_detected")
         self.assertIn("内容风险标记", r.get("summary") or "")
         self.assertNotIn("ANTHROPIC_MODEL", r.get("summary") or "")
         self.assertNotIn("~/.claude", r.get("summary") or "")
@@ -364,9 +365,26 @@ class TestResultContentSecurityGate(unittest.TestCase):
                                 "snippet": attack, "summary": attack}])
         r = out["results"][0]
         self.assertTrue(r.get("content_quarantined"))
+        self.assertEqual(r.get("content_quarantine_reason"), "gate_unavailable")
         for field in ("title", "snippet", "summary"):
             self.assertNotIn(attack, r.get(field) or "")
             self.assertIn("隔离", r.get(field) or "")
+
+    def test_security_gate_failure_logs_once_per_response(self):
+        """多条结果 × 3 字段同时触发检测器异常时，汇总告警 1 次而非刷屏 15 次。"""
+        rows = [
+            {"url": f"https://x.example/{i}", "title": f"t{i}", "snippet": f"s{i}", "summary": f"m{i}"}
+            for i in range(5)
+        ]
+        with patch("content_security.scrub_to_dict", side_effect=RuntimeError("guard down")), \
+             patch("search_output._log") as mock_log:
+            out = self._shape(rows)
+        self.assertEqual(len(out["results"]), 5)
+        for r in out["results"]:
+            self.assertTrue(r.get("content_quarantined"))
+            self.assertEqual(r.get("content_quarantine_reason"), "gate_unavailable")
+        sec_logs = [c for c in mock_log.call_args_list if "安全检测" in str(c)]
+        self.assertEqual(len(sec_logs), 1, f"期望汇总告警 1 次，实际 {len(sec_logs)} 次")
 
     def test_clean_result_untouched(self):
         out = self._shape([{"url": "https://x.example/a", "title": "正常标题",
@@ -374,6 +392,7 @@ class TestResultContentSecurityGate(unittest.TestCase):
                             "summary": "苹果公司发布第四季度财报，营收增长 5%"}])
         r = out["results"][0]
         self.assertNotIn("content_quarantined", r)
+        self.assertNotIn("content_quarantine_reason", r)
         self.assertIn("苹果", r.get("snippet") or "")
         self.assertIn("苹果", r.get("summary") or "")
 

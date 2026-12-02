@@ -62,6 +62,51 @@ def _warn(message: str) -> None:
 
 _RESULT_SECURITY_FIELDS = ("title", "snippet", "summary")
 _SECURITY_UNAVAILABLE_TEXT = "[内容风险检测不可用，已隔离]"
+_QUARANTINE_REASON_THREAT = "threat_detected"
+_QUARANTINE_REASON_GATE_UNAVAILABLE = "gate_unavailable"
+
+
+def _apply_result_security_gate(results: Any) -> None:
+    """对 title/snippet/summary 执行 fail-closed 安检：外提 import、汇总单次告警、区分威胁与检测器故障。"""
+    if not results:
+        return
+    try:
+        from content_security import scrub_to_dict as _scrub_to_dict
+        _first_err: str | None = None
+    except Exception as e:
+        _scrub_to_dict, _first_err = None, type(e).__name__
+
+    _gate_errs = 0
+    for _r in results:
+        if not isinstance(_r, dict):
+            continue
+        _threat_hit = _gate_hit = False
+        for _k in _RESULT_SECURITY_FIELDS:
+            _v = _r.get(_k)
+            if not isinstance(_v, str) or not _v:
+                continue
+            _sec: dict[str, Any] | None = None
+            if _scrub_to_dict is not None:
+                try:
+                    _sec = _scrub_to_dict(_v)
+                except Exception as e:
+                    _first_err = _first_err or type(e).__name__
+            if _sec is None or (_sec.get("quarantined") and _sec.get("cleaned_content") is None):
+                _r[_k] = _SECURITY_UNAVAILABLE_TEXT
+                _gate_hit = True
+                _gate_errs += 1
+                if _sec is not None:
+                    _first_err = _first_err or "MissingCleanedContent"
+            elif _sec.get("quarantined"):
+                _r[_k] = _sec["cleaned_content"]
+                _threat_hit = True
+        if _threat_hit or _gate_hit:
+            _r["content_quarantined"] = True
+            _r["content_quarantine_reason"] = (
+                _QUARANTINE_REASON_THREAT if _threat_hit else _QUARANTINE_REASON_GATE_UNAVAILABLE
+            )
+    if _gate_errs:
+        _log(f"结果内容安全检测异常（{_gate_errs} 处，首错 {_first_err}），已隔离原文")
 
 _AGENT_RESULT_FIELDS = (
     "title", "url", "snippet", "source", "score", "ref",
@@ -916,31 +961,8 @@ def shape_response(ctx: _ShapeContext, result: dict[str, Any]) -> dict[str, Any]
                 _r["snippet"] = clean_snippet(_r["snippet"])
     except Exception as e:
         _log(f"摘要清洗跳过: {type(e).__name__}")
-    # 内容安全检测：标题、摘要与核验 summary 都是模型容易直接采信的文本。
-    # 命中门禁时替换为清洗稿；检测器不可用时隔离原文，不能 fail-open。
-    for _r in (result.get("results") or []):
-        if not isinstance(_r, dict):
-            continue
-        _hit = False
-        for _k in _RESULT_SECURITY_FIELDS:
-            _v = _r.get(_k)
-            if not isinstance(_v, str) or not _v:
-                continue
-            try:
-                from content_security import scrub_to_dict
-                _sec = scrub_to_dict(_v)
-                _quarantined = bool(_sec.get("quarantined"))
-                _cleaned = _sec.get("cleaned_content")
-            except Exception as e:
-                _r[_k] = _SECURITY_UNAVAILABLE_TEXT
-                _hit = True
-                _log(f"结果内容安全检测失败，已隔离 {_k}: {type(e).__name__}")
-                continue
-            if _quarantined:
-                _r[_k] = _cleaned if _cleaned is not None else _SECURITY_UNAVAILABLE_TEXT
-                _hit = True
-        if _hit:
-            _r["content_quarantined"] = True
+    # 内容安全检测：标题、摘要与核验 summary 统一 fail-closed 安检并区分隔离原因。
+    _apply_result_security_gate(result.get("results"))
     # 信任级别与边界清洗：所有入口（full/agent/MCP）共用同一个收口，
     # 避免 CLI/agent 档带 content_trust 却未剥离网页自带的 </untrusted-web-content>。
     try:
