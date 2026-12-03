@@ -1,7 +1,7 @@
 ---
 name: argo-wide-research
 version: 2.22.0
-description: 多轨并行深度研究与取证编排。当问题需要多视角对比、跨语言覆盖、引用来源账本、可核验的综合报告时使用；产出带质量门的取证报告，结论按证据封顶。适用于 wide research、多轨研究、对照研究、事实核查报告、争议问题核证。单代理取证用 argo research，日常一问用 argo search，均不是本技能的活。
+description: 多轨并行深度研究与取证编排，含行业研究、赛道与产业链的 MECE 四轨预设。需要多视角对比、跨语言覆盖、引用来源账本、可核验综合报告时使用；产出带质量门的取证报告，结论按证据封顶。适用于 wide research、多轨研究、行业研究、投研、行研、赛道与产业链研究、事实核查、争议核证。单代理取证用 argo research，日常一问用 argo search。
 ---
 
 # Argo Wide Research — 多轨编排取证

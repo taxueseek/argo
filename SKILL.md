@@ -1,6 +1,6 @@
 ---
 name: argo
-description: Multi-engine search, web/PDF fetch & evidence verification for AI agents (300+ sources, 18 languages, MCP/CLI). 统一搜索、网页抓取、深度研究与证据核验，覆盖学术、新闻、金融、代码与多语垂直域。
+description: Multi-engine search, web/PDF fetch & evidence verification for AI agents (300+ sources, 18 languages, MCP/CLI). 统一搜索、网页抓取、深度研究与证据核验，覆盖学术、新闻、金融、代码与行业研究、投研等多语垂直域。
 version: 2.22.0
 triggers:
   - 搜索
@@ -12,6 +12,7 @@ triggers:
   - 抓取
   - 爬取
   - 深度研究
+  - 行业研究
   - 论文
   - 舆情
   - 公众号
@@ -42,7 +43,7 @@ argo research "复杂问题" --json    # 取证包（扩词或多工作包 → d
 
 默认不附 candidates/sources；`--yaml`/`--agent` 只留答案，追溯加 `--envelope`。
 
-深度研究产出**取证包**（来源/覆盖/缺口/达标，不是判断稿）：先读 `references/research-protocol.md` 写工作包再取证，判断分事实/推断/建议。不要另装深度研究 skill。
+行业研究与多轨取证走 `argo-wide-research`（行业加 `--preset industry`）；单轨走 `argo research`，先读 `references/research-protocol.md`，判断分事实/推断/建议。
 
 研究笔记归档（判断稿一等公民化）：`argo note study|explore|list`，`research` 存证据、`note` 存结论
 
