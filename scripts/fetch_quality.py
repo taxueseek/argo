@@ -61,24 +61,29 @@ def _assess_quality(result: dict) -> dict:
     is_stale = False
     content_age_days = -1
 
-    # 内容安全：注入检测 + 清洗（任何抓取内容先过安全引擎）
+    # 内容安全：注入检测 + 清洗。检测器缺失或抛错时隔离占位，不留原文。
+    # 与搜索结果门禁同一口径（search_output._apply_result_security_gate）。
     security = {}
+    gate_failed = False
     if content:
         try:
             from content_security import scrub_to_dict
             security = scrub_to_dict(content)
         except Exception:
-            security = {}
+            gate_failed = True
 
-    # 风险门禁（v2.9.8）：被隔离的内容用清洗后正文替换原始正文，使注入
-    # 污染的正文不进 Agent 上下文、不进证据分。正常内容零改动。
-    quarantined = bool(security.get("quarantined"))
+    quarantined = gate_failed or bool(security.get("quarantined"))
     if quarantined:
-        cleaned = security.get("cleaned_content")
-        if cleaned is not None:
-            content = cleaned
-            result["content"] = cleaned
-            result["length"] = len(cleaned)
+        cleaned = None if gate_failed else security.get("cleaned_content")
+        if isinstance(cleaned, str) and cleaned:
+            result["content_quarantine_reason"] = "threat_detected"
+        else:
+            from fulltext_store import GATE_UNAVAILABLE_TEXT
+            cleaned = GATE_UNAVAILABLE_TEXT
+            result["content_quarantine_reason"] = "gate_unavailable"
+        content = cleaned
+        result["content"] = cleaned
+        result["length"] = len(cleaned)
     # 隔离内容一律判否：来源试图注入，其正文不可信
     content_ok = content_ok and not quarantined
 

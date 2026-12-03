@@ -1691,13 +1691,10 @@ def _read_archived(url: str) -> str | None:
 
 
 def _full_view(url: str, args) -> dict:
-    """取全文视图：优先用存档（本地、零延迟），没有存档才按全量重新抓一次。
-
-    存在的意义：Agent 上下文放不下整篇，但结论可能落在被裁掉的那一段。
-    有了这条通道，「先看 8,000 字摘要、需要时再翻全文」才成立。
-    """
+    """全文视图：优先存档，否则全量重抓。交付切片过内容安全门禁。"""
     from_archive = True
     from zhihu_answer_fetch import match_answer
+    from fulltext_store import gate_delivery
     text = None if match_answer(url) else _read_archived(url)
     if text is None:
         from_archive = False
@@ -1709,17 +1706,20 @@ def _full_view(url: str, args) -> dict:
         r = {"success": True, "error": None, "title": ""}
     start = max(args.offset or 0, 0)
     end = start + args.limit if args.limit and args.limit > 0 else None
+    raw = text[start:end]
+    body = gate_delivery(raw)
     out = dict(r)
     out.update({
         "url": url,
-        "content": text[start:end],
-        "length": len(text[start:end]),
+        "content": body,
+        "length": len(body),
         "total_length": len(text),
         "offset": start,
         "full_source": "archive" if from_archive else "refetch",
-        "fetch_method": (engine_states.FETCH_FULLTEXT if from_archive
-                      else r.get("fetch_method", "full")),
+        "fetch_method": engine_states.FETCH_FULLTEXT if from_archive else r.get("fetch_method", "full"),
     })
+    if body is not raw:
+        out.update(content_quarantined=True, content_ok=False)
     if "next_offset" in out:
         out["truncated"] = out["length"] < out["total_length"]
     return out

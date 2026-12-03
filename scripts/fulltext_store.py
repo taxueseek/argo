@@ -70,14 +70,41 @@ def path_for(url: str, kind: str = "md") -> Path:
     return store_dir() / f"{key_for(url, kind)}.{_EXT.get(kind, 'txt')}"
 
 
+# 与 search_output 的隔离占位同一句。检测器故障时存档和回读都写它，不落原文。
+GATE_UNAVAILABLE_TEXT = "[内容风险检测不可用，已隔离]"
+
+
+def gate_delivery(text: str) -> str:
+    """交给 Agent 的正文。干净文本返回原对象；命中隔离返回清洗稿；检测失败返回占位。"""
+    if not text:
+        return text
+    try:
+        from content_security import scrub_to_dict
+        sec = scrub_to_dict(text)
+    except Exception:
+        return GATE_UNAVAILABLE_TEXT
+    if not sec.get("quarantined"):
+        return text
+    cleaned = sec.get("cleaned_content")
+    if isinstance(cleaned, str) and cleaned:
+        return cleaned
+    return GATE_UNAVAILABLE_TEXT
+
+
 def save(url: str, text: str, kind: str = "md") -> str | None:
     """存档完整正文，返回路径；不满足条件或失败时返回 None。
 
     **永不上抛**：存档是增值能力，不是抓取的前置条件。写不进去（只读挂载、
     磁盘满、权限不足）只是少一份副本，不该让一次成功的抓取变成失败。
+    正文在落盘前过交付门禁：干净文本原样保存，注入句换成清洗稿。HTML 原样保存，
+    供表格和元数据提取，不拿文本清洗器去改标签。
     """
     if not enabled() or not text:
         return None
+    if kind != "html":
+        text = gate_delivery(text)
+        if not text:
+            return None
     size = len(text.encode("utf-8", errors="replace"))
     if size > MAX_FILE_BYTES:
         return None
