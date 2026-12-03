@@ -423,6 +423,15 @@ class TestStragglerGraceAfterReject(unittest.TestCase):
         self.assertGreater(wall, 2.3,
                            f"宽限窗置 0 却仍未等慢主引擎：墙钟 {wall:.2f}s")
 
+    def test_fast_mode_tightens_default_straggler_grace(self):
+        """fast 档默认 1.5s 尾宽限自动收紧到 0.5s，auto 档保持 1.5s 不变。"""
+        _out_fast, _, wall_fast = self._exec(self._fake(), grace=1.5, mode="fast")
+        _out_auto, _, wall_auto = self._exec(self._fake(), grace=1.5, mode="auto")
+        self.assertLess(wall_fast, 1.3,
+                        f"fast 档默认尾宽限未收紧到 0.5s：墙钟 {wall_fast:.2f}s")
+        self.assertGreater(wall_auto, 1.4,
+                           f"auto 档默认尾宽限不应被 fast 收紧影响：墙钟 {wall_auto:.2f}s")
+
     def test_no_reject_keeps_waiting(self):
         """没有结果可判不充分时（备份空手而归）不该提前放弃再看主引擎一眼。
 

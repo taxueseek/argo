@@ -164,3 +164,62 @@ def test_yaml_inline_list_blocks_mapping_and_comment_tokens():
     parsed = yaml.safe_load(text)
     assert parsed["tags"] == ["key: val", "trailing:", "a # b"]
     assert parsed["safe"] == ["alpha", "beta"]
+
+
+def test_classify_source_tier_and_yaml_boilerplate_stripping():
+    """compact_for_yaml 应折叠零信息样板并为结果补充轻量 source_tier，异常信号必须保留。"""
+    assert agent_output.classify_source_tier("https://docs.python.org/3/library/asyncio.html") == "primary"
+    assert agent_output.classify_source_tier("https://www.nobelprize.org/prizes/") == "primary"
+    assert agent_output.classify_source_tier("https://blog.csdn.net/u01/article/1") == "community"
+    assert agent_output.classify_source_tier("https://news.qq.com/rain/a/2026") == "news"
+    assert agent_output.classify_source_tier("https://news.ycombinator.com/item?id=1") == "community"
+    assert agent_output.classify_source_tier("https://unknown-personal-site.example/page") is None
+
+    payload = {
+        "query": "asyncio gather",
+        "engine": "anysearch",
+        "engines": ["anysearch"],
+        "engines_used": ["anysearch"],
+        "status": "completed",
+        "fetch_required": False,
+        "login_hint": {"needs_login": False, "reason": ""},
+        "local_seek_skipped": True,
+        "funnel": {"routed": 1, "called": 1, "returned": 2, "serp_dropped": 0, "kept": 2},
+        "evidence_loop": {
+            "high_consequence_domain": None,
+            "suggested": ["https://docs.python.org/3/", "https://blog.csdn.net/a"],
+            "verified_count": 0,
+            "pending_count": 2,
+        },
+        "limitations": [
+            "daily tier: direct search; no pre-confirm gate",
+            "Do not treat engagement metrics as factual correctness.",
+            "served from cache level=L2",
+        ],
+        "meta": {"uncertainty": {"level": "low", "notes": []}},
+        "results": [
+            {"title": "Python Docs", "url": "https://docs.python.org/3/", "snippet": "official", "fetch_suggested": False},
+            {"title": "CSDN", "url": "https://blog.csdn.net/a", "snippet": "blog", "fetch_suggested": True},
+        ],
+    }
+    compacted = agent_output.compact_for_yaml(payload)
+    for omitted in ("engine", "engines", "status", "fetch_required", "login_hint",
+                    "local_seek_skipped", "funnel", "evidence_loop", "meta"):
+        assert omitted not in compacted, f"{omitted} 应在常态下折叠"
+    assert compacted["limitations"] == ["served from cache level=L2"]
+    assert compacted["results"][0]["source_tier"] == "primary"
+    assert "fetch_suggested" not in compacted["results"][0]
+    assert compacted["results"][1]["source_tier"] == "community"
+    assert compacted["results"][1]["fetch_suggested"] is True
+
+    # 异常/高后果信号必须保留，不得被误折叠
+    high_stakes = dict(payload, fetch_required=True, status="partial",
+                       login_hint={"needs_login": True, "reason": "auth"},
+                       funnel={"routed": 1, "called": 1, "returned": 1, "serp_dropped": 1, "kept": 0},
+                       results=[])
+    kept = agent_output.compact_for_yaml(high_stakes)
+    assert kept["fetch_required"] is True
+    assert kept["status"] == "partial"
+    assert kept["login_hint"]["needs_login"] is True
+    assert kept["funnel"]["serp_dropped"] == 1
+    assert "suggested" not in kept["evidence_loop"]

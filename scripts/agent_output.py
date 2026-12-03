@@ -135,13 +135,96 @@ def dumps_yaml_compact(data: Any) -> str:
     return "\n".join(out)
 
 
+_PRIMARY_HOST_PREFIXES = (
+    "docs.", "doc.", "developer.", "developers.", "api.", "spec.", "learn.",
+    "man7.", "pkg.go.dev", "docs.rs", "pypi.org", "npmjs.com",
+)
+_COMMUNITY_HOST_PREFIXES = ("blog.", "forum.", "bbs.", "discuss.", "community.")
+_NEWS_HOST_PREFIXES = ("news.",)
+_YAML_BOILERPLATE_LIMITATIONS = frozenset({
+    "daily tier: direct search; no pre-confirm gate",
+    "Do not treat engagement metrics as factual correctness.",
+})
+_PRIMARY_HOSTS = {
+    "github.com", "arxiv.org", "acm.org", "ieee.org", "nature.com",
+    "science.org", "pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov",
+    "python.org", "sqlite.org", "rust-lang.org", "golang.org",
+    "developer.mozilla.org", "w3.org", "ietf.org", "rfc-editor.org",
+    "wikipedia.org", "en.wikipedia.org", "zh.wikipedia.org",
+    "openai.com", "anthropic.com", "deepmind.google", "cloud.google.com",
+    "ai.google.dev", "kubernetes.io", "postgresql.org", "git-scm.com",
+    "nobelprize.org", "readthedocs.io", "models.dev",
+}
+_COMMUNITY_HOSTS = {
+    "blog.csdn.net", "csdn.net", "agent.csdn.net", "cnblogs.com",
+    "my.oschina.net", "oschina.net", "juejin.cn", "zhihu.com",
+    "zhuanlan.zhihu.com", "segmentfault.com", "jianshu.com", "v2ex.com",
+    "reddit.com", "old.reddit.com", "stackoverflow.com", "stackexchange.com",
+    "medium.com", "dev.to", "hashnode.dev", "x.com", "twitter.com",
+    "xiaohongshu.com", "weibo.com", "tieba.baidu.com", "news.ycombinator.com",
+}
+_NEWS_HOSTS = {
+    "reuters.com", "bloomberg.com", "apnews.com", "bbc.com", "bbc.co.uk",
+    "nytimes.com", "wsj.com", "ft.com", "cnbc.com", "techcrunch.com",
+    "theverge.com", "arstechnica.com", "wired.com", "36kr.com", "ithome.com",
+    "infoq.cn", "infoq.com", "caixin.com", "thepaper.cn", "xinhuanet.com",
+}
+
+
+def classify_source_tier(url: str) -> str | None:
+    """按域名把结果归入极简三层（primary / news / community），无法判定返回 None。"""
+    if not url or "://" not in url:
+        return None
+    try:
+        host = url.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
+    except Exception:
+        return None
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return None
+    if host in _COMMUNITY_HOSTS or any(host.endswith("." + h) for h in _COMMUNITY_HOSTS):
+        return "community"
+    if host in _NEWS_HOSTS or any(host.endswith("." + h) for h in _NEWS_HOSTS):
+        return "news"
+    if host.startswith(_COMMUNITY_HOST_PREFIXES):
+        return "community"
+    if host.startswith(_NEWS_HOST_PREFIXES):
+        return "news"
+    if (
+        host in _PRIMARY_HOSTS
+        or any(host.endswith("." + h) for h in _PRIMARY_HOSTS)
+        or host.startswith(_PRIMARY_HOST_PREFIXES)
+        or host.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk", ".ac.jp"))
+    ):
+        return "primary"
+    return None
+
+
+def _slim_yaml_result(item: Any) -> Any:
+    """为单条结果补充轻量 source_tier，并省略对 Agent 无增量的静态默认值。"""
+    if not isinstance(item, dict):
+        return item
+    out = dict(item)
+    if "source_tier" not in out:
+        tier = classify_source_tier(str(out.get("url") or ""))
+        if tier:
+            out["source_tier"] = tier
+    if out.get("fetch_suggested") is False:
+        out.pop("fetch_suggested", None)
+    return out
+
+
 def compact_for_yaml(agent_payload: dict[str, Any]) -> dict[str, Any]:
     """在 _strip_for_agent 基础上执行无损去重与紧凑化。
 
     1. 当 local_results 为空且 web_results 与 results 的 URL 序一致时，省略重复的
        web_results、空的 local_results 与冗余 facets；
-    2. 省略空列表/空字典（errors/failures）；
-    3. 将详细 timing profiling 折叠为单行关键摘要（elapsed_ms/engines_run）。
+    2. 省略空列表/空字典（errors/failures）及常态零信息样板字段
+       （login_hint.needs_login=false、无异常时的 funnel/status/fetch_required、
+       与 results URL 完全重复的 evidence_loop.suggested）；
+    3. 为每条结果补充轻量 source_tier（primary/news/community），将详细 timing
+       折叠为单行关键摘要（elapsed_ms/engines_run）。
     """
     out: dict[str, Any] = {}
     results = agent_payload.get("results") or []
@@ -155,6 +238,8 @@ def compact_for_yaml(agent_payload: dict[str, Any]) -> dict[str, Any]:
         and [r.get("url") for r in web_results if isinstance(r, dict)]
         == [r.get("url") for r in results if isinstance(r, dict)]
     )
+    has_results = bool(results)
+    has_engines_used = bool(agent_payload.get("engines_used"))
 
     for k, v in agent_payload.items():
         if v is None:
@@ -166,6 +251,46 @@ def compact_for_yaml(agent_payload: dict[str, Any]) -> dict[str, Any]:
         if k == "web_results" and not has_local and same_web:
             continue
         if k == "facets" and not has_local and same_web:
+            continue
+        if k == "login_hint" and isinstance(v, dict) and not v.get("needs_login"):
+            continue
+        if k == "status" and v == "completed":
+            continue
+        if k == "fetch_required" and v is False:
+            continue
+        if k == "local_seek_skipped" and not has_local and not agent_payload.get("local_seek_skip_reason"):
+            continue
+        if k in ("engine", "engines") and has_engines_used:
+            continue
+        if k == "funnel" and has_results and isinstance(v, dict) and not v.get("serp_dropped"):
+            continue
+        if k == "evidence_loop" and isinstance(v, dict):
+            if (
+                not agent_payload.get("fetch_required")
+                and not v.get("high_consequence_domain")
+                and not v.get("verified_count")
+            ):
+                continue
+            ev = {ek: ev_v for ek, ev_v in v.items() if ek != "suggested"}
+            if ev:
+                out[k] = ev
+            continue
+        if k == "limitations" and isinstance(v, list):
+            kept = [x for x in v if x not in _YAML_BOILERPLATE_LIMITATIONS]
+            if kept:
+                out[k] = kept
+            continue
+        if k == "meta" and isinstance(v, dict):
+            unc = v.get("uncertainty")
+            if (
+                len(v) == 1
+                and isinstance(unc, dict)
+                and unc.get("level") == "low"
+                and not unc.get("notes")
+            ):
+                continue
+        if k == "results" and isinstance(v, list):
+            out[k] = [_slim_yaml_result(r) for r in v]
             continue
         if k == "timing" and isinstance(v, dict):
             compact_t: dict[str, Any] = {}

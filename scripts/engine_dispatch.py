@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import time
+import os
 import threading
 from typing import Any, Callable
 
@@ -820,6 +821,12 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 done_evt.wait(max(0.0, wait_step))
         _settle_pending(pending, status=_s.OUTCOME_TIMEOUT)
         return False
+
+    # fast 档（占 ~93% 日常流量）收紧尾等待宽限窗（默认 1.5s → 0.5s）：
+    # 已有可交付结果时不再空等慢源 1.5s；仅在未显式设环境变量且未由测试覆写时生效，
+    # primary_grace_s 交由既有 _adaptive_grace 按历史 P75 自适应收窄，不破坏单调用成本契约。
+    if mode == "fast" and not os.environ.get("ARGO_STRAGGLER_GRACE_S") and straggler_grace_s == 1.5:
+        straggler_grace_s = 0.5
 
     if parallel and to_run and allow_early and len(to_run) > 1:
         # Wave-1 race（2026-09-06）：primary 与次引擎并行起跑，先完成且结果
