@@ -2226,14 +2226,23 @@ output:
 # 发布出去的默认值就从「关闭」变成「开启」了。
 semantic_evidence:
   enabled: false
-  # 通道：gemini（Google Gemini Decision 1，默认首选）| jev（TypeSafe System One，备用）| classify（classifier.dev）。
-  # gemini 未配 key 或失败时自动降级到 jev，再由上层按 allow_heuristic 决定是否兜底本地启发式。
+  # 通道：gemini（Google Gemini Decision 1，默认首选）| jev（TypeSafe System One，备用）
+  # | subq（SubQ Snap 1.2，备用）| classify（classifier.dev）。
+  # gemini 未配 key 或失败时按 transport 声明的顺序降级，再由上层按 allow_heuristic
+  # 决定是否兜底本地启发式。
   transport: gemini
   # JEV 端点与模型。**独立于下方 endpoint 字段**——两个通道的请求体形状不同
   # （JEV 是 state+questions，classify 是 inputs+labels），共用一个 endpoint 会
   # 把 System One 的体发到 classifier.dev，拿回指向错误方向的 401。
   jev_endpoint: "https://api.typesafe.ai/v1/systemone"
   jev_model: "jev-latest"
+  # SubQ Snap 端点与模型（2026-12-03 接入）。形状与 JEV 同为 state+questions，
+  # 但 Snap 只吃 /v1/systemone，调 /v1/chat/completions 会被拒
+  # （`does not support completions requests`），所以同样自带端点字段。
+  # 实测（假前提 5 条 + 真主张 5 条 + 多语言 10 条）：标签与 JEV 高度一致，
+  # 无关条目置信度 0.998/1.0/0.979（三通道一致），单条延迟 0.65-1.07s。
+  subq_endpoint: "https://api.subq.ai/v1/systemone"
+  subq_model: "subq-snap-1.2"
   # classify 通道（classifier.dev）的端点；JEV 通道不读它。
   endpoint: "https://classifier.dev"
   # 单次请求的超时（秒）。服务不可达时核验链路最多多等这么久，然后静默降级。

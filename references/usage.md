@@ -774,7 +774,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_WOLFRAM_APPID` | WolframAlpha 知识计算引擎的 AppID | 缺省则跳过该引擎 |
 | `ARGO_XHS_TIMEOUT` | 小红书平台抓取请求超时上限（秒） | 默认 3.0s；慢网调试时可调大 |
 
-### API 密钥（值放 ~/.config/argo/env）（27）
+### API 密钥（值放 ~/.config/argo/env）（28）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -791,6 +791,7 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `ARGO_JEV_API_KEY` | TypeSafe JEV key（语义证据层 `semantic_evidence`；官方名 `TYPESAFE_API_KEY` 同样识别） | 缺密钥=语义层静默跳过，核验链路照常 |
 | `ARGO_METASO_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_SAUCENAO_API_KEY` | SauceNAO 反搜图（saucenao.com 注册，免费档 150 次/日） | 缺密钥=saucenao 引擎跳过或返回「缺 key」错误 |
+| `ARGO_SUBQ_API_KEY` | SubQ Snap key（语义证据层 `semantic_evidence` 第三通道；官方名 `SUBQ_API_KEY` 同样识别） | 缺密钥=该通道跳过（降级到声明的下一通道） |
 | `ARGO_SERPAPI_API_KEY` | Google Lens 反搜图（serpapi.com 注册，免费档 250 次/月） | 缺密钥=google_lens 引擎跳过或返回「缺 key」错误 |
 | `ARGO_OPENCORPORATES_API_TOKEN` | 对应引擎/服务的凭据（OpenCorporates，2026-10 起匿名请求被上游全面拒 401） | 缺密钥=该源跳过或降级 |
 | `ARGO_OCTEN_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |

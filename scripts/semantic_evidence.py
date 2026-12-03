@@ -50,7 +50,8 @@ DEFAULT_TIMEOUT_S = 5.0
 # 未声明 transport 时的默认通道。优先级：Gemini Decision 1 ➔ TypeSafe JEV ➔
 # 本地启发式（allow_heuristic=True 时）；classifier.dev 匿名路径自 2026-10-22 起回 403。
 DEFAULT_TRANSPORT = "gemini"
-VALID_TRANSPORTS = ("gemini", "jev", "classify")
+# subq = SubQ Snap（2026-12-03 接入）：与 JEV 同为 state+questions 形状，端点独立。
+VALID_TRANSPORTS = ("gemini", "jev", "subq", "classify")
 
 # ── Google Gemini Decision 1 通道（首选优先通道）─────────────────────────
 DEFAULT_GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -87,6 +88,19 @@ DEFAULT_JEV_DEADLINE_S = 1.2
 # 两波的最坏情况（2×2.3s）并留抖动余量。沿用 1.2s 会截断：实测 6 组 4 条里
 # 1 组只回 3/4（静默丢结果），故独立取值。
 DEFAULT_GEMINI_DEADLINE_S = 5.0
+
+# ── SubQ Snap 通道（SubQ 决策模型，2026-12-03 接入）──────────────────────
+# 官方：POST https://api.subq.ai/v1/systemone，Bearer 鉴权。形状与 JEV 同为
+# state+questions，但**只支持决策端点**——实测发 /v1/chat/completions 回
+# `Model 'subq-snap-1.2' does not support completions requests.`，所以不能当
+# 聊天模型用，只能走这条语义证据链路。
+DEFAULT_SUBQ_ENDPOINT = "https://api.subq.ai/v1/systemone"
+DEFAULT_SUBQ_MODEL = "subq-snap-1.2"
+# key 候选链：与 argo 既有命名风格一致（ARGO_ 前缀优先，官方名兜底）。
+SUBQ_KEY_ENV = ("ARGO_SUBQ_API_KEY", "SUBQ_API_KEY")
+# 整批硬截止（秒）：2026-12-03 本机实测 15 条单条 0.65~1.07s，与 JEV 同档，
+# 沿用 1.2s（覆盖 p95，不截断）。
+DEFAULT_SUBQ_DEADLINE_S = 1.2
 
 # 结果级缓存（TTL 7 天）：常见事实与热点二次判定 0ms 响应，API 消耗清零
 _JEV_MEMORY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -312,6 +326,11 @@ def gemini_api_key() -> str:
     return _read_env_key(GEMINI_KEY_ENV)
 
 
+def subq_api_key() -> str:
+    """SubQ Snap key：os.environ 优先，~/.config/argo/env 热读保底。"""
+    return _read_env_key(SUBQ_KEY_ENV)
+
+
 def _gemini_endpoint() -> str:
     return str(_config().get("gemini_endpoint") or DEFAULT_GEMINI_ENDPOINT).rstrip("/")
 
@@ -321,7 +340,7 @@ def _gemini_model() -> str:
 
 
 def _transport() -> str:
-    """通道选择：`gemini`（Gemini Decision 1，默认）、`jev`（TypeSafe System One）或 `classify`。"""
+    """通道选择：`gemini`（默认）、`jev`、`subq`（SubQ Snap）或 `classify`。"""
     declared = str(_config().get("transport") or "").strip().lower()
     return declared if declared in VALID_TRANSPORTS else DEFAULT_TRANSPORT
 
@@ -336,6 +355,14 @@ def _jev_endpoint() -> str:
     每个通道自带端点，杜绝「换 transport 忘了换 endpoint」。
     """
     return str(_config().get("jev_endpoint") or DEFAULT_JEV_ENDPOINT).rstrip("/")
+
+
+def _subq_endpoint() -> str:
+    return str(_config().get("subq_endpoint") or DEFAULT_SUBQ_ENDPOINT).rstrip("/")
+
+
+def _subq_model() -> str:
+    return str(_config().get("subq_model") or DEFAULT_SUBQ_MODEL)
 
 
 def _jev_model() -> str:
@@ -422,6 +449,71 @@ def _jev_choice(text: str, labels: tuple[str, ...] | list[str],
     }
     _set_cached_result(cache_key, res)
     return res
+
+
+def _subq_choice(text: str, labels: tuple[str, ...] | list[str],
+                 instructions: str | None, timeout: float,
+                 criteria: dict[str, str] | None = None
+                 ) -> Optional[dict[str, Any]]:
+    """单条文本 → 一个 SubQ Snap Choice 问题（与 JEV 同形，独立端点）。
+
+    与 `_jev_choice` 的差别只在端点、模型名与 key：请求体形状相同
+    （state + questions，每题独立），响应同为 `answers.<name>.choice`。
+    每条文本一个请求，理由同 JEV（context rot）。
+    """
+    key = subq_api_key()
+    if not key:
+        logger.debug("SubQ key 未配置（%s），跳过 SubQ 通道", " / ".join(SUBQ_KEY_ENV))
+        return None
+    cache_key = _get_cache_key(text, labels, instructions, criteria=criteria,
+                               salt=f"subq:{_subq_model()}")
+    cached = _get_cached_result(cache_key)
+    if cached is not None:
+        return cached
+
+    crit_map = criteria or {str(lab): str(lab) for lab in labels}
+    body = {
+        "model": _subq_model(),
+        "state": text,
+        "questions": {
+            "cls": {
+                "type": "choice",
+                "instructions": instructions or "Classify the state into one of the criteria.",
+                "criteria": crit_map,
+            },
+        },
+    }
+    headers = {"Authorization": f"Bearer {key}",
+               "Content-Type": "application/json"}
+    out = _post_json(_subq_endpoint(), body, headers, timeout, "SubQ")
+    if not isinstance(out, dict):
+        return None
+    ans = (out.get("answers") or {}).get("cls")
+    if not isinstance(ans, dict) or not ans.get("choice"):
+        if isinstance(ans, dict):
+            logger.debug("SubQ 答案缺 choice: %s", str(ans)[:120])
+        return None
+    res = {
+        "label": str(ans.get("choice")),
+        "confidence": ans.get("confidence"),
+        "scores": ans.get("probabilities"),
+    }
+    _set_cached_result(cache_key, res)
+    return res
+
+
+def _classify_subq(texts: list[str], labels: tuple[str, ...] | list[str], *,
+                   instructions: str | None = None,
+                   criteria: dict[str, str] | None = None,
+                   keep: list[tuple[int, str]],
+                   timeout: float) -> Optional[list[Optional[dict[str, Any]]]]:
+    """SubQ 通道：每条文本一个请求，并发 4，整批硬截止与 JEV 同档。"""
+    return _run_choice_batch(
+        len(texts), keep,
+        lambda t: _subq_choice(t, labels, instructions, timeout, criteria),
+        timeout=timeout,
+        deadline_s=DEFAULT_SUBQ_DEADLINE_S,
+    )
 
 
 def _run_choice_batch(texts_len: int,
@@ -555,8 +647,9 @@ def classify(texts: list[str], labels: tuple[str, ...] | list[str], *,
              tier: str | None = None) -> Optional[list[dict[str, Any]]]:
     """一次批量远程语义分类。任何异常/非 200/条数不匹配 → None。
 
-    远程通道按优先级自适应：Gemini Decision 1 ➔ TypeSafe JEV（互为备选），
-    或显式走 classify。本地启发式兜底由上层 assess_*（allow_heuristic=True）承担。
+    远程通道按优先级自适应：Gemini Decision 1 ➔ TypeSafe JEV ➔ SubQ Snap
+    （互为备选），或显式走 classify。本地启发式兜底由上层 assess_*
+    （allow_heuristic=True）承担。
     """
     if not texts or len(labels) < 2:
         return None
@@ -583,6 +676,15 @@ def classify(texts: list[str], labels: tuple[str, ...] | list[str], *,
         # 降级至 Gemini 备用通道
         return _classify_gemini(texts, labels, instructions=instructions,
                                 criteria=criteria, keep=keep, timeout=to)
+
+    if tp == "subq":
+        res = _classify_subq(texts, labels, instructions=instructions,
+                             criteria=criteria, keep=keep, timeout=to)
+        if res is not None:
+            return res
+        # 降级至 JEV 备用通道
+        return _classify_jev(texts, labels, instructions=instructions,
+                             criteria=criteria, keep=keep, timeout=to)
     body: dict[str, Any] = {
         "labels": [str(x) for x in labels],
         "inputs": [t[:MAX_TEXT_CHARS] for _i, t in keep],
