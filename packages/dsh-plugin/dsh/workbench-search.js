@@ -395,7 +395,13 @@ export async function streamLlmAnswer(ctx, { system, messages, signal, onDelta }
     }
     return { ok: true, text, usage, finish, model: `${selection.provider}/${selection.model}` }
   } catch (err) {
-    return { ok: false, reason: err?.name === 'AbortError' ? 'aborted' : 'error', message: String(err?.message ?? err), text }
+    return {
+      ok: false,
+      reason: err?.name === 'AbortError' ? 'aborted' : 'error',
+      message: String(err?.message ?? err),
+      text,
+      model: `${selection.provider}/${selection.model}`,
+    }
   }
 }
 

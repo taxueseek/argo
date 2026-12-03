@@ -639,3 +639,76 @@ test('workbench followup attaches DSH MessageSource on assistant/user history so
     handler.dispose()
   }
 })
+
+test('workbench followup filters blank history entries before slicing and preserves model name on thrown stream error', async () => {
+  let capturedMessages = []
+  const okCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      if (name === 'llm') {
+        return {
+          async *stream(opts) {
+            capturedMessages = opts.messages
+            yield { type: 'text-delta', text: 'ok' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const okHandler = createWorkbenchHandler(okCtx, {}, () => ({}))
+  try {
+    const res = mockRes()
+    await okHandler(mockReq('POST', '/argo/api/followup', {
+      query: 'test',
+      mode: 'general',
+      question: 'q?',
+      cards: [{ index: 1, title: 'T', url: 'https://example.com', domain: 'example.com', snippet: 'S' }],
+      history: [
+        { role: 'assistant', text: 'valid-1' },
+        { role: 'user', text: '   ' },
+        { role: 'assistant', text: '' },
+        { role: 'user', text: 'valid-2' },
+      ],
+    }), res)
+    assert.equal(res.statusCode, 200)
+    // 原始问题(user) + 2 条非空 history + 追问(user) = 4 条；空白条目不得发给模型
+    assert.equal(capturedMessages.length, 4)
+    assert.equal(capturedMessages[1].role, 'assistant')
+    assert.equal(capturedMessages[1].content[0].text, 'valid-1')
+    assert.equal(capturedMessages[2].role, 'user')
+    assert.equal(capturedMessages[2].content[0].text, 'valid-2')
+  } finally {
+    okHandler.dispose()
+  }
+
+  // llm.stream 同步/异步抛错时，错误信息仍应保留真实 provider/model 而非 unknown
+  const errCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      if (name === 'llm') {
+        return {
+          async *stream() {
+            throw new Error('simulated transport crash')
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const errHandler = createWorkbenchHandler(errCtx, {}, () => ({}))
+  try {
+    const res = mockRes()
+    await errHandler(mockReq('POST', '/argo/api/followup', {
+      query: 'test',
+      mode: 'general',
+      question: 'q?',
+      cards: [{ index: 1, title: 'T', url: 'https://example.com', domain: 'example.com', snippet: 'S' }],
+    }), res)
+    assert.ok(res.text().includes('deepseek/deepseek-chat'), `抛错分支不应把模型名丢成 unknown，实得: ${res.text()}`)
+    assert.ok(res.text().includes('simulated transport crash'))
+  } finally {
+    errHandler.dispose()
+  }
+})

@@ -302,8 +302,10 @@ export function mountArgoWorkbench(ctx, react) {
       es.addEventListener('failure', (ev) => { const d = parse(ev); setLoading(false); setStageText(`检索出错：${d.message || '未知错误'}`); es.close(); esRef.current = null })
       es.onerror = () => {
         es.close()
-        if (esRef.current === es) esRef.current = null
-        setLoading(false)
+        if (esRef.current === es) {
+          esRef.current = null
+          setLoading(false)
+        }
       }
     }
     startSearchRef.current = startSearch
@@ -336,6 +338,7 @@ export function mountArgoWorkbench(ctx, react) {
 
       const ac = new AbortController()
       abortRef.current = ac
+      let failedMsg = ''
       try {
         const res = await fetch('/argo/api/followup', {
           method: 'POST',
@@ -344,7 +347,7 @@ export function mountArgoWorkbench(ctx, react) {
           signal: ac.signal,
         })
         if (!res.ok || !res.body) {
-          setStageText(`追问失败（HTTP ${res.status}）`)
+          failedMsg = `追问失败（HTTP ${res.status}）`
           return
         }
         const reader = res.body.getReader()
@@ -371,14 +374,20 @@ export function mountArgoWorkbench(ctx, react) {
                 return next
               })
             } else if (evName === 'failure' && payload.message) {
-              setStageText(`追问出错：${payload.message}`)
+              failedMsg = `追问出错：${payload.message}`
             }
           }
         }
-      } catch { /* ignore */ } finally {
-        setLoading(false)
-        setStageText('')
-        abortRef.current = null
+      } catch (err) {
+        if (!ac.signal.aborted) {
+          failedMsg = `追问连接中断：${err?.message || '网络异常'}`
+        }
+      } finally {
+        if (abortRef.current === ac) {
+          abortRef.current = null
+          setLoading(false)
+          setStageText(failedMsg)
+        }
       }
     }
 

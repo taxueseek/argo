@@ -640,7 +640,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           ? body.cards.filter(c => c && typeof c === 'object')
           : []
         const history = Array.isArray(body.history)
-          ? body.history.filter(h => h && typeof h === 'object')
+          ? body.history.filter(h => h && typeof h === 'object' && String(h.text || '').trim().length > 0)
           : []
         const mode = MODES.has(body.mode) ? body.mode : 'general'
 
