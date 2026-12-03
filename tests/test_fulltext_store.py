@@ -125,6 +125,31 @@ class TestFulltextStore(unittest.TestCase):
         os.environ["ARGO_FULLTEXT_DIR"] = "/proc/nonexistent-dir/x"
         self.assertIsNone(fs.save("https://x.com/f", "body" * 100, "text"))
 
+    def test_pipeline_version_isolates_cached_fetches(self):
+        """正文提取升级后，旧管线缓存必须自然失联。"""
+        import tempfile
+        import cache
+        from cache import SearchCache
+        old_state = os.environ.get("ARGO_STATE_DIR")
+        old_version = cache.FETCH_PIPELINE_VERSION
+        os.environ["ARGO_STATE_DIR"] = tempfile.mkdtemp(prefix="argo-pv-")
+        try:
+            cache.FETCH_PIPELINE_VERSION = old_version - 1
+            url = "https://example.com/pipeline-version"
+            SearchCache().set_fetch(url, {
+                "url": url, "success": True, "content": "old body",
+                "length": len("old body"), "_max_chars": 8000,
+            }, ttl=600)
+            cache.FETCH_PIPELINE_VERSION = old_version
+            self.assertIsNone(SearchCache().get_fetch(url),
+                              "旧管线缓存仍能被当前版本命中")
+        finally:
+            cache.FETCH_PIPELINE_VERSION = old_version
+            if old_state is None:
+                os.environ.pop("ARGO_STATE_DIR", None)
+            else:
+                os.environ["ARGO_STATE_DIR"] = old_state
+
 
 class TestTruncationSignals(unittest.TestCase):
     def setUp(self):
@@ -172,6 +197,35 @@ class TestTruncationSignals(unittest.TestCase):
         r = fetch_v3._markdown_result("https://x.com/w", text, 300, "http_md")
         self.assertEqual(r["title"], "完整标题")
         self.assertEqual(r["length"], 300)
+
+    def test_quality_uses_fulltext_instead_of_delivery_window(self):
+        """同一长文的 80 字窗口与 8,000 字窗口必须得到相同质量信号。"""
+        paragraph = ("This is a complete article paragraph with enough substance "
+                     "to score consistently across different delivery windows. ")
+        html = "<html><body><article><p>" + paragraph * 120 + "</p></article></body></html>"
+        url = "https://x.com/quality-window"
+        small = fetch_v3._make_result(url, html, 80, "http")
+        large = fetch_v3._make_result(url, html, 8000, "http")
+        small = fetch_v3._assess_quality(small)
+        large = fetch_v3._assess_quality(large)
+        self.assertTrue(small["truncated"])
+        self.assertEqual(small["quality_basis"], "fulltext")
+        self.assertEqual(small["quality_score"], large["quality_score"])
+        self.assertTrue(small["content_ok"])
+        self.assertTrue(large["content_ok"])
+        self.assertEqual(small["quality_breakdown"]["inputs"]["chars"],
+                         small["full_length"])
+
+    def test_quality_falls_back_when_fulltext_archive_missing(self):
+        """存档缺失时仍按交付正文评分，不把抓取变成失败。"""
+        r = {
+            "url": "https://x.com/no-archive", "success": True,
+            "content": "short", "length": 5, "truncated": True,
+            "full_length": 5000, "full_text_path": "/nonexistent/fulltext.txt",
+        }
+        out = fetch_v3._assess_quality(r)
+        self.assertEqual(out["quality_basis"], "delivered")
+        self.assertFalse(out["content_ok"])
 
 
 class TestUnlimitedPath(unittest.TestCase):

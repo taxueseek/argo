@@ -151,6 +151,9 @@ class ReadabilityExtractor(HTMLParser):
         self._list_stack: list[str] = []      # "ul" / "ol"
         self._ol_count: list[int] = []        # 有序列表计数器
         self._quote_depth = 0                 # 引用嵌套深度
+        # MediaWiki 小节标题里的「[edit]」是界面控件，不是标题文本。整段跳过
+        # 其 span，而不是按文字匹配，避免误伤正文中合法的 edit 链接。
+        self._edit_section_depth = 0
 
     # ── HTMLParser 回调 ──────────────────────────────────────────────
 
@@ -163,6 +166,13 @@ class ReadabilityExtractor(HTMLParser):
         if self._in_skip:
             return
         a = dict(attrs)
+        if self._edit_section_depth:
+            if tag == "span":
+                self._edit_section_depth += 1
+            return
+        if tag == "span" and "mw-editsection" in (a.get("class") or "").split():
+            self._edit_section_depth = 1
+            return
         if tag == "img":
             # 图片是空元素：在起点就地成文，不依赖 endtag
             alt = (a.get("alt") or "").strip()
@@ -203,6 +213,10 @@ class ReadabilityExtractor(HTMLParser):
             self._container_stack.append((len(self._blocks), self._container_seq))
 
     def handle_endtag(self, tag):
+        if self._edit_section_depth:
+            if tag == "span":
+                self._edit_section_depth -= 1
+            return
         if tag == "title":
             self._in_title = False
         if tag in SKIP_TAGS:
@@ -266,6 +280,8 @@ class ReadabilityExtractor(HTMLParser):
             self._depth = max(0, self._depth - 1)
 
     def handle_data(self, data):
+        if self._edit_section_depth:
+            return
         if self._in_title:
             self.title += data
             return

@@ -324,6 +324,17 @@ class TestReadabilityExtract(unittest.TestCase):
         self.assertNotIn("[甲]", content, f"短块被链接语法救活了：{content!r}")
         self.assertIn("这一段正文足够长", content, "正文被误伤")
 
+    def test_mediawiki_edit_section_control_excluded(self):
+        """维基小节标题的 [edit] 是界面控件，不能污染正文标题。"""
+        html = f"""<html><body><article>
+        <h2>Section title<span class="mw-editsection"><span>[</span><a
+        href="/w/index.php?title=Page&amp;action=edit">edit</a><span>]</span></span></h2>
+        <p>{self._PAD}</p></article></body></html>"""
+        content, _ = extract_readability(html, 8000)
+        self.assertIn("## Section title", content)
+        self.assertNotIn("[edit]", content)
+        self.assertIn("这一段正文足够长", content)
+
     def test_score_blocks_placeholder_keeps_order(self):
         """P1 占位：无 query 精排时保持原顺序。"""
         parts = ["第一段", "第二段", "第三段"]

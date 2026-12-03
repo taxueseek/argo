@@ -34,11 +34,28 @@ def _assess_quality(result: dict) -> dict:
     # page_type
     page_type = _detect_page_type(html, content, url)
 
+    # 质量信号描述的是「抓到了什么」，不是「这次交付窗口显示了多少」。
+    # 长文默认只交付前 8,000 字，调用方再按 focus/窗口裁到几十字时，若仍按
+    # 交付视图评分，同一 URL 会随 max_chars 从 0.91 掉到 0.28，80 字窗口
+    # 更会把完整文章误判成 content_ok=false。优先用同次抓取的全文存档评分；
+    # 存档不可用时退回交付视图，保持抓取本身不受影响。
+    quality_content = content
+    quality_basis = "delivered"
+    if result.get("truncated") and result.get("full_text_path"):
+        try:
+            from fulltext_store import load_path
+            archived = load_path(result["full_text_path"])
+            if archived:
+                quality_content = archived
+                quality_basis = "fulltext"
+        except Exception:
+            pass
+
     # quality_score
-    quality_score = _compute_quality(content, html)
+    quality_score = _compute_quality(quality_content, html)
 
     # content_ok
-    content_ok = quality_score > 0.25 and len(content) > 80
+    content_ok = quality_score > 0.25 and len(quality_content) > 80
 
     # is_stale (简化：无日期信息时保守判定)
     is_stale = False
@@ -66,7 +83,8 @@ def _assess_quality(result: dict) -> dict:
     content_ok = content_ok and not quarantined
 
     result.update({
-        "quality_breakdown": quality_breakdown(content, html),
+        "quality_breakdown": quality_breakdown(quality_content, html),
+        "quality_basis": quality_basis,
         "content_ok": content_ok,
         "page_type": page_type,
         "source_type": source_type,

@@ -711,7 +711,7 @@ FETCH_EVIDENCE_KEY = "evidence"
 #
 # 因此：凡改动正文产出方式，把这个数字 +1。旧条目自然失联、TTL 到期回收，
 # 无需手工清库，也不会把「缓存没刷新」误判成「优化没生效」。
-FETCH_PIPELINE_VERSION = 2
+FETCH_PIPELINE_VERSION = 3
 
 
 class LoginCacheRejected(ValueError):
