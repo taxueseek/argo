@@ -43,6 +43,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 from cite_bind import check_report, combine_reports  # noqa: E402
+from wide_research_presets import (  # noqa: E402
+    audit_industry_report,
+    build_industry_tracks,
+    persist_html_report,
+)
 from source_independence import cluster_sources  # noqa: E402
 from url_canon import canonical_url  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
@@ -98,6 +103,10 @@ def normalize_tracks(raw: Any, maximum: int = 9) -> list[dict[str, Any]]:
         text = raw.strip()
         if not text:
             return []
+        if not text.startswith(("[", "{")):
+            p = Path(text).expanduser()
+            if p.is_file():
+                text = p.read_text(encoding="utf-8")
         try:
             raw = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -349,6 +358,7 @@ def evaluate_gates(
     unanswered: list[str],
     cite_bind: dict[str, Any] | None = None,
     independence: dict[str, Any] | None = None,
+    extra_warnings: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。
 
@@ -437,6 +447,9 @@ def evaluate_gates(
                 ),
             })
 
+    if extra_warnings:
+        warnings.extend(extra_warnings)
+
     cap = (engine_states.CONCLUSION_CAP_LOW if failures
            else (engine_states.CONCLUSION_CAP_MEDIUM if warnings
                  else engine_states.CONCLUSION_CAP_HIGH))
@@ -509,17 +522,32 @@ def persist_report(run_dir: Path, question: str, text: str) -> str:
 
 
 def cmd_stage(args: argparse.Namespace) -> int:
-    tracks = normalize_tracks(args.tracks, args.max_tracks)
+    preset = (getattr(args, "preset", "") or "").strip().lower()
+    if preset == "industry":
+        question = (getattr(args, "question", "") or "").strip()
+        if not question:
+            print("wide_research: --preset industry 需要提供 --question <目标行业>", file=sys.stderr)
+            return 2
+        tracks = build_industry_tracks(question, args.max_tracks)
+    else:
+        if not getattr(args, "tracks", ""):
+            print("wide_research: 需要提供 --tracks 或 --preset industry --question <目标行业>", file=sys.stderr)
+            return 2
+        tracks = normalize_tracks(args.tracks, args.max_tracks)
     if len(tracks) < 2:
         print("wide_research: 至少需要两条有效轨道（id/title/question）", file=sys.stderr)
         return 2
     stages, warnings = stage_tracks(tracks)
-    print(dumps({
+    payload: dict[str, Any] = {
         "stages": [[t["id"] for t in stage] for stage in stages],
         "tracks": tracks,
         "warnings": warnings,
         "hint": "每个阶段内的轨道并行取证；下一阶段等上一阶段完成。worker 产出写 <run-dir>/tracks/<track-id>.json。",
-    }))
+    }
+    if preset:
+        payload["preset"] = preset
+        payload["protocol_ref"] = "references/domain-industry.md"
+    print(dumps(payload))
     return 0
 
 
@@ -688,12 +716,18 @@ def cmd_merge(args: argparse.Namespace) -> int:
         print(f"wide_research: 来源独立性审计结果写盘失败: {exc}", file=sys.stderr)
         return 2
 
-    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind, independence)
+    preset = (getattr(args, "preset", "") or "").strip().lower()
+    extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset == "industry" else None
+    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind, independence, extra_warnings=extra_warnings)
     stall_state = _update_coverage_stall(run_dir, sources, ledger, gates)
 
     warnings = [w["detail"] for w in gates["warnings"]]
+    write_html = bool(getattr(args, "write_html", False))
+    if write_html:
+        write_report = True
     report = ""
     report_path = None
+    html_report_path = None
     if write_report:
         report = render_report(
             args.question or "Wide Research",
@@ -707,6 +741,8 @@ def cmd_merge(args: argparse.Namespace) -> int:
             independence=independence,
         )
         report_path = persist_report(run_dir, args.question or "wide-research", report)
+        if write_html and report_path:
+            html_report_path = persist_html_report(report_path, args.question or "Wide Research", report)
 
     stats = {
         "plannedTracks": len(ledger),
@@ -729,6 +765,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
             "quality_gate_results": gates,
             "stall_state": stall_state,
             "report_path": report_path,
+            "html_report_path": html_report_path,
             "cite_bind_path": cite_bind_path,
             "source_independence_path": independence_path,
             "cite_bind_verdicts": cite_bind["verdicts"] if cite_bind else None,
@@ -749,6 +786,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
         "stall_state": stall_state,
         "report": report,
         "report_path": report_path,
+        "html_report_path": html_report_path,
         "cite_bind": cite_bind,
         "cite_bind_path": cite_bind_path,
         "source_independence": independence,
@@ -778,7 +816,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_stage = sub.add_parser("stage", help="轨道按 depends_on 分阶段")
-    p_stage.add_argument("--tracks", required=True, help="轨道 JSON 数组（内联或文件路径）")
+    p_stage.add_argument("--tracks", default="", help="轨道 JSON 数组（内联或文件路径）；使用 --preset 时可省略")
+    p_stage.add_argument("--preset", choices=("industry",), default="", help="内置领域 MECE 拆轨预设（industry）")
+    p_stage.add_argument("--question", default="", help="配合 --preset 使用的目标研究主题")
     p_stage.add_argument("--max-tracks", type=int, default=9)
     p_stage.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     p_stage.set_defaults(func=cmd_stage)
@@ -787,6 +827,7 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）")
     p_merge.add_argument("--tracks", default="", help="轨道 JSON（与 stage 同输入），用于交叉校验缺失产出")
     p_merge.add_argument("--question", default="")
+    p_merge.add_argument("--preset", choices=("industry",), default="", help="启用对应领域门禁（industry：证伪条件与量化口径检查）")
     p_merge.add_argument("--summary", default="", help="执行摘要（模型写）")
     p_merge.add_argument("--answer", default="", help="综合正文 Markdown（模型写）")
     p_merge.add_argument("--synthesis", default="", help="综合 JSON 文件（answer/executive_summary/caveats/unanswered_questions）")
@@ -794,6 +835,7 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--caveats", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--unanswered", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--write-report", action="store_true", help="报告落盘 <run-dir>/<ts>-<slug>.md")
+    p_merge.add_argument("--write-html", action="store_true", help="同时生成离线单文件 HTML 研报（自动开启 --write-report）")
     p_merge.add_argument("--pointer-only", action="store_true", help="落盘报告并仅向 stdout 返回极简指针（省主会话上下文）")
     p_merge.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     p_merge.set_defaults(func=cmd_merge)

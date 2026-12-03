@@ -549,6 +549,106 @@ class TestCli(unittest.TestCase):
             self.assertIn("coverage_stalled",
                           [w["id"] for w in rerender["quality_gate_results"]["warnings"]])
 
+    def test_stage_industry_preset_generates_mece_tracks_and_requires_question(self):
+        bad = subprocess.run(
+            [sys.executable, str(SCRIPTS / "wide_research.py"), "stage", "--preset", "industry"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(bad.returncode, 2)
+
+        ok = subprocess.run(
+            [sys.executable, str(SCRIPTS / "wide_research.py"), "stage", "--preset", "industry", "--question", "中国低空经济"],
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        data = json.loads(ok.stdout)
+        self.assertEqual(data["preset"], "industry")
+        self.assertEqual(data["protocol_ref"], "references/domain-industry.md")
+        track_ids = [t["id"] for t in data["tracks"]]
+        self.assertEqual(
+            track_ids,
+            ["track-market-sizing", "track-value-chain", "track-competition-model", "track-drivers-trends"],
+        )
+        self.assertEqual(len(data["stages"]), 2)
+        self.assertEqual(set(data["stages"][0]), {"track-market-sizing", "track-value-chain", "track-competition-model"})
+        self.assertEqual(data["stages"][1], ["track-drivers-trends"])
+
+    def test_merge_industry_preset_gates_falsification_and_quant_basis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp) / "tracks"
+            tdir.mkdir()
+            (tdir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "s",
+                "sources": [
+                    {"title": "年报A", "url": "https://a.example.com/report", "claim": "2025年市场规模500亿元", "confidence": "high"},
+                    {"title": "协会B", "url": "https://b.example.org/data", "claim": "上游电芯毛利率25%", "confidence": "high"},
+                ],
+                "findings": ["2025年市场规模500亿元"], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+
+            # Missing falsification & quant basis -> both warnings triggered and cap drops to medium
+            r_missing = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--question", "储能行业", "--preset", "industry",
+                 "--answer", "行业总计 500 亿元 [S1]，发展迅速 [S2]。"],
+                capture_output=True, text=True, timeout=30, check=True,
+            )
+            d_miss = json.loads(r_missing.stdout)
+            warn_ids = {w["id"] for w in d_miss["quality_gate_results"]["warnings"]}
+            self.assertIn("industry_missing_falsification", warn_ids)
+            self.assertIn("industry_missing_quant_basis", warn_ids)
+            self.assertEqual(d_miss["quality_gate_results"]["conclusion_cap"], "medium")
+
+            # Complete industry report with quant scope + falsification -> no industry warnings, cap high
+            r_ok = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--question", "储能行业", "--preset", "industry",
+                 "--answer", "按2025年出厂价口径测算，国内市场规模约 500 亿元 [S1]（保守假设下增速 15%）。证伪条件：若碳酸锂价格反弹超 50% 或装机增速低于 10%，该判断不成立 [S2]。"],
+                capture_output=True, text=True, timeout=30, check=True,
+            )
+            d_ok = json.loads(r_ok.stdout)
+            ok_warn_ids = {w["id"] for w in d_ok["quality_gate_results"]["warnings"]}
+            self.assertNotIn("industry_missing_falsification", ok_warn_ids)
+            self.assertNotIn("industry_missing_quant_basis", ok_warn_ids)
+            self.assertEqual(d_ok["quality_gate_results"]["conclusion_cap"], "high")
+
+    def test_merge_write_html_renders_toc_tables_cites_and_escapes_xss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp) / "tracks"
+            tdir.mkdir()
+            (tdir / "t1.json").write_text(json.dumps({
+                "track_id": "t1", "summary": "s",
+                "sources": [
+                    {"title": "Source 1", "url": "https://a.example.com/1", "claim": "c1", "confidence": "high"},
+                    {"title": "Source 2", "url": "https://b.example.org/2", "claim": "c2", "confidence": "high"},
+                ],
+                "findings": ["f1"], "disagreements": [], "gaps": [],
+            }), encoding="utf-8")
+
+            md_answer = (
+                "## 市场规模\n"
+                "| 年份 | 规模 |\n"
+                "| --- | --- |\n"
+                "| 2025 | 500亿元 [S1] |\n\n"
+                "## 风险与证伪\n"
+                "- 忽略 <script>alert(1)</script> 注入 [S2]\n"
+            )
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "wide_research.py"), "merge",
+                 "--run-dir", tmp, "--question", "测试研报",
+                 "--answer", md_answer, "--write-html", "--pointer-only"],
+                capture_output=True, text=True, timeout=30, check=True,
+            )
+            out = json.loads(proc.stdout)
+            self.assertTrue(out["report_path"])
+            self.assertTrue(out["html_report_path"])
+            html_text = Path(out["html_report_path"]).read_text(encoding="utf-8")
+            self.assertIn("<aside>", html_text)
+            self.assertIn("市场规模", html_text)
+            self.assertIn("<table>", html_text)
+            self.assertIn('<span class="cite">[S1]</span>', html_text)
+            self.assertNotIn("<script>alert(1)</script>", html_text)
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_text)
+
 
 if __name__ == "__main__":
     unittest.main()
