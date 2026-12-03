@@ -322,6 +322,31 @@ export async function runEvidenceScoring(query, cards, env, signal) {
   }
 }
 
+export function normalizeLlmMessages(messages, selection) {
+  if (!Array.isArray(messages)) return []
+  return messages.map((msg) => {
+    if (!msg || typeof msg !== 'object') return msg
+    if (msg.source && typeof msg.source === 'object') return msg
+    if (msg.role === 'assistant') {
+      // DSH dsh-llm 的 LlmRuntime.forAdapter 与各适配器 replay 逻辑要求
+      // AssistantMessage 必带 ModelMessageSource（不带 replayState 即按
+      // provider-neutral 历史透传，同时保留 assistant 角色保真）。
+      return {
+        ...msg,
+        source: {
+          kind: 'model',
+          provider: String(selection.provider),
+          model: String(selection.model),
+        },
+      }
+    }
+    if (msg.role === 'user') {
+      return { ...msg, source: { kind: 'user' } }
+    }
+    return msg
+  })
+}
+
 export async function streamLlmAnswer(ctx, { system, messages, signal, onDelta }) {
   const llm = ctx.get?.('llm')
   const modelService = ctx.get?.('agentDefaultModel')
@@ -347,7 +372,7 @@ export async function streamLlmAnswer(ctx, { system, messages, signal, onDelta }
       ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
       signal,
       system,
-      messages,
+      messages: normalizeLlmMessages(messages, selection),
     })
     for await (const chunk of stream) {
       if (signal?.aborted) break

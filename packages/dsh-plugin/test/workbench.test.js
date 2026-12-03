@@ -573,3 +573,69 @@ test('workbench buildSuggestions: 读取 usage_log/query.jsonl 近期常搜不�
     process.env.ARGO_STATE_DIR = prevState
   }
 })
+
+test('workbench followup attaches DSH MessageSource on assistant/user history so LlmRuntime.forAdapter never throws on replayState (issue #63)', async () => {
+  // 复现 taxueseek/argo#63：DSH dsh-llm 的 forAdapter 对 assistant 消息直接读取
+  // message.source.replayState（不判空），缺 source 会抛 TypeError 并被转成
+  // finish(kind=error)。修复必须保留 assistant 角色并补齐 DSH ModelMessageSource。
+  let capturedMessages = []
+  const mockCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      }
+      if (name === 'llm') {
+        return {
+          async *stream(opts) {
+            // 模拟 @deepseek-ai/dsh-llm LlmRuntime.forAdapter 的真实契约（不判空读取 replayState）
+            for (const msg of opts.messages) {
+              if (msg.role === 'assistant') {
+                const replayState = msg.source.replayState
+                assert.equal(replayState, undefined)
+              }
+            }
+            capturedMessages = opts.messages
+            yield { type: 'text-delta', text: '追问回答 [1]' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const handler = createWorkbenchHandler(mockCtx, {}, () => ({}))
+  try {
+    const res = mockRes()
+    await handler(mockReq('POST', '/argo/api/followup', {
+      query: 'Argo 搜索测试',
+      mode: 'general',
+      question: '再展开讲讲',
+      cards: [{ index: 1, title: 'T', url: 'https://example.com', domain: 'example.com', snippet: 'S' }],
+      history: [
+        { role: 'assistant', text: '第一轮回答 [1]' },
+        { role: 'user', text: '上一轮追问' },
+        { role: 'assistant', text: '第二轮回答 [1]' },
+      ],
+    }), res)
+    assert.equal(res.statusCode, 200)
+    assert.ok(res.text().includes('追问回答 [1]'), `应正常流式返回追问结果，实得: ${res.text()}`)
+    assert.ok(res.text().includes('{"ok":true}'), `done 事件应为 ok:true，实得: ${res.text()}`)
+
+    const assistants = capturedMessages.filter(m => m.role === 'assistant')
+    assert.equal(assistants.length, 2, '应保留历史中的 assistant 角色而非降级为 user')
+    for (const msg of assistants) {
+      assert.deepEqual(msg.source, {
+        kind: 'model',
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+      })
+    }
+    const users = capturedMessages.filter(m => m.role === 'user')
+    assert.ok(users.length >= 3)
+    for (const msg of users) {
+      assert.deepEqual(msg.source, { kind: 'user' })
+    }
+  } finally {
+    handler.dispose()
+  }
+})
