@@ -2243,7 +2243,11 @@ semantic_evidence:
   # 无关条目置信度 0.998/1.0/0.979（三通道一致），单条延迟 0.65-1.07s。
   subq_endpoint: "https://api.subq.ai/v1/systemone"
   subq_model: "subq-snap-1.2"
-  # classify 通道（classifier.dev）的端点；JEV 通道不读它。
+  # classify 通道（classifier.dev）的端点；JEV 与 subq 通道都不读它。
+  # **需付费 workspace key，本机未配 → 该通道当前不可用**：匿名路径自
+  # 2026-10-22 起回 403 `proxy_requires_payment`（见 semantic_evidence.py
+  # 顶部说明）。保留为不依赖 gemini/jev/subq 三家账号的退路，配 key 即恢复。
+  # 不要设为 transport 默认或降级目标：没 key 时每次先烧一次 403 才降级。
   endpoint: "https://classifier.dev"
   # 单次请求的超时（秒）。服务不可达时核验链路最多多等这么久，然后静默降级。
   # 这是**每条正文**的超时（每条一个请求，并发 4）；整批另有硬截止

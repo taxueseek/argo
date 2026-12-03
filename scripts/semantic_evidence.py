@@ -45,12 +45,26 @@ from typing import Any, Optional
 
 logger = logging.getLogger("unified_search.semantic_evidence")
 
+# ── classifier.dev 通道（classify）──────────────────────────────────────
+# **需付费 workspace key，本机未配 → 当前不可用**。
+#
+# 来龙去脉：classifier.dev 是语义证据层的原始通道（2026-09-19 接入，e69cd81），
+# 背后是 jev-1.13.0 代理。2026-10-22 起匿名路径回 403，实测报文：
+#   {"error":"Anonymous proxy traffic requires a funded API key.",
+#    "code":"proxy_requires_payment",
+#    "action":"Use a funded workspace API key to continue outside the shared free allowance."}
+# 于是同日接入 JEV 直连（3379c7d）绕过代理，2026-11-13 起 Gemini Decision 1
+# 成为默认（5f99d69）。本通道保留为**不依赖上述三家账号的退路**：配了
+# workspace key 即可恢复，fail-open 不影响其它通道。
+#
+# 不要把它当默认或降级目标——没 key 时每次都会先烧一次 403 再降级。
 DEFAULT_ENDPOINT = "https://classifier.dev"
 DEFAULT_TIMEOUT_S = 5.0
 # 未声明 transport 时的默认通道。优先级：Gemini Decision 1 ➔ TypeSafe JEV ➔
-# 本地启发式（allow_heuristic=True 时）；classifier.dev 匿名路径自 2026-10-22 起回 403。
+# 本地启发式（allow_heuristic=True 时）。
 DEFAULT_TRANSPORT = "gemini"
 # subq = SubQ Snap（2026-12-03 接入）：与 JEV 同为 state+questions 形状，端点独立。
+# classify 见上方说明：需付费 key，当前不可用，仅在显式 transport: classify 时走。
 VALID_TRANSPORTS = ("gemini", "jev", "subq", "classify")
 
 # ── Google Gemini Decision 1 通道（首选优先通道）─────────────────────────

@@ -53,6 +53,8 @@ _KNOWN_SWITCHES = [
 # 核心全局与管线服务凭据（非单个引擎独占）
 _GLOBAL_SERVICES_KEYS = [
     ("jev", "TypeSafe JEV 语义核验 (一手源加权/反驳预警)", ["ARGO_JEV_API_KEY", "TYPESAFE_API_KEY"]),
+    ("gemini", "Gemini Decision 1 语义核验 (默认首选通道)", ["ARGO_GEMINI_API_KEY", "GEMINI_API_KEY"]),
+    ("subq", "SubQ Snap 语义核验 (备用通道，输出不计费)", ["ARGO_SUBQ_API_KEY", "SUBQ_API_KEY"]),
     ("semantic_scholar", "Semantic Scholar 学术论文增强", ["SEMANTIC_SCHOLAR_API_KEY"]),
     ("twitter_session", "X / Twitter 会话鉴权", ["TWITTER_AUTH_TOKEN", "TWITTER_CT0"]),
     ("network_proxy", "出站网络代理通道", ["ARGO_PROXY", "HTTPS_PROXY"]),
