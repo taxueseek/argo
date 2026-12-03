@@ -176,6 +176,13 @@ Python 运行时校验位于 `scripts/search_outcome.py`，DSH 插件校验位�
 `tests/test_boundary_contracts.py` 与 `packages/dsh-plugin/test/message-contract.test.js`
 执行。
 
+## 源生命周期
+
+`scripts/source_lifecycle.py` 维护 `<state>/source_lifecycle.json`，统一记录源的
+active / quarantined 状态、连续契约失败数与最近探活结果。`scripts/source_canary.py`
+负责 T0 每日全量、T1 七日轮转、T2 按月或按需探活；连续 2 次契约失败自动隔离，
+真实 canary 成功或手动 restore 后恢复。`engine_status.py` 与路由可用性读取同一份状态。
+
 ## 输出 JSON Schema
 
 ```json

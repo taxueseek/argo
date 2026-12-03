@@ -131,6 +131,9 @@ def engine_detail(engine_id: str, spec: dict[str, Any] | None = None,
         quota_marks = _quota_exhausted_marks()
     quota_mark = quota_marks.get(engine_id)
     quota_exhausted = bool(quota_mark)
+    from source_lifecycle import lifecycle_status
+    lifecycle = lifecycle_status(engine_id)
+    quarantined = lifecycle.get("state") == "quarantined"
     # 自动路由可用条件（含后端依赖：缺 xhs/yt-dlp 这类工具时不该进路由）
     # explicit_only 排除在外：声明即「不进自动路由，只等显式 --engine」
     # （--routable-only 的帮助文案与 available_engines 同一口径）。此前漏判，
@@ -143,6 +146,7 @@ def engine_detail(engine_id: str, spec: dict[str, Any] | None = None,
         and dep_ok
         and not blocked
         and not quota_exhausted
+        and not quarantined
         and not bool(spec.get("explicit_only"))
     )
     # engine_detail 的 status 是「引擎清单展示态」，与调用结局 outcome.status
@@ -165,7 +169,7 @@ def engine_detail(engine_id: str, spec: dict[str, Any] | None = None,
         status = engine_states.ENGINE_STATUS_MISSING_DEP
     elif quota_exhausted:
         status = engine_states.ENGINE_STATUS_QUOTA_EXHAUSTED
-    elif blocked:
+    elif blocked or quarantined:
         status = engine_states.ENGINE_STATUS_BLOCKED
     elif admitted:
         status = engine_states.ENGINE_STATUS_ADMITTED
@@ -194,6 +198,8 @@ def engine_detail(engine_id: str, spec: dict[str, Any] | None = None,
         "quota_exhausted": quota_exhausted,
         "quota_exhausted_until": (quota_mark or {}).get("until"),
         "quota_exhausted_reason": (quota_mark or {}).get("reason") or "",
+        "quarantined": quarantined,
+        "lifecycle": lifecycle,
         # 后端依赖（requires 声明）：缺什么、怎么装。与 missing_env（密钥）互不相干。
         "dep_ready": dep_ok,
         "requires": deps["requires"],
@@ -235,6 +241,7 @@ def compact_engine_row(row: dict[str, Any]) -> dict[str, Any]:
         "env_ready": row.get("env_ready"),
         "routable": row.get("routable"),
         "quota_exhausted": row.get("quota_exhausted"),
+        "quarantined": row.get("quarantined", False),
         "dep_ready": row.get("dep_ready"),
     }
     # 条件性细节：非空才出现（健康源不带这些键，输出不随异常源膨胀）
@@ -254,7 +261,7 @@ def compact_engine_row(row: dict[str, Any]) -> dict[str, Any]:
 # 消费方按 fields 解包。改动这里等于改输出契约，需同步测试与文档。
 COMPACT_FIELDS: tuple[str, ...] = (
     "engine_id", "enabled", "type", "cost_tier", "status", "explicit_only",
-    "env_ready", "routable", "quota_exhausted", "dep_ready",
+    "env_ready", "routable", "quota_exhausted", "quarantined", "dep_ready",
     "missing_env", "missing_deps", "disabled_reason",
     "quota_exhausted_reason", "failure",
 )

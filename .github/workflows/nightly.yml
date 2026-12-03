@@ -100,11 +100,11 @@ jobs:
       # 负责，不要指望这一栏替它背书。
       # --strict：skipped（缺 key/被禁用/源改名）也算失败；否则门禁会在关键源
       # 消失时静默全绿。
-      - name: 关键源必须交出解析结果（不只 HTTP 200）
-        run: |
-          python3 scripts/engine_validate.py \
-            --engines anysearch,tavily_free,parallel_free,firecrawl,dshopen,deepseek1024,dsh_hub,explainx,skills_sh,skillsmp,clawhub \
-            --stage health --json --strict
+      - name: T0 关键源必须交出解析结果（不只 HTTP 200）
+        run: python3 scripts/source_canary.py --tier T0 --strict --json
+
+      - name: T1 自动路由源按日轮转探活
+        run: python3 scripts/source_canary.py --tier T1 --shards 7 --strict --json
 
   ledger:
     name: 账本（时延 / 结果率）
