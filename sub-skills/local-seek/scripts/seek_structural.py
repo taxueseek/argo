@@ -41,6 +41,7 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any
 
 # ast-grep 可执行名候选：官方 CLI 名为 ast-grep，社区惯用缩写 sg（新版会打
@@ -470,13 +471,77 @@ def structural_search_ast(rule: dict[str, Any], path, excludes, max_results,
     return merged[:max_results], scope
 
 
+_OUTLINE_TYPES_BY_RULE: dict[str, str] = {
+    "function-def": "function,method",
+    "class-def": "class,struct,interface,enum",
+}
+
+_SG_OUTLINE_OK: dict[str, bool] = {}
+
+
+def _sg_supports_outline(sg: str, runner=None) -> bool:
+    if sg in _SG_OUTLINE_OK:
+        return _SG_OUTLINE_OK[sg]
+    r = (runner or _run)([sg, "outline", "--help"], timeout=3.0)
+    ok = bool(r is not None and r.returncode == 0)
+    _SG_OUTLINE_OK[sg] = ok
+    return ok
+
+
+def _structural_search_outline(
+    type_filter: str, path, excludes, max_results: int, dots: bool = False,
+    timeout=None, runner=None,
+) -> list[tuple[str, int, str]] | None:
+    """用 ast-grep outline --type <T> --json=stream 精准扫描定义（支持全语言修饰符/receiver）。"""
+    sg = _resolve_sg()
+    if not sg or not _sg_supports_outline(sg, runner=runner):
+        return None
+    cmd = [sg, "outline", "--items", "structure", "--type", type_filter, "--json=stream", str(path)]
+    r = (runner or _run)(cmd, timeout=timeout)
+    if r is None or r.returncode != 0:
+        return None
+    skip_names = {ex.strip().strip("/").replace("*", "") for ex in (excludes or []) if ex.strip()}
+    rows: list[tuple[str, int, str]] = []
+    root_p = Path(path)
+    for line in (r.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        fp = obj.get("path") or ""
+        if not fp:
+            continue
+        try:
+            rel_parts = Path(fp).relative_to(root_p).parts if root_p.is_dir() else (Path(fp).name,)
+        except ValueError:
+            rel_parts = Path(fp).parts
+        if any(part in skip_names or (not dots and part.startswith(".")) for part in rel_parts):
+            continue
+        for item in obj.get("items") or []:
+            rng = item.get("range") or {}
+            st = (rng.get("start") or {}).get("line")
+            if not isinstance(st, int):
+                continue
+            sig = (item.get("signature") or item.get("name") or "").strip()
+            if not sig:
+                continue
+            rows.append((fp, st + 1, truncate(sig)))
+            if len(rows) >= max_results:
+                return _dedup_rows(rows)[:max_results]
+    return _dedup_rows(rows)[:max_results]
+
+
 def structural_search(rule_name, path, excludes, max_results, dots=False,
                       timeout=None, runner=None):
     """结构搜索统一入口（供 seek.py re-export，签名与升级前一致）。
 
     返回 (results, err)。results 为 [(path, line, snippet)]。
-    ast-grep 可用则走 AST 路径（partial 时与 rg 去重合并）；不可用则整条回落
-    rg -U，行为与升级前等价。
+    ast-grep 可用则走 AST 路径（function-def/class-def 在 ast-grep >=0.51 优先走
+    outline --type 覆盖全语言修饰符；其余规则走 run --pattern，partial 时与 rg
+    去重合并）；不可用则整条回落 rg -U，行为与升级前等价。
 
     `runner` 是子进程注入点：缺省用本模块 `_run`，调用方（单测）可换成打桩实现
     ——保留此前「mock seek.run 拦超时」的探测口径，超时预算必须下传。
@@ -490,6 +555,13 @@ def structural_search(rule_name, path, excludes, max_results, dots=False,
     if not sg_available():
         return structural_search_rg(rule, path, excludes, max_results, dots,
                                     timeout, runner=run_impl), None
+    outline_type = _OUTLINE_TYPES_BY_RULE.get(key)
+    if outline_type and runner is None:
+        ol_hits = _structural_search_outline(
+            outline_type, path, excludes, max_results, dots=dots, timeout=timeout, runner=run_impl
+        )
+        if ol_hits is not None:
+            return ol_hits, None
     hits, _scope = structural_search_ast(rule, path, excludes, max_results, dots,
                                          timeout, runner=run_impl)
     return hits, None

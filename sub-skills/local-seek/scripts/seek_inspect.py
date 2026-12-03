@@ -8,9 +8,123 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
+
+_AST_CODE_EXTS: frozenset[str] = frozenset({
+    ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
+    ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp",
+    ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".scala", ".lua",
+})
+
+_DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+    "target", ".trash", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+})
+
+_SG_OUTLINE_CACHE: dict[str, str | None] = {}
+
+
+def _resolve_sg_outline() -> str | None:
+    """探测本机是否装有支持 `outline` 子命令的 ast-grep（>= 0.51），按 PATH 缓存。"""
+    key = os.environ.get("PATH", "")
+    if key in _SG_OUTLINE_CACHE:
+        return _SG_OUTLINE_CACHE[key]
+    cand = None
+    for name in ("ast-grep", "sg"):
+        p = shutil.which(name)
+        if p:
+            cand = p
+            break
+    if not cand:
+        for fb in ("/opt/homebrew/bin/ast-grep", "/usr/local/bin/ast-grep",
+                   str(Path.home() / ".local" / "bin" / "ast-grep")):
+            if os.path.isfile(fb) and os.access(fb, os.X_OK):
+                cand = fb
+                break
+    verified: str | None = None
+    if cand:
+        try:
+            r = subprocess.run(
+                [cand, "outline", "--help"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=3.0,
+            )
+            if r.returncode == 0:
+                verified = cand
+        except (OSError, subprocess.TimeoutExpired):
+            verified = None
+    _SG_OUTLINE_CACHE[key] = verified
+    return verified
+
+
+def _extract_ast_items(items: list[dict[str, Any]], total_lines: int) -> list[tuple[int, int, int, str]]:
+    """将 ast-grep outline JSON items（含直接 members）展平为 [(start, end, span, sig), ...]。"""
+    out: list[tuple[int, int, int, str]] = []
+
+    def _visit(nodes: list[dict[str, Any]], prefix: str = "") -> None:
+        for node in nodes:
+            rng = node.get("range") or {}
+            st = (rng.get("start") or {}).get("line")
+            en = (rng.get("end") or {}).get("line")
+            if not isinstance(st, int) or not isinstance(en, int):
+                continue
+            start = max(1, st + 1)
+            end = min(total_lines, max(start, en + 1)) if total_lines > 0 else max(start, en + 1)
+            sig = (node.get("signature") or node.get("name") or "").strip()
+            if not sig:
+                continue
+            out.append((start, end, end - start + 1, sig))
+            members = node.get("members")
+            if isinstance(members, list) and members:
+                _visit(members)
+
+    _visit(items)
+    out.sort(key=lambda x: (x[0], -x[2]))
+    return out
+
+
+def _ast_outline_entries(
+    path: Path, total_lines: int, items: str = "structure"
+) -> list[tuple[int, int, int, str]] | None:
+    """用 ast-grep outline --json=stream 提取单文件精确 AST 结构；不可用或失败返回 None。"""
+    if path.suffix.lower() not in _AST_CODE_EXTS:
+        return None
+    sg = _resolve_sg_outline()
+    if not sg:
+        return None
+    eff_items = items if items in ("structure", "exports", "imports", "all") else "structure"
+    try:
+        proc = subprocess.run(
+            [sg, "outline", "--items", eff_items, "--view", "expanded", "--json=stream", str(path)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5.0,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        raw_items = obj.get("items")
+        if isinstance(raw_items, list):
+            return _extract_ast_items(raw_items, total_lines)
+    return []
 
 _OUTLINE_RULES: dict[str, list[re.Pattern[str]]] = {
     ".py": [re.compile(r"^\s*(async\s+)?(def|class)\s+\w+")],
@@ -73,7 +187,25 @@ def _compute_outline_entries(
 ) -> list[tuple[int, int, int, str]]:
     """计算文件结构项及其精确起止行 [(start, end, span, text), ...]。"""
     raw_hits = []
+    is_md = suffix in (".md", ".mdx")
+    fence_char = ""
+    fence_len = 0
     for i, ln in enumerate(lines, 1):
+        if is_md:
+            stripped_lead = ln.lstrip(" ")
+            lead_spaces = len(ln) - len(stripped_lead)
+            if lead_spaces <= 3:
+                fm = re.match(r"^(`{3,}|~{3,})", stripped_lead)
+                if fm:
+                    tok = fm.group(1)
+                    if not fence_char:
+                        fence_char, fence_len = tok[0], len(tok)
+                        continue
+                    if tok[0] == fence_char and len(tok) >= fence_len and not stripped_lead[len(tok):].strip():
+                        fence_char, fence_len = "", 0
+                        continue
+            if fence_char:
+                continue
         if any(r.match(ln) for r in rules):
             raw_hits.append((i, _outline_level(ln, suffix), ln.strip()))
     total = len(lines)
@@ -90,9 +222,206 @@ def _compute_outline_entries(
     return entries
 
 
-def outline_file(path: str | Path, *, as_json: bool = False) -> tuple[str, int]:
-    """输出代码/文档文件结构（含精确起止行跨度），替代整文件读取。返回 (输出文本, 退出码)。"""
+def _get_file_entries(
+    p: Path, lines: list[str], items: str = "structure"
+) -> tuple[list[tuple[int, int, int, str]] | None, str]:
+    """统一获取单文件结构条目，返回 (entries_or_None, backend)。"""
+    ast_entries = _ast_outline_entries(p, len(lines), items=items)
+    if ast_entries is not None:
+        return ast_entries, "ast-grep"
+    suffix = p.suffix.lower()
+    rules = _OUTLINE_RULES.get(suffix)
+    if not rules:
+        return None, "none"
+    return _compute_outline_entries(lines, rules, suffix), "regex"
+
+
+def _is_excluded_path(rel_parts: tuple[str, ...], skip_names: set[str], dots: bool) -> bool:
+    for part in rel_parts[:-1]:
+        if part in skip_names:
+            return True
+        if not dots and part.startswith("."):
+            return True
+    if not dots and rel_parts and rel_parts[-1].startswith("."):
+        return True
+    return False
+
+
+def _outline_md_dir(
+    root: Path, *, max_files: int, skip_names: set[str], dots: bool, as_json: bool
+) -> tuple[str, int]:
+    """扫描目录下 Markdown 文档的 H1-H2 章节大纲（跳过代码块）。"""
+    md_files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in skip_names and (dots or not d.startswith("."))
+        )
+        for fn in sorted(filenames):
+            if not dots and fn.startswith("."):
+                continue
+            if Path(fn).suffix.lower() in (".md", ".mdx"):
+                md_files.append(Path(dirpath) / fn)
+                if len(md_files) >= max_files:
+                    break
+        if len(md_files) >= max_files:
+            break
+
+    rules = _OUTLINE_RULES[".md"]
+    file_items: list[dict[str, Any]] = []
+    text_lines: list[str] = []
+    for fp in md_files:
+        try:
+            lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        entries = _compute_outline_entries(lines, rules, ".md")
+        top = [(s, e, sp, t) for s, e, sp, t in entries if _outline_level(t, ".md") <= 2]
+        if not top:
+            top = entries[:6]
+        rel = str(fp.relative_to(root))
+        file_items.append({
+            "path": rel,
+            "total_lines": len(lines),
+            "entries": [{"start": s, "end": e, "span": sp, "signature": t[:120]} for s, e, sp, t in top[:12]],
+        })
+        if top:
+            summary = " | ".join(f"{s}-{e} {t[:40]}" for s, e, _, t in top[:6])
+            more = f" (+{len(top) - 6})" if len(top) > 6 else ""
+            text_lines.append(f"{rel} ({len(lines)}L): {summary}{more}")
+        else:
+            text_lines.append(f"{rel} ({len(lines)}L): (无标题)")
+
+    if as_json:
+        return json.dumps({
+            "ok": True,
+            "path": str(root),
+            "kind": "directory",
+            "mode": "markdown",
+            "backend": "regex",
+            "count": len(file_items),
+            "files": file_items,
+        }, ensure_ascii=False), 0
+    if not text_lines:
+        return f"local-seek: {root.name}/ 未找到可大纲化的文档或源码文件", 0
+    head = f"local-seek: {root.name}/ 文档大纲 {len(text_lines)} 篇（H1-H2）"
+    return "\n".join([head] + text_lines), 0
+
+
+def outline_dir(
+    path: str | Path,
+    *,
+    items: str = "auto",
+    scope: str = "all",
+    max_files: int = 30,
+    excludes: list[str] | None = None,
+    dots: bool = False,
+    as_json: bool = False,
+) -> tuple[str, int]:
+    """输出目录级结构大纲：代码目录走 ast-grep 导出/依赖面，文档目录汇总 Markdown 章节。"""
+    root = Path(path)
+    if not root.is_dir():
+        msg = f"local-seek: {path} 不是目录"
+        return (json.dumps({"ok": False, "error": msg}, ensure_ascii=False) if as_json else msg), 1
+    skip_names = set(_DEFAULT_SKIP_DIRS)
+    for ex in excludes or []:
+        cleaned = ex.strip().strip("/").replace("*", "")
+        if cleaned:
+            skip_names.add(cleaned)
+    cap = max(1, int(max_files))
+
+    if scope == "doc":
+        return _outline_md_dir(root, max_files=cap, skip_names=skip_names, dots=dots, as_json=as_json)
+
+    sg = _resolve_sg_outline()
+    eff_items = "exports" if items == "auto" else items
+    if eff_items not in ("structure", "exports", "imports", "all"):
+        eff_items = "exports"
+
+    if sg:
+        try:
+            proc = subprocess.run(
+                [sg, "outline", "--items", eff_items, "--json=stream", str(root)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=8.0,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            proc = None
+        if proc and proc.returncode == 0:
+            files_out: list[dict[str, Any]] = []
+            text_lines: list[str] = []
+            for raw_ln in proc.stdout.splitlines():
+                raw_ln = raw_ln.strip()
+                if not raw_ln:
+                    continue
+                try:
+                    obj = json.loads(raw_ln)
+                except json.JSONDecodeError:
+                    continue
+                fpath = Path(obj.get("path", ""))
+                try:
+                    rel_path = fpath.relative_to(root)
+                except ValueError:
+                    rel_path = fpath
+                if _is_excluded_path(rel_path.parts, skip_names, dots):
+                    continue
+                entries = _extract_ast_items(obj.get("items") or [], total_lines=0)
+                if not entries:
+                    continue
+                files_out.append({
+                    "path": str(rel_path),
+                    "language": obj.get("language", ""),
+                    "entries": [
+                        {"start": s, "end": e, "span": sp, "signature": sig[:120]}
+                        for s, e, sp, sig in entries[:20]
+                    ],
+                })
+                if len(files_out) >= cap:
+                    break
+            files_out.sort(key=lambda x: x["path"])
+            if files_out:
+                if as_json:
+                    return json.dumps({
+                        "ok": True,
+                        "path": str(root),
+                        "kind": "directory",
+                        "mode": eff_items,
+                        "backend": "ast-grep",
+                        "count": len(files_out),
+                        "files": files_out,
+                    }, ensure_ascii=False), 0
+                for fitem in files_out:
+                    ents = fitem["entries"]
+                    summary = " | ".join(f"{e['start']}: {e['signature'][:45]}" for e in ents[:6])
+                    more = f" (+{len(ents) - 6})" if len(ents) > 6 else ""
+                    text_lines.append(f"{fitem['path']}: {summary}{more}")
+                head = f"local-seek: {root.name}/ 代码大纲 {len(files_out)} 文件（items={eff_items}, ast-grep）"
+                return "\n".join([head] + text_lines), 0
+
+    return _outline_md_dir(root, max_files=cap, skip_names=skip_names, dots=dots, as_json=as_json)
+
+
+def outline_file(
+    path: str | Path,
+    *,
+    as_json: bool = False,
+    items: str = "auto",
+    scope: str = "all",
+    max_files: int = 30,
+    excludes: list[str] | None = None,
+    dots: bool = False,
+) -> tuple[str, int]:
+    """输出代码/文档文件或目录结构（单文件含精确起止行跨度），替代整文件读取。返回 (输出文本, 退出码)。"""
     p = Path(path)
+    if p.is_dir():
+        return outline_dir(
+            p, items=items, scope=scope, max_files=max_files,
+            excludes=excludes, dots=dots, as_json=as_json,
+        )
     if not p.is_file():
         msg = f"local-seek: {path} 不是文件"
         return (json.dumps({"ok": False, "error": msg}, ensure_ascii=False) if as_json else msg), 1
@@ -101,9 +430,9 @@ def outline_file(path: str | Path, *, as_json: bool = False) -> tuple[str, int]:
     except OSError as e:
         msg = f"local-seek: 读取失败 {e}"
         return (json.dumps({"ok": False, "error": msg}, ensure_ascii=False) if as_json else msg), 1
-    suffix = p.suffix.lower()
-    rules = _OUTLINE_RULES.get(suffix)
-    if not rules:
+    eff_items = "structure" if items == "auto" else items
+    entries, backend = _get_file_entries(p, lines, items=eff_items)
+    if entries is None:
         if as_json:
             return json.dumps({
                 "ok": True, "path": str(p), "total_lines": len(lines),
@@ -111,12 +440,12 @@ def outline_file(path: str | Path, *, as_json: bool = False) -> tuple[str, int]:
             }, ensure_ascii=False), 0
         return (f"local-seek: {p.name} 共 {len(lines)} 行"
                 f"（{p.suffix or '无扩展名'} 暂无结构规则）"), 0
-    entries = _compute_outline_entries(lines, rules, suffix)
     if as_json:
         return json.dumps({
             "ok": True,
             "path": str(p),
             "total_lines": len(lines),
+            "backend": backend,
             "count": len(entries),
             "entries": [
                 {"start": s, "end": e, "span": span, "signature": txt[:120]}
@@ -149,12 +478,10 @@ def read_symbol_body(
     except OSError as e:
         msg = f"local-seek: 读取失败 {e}"
         return (json.dumps({"ok": False, "error": msg}, ensure_ascii=False) if as_json else msg), 1
-    suffix = p.suffix.lower()
-    rules = _OUTLINE_RULES.get(suffix)
-    if not rules:
+    entries, _backend = _get_file_entries(p, lines, items="structure")
+    if entries is None:
         msg = f"local-seek: {p.name} 暂无结构规则（{p.suffix or '无扩展名'}），请改用 --lines"
         return (json.dumps({"ok": False, "error": msg}, ensure_ascii=False) if as_json else msg), 1
-    entries = _compute_outline_entries(lines, rules, suffix)
     pat = re.compile(r"(?<!\w)" + re.escape(symbol_name) + r"(?!\w)")
     matched = [item for item in entries if pat.search(item[3])]
     if not matched:
@@ -258,9 +585,7 @@ def resolve_enclosing_block(
     key = str(p)
     entries = cache.get(key) if cache is not None else None
     if entries is None:
-        suffix = p.suffix.lower()
-        rules = _OUTLINE_RULES.get(suffix)
-        if not rules or not p.is_file():
+        if not p.is_file():
             if cache is not None:
                 cache[key] = []
             return None
@@ -268,7 +593,12 @@ def resolve_enclosing_block(
             lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return None
-        entries = _compute_outline_entries(lines, rules, suffix)
+        entries_opt, _ = _get_file_entries(p, lines, items="structure")
+        if entries_opt is None:
+            if cache is not None:
+                cache[key] = []
+            return None
+        entries = entries_opt
         if cache is not None:
             cache[key] = entries
     best: tuple[int, int, int, str] | None = None

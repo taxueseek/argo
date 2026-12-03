@@ -1531,11 +1531,11 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
                     help="文件修改时间下限（7d / 2026-08-01），过滤命中文件的 mtime")
     ap.add_argument("--until", default=None,
                     help="文件修改时间上限（7d / 2026-08-01），过滤命中文件的 mtime")
-    ap.add_argument("--outline", action="store_true", help="输出文件结构与精确起止行跨度（文件路径为位置参数）")
-    ap.add_argument("--lines", default="", metavar="N-M",
-                    help="按行读取文件（文件路径为位置参数）")
-    ap.add_argument("--symbol-body", default="", metavar="NAME",
-                    help="按符号名一跳读取定义区间源码，≤200 行封顶（文件路径为位置参数）")
+    ap.add_argument("--outline", action="store_true", help="输出文件或目录结构大纲（单文件精确起止行，目录导出面/文档章节）")
+    ap.add_argument("--items", default="auto", choices=["auto", "structure", "exports", "imports"],
+                    help="--outline 筛选：auto/structure/exports/imports")
+    ap.add_argument("--lines", default="", metavar="N-M", help="按行读取文件（文件路径为位置参数）")
+    ap.add_argument("--symbol-body", default="", metavar="NAME", help="按符号名一跳读取定义区间源码，≤200 行封顶（文件路径为位置参数）")
     ap.add_argument("--block", action="store_true",
                     help="一跳附带命中行所属函数/类/章节的起止行边界与签名（省去再调 --outline）")
     ap.add_argument("--structural", action="store_true",
@@ -1581,7 +1581,7 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
             return read_symbol_body(target, args.symbol_body, max_lines=cap, as_json=args.json)
         if args.lines:
             return read_lines(target, args.lines, as_json=args.json)
-        return outline_file(target, as_json=args.json)
+        return outline_file(target, as_json=args.json, items=args.items, scope=args.scope, max_files=args.max or 30, excludes=load_excludes() + args.exclude, dots=args.dot)
 
     # git 联动模式：查文件提交历史 / 单行归属
     if args.git_log or args.git_blame:
