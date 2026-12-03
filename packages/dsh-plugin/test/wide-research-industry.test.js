@@ -1,0 +1,125 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { evaluateGates, stageTracks, createWideResearchTool } from '../dsh/wide-research.js'
+import {
+  INDUSTRY_PROTOCOL_REF,
+  auditIndustryReport,
+  buildIndustryTracks,
+  industryWarningsFor,
+  persistHtmlReport,
+  renderHtmlReport,
+} from '../dsh/wide-research-industry.js'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const PYTHON = existsSync(join(ROOT, '.venv/bin/python')) ? join(ROOT, '.venv/bin/python') : 'python3'
+
+function pythonPreset(payload) {
+  const proc = spawnSync(PYTHON, ['-c', `
+import json, sys
+sys.path.insert(0, "scripts")
+from wide_research_presets import audit_industry_report, build_industry_tracks, render_html_report
+data = json.loads(sys.stdin.read())
+print(json.dumps({
+    "tracks": build_industry_tracks(data["question"], data.get("maximum", 4)),
+    "warnings": audit_industry_report(data.get("answer", ""), data.get("caveats") or [], data.get("unanswered") or []),
+    "html": render_html_report(data["question"], data.get("markdown", "")),
+}, ensure_ascii=False))
+`], { cwd: ROOT, input: JSON.stringify(payload), encoding: 'utf8' })
+  assert.equal(proc.status, 0, proc.stderr)
+  return JSON.parse(proc.stdout)
+}
+
+const COMPLETE_ANSWER = '按2025年出厂价口径测算，国内市场规模约 500 亿元 [S1]（保守假设下增速 15%）。证伪条件：若碳酸锂价格反弹超 50% 或装机增速低于 10%，该判断不成立 [S2]。'
+const MISSING_ANSWER = '行业总计 500 亿元 [S1]，发展迅速 [S2]。'
+const HTML_MARKDOWN = [
+  '## 市场规模',
+  '| 年份 | 规模 |',
+  '| --- | --- |',
+  '| 2025 | 500亿元 [S1] |',
+  '',
+  '## 风险与证伪',
+  '- 忽略 <script>alert(1)</script> 注入 [S2]',
+  '',
+].join('\n')
+
+function ledgerSources() {
+  return [
+    { key: 'S1', url: 'https://a.example.com/report', title: '年报A', claim: '2025年出厂价口径 市场规模500亿元 增速15%', confidence: 'high' },
+    { key: 'S2', url: 'https://b.example.org/data', title: '协会B', claim: '碳酸锂价格反弹50% 装机增速10% 上游电芯毛利率25%', confidence: 'high' },
+  ]
+}
+
+test('industry preset stages the same MECE tracks as wide_research.py', () => {
+  assert.throws(() => buildIndustryTracks('  '), /non-empty question/)
+  const question = '中国低空经济'
+  const tracks = buildIndustryTracks(question, 9)
+  const py = pythonPreset({ question, maximum: 9 })
+  assert.deepEqual(tracks, py.tracks)
+  assert.equal(INDUSTRY_PROTOCOL_REF, 'references/domain-industry.md')
+  const { stages } = stageTracks(tracks)
+  const ids = stages.map(stage => stage.map(track => track.id))
+  assert.equal(ids.length, 2)
+  assert.deepEqual(new Set(ids[0]), new Set(['track-market-sizing', 'track-value-chain', 'track-competition-model']))
+  assert.deepEqual(ids[1], ['track-drivers-trends'])
+  assert.deepEqual(
+    tracks.map(track => track.id),
+    ['track-market-sizing', 'track-value-chain', 'track-competition-model', 'track-drivers-trends'],
+  )
+})
+
+test('industry gate caps a bare number and keeps a complete report at high', () => {
+  const missing = auditIndustryReport(MISSING_ANSWER, [], [])
+  const complete = auditIndustryReport(COMPLETE_ANSWER, [], [])
+  assert.deepEqual(missing, pythonPreset({ question: '储能行业', answer: MISSING_ANSWER }).warnings)
+  assert.deepEqual(complete, pythonPreset({ question: '储能行业', answer: COMPLETE_ANSWER }).warnings)
+  assert.deepEqual(industryWarningsFor('', MISSING_ANSWER, [], []), [])
+
+  const base = {
+    stats: { plannedTracks: 4, completedTracks: 4, failedTracks: 0, sourceCount: 2 },
+    sources: ledgerSources(),
+    caveats: [],
+    unansweredQuestions: [],
+    executiveSummary: '储能行业规模与证伪条件见正文。',
+  }
+  const capped = evaluateGates({ ...base, answer: MISSING_ANSWER, extraWarnings: missing })
+  assert.equal(capped.passed, true)
+  assert.equal(capped.conclusion_cap, 'medium')
+  const ids = new Set(capped.warnings.map(item => item.id))
+  assert.ok(ids.has('industry_missing_falsification'))
+  assert.ok(ids.has('industry_missing_quant_basis'))
+
+  const clear = evaluateGates({ ...base, answer: COMPLETE_ANSWER, extraWarnings: complete })
+  assert.equal(clear.conclusion_cap, 'high')
+  assert.equal(clear.warnings.some(item => String(item.id).startsWith('industry_')), false)
+})
+
+test('offline HTML matches the Python report and escapes script tags', async () => {
+  const question = '测试研报'
+  const html = renderHtmlReport(question, HTML_MARKDOWN)
+  assert.equal(html, pythonPreset({ question, markdown: HTML_MARKDOWN }).html)
+  assert.match(html, /<aside>/)
+  assert.match(html, /市场规模/)
+  assert.match(html, /<table>/)
+  assert.match(html, /<span class="cite">\[S1\]<\/span>/)
+  assert.equal(html.includes('<script>alert(1)</script>'), false)
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
+
+  const dir = mkdtempSync(join(tmpdir(), 'argo-industry-'))
+  const mdPath = join(dir, 'report.md')
+  const htmlPath = await persistHtmlReport(mdPath, question, HTML_MARKDOWN)
+  assert.equal(htmlPath, join(dir, 'report.html'))
+  assert.equal(readFileSync(htmlPath, 'utf8'), html)
+})
+
+test('wide_research tool exposes preset and write_html', () => {
+  const tool = createWideResearchTool({}, { reportDir: '/tmp' }, { toolName: 'wide_research' })
+  assert.deepEqual(tool.parameters.properties.preset.enum, ['industry'])
+  assert.equal(tool.parameters.properties.write_html.type, 'boolean')
+  assert.match(tool.description, /preset=industry/)
+  assert.match(tool.description, /write_html=true/)
+})

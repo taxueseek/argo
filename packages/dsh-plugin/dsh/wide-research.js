@@ -14,6 +14,7 @@ import { acquireMcp, DEFAULTS } from './runner.js'
 import { STATES } from './native-tools.mjs'
 import { quorumBoundedMap, buildFollowUpPlan } from './wide-research-scheduler.js'
 import { scanCitations, exactIndependentCount } from './cite-check.js'
+import { buildIndustryTracks, buildPlanPrompt, industryWarningsFor, normalizePreset, persistHtmlReport } from './wide-research-industry.js'
 
 const text = (value) => [{ type: 'text', text: value }]
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -102,6 +103,7 @@ export const outputSchema = {
     executiveSummary: { type: 'string' },
     report: { type: 'string' },
     reportPath: { type: 'string' },
+    htmlReportPath: { type: 'string' },
     tracks: {
       type: 'array',
       items: {
@@ -552,6 +554,10 @@ export function evaluateGates(output) {
     }
   }
 
+  for (const extra of output.extraWarnings || []) {
+    if (extra?.id && extra?.detail) warnings.push({ id: String(extra.id), detail: String(extra.detail) })
+  }
+
   const caps = STATES.conclusionCap
   const cap = failures.length ? caps.low : (warnings.length ? caps.medium : caps.high)
   return { passed: failures.length === 0, conclusion_cap: cap, failures, warnings }
@@ -680,7 +686,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
   const { toolName, providerName, trackChild, buildChildToolFilters } = options
   return {
     name: toolName,
-    description: 'Run an evidence-first, bounded parallel research workflow. It plans complementary research tracks, dispatches independent subagents, builds a source ledger, and synthesizes a report with uncertainty disclosed. Use this for broad, factual, comparative, or multi-source questions; do not use it for simple questions, irreversible actions, or tasks that do not need external evidence.',
+    description: 'Run an evidence-first, bounded parallel research workflow. It plans complementary research tracks, dispatches independent subagents, builds a source ledger, and synthesizes a report with uncertainty disclosed. Use this for broad, factual, comparative, or multi-source questions; do not use it for simple questions, irreversible actions, or tasks that do not need external evidence. For industry, sector, or value-chain research pass preset=industry (same MECE tracks, falsification gate, and quant-basis gate as wide_research.py --preset industry). Pass write_html=true to also write the offline HTML report.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -697,6 +703,8 @@ export function createWideResearchTool(ctx, config, options = {}) {
         high_stakes: { type: 'boolean', description: '高后果或量化密集研究时设为 true，综合前派生独立复核子代理对关键数字与主张做一手核验。' },
         response_language: { type: 'string', description: 'Language for the final report. Defaults to the question language.' },
         delivery_mode: { type: 'string', enum: ['pointer', 'inline'], description: '报告回传形态：pointer（默认，落盘后仅回传指针以省上下文）或 inline（工具结果内联全文）。' },
+        preset: { type: 'string', enum: ['industry'], description: '行业研究填 industry：使用 MECE 四轨（规模、产业链、竞争模式、驱动与证伪），缺失证伪条件或定量口径时 conclusion_cap 封顶 medium。' },
+        write_html: { type: 'boolean', description: '为 true 时在 Markdown 旁写零依赖离线 HTML，目录、表格、引用与转义与 CLI --write-html 相同。' },
       },
       required: ['question'],
     },
@@ -713,7 +721,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
         const summary = [
           `研究完成（cap=${gate.conclusion_cap ?? 'unknown'}）：${value.executiveSummary}`,
           `— ${stats.completedTracks ?? 0}/${stats.plannedTracks ?? 0} 条轨道完成，${sourceCount} 个信源，未决项 ${unresolvedCount} 条；质量门禁 passed=${gate.passed}`,
-          `— 完整报告已写入 ${value.reportPath}，需要细节时用 read 工具读取该文件`,
+          `— 完整报告已写入 ${value.reportPath}${value.htmlReportPath ? `，HTML ${value.htmlReportPath}` : ''}，需要细节时用 read 工具读取该文件`,
         ].join('\n')
         return [{ type: 'text', text: summary }]
       },
@@ -776,21 +784,12 @@ export function createWideResearchTool(ctx, config, options = {}) {
         }
       }
 
-      const planPrompt = [
-        'You are the planning stage of an evidence-first wide research workflow.',
-        `Research question: ${question}`,
-        `Scope: ${scope}`,
-        `Perspective: ${perspective}`,
-        `Create between 2 and ${maxTracks} independent, complementary research tracks.`,
-        'Each track needs a concise stable id, title, specific research question, and rationale.',
-        'Avoid overlapping tracks. Do not answer the research question yourself.',
-        'When a track cannot be researched before another track has established a definition, baseline, or shared fact, list that prerequisite in its depends_on array (default: empty = parallel).',
-        'Return only JSON conforming to the output schema.',
-      ].join('\n')
-      const planned = normalizeTracks(
-        await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), toolFilter, trackChild),
-        maxTracks,
-      )
+      const preset = normalizePreset(args.preset)
+      const writeHtml = args.write_html === true
+      const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks })
+      const planned = preset === 'industry'
+        ? buildIndustryTracks(question, maxTracks)
+        : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), toolFilter, trackChild), maxTracks)
       if (planned.length < 2) throw new Error('wide_research planner returned fewer than two valid research tracks')
 
       const { stages, warnings: stageWarnings } = stageTracks(planned)
@@ -922,6 +921,8 @@ export function createWideResearchTool(ctx, config, options = {}) {
       const synthesis = normalizeSynthesis(
         await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-synthesis', synthesisPrompt, synthesisSchema, synthesisMaxTokens, toolFilter, trackChild),
       )
+      const industryWarnings = industryWarningsFor(preset, synthesis.answer, synthesis.caveats, synthesis.unansweredQuestions)
+      for (const item of industryWarnings) warnings.push(item.detail)
 
       const output = {
         question,
@@ -967,6 +968,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
           recomputeExpected,
           answer: synthesis.answer,
           executiveSummary: synthesis.executiveSummary,
+          extraWarnings: industryWarnings,
         }),
       }
       const fullReport = renderReport(output.executiveSummary, synthesis.answer, sources, warnings, {
@@ -978,11 +980,13 @@ export function createWideResearchTool(ctx, config, options = {}) {
       output.report = fullReport
       try {
         output.reportPath = await persistReport(config.reportDir, question, fullReport)
+        if (writeHtml) output.htmlReportPath = await persistHtmlReport(output.reportPath, question, fullReport)
         if (deliveryMode === 'pointer') {
-          output.report = `Report persisted to ${output.reportPath} (cap=${output.quality_gate_results.conclusion_cap}, sources=${sources.length}, unresolved=${output.caveats.length + output.unansweredQuestions.length}).`
+          output.report = `Report persisted to ${output.reportPath}${output.htmlReportPath ? ` HTML ${output.htmlReportPath}` : ''} (cap=${output.quality_gate_results.conclusion_cap}, sources=${sources.length}, unresolved=${output.caveats.length + output.unansweredQuestions.length}).`
         }
       } catch (err) {
         delete output.reportPath
+        delete output.htmlReportPath
       }
       return output
     },

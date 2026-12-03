@@ -1,6 +1,6 @@
 # 行业研究多轨协议（Argo Wide Research Preset: `industry`）
 
-仅在做行业全景、细分赛道或行业专项深度研究时读取。取证与引用核验统一走 `argo-wide-research`（`scripts/wide_research.py`）。
+仅在做行业全景、细分赛道或行业专项深度研究时读取。取证与引用核验统一走 `argo-wide-research`。CLI 用 `scripts/wide_research.py --preset industry`；DSH 宿主对 `wide_research` 传 `preset=industry`，需要离线 HTML 时再传 `write_html=true`。两边的四轨、证伪/口径门禁与 HTML 转义相同。
 
 ## 一、MECE 四轨标准拆法（对应 `--preset industry`）
 
