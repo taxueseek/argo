@@ -1733,10 +1733,9 @@ def build_parser():
 
     p = argparse.ArgumentParser(description="Argo fetch v3 — 四级抓取（零依赖）")
     p.add_argument("url", help="目标 URL")
-    p.add_argument("--max-chars", type=int, default=8000)
+    p.add_argument("--max-chars", type=int, default=8000, help="交付字符上限；正数最小 500，0 表示全文（默认 8000）")
     p.add_argument("--timeout", type=float, default=8.0)
-    p.add_argument("--browser", "--use-browser", dest="browser",
-                   action="store_true",
+    p.add_argument("--browser", "--use-browser", dest="browser", action="store_true",
                    help="强制使用浏览器（--use-browser 同义）")
     p.add_argument("--no-fallback", action="store_true", help="禁用浏览器降级")
     p.add_argument("--actions", type=str,
@@ -1765,6 +1764,8 @@ def build_parser():
 if __name__ == "__main__":
     parser = build_parser()
     args = parser.parse_args()
+    if args.max_chars > 0:
+        args.max_chars = max(500, args.max_chars)
     if args.answer_offset is not None and (args.full or args.offset or args.limit or args.actions):
         parser.error("--answer-offset 仅用于回答摘要续查，不能与正文切片或页面交互组合。")
 
@@ -1772,8 +1773,7 @@ if __name__ == "__main__":
     if args.actions:
         actions = json.loads(args.actions)
 
-    # 聚焦时按放大额度抓取——否则 focus 只能在文档头部选段（见
-    # focus_extract.focus_fetch_chars），选完再裁回 args.max_chars。
+    # 聚焦时放大抓取额度，选完再裁回 args.max_chars（见 focus_extract.focus_fetch_chars）。
     if args.full or args.offset or args.limit:
         r = _full_view(args.url, args)
     else:

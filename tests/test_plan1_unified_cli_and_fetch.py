@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -164,6 +167,79 @@ def test_bin_argo_layered_help_and_all_flag():
 
 
 # ── 3. 工作流管道衔接：fetch/search JSON → argo note study ────────────────────
+
+def test_fetch_cli_clamps_small_positive_max_chars_to_500(tmp_path):
+    """真实 CLI 入口：正数交付窗口不得小于 500，0 仍表示全文。"""
+    paragraph = (
+        "This is a real article paragraph served over HTTP for the fetch CLI. "
+        "It contains enough text to verify delivery limits without using mocks. "
+    )
+    html = ("<html><head><title>CLI window contract</title></head><body><article>"
+            + f"<p>{paragraph}</p>" * 80
+            + "</article></body></html>").encode("utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/robots.txt":
+                payload = b"User-agent: *\nAllow: /\n"
+                ctype = "text/plain"
+            elif self.path == "/article":
+                payload = html
+                ctype = "text/html; charset=utf-8"
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/article"
+    env = os.environ.copy()
+    env.update({
+        "ARGO_ALLOW_PRIVATE_URLS": "1",
+        "ARGO_STATE_DIR": str(tmp_path / "state"),
+        "ARGO_FULLTEXT_DIR": str(tmp_path / "fulltext"),
+        "ARGO_ENV_FILE": str(tmp_path / "missing-env"),
+        "ARGO_NO_DAEMON": "1",
+        "ARGO_USAGE_LOG": "0",
+        "ARGO_FETCH_MD_VARIANT": "0",
+        "ARGO_FETCH_MD_NEGOTIATE": "0",
+    })
+
+    def fetch(limit: int) -> dict:
+        proc = subprocess.run(
+            [sys.executable, str(BIN_ARGO), "fetch", url,
+             "--max-chars", str(limit), "--no-fallback", "--json"],
+            capture_output=True, text=True, env=env, timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        return json.loads(proc.stdout)
+
+    try:
+        small = fetch(80)
+        boundary = fetch(500)
+        full = fetch(0)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert small["success"] and small["full_length"] > 500
+    assert small["length"] == 500, "CLI 正数窗口低于 500 时应收敛到 500"
+    assert small["truncated"] is True
+    assert boundary["length"] == 500
+    assert full["length"] == full["full_length"]
+    assert full["truncated"] is False
+
 
 def test_note_study_accepts_fetch_and_search_json_via_stdin(monkeypatch, tmp_path, capsys):
     # 3a. fetch --json 管道直传
