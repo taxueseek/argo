@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DEFAULTS, stripBoundary } from './runner.js'
 import { runArgoCli } from './workbench-io.js'
 import { boundedMap } from './wide-research.js'
+import { normalizeLlmMessages, validateMessage } from './message-contract.js'
 
 export const CITATION_RULE = [
   '严格基于提供的检索证据回答，所有事实判断、数据与观点必须在句末使用方括号编号引用，例如 [1] 或 [2][3]。',
@@ -322,31 +323,6 @@ export async function runEvidenceScoring(query, cards, env, signal) {
   }
 }
 
-export function normalizeLlmMessages(messages, selection) {
-  if (!Array.isArray(messages)) return []
-  return messages.map((msg) => {
-    if (!msg || typeof msg !== 'object') return msg
-    if (msg.source && typeof msg.source === 'object') return msg
-    if (msg.role === 'assistant') {
-      // DSH dsh-llm 的 LlmRuntime.forAdapter 与各适配器 replay 逻辑要求
-      // AssistantMessage 必带 ModelMessageSource（不带 replayState 即按
-      // provider-neutral 历史透传，同时保留 assistant 角色保真）。
-      return {
-        ...msg,
-        source: {
-          kind: 'model',
-          provider: String(selection.provider),
-          model: String(selection.model),
-        },
-      }
-    }
-    if (msg.role === 'user') {
-      return { ...msg, source: { kind: 'user' } }
-    }
-    return msg
-  })
-}
-
 export async function streamLlmAnswer(ctx, { system, messages, signal, onDelta }) {
   const llm = ctx.get?.('llm')
   const modelService = ctx.get?.('agentDefaultModel')
@@ -366,13 +342,15 @@ export async function streamLlmAnswer(ctx, { system, messages, signal, onDelta }
   let usage = null
   let finish = null
   try {
+    const normalizedMessages = normalizeLlmMessages(messages, selection)
+    normalizedMessages.forEach(validateMessage)
     const stream = llm.stream({
       provider: selection.provider,
       model: selection.model,
       ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
       signal,
       system,
-      messages: normalizeLlmMessages(messages, selection),
+      messages: normalizedMessages,
     })
     for await (const chunk of stream) {
       if (signal?.aborted) break

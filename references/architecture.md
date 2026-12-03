@@ -163,6 +163,19 @@ cost_factor: free=1.0（anysearch/zhihu/eastmoney/arxiv/ddgs/octen/local_*）
 - **引擎层 HttpClient**（v2.7.10）：UA 轮换 + Cookie 积累 + 429/503 Retry-After + 指数退避；`ARGO_ENGINE_HTTP_CLIENT=0` 回退 urllib
 - **实时索引引擎**（v2.7.3）：`realtime_index` 免 Key 实时索引源，需本机安装 realtime-index CLI
 
+## 边界契约
+
+跨模块与跨宿主接口以 `contracts/` 为唯一真源：
+
+- `search-outcome.schema.json`：结果与错误分离，错误不得混入 `items`。
+- `dsh-message.schema.json`：DSH 历史消息必须携带合法 `source`。
+- `host-slots.json`：插件槽位名、kind、option 与支持版本。
+
+Python 运行时校验位于 `scripts/search_outcome.py`，DSH 插件校验位于
+`packages/dsh-plugin/dsh/message-contract.js`。契约测试由
+`tests/test_boundary_contracts.py` 与 `packages/dsh-plugin/test/message-contract.test.js`
+执行。
+
 ## 输出 JSON Schema
 
 ```json

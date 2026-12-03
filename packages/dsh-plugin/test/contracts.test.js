@@ -18,17 +18,10 @@ import { fileURLToPath } from 'node:url'
 
 const PKG_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const DSH_DIR = join(PKG_ROOT, 'dsh')
+const HOST_SLOTS = JSON.parse(readFileSync(join(PKG_ROOT, '../../contracts/host-slots.json'), 'utf8'))
 
-// 槽位名 → { kind, owner }。kind 决定注册时给 id（list/hoc）还是 key（keyed）。
-// owner 是声明该槽位的官方包；新增槽位前先读宿主源码里该包的 Slots 声明表，
-// 不要照报错文案猜名字。
-const SLOTS_IN_USE = new Map([
-  ['main', { kind: 'keyed', owner: '@deepseek-ai/dsh-client-ui-layout' }],
-  ['sidebar.panellist', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-sidebar' }],
-  ['shell.overlay', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-layout' }],
-  ['settings.section', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-settings' }],
-  ['plugins.detail.section', { kind: 'list', owner: '@deepseek-ai/dsh-client-ui-plugin-manager' }],
-])
+// 槽位契约单一真源：kind 决定注册时给 id（list/hoc）还是 key（keyed）。
+const SLOTS_IN_USE = new Map(HOST_SLOTS.slots.map((slot) => [slot.name, slot]))
 
 const OPTION_BY_KIND = { list: 'id', keyed: 'key' }
 

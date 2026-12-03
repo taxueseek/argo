@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": 1,
+  "title": "DshMessage",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["role", "content", "source"],
+      "properties": {
+        "role": {"const": "user"},
+        "content": {"type": "array"},
+        "source": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["kind"],
+          "properties": {"kind": {"const": "user"}}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["role", "content", "source"],
+      "properties": {
+        "role": {"const": "assistant"},
+        "content": {"type": "array"},
+        "source": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["kind", "provider", "model"],
+          "properties": {
+            "kind": {"const": "model"},
+            "provider": {"type": "string", "minLength": 1},
+            "model": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    }
+  ]
+}

@@ -49,6 +49,7 @@ from retry_policy import (
 # 失败原因分类 → 引擎结果 status 的对照表（唯一来源在 engine_failure）。
 # 未列出的类别归为 error，新增类别默认可见，不必回来补白名单。
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
+from search_outcome import normalize_engine_rows
 # 状态词表唯一真源（2026-11-09 收口）：outcome / breaker kind / 重试判据
 import engine_states as _s
 
@@ -496,16 +497,20 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             # 声明值 < 8s 的收紧由 engines.search 分发层统一执行
             # （spec timeout 是硬上限，调用方超时不得覆盖）
         try:
-            res = _exec_engine(eng, eff_timeout=eff_to)
+            raw_res = _exec_engine(eng, eff_timeout=eff_to)
         except Exception as e:
-            res = [{"error": str(e), "source": eng}]
+            raw_res = [{"error": str(e), "source": eng}]
+        normalized = normalize_engine_rows(eng, raw_res)
+        # classify_outcome 仍接受历史行格式；交付账本只接收 items，错误走 outcome.errors。
+        res = normalized["items"] + normalized["errors"]
         lat = int((_now() - t_eng) * 1000)
-        for r in res:
-            if isinstance(r, dict):
-                r.setdefault("_engine", eng)
-                r.setdefault("_elapsed", lat / 1000.0)
+        for r in normalized["items"]:
+            r.setdefault("_engine", eng)
+            r.setdefault("_elapsed", lat / 1000.0)
 
         outcome = classify_outcome(eng, res, lat)
+        if normalized["errors"]:
+            outcome["errors"] = normalized["errors"]
         # 如实记账：本次实际发了几次网络请求（重试 + balanced 补跑）。
         # 「重试了一次」此前不可见——与「早停 + wasted_ms 如实记账」同一纪律。
         record_attempts(outcome, {"n": _attempt_counts.get(eng, 1)})
@@ -551,7 +556,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 _attr = from_note(_note, eng)
             except ImportError:
                 _attr = None
-        goods = [r for r in res if isinstance(r, dict) and "error" not in r]
+        goods = normalized["items"]
         quota_batch.add(eng, bool(goods))
         if outcome["status"] == _s.OUTCOME_QUOTA_EXHAUSTED:
             # 远端配额耗尽：交由 quota 状态机接管（周期边界自愈），
@@ -599,7 +604,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 context=f"dispatch.cache_set_engine({eng})",
             )
 
-        return eng, (goods if goods else res), outcome, lat
+        return eng, goods, outcome, lat
 
     def _ingest(eng: str, res: list, outcome: dict, lat: int) -> None:
         raw_results[eng] = res
@@ -665,13 +670,12 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             try:
                 holder["r"] = _run_one(eng)
             except Exception as exc:
-                holder["r"] = (
-                    eng,
-                    [{"error": str(exc), "source": eng}],
-                    classify_outcome(
-                        eng, [{"error": str(exc), "source": eng}], 0),
-                    0,
-                )
+                normalized = normalize_engine_rows(
+                    eng, [{"error": str(exc), "source": eng}])
+                outcome = classify_outcome(
+                    eng, normalized["items"] + normalized["errors"], 0)
+                outcome["errors"] = normalized["errors"]
+                holder["r"] = (eng, normalized["items"], outcome, 0)
             finally:
                 if done_evt is not None:
                     done_evt.set()
@@ -726,8 +730,13 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                     # 全是从 engine_latency 推的——一轮里引擎全部超时时，会报出「跑了 0 个
                     # 引擎」，而那恰恰是最该被看见的一轮。归一到同一处记账，以后 _ingest
                     # 再加字段，超时路径自动跟上。
-                    res = [{"error": _s.OUTCOME_TIMEOUT, "source": eng}]
-                    _ingest(eng, res, classify_outcome(eng, res, lat_ms, _s.OUTCOME_TIMEOUT), lat_ms)
+                    normalized = normalize_engine_rows(
+                        eng, [{"error": _s.OUTCOME_TIMEOUT, "source": eng}])
+                    outcome = classify_outcome(
+                        eng, normalized["items"] + normalized["errors"],
+                        lat_ms, _s.OUTCOME_TIMEOUT)
+                    outcome["errors"] = normalized["errors"]
+                    _ingest(eng, normalized["items"], outcome, lat_ms)
             else:
                 _ingest_holder(holder)
 

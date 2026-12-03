@@ -640,12 +640,11 @@ def build_next_actions(result: dict[str, Any], *, max_items: int = 2) -> list[di
 def _collect_errors(raw_results: dict[str, list[dict[str, Any]]],
                     engine_outcomes: list[dict[str, Any]] | None = None
                     ) -> list[str]:
-    """收集失败文本，两个来源缺一不可。
+    """收集失败文本，三个来源缺一不可。
 
-    1. raw_results 里的 error 条目——引擎把失败**当成结果**返回（异常被
-       `_exec_engine` 捕获后塞进列表）。
-    2. engine_outcomes 里带 detail 的失败 outcome——引擎内部**吞掉**异常，
-       只把失败原因写进记录（engines_base.note_failure），列表是空的。
+    1. engine_outcomes 的结构化 errors——边界契约把错误从 items 分离后在这里汇总。
+    2. engine_outcomes 里带 detail 的失败 outcome——引擎内部吞掉异常，只把失败原因写进记录。
+    3. raw_results 里的历史 error 条目——兼容旧缓存与外部恢复钩子。
 
     只收第 1 类时，`--engine you` 的 SSL 超时会上报成
     `status=completed, count=0, errors=[]`：调用方（Agent）据此判定「网上
@@ -667,6 +666,9 @@ def _collect_errors(raw_results: dict[str, list[dict[str, Any]]],
     for o in (engine_outcomes or []):
         if not isinstance(o, dict):
             continue
+        for error in o.get("errors") or []:
+            if isinstance(error, dict) and error.get("error"):
+                _add(f"{error.get('engine') or o.get('engine')}: {error['error']}")
         detail = str(o.get("detail") or "").strip()
         if not detail or str(o.get("status") or "") in _NON_ERROR_OUTCOME:
             continue
