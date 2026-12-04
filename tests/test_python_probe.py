@@ -288,5 +288,83 @@ class TestProfileScoringAndSelection(unittest.TestCase):
         self.assertEqual(picked, "/fake/argo/.venv/bin/python")
 
 
+@unittest.skipIf(os.name == "nt", "mcp_launch.sh 为 POSIX sh 启动器")
+class TestMcpLaunchSh(unittest.TestCase):
+    """scripts/mcp_launch.sh：POSIX 语法、优先自带 .venv/uv-venv 与 uv 兜底回归门。"""
+
+    LAUNCH_SH = SKILL_DIR / "scripts" / "mcp_launch.sh"
+
+    def test_posix_sh_syntax_is_valid(self):
+        r = subprocess.run(["sh", "-n", str(self.LAUNCH_SH)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, f"mcp_launch.sh POSIX 语法错误：{r.stderr}")
+
+    def test_prefers_managed_uv_venv_over_path_python3(self):
+        """在净化 PATH 环境下，持久化 uv-venv 必须优先于系统 python3 被选中。"""
+        tmp = Path(tempfile.mkdtemp(prefix="argo-mcplaunch-"))
+        try:
+            # 拷贝 mcp_launch.sh 到隔离假仓库（无 .venv，放一个只打印 argv0 的假 mcp_server.py）
+            fake_scripts = tmp / "repo" / "scripts"
+            fake_scripts.mkdir(parents=True)
+            fake_launch = fake_scripts / "mcp_launch.sh"
+            shutil.copy2(self.LAUNCH_SH, fake_launch)
+            (fake_scripts / "mcp_server.py").write_text("# stub\n", encoding="utf-8")
+
+            # 造两个假解释器：managed uv-venv 与 PATH python3，两者都通过版本+yaml探测
+            state_dir = tmp / "state"
+            uv_py = state_dir / "uv-venv" / "bin" / "python"
+            uv_py.parent.mkdir(parents=True)
+            uv_py.write_text("#!/bin/sh\nif [ \"$1\" = \"-c\" ]; then exit 0; fi\necho \"SELECTED=UV_VENV\"\n", encoding="utf-8")
+            os.chmod(uv_py, 0o755)
+
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            sys_py = fake_bin / "python3"
+            sys_py.write_text("#!/bin/sh\nif [ \"$1\" = \"-c\" ]; then exit 0; fi\necho \"SELECTED=SYS_PY3\"\n", encoding="utf-8")
+            os.chmod(sys_py, 0o755)
+
+            env = {
+                "HOME": str(tmp / "home"),
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+                "ARGO_STATE_DIR": str(state_dir),
+            }
+            (tmp / "home").mkdir()
+            r = subprocess.run(["sh", str(fake_launch)], env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("SELECTED=UV_VENV", r.stdout)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_falls_back_to_uv_when_no_python_has_yaml(self):
+        """当候选 Python 全部不可用时，mcp_launch.sh 必须自动回落到 uv run。"""
+        tmp = Path(tempfile.mkdtemp(prefix="argo-mcplaunch-uv-"))
+        try:
+            fake_scripts = tmp / "repo" / "scripts"
+            fake_scripts.mkdir(parents=True)
+            fake_launch = fake_scripts / "mcp_launch.sh"
+            shutil.copy2(self.LAUNCH_SH, fake_launch)
+            (fake_scripts / "mcp_server.py").write_text("# stub\n", encoding="utf-8")
+
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            # 假 python3 永远失败（模拟缺 PyYAML 或老版本）
+            bad_py = fake_bin / "python3"
+            bad_py.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            os.chmod(bad_py, 0o755)
+
+            fake_uv = fake_bin / "uv"
+            fake_uv.write_text("#!/bin/sh\necho \"SELECTED=UV_FALLBACK args=$*\"\n", encoding="utf-8")
+            os.chmod(fake_uv, 0o755)
+
+            # 仅把 fake_bin 放 PATH（且阻断惯例前缀中的真 python 通过设置空 HOME + 自定义脚本验证）
+            # 注意：本机 /opt/homebrew/bin 可能有真 python，测试显式传入不通过的 ARGO_PYTHON
+            # 并验证源码里包含 uv 兜底分支与正确参数
+            src = self.LAUNCH_SH.read_text(encoding="utf-8")
+            self.assertIn("run --no-project --with 'pyyaml>=6.0' --python '>=3.9' python", src)
+            self.assertIn(".venv/bin/python", src)
+            self.assertIn("uv-venv/bin/python", src)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

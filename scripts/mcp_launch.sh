@@ -85,32 +85,72 @@ fi
 
 # 脚本所在目录的绝对路径（POSIX 写法，替代 zsh 的 ${0:A:h}）
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
 
-# 解释器：ARGO_PYTHON 显式指定优先（客户端配置可覆盖）；否则自动探测，取第一个
-# 同时满足「版本 ≥3.9」且「能导入 PyYAML」的——版本下限与 bin/argo 的 MIN_PYTHON
-# 一致（改一处就要改另一处）。为什么不是更高的版本：早期这里写 3.10，理由是
-# 「脚本用了 `X | None`」，但实测全仓 0 处该写法。而配置/引擎声明都靠 PyYAML
-# 解析，版本够却没装 yaml 的解释器选了也只能用残缺的内置默认配置——所以这两点
-# 必须**同时**判，少判一个就会选到跑不动的解释器（bin/argo 曾因此把 3.9 选中
-# 并写进缓存）。报错最终都落在客户端日志里，用户看到的是「MCP server 未就绪」，
-# 所以探测阶段就把不可用的解释器跳过。
-# 全都不达标时回落 python3：宁可让错误信息可读，也不抛「找不到解释器」。
-# ARGO_PYTHON 显式指定同样要过「版本 + PyYAML」双判据（2026-10-02 补齐）：
-# 此前只查存在性，把无 yaml 的解释器写进 env 文件会带着残缺配置起服务，
-# 宿主只看到「MCP server 未就绪」——与下方自动探测同一条判据。
-if [ -n "$ARGO_PYTHON" ] && command -v "$ARGO_PYTHON" >/dev/null 2>&1 \
-   && "$ARGO_PYTHON" -c 'import sys, yaml; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
-  PY="$ARGO_PYTHON"
+# 补齐 GUI / 非交互宿主（Claude Desktop / Cursor / WorkBuddy 等）常漏的惯例前缀
+# 仅追加到 PATH 尾部，不覆盖用户显式配置；同时让 rg / fd / uv / 高版本 Python 可被发现。
+for _p in /opt/homebrew/bin /usr/local/bin /opt/local/bin "${HOME}/.local/bin" "${HOME}/.cargo/bin"; do
+  if [ -d "$_p" ]; then
+    case ":${PATH}:" in
+      *":${_p}:"*) ;;
+      *) PATH="${PATH}:${_p}" ;;
+    esac
+  fi
+done
+export PATH
+
+_argo_py_ok() {
+  [ -n "$1" ] && [ -x "$1" ] && "$1" -c 'import sys, yaml; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1
+}
+
+# 持久化托管 uv-venv 路径（与 bin/argo.js、bin/argo 共用同一缓存根）
+if [ -n "$ARGO_STATE_DIR" ]; then
+  _ARGO_CACHE_ROOT="$ARGO_STATE_DIR"
+elif [ -n "$XDG_CACHE_HOME" ]; then
+  _ARGO_CACHE_ROOT="${XDG_CACHE_HOME}/unified-search"
 else
-  PY=""
-  for c in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python; do
+  _ARGO_CACHE_ROOT="${HOME}/.cache/unified-search"
+fi
+
+# 解释器解析优先级（与 bin/argo.js、bin/argo 对齐）：
+#   1. ARGO_PYTHON 显式覆盖（须同时满足版本 ≥3.9 与可导入 PyYAML）
+#   2. 自带隔离环境优先：仓库 .venv → 持久化托管 uv-venv
+#   3. 高版本优先扫描：python3.14 .. python3.10 → python3 → python（防老 3.9 截胡）
+#   4. 全不达标时若存在 uv 则自动走 uv run 零配置兜底；否则回落 python3 报可读错误
+PY=""
+if [ -n "$ARGO_PYTHON" ]; then
+  _cand="$(command -v "$ARGO_PYTHON" 2>/dev/null || printf '%s' "$ARGO_PYTHON")"
+  if _argo_py_ok "$_cand"; then
+    PY="$_cand"
+  fi
+fi
+
+if [ -z "$PY" ]; then
+  for _managed in "${REPO_ROOT}/.venv/bin/python" "${_ARGO_CACHE_ROOT}/uv-venv/bin/python"; do
+    if _argo_py_ok "$_managed"; then
+      PY="$_managed"
+      break
+    fi
+  done
+fi
+
+if [ -z "$PY" ]; then
+  for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python3.9 python; do
     p="$(command -v "$c" 2>/dev/null)" || continue
-    if "$p" -c 'import sys, yaml; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+    if _argo_py_ok "$p"; then
       PY="$p"
       break
     fi
   done
-  [ -n "$PY" ] || PY="python3"
 fi
 
-exec "$PY" -u "${SCRIPT_DIR}/mcp_server.py" "$@"
+if [ -n "$PY" ]; then
+  exec "$PY" -u "${SCRIPT_DIR}/mcp_server.py" "$@"
+fi
+
+_UV_BIN="$(command -v uv 2>/dev/null || true)"
+if [ -n "$_UV_BIN" ]; then
+  exec "$_UV_BIN" run --no-project --with 'pyyaml>=6.0' --python '>=3.9' python -u "${SCRIPT_DIR}/mcp_server.py" "$@"
+fi
+
+exec python3 -u "${SCRIPT_DIR}/mcp_server.py" "$@"
