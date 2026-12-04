@@ -24,6 +24,8 @@
 
 ### 1. 坏例账本（Badcase Ledger）
 - **真源与格式**：SQLite（`<state>/badcase.db`，表 `badcases`），记录时间、查询词、引擎、错误类型（`failure_kinds`）与归因（`root_cause`）。
+- **两条聚合口径**（2026-12-04 收口）：根因词表分 `CODE_DEFECT_ROOT_CAUSES`（改代码能修）与 `ENVIRONMENT_ROOT_CAUSES`（源端网络/配额/限流、活网漂移、无恢复策略可走）。发布门 `check` 的量门与复发门只认前者；后者与 breaker 快照分开报在 `noise_badcases` / `breaker_snapshots`，逐引擎处置走 `propose`。
+- **breaker 是快照不是事件**：同一引擎同一天同一状态只入账一条（指纹按 `(引擎, 详情, 日)`）。旧实现指纹含秒级 `ts`，每读一次账本就重复入账一遍（本机实测 7 天 236 行折叠后只有 60 条）。
 - **隐私保护**：对用户的实际查询词脱敏后存储，禁止明文凭据反射。
 - **管理命令**：
   ```bash

@@ -67,7 +67,7 @@ import sys
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
@@ -89,11 +89,13 @@ ROOT_CAUSE_BLOCKED = badcase_causes.ROOT_CAUSE_BLOCKED
 ROOT_CAUSE_UPSTREAM = badcase_causes.ROOT_CAUSE_UPSTREAM
 ROOT_CAUSE_NETWORK = badcase_causes.ROOT_CAUSE_NETWORK
 ROOT_CAUSE_RECOVERY = badcase_causes.ROOT_CAUSE_RECOVERY
+ROOT_CAUSE_RECOVERY_NO_STRATEGY = badcase_causes.ROOT_CAUSE_RECOVERY_NO_STRATEGY
 ROOT_CAUSE_BREAKER = badcase_causes.ROOT_CAUSE_BREAKER
 ROOT_CAUSE_EXTERNAL = badcase_causes.ROOT_CAUSE_EXTERNAL
 ROOT_CAUSE_UNKNOWN = badcase_causes.ROOT_CAUSE_UNKNOWN
 ROOT_CAUSES = badcase_causes.ROOT_CAUSES
 OWN_ROOT_CAUSES = badcase_causes.OWN_ROOT_CAUSES
+CODE_DEFECT_ROOT_CAUSES = badcase_causes.CODE_DEFECT_ROOT_CAUSES
 
 _CANON = frozenset(available_engines())
 
@@ -141,6 +143,12 @@ def _connect() -> sqlite3.Connection:
 
 # detail 里的关键词 → 根因。顺序即裁决，先命中先算。
 _DETAIL_RULES: tuple[tuple[str, str], ...] = (
+    # 恢复链两种失败必须先分开（2026-12-04）：
+    #   「无可用恢复策略」= 路由把查询送进了没有恢复手段的域（源/路由问题）；
+    #   「所有恢复策略均无结果」= 有策略但都失败（恢复链问题）。
+    # 混成一个根因会让前者每天触发 Seen N× 升级，把恢复链门禁变成常态红；
+    # 本机 251/457 条未恢复记录全部是前者，其中无一条有 strategy。
+    ("无可用恢复策略", ROOT_CAUSE_RECOVERY_NO_STRATEGY),
     # ── failure_kinds 词表（search_attribution 写入，当前日志的语义主来源）──
     # 顺序即优先级：先判更具体的类别，避免 "unknown" 这类泛词抢判。
     ("missing-key", ROOT_CAUSE_AUTH),        # 未配置密钥 → 认证类
@@ -343,6 +351,23 @@ def _rows_from_breaker(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _breaker_fp_ts(ts: Any) -> str:
+    """breaker 指纹的时间维度只到「日」——快照按天去重，不按秒。"""
+    return str(ts or "")[:10]
+
+
+def _fingerprint(kind: str, ts: Any, query: Any, engine: Any,
+                 detail: Any) -> str:
+    """坏例指纹：入账幂等的唯一键。
+
+    入账（ingest）与存量指纹改写共用这一个函数——两处各写一遍是「同一行
+    两个指纹」的根源，会让去重与插入互相抵消、条数稳定但每轮都在增删。
+    """
+    return hashlib.sha1("|".join(
+        [str(kind), str(ts), str(query), str(engine), str(detail)[:120]])
+        .encode("utf-8")).hexdigest()
+
+
 def ingest() -> dict:
     log_dir = usage_log_dir()
     rows = (_rows_from_query_log(log_dir / "query.jsonl")
@@ -355,13 +380,46 @@ def ingest() -> dict:
         con.execute(
             "DELETE FROM badcases WHERE kind = 'recovery' AND detail LIKE '%recovered=True%'"
         )
+        # 存量口径修复（2026-12-04，幂等）：
+        # ① 「无可用恢复策略」历史行原归 recovery_missed，与「策略全失败」
+        #    混在一起，每天触发 Seen N×；按新词表回填一次。
+        # ② breaker 是快照而非事件，旧指纹含秒级 ts，每读一次账本就重复入账
+        #    （本机 7 天 236 行折叠后只有 60 条）。按 (引擎, 详情, 日) 保留
+        #    最早一条，历史证据不丢、噪音清掉。
+        con.execute(
+            "UPDATE badcases SET root_cause = ?"
+            " WHERE kind = 'recovery' AND detail LIKE 'level=None strategy=None%'"
+            "   AND root_cause != ?",
+            (ROOT_CAUSE_RECOVERY_NO_STRATEGY, ROOT_CAUSE_RECOVERY_NO_STRATEGY),
+        )
+        con.execute(
+            "DELETE FROM badcases WHERE kind = 'breaker' AND id NOT IN ("
+            " SELECT MIN(id) FROM badcases WHERE kind = 'breaker'"
+            " GROUP BY engine, detail, substr(ts, 1, 10))"
+        )
+        # ③ 折叠完再把留下的行指纹改写成日精度：否则它们仍带旧的秒精度指纹，
+        #    每轮都会「插入一条新指纹 → 下一轮去重删掉」，条数稳定但 added
+        #    永远非零（实测每轮 12~13 条），并掩盖真正的增量。
+        stale = []
+        for old_id, ts, engine, detail, cur_fp in con.execute(
+                "SELECT id, ts, engine, detail, fingerprint FROM badcases"
+                " WHERE kind = 'breaker'").fetchall():
+            want = _fingerprint("breaker", _breaker_fp_ts(ts), "", engine, detail)
+            if cur_fp != want:
+                stale.append((want, old_id))
+        if stale:
+            con.executemany(
+                "UPDATE badcases SET fingerprint = ? WHERE id = ?", stale)
         for r in rows:
             cause = classify_root_cause(r["kind"], r["detail"],
                                         r["query"], r["engine"])
-            fp = hashlib.sha1("|".join(
-                [str(r["kind"]), str(r["ts"]), str(r["query"]),
-                 str(r["engine"]), str(r["detail"])[:120]])
-                .encode("utf-8")).hexdigest()
+            # breaker 是**快照**不是事件：同一引擎同一天同一状态只算一条。
+            # ts 精确到秒，旧实现每次读账本都重新入账一遍（本机 7 天 236 行
+            # 折叠后只有 60 条），量门与 Seen N× 因此常年红。
+            fp = _fingerprint(r["kind"],
+                              _breaker_fp_ts(r["ts"]) if r["kind"] == "breaker"
+                              else r["ts"],
+                              r["query"], r["engine"], r["detail"])
             cur = con.execute(
                 "INSERT OR IGNORE INTO badcases(ts, query, engine, detail,"
                 " kind, root_cause, fingerprint) VALUES (?,?,?,?,?,?,?)",
@@ -423,17 +481,29 @@ def _fetch(kind: str | None, since: datetime | None,
 
 # ── Seen N× 聚合 ────────────────────────────────────────────────────────────
 
-def root_cause_stats() -> list[dict[str, Any]]:
+def root_cause_stats(*, since: datetime | None = None,
+                     exclude_kinds: Iterable[str] = ()) -> list[dict[str, Any]]:
     """按 root_cause 聚合：出现次数、涉及引擎数、**不同日期数**、首末日期。
 
     `seen_days` 是升级判定的依据：同一条教训在 3 个不同日子的复盘里都出现，
     就该从错题本挪进硬规则。跨天的重复才是真正的「复发」，同一天内的 10 条
     只是同一件事的余波。
+
+    参数只服务升级判定（`promotion_candidates`），`stats` / `lessons` 仍取
+    全量：错题本要看完整历史，门禁只看本窗口（否则历史里凑够 3 天就永远红）。
     """
+    sql = "SELECT root_cause, ts, engine FROM badcases WHERE 1=1"
+    params: list[Any] = []
+    if since is not None:
+        sql += " AND ts >= ?"
+        params.append(since.isoformat(timespec="seconds"))
+    kinds = [k for k in exclude_kinds if k]
+    if kinds:
+        sql += f" AND kind NOT IN ({','.join('?' * len(kinds))})"
+        params.extend(kinds)
     con = _connect()
     try:
-        rows = con.execute(
-            "SELECT root_cause, ts, engine FROM badcases").fetchall()
+        rows = con.execute(sql, params).fetchall()
     finally:
         con.close()
     agg: dict[str, dict[str, Any]] = {}
@@ -461,12 +531,22 @@ def root_cause_stats() -> list[dict[str, Any]]:
     return out
 
 
-def promotion_candidates(promote_days: int = SEEN_PROMOTE_DAYS) -> list[dict]:
-    """seen_days ≥ 阈值、且属于「argo 自己的问题」的根因——该挪进硬规则了。"""
+def promotion_candidates(promote_days: int = SEEN_PROMOTE_DAYS,
+                         since: datetime | None = None) -> list[dict]:
+    """seen_days ≥ 阈值、且该根因能被「转正成硬规则」的候选。
+
+    三条口径，各自对应一类误报：
+      - 只认 CODE_DEFECT_ROOT_CAUSES：源端网络/配额/限流、活网漂移与
+        「无恢复策略可走」都不是能靠补测试或 lint 修掉的东西；
+      - 不含 breaker：那是**状态**不是事件。「引擎 open 了 3 天」是同一个故障
+        持续 3 天，不是复发 3 次；引擎该不该降级由 `propose` 按引擎给建议；
+      - 与量门同一个窗口：此前复发在**全历史**上判，历史里凑够 3 天就永久红，
+        `--since 7d` 永远不可能绿。
+    """
     out = []
-    for a in root_cause_stats():
-        if a["root_cause"] == ROOT_CAUSE_EXTERNAL:
-            continue  # 活网漂移不是我们的问题，不参与升级判定
+    for a in root_cause_stats(since=since, exclude_kinds=("breaker",)):
+        if a["root_cause"] not in CODE_DEFECT_ROOT_CAUSES:
+            continue
         if a["seen_days"] >= promote_days:
             out.append(a)
     return out
@@ -476,13 +556,33 @@ def promotion_candidates(promote_days: int = SEEN_PROMOTE_DAYS) -> list[dict]:
 
 def check(since: str, max_new: int,
           promote_days: int = SEEN_PROMOTE_DAYS) -> dict:
-    rows = _fetch(None, _parse_since(since), limit=10_000)
-    volume_ok = len(rows) <= max_new
-    candidates = promotion_candidates(promote_days)
+    """发布门：条数门 + 复发门，两条独立判定，任不过即非零退出。
+
+    条数门数的是「**可行动事件**」：排除 breaker 快照（引擎状态，不是事件）与
+    源端噪音（network / quota / rate_limited / unattributed，口径见
+    badcase_causes 的 CODE_DEFECT_ROOT_CAUSES）。此前它数全部行，于是「19 个
+    引擎处于 open」这一件事实按秒重复计入、量门永久红——永久红等于没有门禁。
+
+    被排除的量不藏：``breaker_snapshots`` / ``noise_badcases`` 分开报，
+    分诊时照样看得见。
+    """
+    window_start = _parse_since(since)
+    all_rows = _fetch(None, window_start, limit=10_000)
+    breaker_rows = [r for r in all_rows if r["kind"] == "breaker"]
+    event_rows = [r for r in all_rows if r["kind"] != "breaker"]
+    actionable = [r for r in event_rows
+                  if r["root_cause"] in CODE_DEFECT_ROOT_CAUSES]
+    volume_ok = len(actionable) <= max_new
+    candidates = promotion_candidates(promote_days, since=window_start)
     # 复发判定与条数判定是两条独立的门：条数门拦「量」，复发门拦「同一类问题
     # 反复出现」。任一不过即非零退出，但报告里分开列，避免混淆根因。
     return {
-        "since": since, "new_badcases": len(rows), "max": max_new,
+        "since": since,
+        "new_badcases": len(all_rows),
+        "actionable_badcases": len(actionable),
+        "breaker_snapshots": len(breaker_rows),
+        "noise_badcases": len(event_rows) - len(actionable),
+        "max": max_new,
         "volume_ok": volume_ok,
         "promote_days": promote_days,
         "recurrence": candidates,
@@ -531,6 +631,7 @@ _CAUSE_LABEL = {
     ROOT_CAUSE_UPSTREAM: "上游改版",
     ROOT_CAUSE_NETWORK: "网络",
     ROOT_CAUSE_RECOVERY: "恢复链未兜住",
+    ROOT_CAUSE_RECOVERY_NO_STRATEGY: "无可用恢复策略（路由/源头问题）",
     ROOT_CAUSE_BREAKER: "引擎被停用",
     ROOT_CAUSE_EXTERNAL: "外部排名漂移",
     ROOT_CAUSE_UNKNOWN: "未归因",
@@ -557,8 +658,9 @@ def render_lessons() -> str:
     for a in stats_:
         label = _CAUSE_LABEL.get(a["root_cause"], a["root_cause"])
         engines = "、".join(a["engines"][:5]) or "（未记录）"
-        mark = "**该挪进硬规则**" if (a["seen_days"] >= SEEN_PROMOTE_DAYS
-                                    and a["root_cause"] != ROOT_CAUSE_EXTERNAL) else ""
+        mark = ("**该挪进硬规则**"
+                if a["root_cause"] in CODE_DEFECT_ROOT_CAUSES
+                and a["seen_days"] >= SEEN_PROMOTE_DAYS else "")
         lines.append(
             f"### {label}（`{a['root_cause']}`）{mark}")
         lines.append("")

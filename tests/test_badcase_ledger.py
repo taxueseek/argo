@@ -2,7 +2,7 @@
 import json
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -67,13 +67,75 @@ def test_ingest_three_sources_and_idempotent(ledger_env):
                      "recovery": 1, "breaker": 1}
 
 
+def test_breaker_snapshot_does_not_churn_across_ingests(ledger_env, monkeypatch):
+    """breaker 快照跨「不同时刻」的两次入账也不得增行。
+
+    回退测试：旧实现把秒级 `now()` 写进指纹，第二次 ingest 因为时刻不同
+    必然插一条新行；配合按 (引擎,详情,日) 的去重，表现为「每轮插入 12~13
+    条、下一轮又删掉」——条数看着稳定，`added` 却永远非零，真增量被掩盖。
+    本用例用不同的当前时刻连跑三次，要求 added 恒 0。
+    """
+    (ledger_env / "query.jsonl").write_text("", encoding="utf-8")
+    (ledger_env / "recovery.jsonl").write_text("", encoding="utf-8")
+    (ledger_env.parent / "circuit_breaker.json").write_text(json.dumps(
+        {"engines": {"wikipedia": {"state": "open", "failures": 5, "opens": 1}}}
+    ), encoding="utf-8")
+
+    import badcase_ledger as l
+    real_now = l.datetime
+
+    class _TickingClock(real_now):  # type: ignore[misc]
+        _tick = {"n": 0}
+
+        @classmethod
+        def now(cls, tz=None):
+            cls._tick["n"] += 1
+            return real_now.now(tz) + timedelta(seconds=cls._tick["n"])
+
+    monkeypatch.setattr(l, "datetime", _TickingClock)
+    assert l.ingest()["added"] == 1
+    assert l.ingest()["added"] == 0
+    assert l.ingest()["added"] == 0
+    assert l.ingest()["total"] == 1
+
+
 def test_check_gate_threshold(ledger_env):
     _seed_sources(ledger_env)
     badcase_ledger.ingest()
     ok = badcase_ledger.check("1d", max_new=10)
-    assert ok["ok"] is True and ok["new_badcases"] == 4
-    strict = badcase_ledger.check("1d", max_new=3)
-    assert strict["ok"] is False
+    # 4 条全收，但量门只数可行动事件：network（timeout）与
+    # recovery_no_strategy 是噪音，breaker 是快照；只有零结果那条
+    # （parse_empty）算可行动。
+    assert ok["ok"] is True
+    assert ok["new_badcases"] == 4
+    assert ok["actionable_badcases"] == 1
+    assert ok["breaker_snapshots"] == 1
+    assert ok["noise_badcases"] == 2
+    strict = badcase_ledger.check("1d", max_new=0)
+    assert strict["ok"] is False, "1 条可行动坏例，阈值 0 必须拦"
+
+
+def test_volume_gate_counts_actionable_only(ledger_env):
+    """回退测试：量门数可行动事件，不数源端噪音与 breaker 快照。
+
+    旧实现数全部行，于是「19 个引擎处于 open」这一件事实按秒重复计入，
+    量门永久红（本机实测 7 天 295 行 / 阈值 50）。把 noise 排除后应恢复
+    可用；再补一条可行动坏例越过阈值时必须变红——门禁不能只是变绿。
+    """
+    _seed_sources(ledger_env)
+    badcase_ledger.ingest()
+    quiet = badcase_ledger.check("1d", max_new=1)
+    assert quiet["volume_ok"] is True, "1 条可行动坏例刚好压线"
+    assert quiet["breaker_snapshots"] == 1
+    (ledger_env / "query.jsonl").write_text(json.dumps({
+        "ts": _NOW, "stream": "query", "query": "解析坏例",
+        "engines_used": ["anysearch"], "count": 0,
+        "errors": ["anysearch: parse schema mismatch"], "mode": "auto",
+    }) + "\n", encoding="utf-8")
+    badcase_ledger.ingest()
+    loud = badcase_ledger.check("1d", max_new=1)
+    assert loud["actionable_badcases"] == 2
+    assert loud["volume_ok"] is False
 
 
 def test_list_filter_by_kind(ledger_env):
@@ -104,9 +166,26 @@ def test_successful_recovery_is_not_a_badcase(ledger_env):
     result = badcase_ledger.ingest()
     assert result["sources"] == 1, "只该收未恢复的那一条"
     rows = badcase_ledger._fetch("recovery", None, 10)
-    assert len(rows) == 1 and rows[0]["root_cause"] == "recovery_missed"
+    # 2026-12-04 拆开：「没有策略可走」与「有策略但全失败」是两种根因。
+    # 前者要修路由/源头（本机 251/457 条未恢复全是它），后者才催恢复链。
+    assert len(rows) == 1 and rows[0]["root_cause"] == "recovery_no_strategy"
     assert "成功恢复" not in {r["query"] for r in rows}
     assert "note=无可用恢复策略" in rows[0]["detail"]
+
+
+def test_recovery_strategy_failed_keeps_recovery_missed(ledger_env):
+    """有策略但全失败 → recovery_missed（与「无策略」分开，防同标签复发）。"""
+    (ledger_env / "query.jsonl").write_text("", encoding="utf-8")
+    (ledger_env / "recovery.jsonl").write_text(json.dumps(
+        {"ts": _NOW, "stream": "recovery", "query": "策略失败",
+         "triggered": True, "recovered": False, "level_used": "L3",
+         "strategy_used": "switch_engine", "note": "所有恢复策略均无结果"}
+    ) + "\n", encoding="utf-8")
+    (ledger_env.parent / "circuit_breaker.json").write_text(
+        json.dumps({"engines": {}}), encoding="utf-8")
+    badcase_ledger.ingest()
+    rows = badcase_ledger._fetch("recovery", None, 10)
+    assert [r["root_cause"] for r in rows] == ["recovery_missed"]
 
 
 # ── 归因层（2026-11-10 补）：root_cause + Seen N× ────────────────────────────
@@ -117,6 +196,14 @@ def test_successful_recovery_is_not_a_badcase(ledger_env):
 # 实现**上必须挂——旧 `check()` 只看条数，返回的 dict 里没有 `recurrence_ok`
 # 字段，`report["recurrence_ok"]` 直接 KeyError。这是刻意的：不验证「测试真能
 # 抓到退步」的测试，等于没有测试。
+
+
+def _days_ago(*offsets: int) -> list[str]:
+    """距今 N 天的日期串。写死日历日会随窗口推进失效——本文件的 check 用
+    `--since 30d`，2026-11 的字面量到 12 月就落到窗口外，门禁测试会静默变绿。
+    """
+    today = datetime.now().astimezone().date()
+    return [(today - timedelta(days=n)).isoformat() for n in offsets]
 
 
 def _seed_days(logs: Path, cause_detail: str, days: list[str],
@@ -150,6 +237,9 @@ def test_classify_root_cause_by_evidence():
     # kind 兜底：detail 无线索时按坏例类型给粗分类
     assert f("recovery", "level=L3 recovered=False", "", "") == \
         "recovery_missed"
+    # 明确的「没有策略」证据优先于 kind 兜底（2026-12-04 拆分）
+    assert f("recovery", "level=None strategy=None note=无可用恢复策略", "", "") == \
+        "recovery_no_strategy"
     assert f("breaker", "state=open failures=5", "", "wikipedia") == \
         "engine_disabled"
 
@@ -238,8 +328,7 @@ def test_ingest_records_root_cause(ledger_env):
 def test_seen_days_counts_distinct_days_not_rows(ledger_env):
     """seen_days 数的是不同日期数，不是条数——同一天 10 条只是余波。"""
     logs = ledger_env
-    _seed_days(logs, "timeout", ["2026-11-01", "2026-11-01", "2026-11-01",
-                                 "2026-11-02", "2026-11-03"])
+    _seed_days(logs, "timeout", _days_ago(4, 4, 4, 3, 2))
     badcase_ledger.ingest()
     stat = next(s for s in badcase_ledger.root_cause_stats()
                 if s["root_cause"] == "network")
@@ -248,24 +337,41 @@ def test_seen_days_counts_distinct_days_not_rows(ledger_env):
 
 
 def test_seen_n_promotion_gate(ledger_env):
-    """同一根因跨 3 天出现 → 该挪进硬规则（Seen 3× 转正）。
+    """同一**代码缺陷类**根因跨 3 天出现 → 该挪进硬规则（Seen 3× 转正）。
 
     回退测试：旧 `check()` 没有 `recurrence_ok` 字段，这条会 KeyError 挂掉。
+    用 parse_empty 而非 timeout：网络类属环境噪音，不进转正判定（见下条）。
     """
-    _seed_days(ledger_env, "timeout",
-               ["2026-11-01", "2026-11-02", "2026-11-03"])
+    _seed_days(ledger_env, "parse schema mismatch", _days_ago(4, 3, 2))
     badcase_ledger.ingest()
     report = badcase_ledger.check("30d", max_new=1000)
     assert report["volume_ok"] is True, "条数没超阈值，量的门该是绿的"
+    assert report["actionable_badcases"] == 3
     assert report["recurrence_ok"] is False, "跨 3 天复发，该拦"
     assert report["ok"] is False
-    assert [c["root_cause"] for c in report["recurrence"]] == ["network"]
+    assert [c["root_cause"] for c in report["recurrence"]] == ["parse_empty"]
     assert report["recurrence"][0]["seen_days"] == 3
+
+
+def test_environment_causes_never_promote(ledger_env):
+    """源端噪音跨多日也不触发转正——它修不出测试或 lint。
+
+    回退测试：旧实现只排除 external_ranking，network 连 3 天就会被要求
+    「挪进硬规则」，而超时无法用代码规则消除（本机 7 天 network 31 条
+    跨 18 个引擎，全是上游波动）。
+    """
+    _seed_days(ledger_env, "timeout", _days_ago(4, 3, 2))
+    badcase_ledger.ingest()
+    report = badcase_ledger.check("30d", max_new=1000)
+    assert report["recurrence_ok"] is True, "network 不参与转正判定"
+    assert report["recurrence"] == []
+    assert report["actionable_badcases"] == 0, "network 也不进量门"
+    assert report["ok"] is True
 
 
 def test_seen_below_threshold_does_not_promote(ledger_env):
     """只有 2 天 → 还在观察期，不拦。"""
-    _seed_days(ledger_env, "timeout", ["2026-11-01", "2026-11-02"])
+    _seed_days(ledger_env, "timeout", _days_ago(4, 3))
     badcase_ledger.ingest()
     report = badcase_ledger.check("30d", max_new=1000)
     assert report["recurrence_ok"] is True and report["ok"] is True
@@ -277,7 +383,7 @@ def test_external_ranking_excluded_from_promotion(ledger_env):
     回退测试：旧实现没有这个排除，任何根因都会被当成复发候选。
     """
     _seed_days(ledger_env, "ranking drift: results replaced by content farm",
-               ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"])
+               _days_ago(5, 4, 3, 2))
     badcase_ledger.ingest()
     stat = next(s for s in badcase_ledger.root_cause_stats()
                 if s["root_cause"] == "external_ranking")
@@ -289,8 +395,7 @@ def test_external_ranking_excluded_from_promotion(ledger_env):
 
 def test_promote_days_is_configurable(ledger_env):
     """阈值可调：把阈值抬到 5 天后，3 天的复发不该再拦。"""
-    _seed_days(ledger_env, "timeout",
-               ["2026-11-01", "2026-11-02", "2026-11-03"])
+    _seed_days(ledger_env, "timeout", _days_ago(4, 3, 2))
     badcase_ledger.ingest()
     report = badcase_ledger.check("30d", max_new=1000, promote_days=5)
     assert report["recurrence_ok"] is True
@@ -298,8 +403,7 @@ def test_promote_days_is_configurable(ledger_env):
 
 def test_lessons_render_marks_promotion(ledger_env):
     """lessons 导出要标出「该挪进硬规则」的条目。"""
-    _seed_days(ledger_env, "timeout",
-               ["2026-11-01", "2026-11-02", "2026-11-03"])
+    _seed_days(ledger_env, "timeout", _days_ago(4, 3, 2))
     badcase_ledger.ingest()
     text = badcase_ledger.render_lessons()
     assert "Seen 3×" in text

@@ -208,7 +208,9 @@ def main() -> int:
     parser.add_argument("--engine", help="只看单个引擎")
     parser.add_argument("--restore", metavar="ENGINE", help="手动恢复指定引擎")
     parser.add_argument("--reason", default="manual restore")
-    parser.add_argument("--json", action="store_true")
+    # 无 --json 开关：本命令的输出本来就是 JSON（cli_io.dumps 是唯一出口）。
+    # 曾声明 `--json` 却无人读取，用户敲了它以为切换了格式，实际行为零变化
+    # （tests/test_cli_switches_are_live 抓到的死开关，2026-12-04 删除）。
     args = parser.parse_args()
     if args.restore:
         payload = restore_engine(args.restore, args.reason)

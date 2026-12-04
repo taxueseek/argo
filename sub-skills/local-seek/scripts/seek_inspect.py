@@ -28,9 +28,19 @@ _DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({
 
 _SG_OUTLINE_CACHE: dict[str, str | None] = {}
 
+# 探针内容：一个最小 Python 文件，用与真实调用完全相同的参数跑一次。
+_SG_PROBE_SOURCE = "def argo_probe_fn(x: int) -> int:\n    return x + 1\n"
+
 
 def _resolve_sg_outline() -> str | None:
-    """探测本机是否装有支持 `outline` 子命令的 ast-grep（>= 0.51），按 PATH 缓存。"""
+    """探测本机是否装有**真能跑 outline** 的 ast-grep（>= 0.51），按 PATH 缓存。
+
+    `outline --help` 返回 0 只证明子命令存在，不证明本项目用的那组参数能跑出
+    可解析结果。2026-12-03 CI 实锤：探针放行了某个 `sg` 可执行文件，真实调用
+    却返回空，目录大纲静默退回 regex，三条断言红在「装了却没用上」。探针改为
+    用**同一组参数**（`--items structure --view expanded --json=stream`）在
+    临时文件上跑一次，只有拿到可解析的 JSON 行才算可用。
+    """
     key = os.environ.get("PATH", "")
     if key in _SG_OUTLINE_CACHE:
         return _SG_OUTLINE_CACHE[key]
@@ -46,21 +56,42 @@ def _resolve_sg_outline() -> str | None:
             if os.path.isfile(fb) and os.access(fb, os.X_OK):
                 cand = fb
                 break
-    verified: str | None = None
-    if cand:
-        try:
+    _SG_OUTLINE_CACHE[key] = cand if cand and _sg_outline_works(cand) else None
+    return _SG_OUTLINE_CACHE[key]
+
+
+def _sg_outline_works(sg: str) -> bool:
+    """用真实参数跑一次 outline，要求输出至少一行可解析的 JSON。"""
+    import tempfile
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "argo_probe.py"
+            probe.write_text(_SG_PROBE_SOURCE, encoding="utf-8")
             r = subprocess.run(
-                [cand, "outline", "--help"],
+                [sg, "outline", "--items", "structure", "--view", "expanded",
+                 "--json=stream", str(probe)],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                timeout=3.0,
+                timeout=5.0,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
-            if r.returncode == 0:
-                verified = cand
-        except (OSError, subprocess.TimeoutExpired):
-            verified = None
-    _SG_OUTLINE_CACHE[key] = verified
-    return verified
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if r.returncode != 0:
+        return False
+    for line in r.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        return True
+    return False
 
 
 def _extract_ast_items(items: list[dict[str, Any]], total_lines: int) -> list[tuple[int, int, int, str]]:

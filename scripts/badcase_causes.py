@@ -39,7 +39,8 @@ ROOT_CAUSE_RATE_LIMITED = "rate_limited"      # 限流
 ROOT_CAUSE_BLOCKED = "source_blocked"         # 源站拦截（反爬/TLS/WAF）
 ROOT_CAUSE_UPSTREAM = "upstream_change"       # 上游改版（404/结构失配）
 ROOT_CAUSE_NETWORK = "network"                # 网络层（超时/DNS/重置）
-ROOT_CAUSE_RECOVERY = "recovery_missed"       # 恢复链未兜住
+ROOT_CAUSE_RECOVERY = "recovery_missed"       # 恢复链未兜住（有策略但全失败）
+ROOT_CAUSE_RECOVERY_NO_STRATEGY = "recovery_no_strategy"  # 没有可用的恢复策略
 ROOT_CAUSE_BREAKER = "engine_disabled"        # 引擎被停用（opens 达阈值）
 ROOT_CAUSE_EXTERNAL = "external_ranking"      # 外部排名漂移（非本项目问题）
 ROOT_CAUSE_UNKNOWN = "unattributed"           # 未归因（证据不足，不硬猜）
@@ -48,13 +49,38 @@ ROOT_CAUSES = frozenset({
     ROOT_CAUSE_ROUTE, ROOT_CAUSE_PARSE_EMPTY, ROOT_CAUSE_AUTH,
     ROOT_CAUSE_QUOTA, ROOT_CAUSE_RATE_LIMITED, ROOT_CAUSE_BLOCKED,
     ROOT_CAUSE_UPSTREAM, ROOT_CAUSE_NETWORK, ROOT_CAUSE_RECOVERY,
-    ROOT_CAUSE_BREAKER, ROOT_CAUSE_EXTERNAL, ROOT_CAUSE_UNKNOWN,
+    ROOT_CAUSE_RECOVERY_NO_STRATEGY, ROOT_CAUSE_BREAKER,
+    ROOT_CAUSE_EXTERNAL, ROOT_CAUSE_UNKNOWN,
 })
 
 # 「这是 argo 自己的问题」的根因子集——这些才允许触发 Seen N× 升级判定。
 # external_ranking 明确排除：活网换血是常态，把它算成复发会制造长期噪音
 # （2026-10-28 issue #35 的误报根因，见 scripts/ci_drift_gate.py 文件头）。
 OWN_ROOT_CAUSES = frozenset(ROOT_CAUSES - {ROOT_CAUSE_EXTERNAL})
+
+# 一个子集，两个出口共用同一判据：**能靠改代码修掉的根因**。
+#
+# 为什么需要它：311 个源的聚合器，network / quota / rate_limited 每天都有一批
+# （本机 7 天实测：network 31 条跨 18 个引擎、quota 15 条跨 4 个）。把它们
+# 计入发布门的量，量门永久红（实测 7 天 295 行 vs 阈值 50）；把它们计入
+# Seen N×，任何一次上游波动都会把「补测试或 lint」的升级判定点亮——而超时
+# 修不出来测试。逐引擎的持续失败有另一个出口：`propose` 的降级建议
+# （bocha 配额耗尽 11 天 → demote_to_explicit_only）。
+#
+# 反过来，下列 7 个根因都对应可改的代码或配置：路由规则、解析器、
+# 认证配置、反爬绕过、上游改版适配、恢复链、引擎准入。
+CODE_DEFECT_ROOT_CAUSES = frozenset({
+    ROOT_CAUSE_ROUTE,
+    ROOT_CAUSE_PARSE_EMPTY,
+    ROOT_CAUSE_AUTH,
+    ROOT_CAUSE_BLOCKED,
+    ROOT_CAUSE_UPSTREAM,
+    ROOT_CAUSE_RECOVERY,
+    ROOT_CAUSE_BREAKER,
+})
+# 其余是环境或归属问题：源端网络/配额/限流、无从归因、活网漂移、
+# 以及「没有恢复策略可走」（该修路由或源头，不该反复催恢复链）。
+ENVIRONMENT_ROOT_CAUSES = frozenset(ROOT_CAUSES - CODE_DEFECT_ROOT_CAUSES)
 
 
 # ── 接入状态机注册表 ────────────────────────────────────────────────────────
@@ -74,7 +100,8 @@ def register() -> None:
         description="坏例根因：route_misdispatch / parse_empty / auth_expired / "
                     "quota_exhausted / rate_limited / source_blocked / "
                     "upstream_change / network / recovery_missed / "
-                    "engine_disabled / external_ranking / unattributed",
+                    "recovery_no_strategy / engine_disabled / "
+                    "external_ranking / unattributed",
     )
 
 

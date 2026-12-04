@@ -91,8 +91,11 @@ def test_gate_named_tests_are_registered():
 # 2026-11-30 复核：实测 341（基线此前 343，多出 2 格余量会让两个漏册新测试
 # 静默通过——test_variant_recall / test_feed_engine 就是这样漏了两轮）；
 # 收紧到实测值，漏册立刻变成红灯，不用等到下一轮人工盘点。
+# 2026-12-04：test_cli_switches_are_live 入册（它抓 dead switch，属 L1 硬契约，
+# 文件名却不含 gate/consistency 等词根，此前只靠 CI 全量兜底并已实红一次），
+# 实测 339。
 # 与 BROAD_SILENT_CATCH_BASELINE / AUTO_EMPTY_PROFILE_BASELINE 同范式。
-UNREGISTERED_TEST_BASELINE = 341
+UNREGISTERED_TEST_BASELINE = 339
 
 
 def _registered() -> set[str]:
