@@ -840,6 +840,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "在哪个岛屿 上",
+   "domain": "geo_places",
+   "kind": "regex",
+   "expect": "geo_places",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "地震 震级 余震 震中",
    "domain": "earth_science",
    "kind": "regex",
@@ -1550,6 +1558,14 @@
    "expect": "prediction_market",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "黄河 发源地",
+   "domain": "geo_places",
+   "kind": "regex",
+   "expect": "geo_places",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
   },
   {
    "query": "黄河 流经省份",

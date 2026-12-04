@@ -110,6 +110,14 @@ POLYSEMY_MISROUTES = [
     ("日志 文件 位置", "geo_places"),                   # 位置 → 软件语境行首负向排除
     ("图片 位置 居中 CSS", "geo_places"),
     ("元素 位置 偏移", "geo_places"),
+    # 疑问方位短语（2026-12-04）：`在哪` 是疑问代词，「在哪 + 名词」与
+    # 「在哪 + 动词」两类疑问句都不是地理方位，此前全部误命中 geo_places。
+    ("在哪方面 改进", "geo_places"),
+    ("在哪些方面 体现", "geo_places"),
+    ("在哪种情况下 需要 重启", "geo_places"),
+    ("在哪个环节 出问题", "geo_places"),
+    ("在哪买", "geo_places"),
+    ("总部在哪方面", "entity_search"),
 ]
 
 
@@ -170,6 +178,11 @@ LEGITIMATE_ROUTES = [
     ("한반도 지도", "geo_places"),
     ("국경 분쟁", "geo_places"),
     ("埃菲尔铁塔 位置", "geo_places"),
+    # 2026-12-04 疑问方位短语修复的对照面：「哪个」是疑问代词，但「在哪个
+    # 岛屿 上」问的仍是地理（走「岛屿」这条独立触发词，不经过弱方位词条目），
+    # 加 @question_direction 不得把这类真地理查询改废。
+    ("在哪个岛屿 上", "geo_places"),
+    ("黄河 发源地", "geo_places"),
     # 收窄后的真查询
     ("上证指数 行情", "stock_query"),
     ("临床指南 糖尿病", "medical"),

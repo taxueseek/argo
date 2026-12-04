@@ -146,6 +146,17 @@ def test_every_rule_compiles_and_survives_compilation():
         ("weather_query", "气候变化 极端天气 2026"),
         ("geo_places", "在哪里 查看 报错 日志"),
         ("geo_places", "图片 位置 居中 CSS"),
+        # geo_places 疑问短语否决（2026-12-04）：`在哪` 是疑问代词，裸子串会
+        # 吸进「在哪 + 名词」与「在哪 + 动词」两类疑问句。此前四轮补 unless
+        # 补的都是语境词（软件/企业/图片/云），覆盖不了这个开放类。
+        ("geo_places", "在哪方面 改进"),
+        ("geo_places", "在哪些方面 体现"),
+        ("geo_places", "在哪种情况下 需要 重启"),
+        ("geo_places", "在哪个环节 出问题"),
+        ("geo_places", "在哪买"),
+        # entity_search / fact_check 的弱方位词条目（2026-12-04）
+        ("entity_search", "总部在哪方面"),
+        ("fact_check", "在哪里买"),
         # academic unless（2026-09-30）：裸 GPT/BERT 子串不再把产品语境抢进论文域
         ("academic", "chatgpt 使用技巧"),
         ("academic", "如何用 GPT 写周报"),
@@ -252,9 +263,61 @@ def test_unless_declared_domains_are_covered_by_negative_cases():
                "global_event", "video", "protein_search", "chem_search",
                "cn_encyclopedia", "fact_check", "sports_search", "social",
                # 2026-11-04：这三域为让位 local_* 通道域加了 @local_channel 否决
-               "chinese_general", "english_tech", "news_realtime"}
+               "chinese_general", "english_tech", "news_realtime",
+               # 2026-12-04：entity_search 的「总部在哪」挂 @question_direction
+               "entity_search"}
     declared = {d.get("name") for d in DOMAINS
                 if any(_split_pattern_entry(p)[1] for p in _entries_of(d))}
     missing = sorted(declared - covered)
     assert not missing, (
         f"这些域声明了 unless 但没有反例用例（加一条 query 到本文件的参数表）：{missing}")
+
+
+# 含「疑问方位词」的触发词条目：`在哪/在哪儿/在哪里` 是疑问代词而非方位名词，
+# 裸子串匹配会把「在哪方面」「在哪买」这类疑问短语吸进域。geo_places 的四轮
+# 补词历史（软件→企业→图片→云）都是在同一条 unless 长字符串里加语境词，
+# 覆盖不了「疑问短语」这个开放类——这是同一个结构问题的重复修补。
+#
+# 现收敛为 @question_direction 宏（route_domains._UNLESS_MACROS）+ 本名单：
+# 新增含弱方位词的触发词条目，必须显式登记进本名单并挂宏，否则本文件红。
+_WEAK_DIRECTION_MACRO = "@question_direction"
+_WEAK_DIRECTION_RE = re.compile(r"在哪|在哪儿|在哪里")
+_WEAK_DIRECTION_VETOES = {
+    "geo_places",      # 在哪/在哪儿/在哪里/位于/位置
+    "entity_search",   # 总部在哪
+    "fact_check",      # 在哪里
+}
+
+
+def test_weak_direction_patterns_require_question_veto():
+    """弱方位词条目必须显式登记，且该条目挂了 @question_direction。
+
+    回退验证：把 geo_places 那条的 unless 改回单串（去掉宏）或把该域从
+    _WEAK_DIRECTION_VETOES 删掉，本条挂。
+    """
+    seen = set()
+    problems = []
+    for d in DOMAINS:
+        for p in _entries_of(d):
+            match_src = _split_pattern_entry(p)[0]
+            if not _WEAK_DIRECTION_RE.search(str(match_src)):
+                continue
+            name = str(d.get("name"))
+            seen.add(name)
+            if name not in _WEAK_DIRECTION_VETOES:
+                problems.append(
+                    f"{name}: 触发词含疑问方位词 {str(match_src)[:60]!r}，"
+                    f"未登记进 _WEAK_DIRECTION_VETOES")
+                continue
+            raw = p.get("unless") if isinstance(p, dict) else None
+            items = raw if isinstance(raw, list) else [raw]
+            if not any(isinstance(x, str) and x == _WEAK_DIRECTION_MACRO
+                       for x in items):
+                problems.append(
+                    f"{name}: 触发词含疑问方位词 {str(match_src)[:60]!r}，"
+                    f"但该条目未挂 {_WEAK_DIRECTION_MACRO}")
+    assert not problems, "弱方位词条目契约失效：\n  " + "\n  ".join(problems)
+    assert seen == set(_WEAK_DIRECTION_VETOES), (
+        "弱方位词登记名单与实际不符（新增或删除触发词时同步本名单）："
+        f"未登记 {sorted(seen - set(_WEAK_DIRECTION_VETOES))}，"
+        f"登记但已无触发词 {sorted(set(_WEAK_DIRECTION_VETOES) - seen)}")
