@@ -89,6 +89,7 @@ tests/test_package_files_gate.py
 tests/test_patch_target_gate.py
 tests/test_plan1_unified_cli_and_fetch.py
 tests/test_privacy_masking.py
+tests/test_property_invariants.py
 tests/test_query_operators.py
 tests/test_ranking_contract.py
 tests/test_readme_art.py

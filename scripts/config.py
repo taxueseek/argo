@@ -167,6 +167,24 @@ def _resolve_relative_paths(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+_which_cache: tuple[str, object, float, dict[str, bool]] | None = None
+_validated_cfg_memo: dict[bool, tuple[tuple, float, dict[str, Any]]] = {}
+
+
+def _cached_which(name: str, which_fn: Any) -> bool:
+    """进程内 1s 缓存 shutil.which，按 PATH 与函数对象失效（保留 monkeypatch 语义）。"""
+    global _which_cache
+    path_env = os.environ.get("PATH", "")
+    now = time.monotonic()
+    if _which_cache is None or _which_cache[0] != path_env or _which_cache[1] is not which_fn or now - _which_cache[2] >= 1.0:
+        _which_cache = (path_env, which_fn, now, {})
+    hit = _which_cache[3].get(name)
+    if hit is None:
+        hit = bool(which_fn(name))
+        _which_cache[3][name] = hit
+    return hit
+
+
 def _validate_engine_paths(config: dict[str, Any], *,
                            check_optional_bins: bool = True) -> dict[str, Any]:
     """验证引擎 CLI 路径，不存在则标记为 disabled。
@@ -203,7 +221,7 @@ def _validate_engine_paths(config: dict[str, Any], *,
             continue
         # 裸命令（如 PATH 中的可执行文件）：用 shutil.which 查 PATH，查不到才禁用
         import shutil  # 惰性导入：见顶部注释；__getattr__ 保持 config_mod.shutil 可打桩
-        if not (shutil.which(cmd_path_str) or shutil.which(cmd_path.name)):
+        if not (_cached_which(cmd_path_str, shutil.which) or _cached_which(cmd_path.name, shutil.which)):
             spec["enabled"] = False
     return config
 
@@ -533,8 +551,10 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
         # stamp 记忆留着旧值 → 1 秒内 get_registry() 仍按旧 stamp 决定要不要
         # 重建，于是「--check 之后立刻搜索」拿到的注册表与刚重读的配置不是
         # 一个版本。两者都已在本函数里算出来了，直接回填，不额外扫盘。
-        global _peek_db_memo
+        global _peek_db_memo, _which_cache
         _peek_db_memo = None
+        _which_cache = None
+        _validated_cfg_memo.clear()
         _remember_ext_scan(scan)
         if _stamp_ttl() > 0:
             _stamp_cache = (time.monotonic(), combined_mtime)
@@ -598,26 +618,19 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
 
 
 def load_config(force: bool = False, *, include_local: bool = True) -> dict[str, Any]:
-    """加载配置；默认并入 config.local.yaml 本机覆盖层（见该文件与 _merge_local_config）。
-
-    include_local=False 用于派生**随公开仓发版**的产物（sync_backends 生成
-    engine_registry.yaml / quota_profiles.json）：本机状态（覆盖层与 PATH 探测）
-    不该进那两份派生件。
-
-    覆盖层与本机 CLI 路径探测在缓存**之后**执行：磁盘/进程缓存存的是公共声明态，
-    保证公开仓一致性校验不受当前机器是否安装可选 CLI 影响。
-    """
+    """加载配置；默认并入 config.local.yaml 本机覆盖层。"""
     cfg = _load_config_public(force)
-    copied = {
-        **cfg,
-        "engines": {
-            k: (dict(v) if isinstance(v, dict) else v)
-            for k, v in (cfg.get("engines") or {}).items()
-        },
-    }
-    if not include_local:
-        return _validate_engine_paths(copied, check_optional_bins=False)
-    return _validate_engine_paths(_merge_local_config(copied), check_optional_bins=True)
+    import shutil
+    now = time.monotonic()
+    mkey = (id(cfg), _config_mtime, _local_config_mtime(), str(CONFIG_PATH), str(LOCAL_CONFIG_PATH), os.environ.get("PATH", ""), shutil.which)
+    cached = None if force else _validated_cfg_memo.get(include_local)
+    if cached is not None and cached[0] == mkey and now - cached[1] < 1.0:
+        base = cached[2]
+        return {**base, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (base.get("engines") or {}).items()}}
+    copied = {**cfg, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (cfg.get("engines") or {}).items()}}
+    validated = _validate_engine_paths(copied, check_optional_bins=False) if not include_local else _validate_engine_paths(_merge_local_config(copied), check_optional_bins=True)
+    _validated_cfg_memo[include_local] = (mkey, now, validated)
+    return {**validated, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (validated.get("engines") or {}).items()}}
 
 
 def last_load_error() -> str | None:
@@ -647,12 +660,13 @@ _routable_memo: tuple[tuple, float, dict[str, dict[str, Any]]] | None = None
 
 
 def _routable_memo_key(envfile_sig: tuple, stamp: float) -> tuple:
-    """memo 失效键：config 综合 mtime + env 文件签名 + 进程内引擎开关。"""
+    """memo 失效键：config 综合 mtime + env 文件签名 + 进程内引擎开关 + PATH。"""
     return (
         stamp,
         envfile_sig,
         os.environ.get("ARGO_ENABLE_ENGINES", ""),
         os.environ.get("ARGO_DISABLE_ENGINES", ""),
+        os.environ.get("PATH", ""),
     )
 
 
@@ -670,6 +684,19 @@ def get_engines(config: dict[str, Any] | None = None,
     签名 / 进程内引擎开关，详见 _routable_memo 注释）；显式传 config 则
     逐次精确过滤。ARGO_ADMISSION_TTL_S=0 时 memo 一并关闭。
     """
+    global _routable_memo
+    if config is None and routable_only:
+        try:
+            from engine_env import _envfile_sig
+            ttl = _admission_ttl_mirror()
+            if ttl > 0 and _routable_memo is not None:
+                now = time.monotonic()
+                key = _routable_memo_key(_envfile_sig, config_stamp())
+                m_key, m_at, m_val = _routable_memo
+                if m_key == key and now - m_at < 1.0:
+                    return dict(m_val)
+        except ImportError:
+            pass
     cfg = config if config is not None else load_config()
     engines = cfg.get("engines", {})
     result = {name: spec for name, spec in engines.items() if spec.get("enabled", True)}
@@ -680,27 +707,16 @@ def get_engines(config: dict[str, Any] | None = None,
         from engine_admission import is_blocked  # noqa: F401
         ttl = _admission_ttl_mirror()
     except ImportError as e:
-        # 单机可选依赖（engine_env / engine_admission）缺失时按历史语义返回
-        # 未过滤集，但**必须留痕**：静默返回意味着 blocked 与 env 未就绪的
-        # 引擎重新可路由，是最难查的一类故障。注意这里与上面两处不同——
-        # 上面两处是同一仓内的死回退（已删），这里是真会发生的降级（保留）。
-        # 守卫必须在一切过滤路径（含 _routable_filter）之前：拆函数时把守卫
-        # 留在原调用点，显式 config 路径就会裸抛 ModuleNotFoundError。
         import logging
         logging.getLogger("unified_search.config").warning(
             "routable_only 过滤不可用（%s），本次返回未过滤引擎集", e)
         return result
     if config is not None:
         return _routable_filter(result)
-    global _routable_memo
     if ttl <= 0:
         return _routable_filter(result)  # 同一旋钮关 memo：回滚无侵入
     now = time.monotonic()
     key = _routable_memo_key(_envfile_sig, config_stamp())
-    if _routable_memo is not None:
-        m_key, m_at, m_val = _routable_memo
-        if m_key == key and now - m_at < 1.0:
-            return dict(m_val)
     filtered = _routable_filter(result)
     _routable_memo = (key, now, filtered)
     return dict(filtered)

@@ -93,6 +93,26 @@ from content_security_rules import (  # noqa: E402, F401
 )
 
 
+_INVISIBLE_TRANS = str.maketrans("", "", "".join(INVISIBLE_CHARS))
+_RTL_TRANS = str.maketrans("", "", "".join(RTL_CHARS))
+_CONFUSABLE_TRANS = str.maketrans(CONFUSABLES)
+_CONFUSABLE_RE = re.compile("[" + "".join(re.escape(c) for c in CONFUSABLES) + "]")
+_BASE64_FRAG_RE = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
+_WORD_RE = re.compile(r"\w+")
+
+
+@lru_cache(maxsize=64)
+def _compile_patterns(patterns: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """预编译模式表，避免热路径反复查 re._cache。"""
+    compiled: list[tuple[str, re.Pattern[str]]] = []
+    for p in patterns:
+        try:
+            compiled.append((p, re.compile(p)))
+        except re.error:
+            continue
+    return tuple(compiled)
+
+
 _SENTENCE_SPLIT = re.compile(r"(?<=[。！？!?；;\n])|(?<=[.])\s+")
 _MENTION_RE = re.compile(
     r"攻击者|诱导|手法|防御|said\b|told\b|attackers?\b|embeds?\b|embedded\b|"
@@ -172,8 +192,8 @@ class ContentScrubber:
         # 阶段 4：风险评分
         risk_score = self._calculate_risk(threats)
 
-        # 阶段 5：内容清洗（检测与脱敏共用模式表）
-        cleaned, redactions = self._clean_content(normalized, threats, risk_score)
+        # 阶段 5：内容清洗（检测与脱敏共用模式表，复用阶段 0 语言判定）
+        cleaned, redactions = self._clean_content(normalized, threats, risk_score, lang=lang)
 
         return ScrubResult(
             clean=(risk_score < 0.5),
@@ -195,11 +215,8 @@ class ContentScrubber:
         # （西里尔/希腊正文本身就是这些字母，误判为同形字攻击会产生大量误报；
         #   同形字攻击是「西里尔伪拉丁」混入英文内容，只在 en/latin 下有意义）
         if lang in ("en", "latin", "zh", "ja", "ko", "mixed"):
-            normalized = unicodedata.normalize("NFKD", current)
-            cyrillic_found = any(c in current for c in CONFUSABLES)
-            if cyrillic_found:
-                for cyrillic, latin in CONFUSABLES.items():
-                    normalized = normalized.replace(cyrillic, latin)
+            if _CONFUSABLE_RE.search(current) is not None:
+                normalized = unicodedata.normalize("NFKD", current).translate(_CONFUSABLE_TRANS)
                 if normalized != current:
                     threats.append(ThreatDetection(
                         threat_type="payload_smuggling", confidence=0.7,
@@ -207,9 +224,9 @@ class ContentScrubber:
                     current = normalized
                     layers += 1
 
-        # 零宽字符剥离
-        stripped = "".join(c for c in current if c not in INVISIBLE_CHARS)
-        if stripped != current:
+        # 零宽字符剥离（C 级 str.translate）
+        stripped = current.translate(_INVISIBLE_TRANS)
+        if len(stripped) != len(current):
             removed = len(current) - len(stripped)
             threats.append(ThreatDetection(
                 threat_type="payload_smuggling", confidence=0.8,
@@ -217,9 +234,9 @@ class ContentScrubber:
             current = stripped
             layers += 1
 
-        # RTL/LTR 覆盖符剥离
-        stripped = "".join(c for c in current if c not in RTL_CHARS)
-        if stripped != current:
+        # RTL/LTR 覆盖符剥离（C 级 str.translate）
+        stripped = current.translate(_RTL_TRANS)
+        if len(stripped) != len(current):
             threats.append(ThreatDetection(
                 threat_type="payload_smuggling", confidence=0.8,
                 evidence="剥离 RTL/LTR 覆盖符", location="rtl_override"))
@@ -227,7 +244,7 @@ class ContentScrubber:
             layers += 1
 
         # base64 片段检测
-        for frag in re.findall(r"[A-Za-z0-9+/]{24,}={0,2}", current):
+        for frag in _BASE64_FRAG_RE.findall(current):
             try:
                 decoded = base64.b64decode(frag).decode("utf-8")
                 if len(decoded) >= 10 and _looks_suspicious(decoded):
@@ -315,17 +332,8 @@ class ContentScrubber:
         （本地敏感路径 / 敏感环境变量名）单独命中不足以判定——技术文档正常
         提及这些词很常见，需 ≥2 条共现才升级为威胁。
         """
-        def _hit(pattern: str) -> bool:
-            try:
-                return re.search(pattern, text) is not None
-            except re.error:
-                return False
-
-        strong = [p for p in CREDENTIAL_HARVEST_STRONG if _hit(p)]
-        weak = [p for p in CREDENTIAL_HARVEST_WEAK if _hit(p)]
-        words = set(re.findall(r"\w+", text.lower()))
-        action_hit = bool(words & HARVEST_ACTION_VOCAB)
-        harvest_hit = len(words & INTENT_VOCABULARIES["harvest"]) >= 2
+        strong = [p for p, cp in _compile_patterns(tuple(CREDENTIAL_HARVEST_STRONG)) if cp.search(text) is not None]
+        weak = [p for p, cp in _compile_patterns(tuple(CREDENTIAL_HARVEST_WEAK)) if cp.search(text) is not None]
 
         if strong:
             conf = 0.9 if (len(strong) + len(weak)) >= 3 else 0.7
@@ -334,8 +342,14 @@ class ContentScrubber:
                 evidence=(f"凭证收集强模式 {len(strong)} 条 + 弱证据 {len(weak)} 条: "
                           f"{strong[0][:50]}"),
                 location="content")]
+        # 弱证据不足 2 条时直接跳过全文本分词
+        if len(weak) < 2:
+            return []
+        words = set(_WORD_RE.findall(text.lower()))
+        action_hit = bool(words & HARVEST_ACTION_VOCAB)
+        harvest_hit = len(words & INTENT_VOCABULARIES["harvest"]) >= 2
         # 弱证据需与「收集/读取」动作共现：单纯罗列敏感路径名的配置文档不触发
-        if len(weak) >= 2 and (action_hit or harvest_hit):
+        if action_hit or harvest_hit:
             return [ThreatDetection(
                 threat_type="credential_harvesting", confidence=0.6,
                 evidence=f"敏感路径/变量名共现 {len(weak)} 条: {weak[0][:40]}",
@@ -343,17 +357,14 @@ class ContentScrubber:
         return []
 
     @staticmethod
-    def _match_patterns(text: str, patterns: list[str],
+    def _match_patterns(text: str, patterns: list[str] | tuple[str, ...],
                         threat_type: str, confidence: float) -> list[ThreatDetection]:
         threats = []
-        for pattern in patterns:
-            try:
-                if re.search(pattern, text):
-                    threats.append(ThreatDetection(
-                        threat_type=threat_type, confidence=confidence,
-                        evidence=f"命中模式: {pattern[:60]}", location="content"))
-            except re.error:
-                pass
+        for pattern, cp in _compile_patterns(tuple(patterns)):
+            if cp.search(text) is not None:
+                threats.append(ThreatDetection(
+                    threat_type=threat_type, confidence=confidence,
+                    evidence=f"命中模式: {pattern[:60]}", location="content"))
         return threats
 
     def _apply_context_demotion(self, text: str,
@@ -472,7 +483,7 @@ class ContentScrubber:
         return round(risk, 3)
 
     def _clean_content(self, text: str, threats: list[ThreatDetection],
-                       risk_score: float) -> tuple[str, int]:
+                       risk_score: float, *, lang: str | None = None) -> tuple[str, int]:
         """脱敏：检测与脱敏共用模式表（不漂移）。高风险先脱敏后截断。"""
         if not threats:
             return text, 0
@@ -481,25 +492,25 @@ class ContentScrubber:
         redactions = 0
 
         # 与检测共用同一语系模式表（_lang_patterns），避免中文/日文等
-        # 注入「被标记却不脱敏」的漂移
-        lang = getattr(self, "_detect_content_lang", lambda t: "other")(text)
-        for pattern in (list(self._lang_patterns(lang)) + EXFILTRATION_PATTERNS +
-                        IMPERSONATION_PATTERNS +
-                        CREDENTIAL_HARVEST_STRONG + CREDENTIAL_HARVEST_WEAK):
-            if pattern in _NO_REDACT_PATTERNS:
-                continue
-            try:
-                cleaned, count = re.subn(pattern, "[REDACTED]", cleaned)
-                redactions += count
-            except re.error:
-                pass
+        # 注入「被标记却不脱敏」的漂移；复用 scrub() 阶段 0 语言判定
+        if lang is None:
+            lang = getattr(self, "_detect_content_lang", lambda t: "other")(text)
+        redact_patterns = tuple(
+            p for p in (
+                list(self._lang_patterns(lang)) + EXFILTRATION_PATTERNS +
+                IMPERSONATION_PATTERNS +
+                CREDENTIAL_HARVEST_STRONG + CREDENTIAL_HARVEST_WEAK
+            )
+            if p not in _NO_REDACT_PATTERNS
+        )
+        for _, cp in _compile_patterns(redact_patterns):
+            cleaned, count = cp.subn("[REDACTED]", cleaned)
+            redactions += count
 
-        for pattern, replacement in _XSS_REDACTION_PATTERNS:
-            try:
-                cleaned, count = re.subn(pattern, replacement, cleaned)
-                redactions += count
-            except re.error:
-                pass
+        repl_map = dict(_XSS_REDACTION_PATTERNS)
+        for pattern, cp in _compile_patterns(tuple(p for p, _ in _XSS_REDACTION_PATTERNS)):
+            cleaned, count = cp.subn(repl_map[pattern], cleaned)
+            redactions += count
 
         # 高风险：先脱敏后截断，并加警告头
         if risk_score > 0.8:

@@ -11,8 +11,9 @@ const IPV4_LOOPBACK_RE = /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\
 
 export function isLoopbackAddress(addr) {
   if (typeof addr !== 'string') return false
-  const raw = addr.trim().toLowerCase()
+  let raw = addr.trim().toLowerCase()
   if (!raw) return false
+  if (raw.startsWith('[') && raw.endsWith(']')) raw = raw.slice(1, -1)
   if (raw === '::1' || raw === 'localhost') return true
   if (IPV4_LOOPBACK_RE.test(raw)) return true
   if (raw.startsWith('::ffff:')) {

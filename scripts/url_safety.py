@@ -71,7 +71,7 @@ _FAKE_IP_NETWORKS = [
 
 # 裸主机名（无点）与内网域名后缀：默认视为不可路由目标
 _PRIVATE_HOST_SUFFIXES = (
-    ".local", ".internal", ".lan", ".home.arpa", ".corp", ".intranet",
+    ".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp", ".intranet",
 )
 _LOCALHOST_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
 

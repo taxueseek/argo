@@ -295,7 +295,7 @@ def title_stuffing_penalty(title: str, units: set[str]) -> float:
     return round(max(0.35, 1.0 - 0.30 * (excess - 1.0)), 4)
 
 
-def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
+def score_relevance(query_units: set[str], title: str, snippet: str, *, _v2: bool | None = None) -> float:
     """相关性：查询单元在 title/snippet 的覆盖率 × 标题堆砌惩罚。
 
     非对称覆盖率——分母只算查询侧单元，文档侧的冗长不摊薄分数（这是
@@ -303,7 +303,7 @@ def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
     """
     if not query_units:
         return 0.5
-    if not relevance_v2_enabled():
+    if not (relevance_v2_enabled() if _v2 is None else _v2):
         # 逃生门：旧单字覆盖率。注意调用方需相应地传单字集合
         # （见 search_rank.local_five_dim_rerank 的开关分支）。
         t_tokens = set(_LEGACY_TOKEN_RE.findall((title or "").lower()))
@@ -490,7 +490,10 @@ def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,
         return None
     base = apply_bm25_relevance(query, docs, query_units=query_units) if relevance_bm25_enabled(domain) else None
     from loop_rerank import maybe_refine_scores
-    return maybe_refine_scores(query, docs, base, query_units, relevance_units, score_relevance)
+    return maybe_refine_scores(
+        query, docs, base, query_units, relevance_units,
+        lambda qu, t, s: score_relevance(qu, t, s, _v2=True),
+    )
 
 
 # ── 完整性维度（2026-09-27 重写：QSDM 信息/噪声比）───────────────────────────
@@ -549,13 +552,9 @@ def title_quality_term(title: str) -> float:
     return max(0.2, length_term * sep_term)
 
 
-def score_completeness(title: str, snippet: str) -> float:
-    """完整性：QSDM 式信息/噪声比（标题质量 + 实义密度 + 数字密度 + 结构）。
-
-    与旧版的关键差别：**长度不再直接给分**，只通过标题质量与实义密度间接
-    体现，且两个方向都能扣分。长而空的软文摘要因此拿不到高分。
-    """
-    if not completeness_v2_enabled():
+def score_completeness(title: str, snippet: str, *, _v2: bool | None = None) -> float:
+    """完整性：QSDM 式信息/噪声比（标题质量 + 实义密度 + 数字密度 + 结构）。"""
+    if not (completeness_v2_enabled() if _v2 is None else _v2):
         length = len(snippet or "")
         length_score = min(length / 200.0, 1.0)
         has_digit = 1.0 if any(c.isdigit() for c in (snippet or "")) else 0.0
@@ -745,23 +744,7 @@ def cross_domain_homogeneity_penalty(
     similarity_threshold: float = 0.82,
     min_cluster: int = 3,
 ) -> dict[str, float]:
-    """同质内容簇的降权系数（按 url 索引，乘子 ≤1，只降不升）。
-
-    判据：一条结果与**其它域名**下的结果内容相似度 ≥ 阈值，且这样的同伙
-    总数 ≥ min_cluster（含自己），就认定为「同质簇」。
-
-    三个刻意的保守设计（每条都对应一类误伤）：
-    1. **只降不升**，且强度按「簇内排名」递减——簇里最像原创源的那条（分
-       最高者）几乎不受罚，罚的是随大流。farm 的危害不是「存在」而是
-       「占榜」，把位次让出来就达到了目的。
-    2. **要求 ≥2 个不同 host**：同域多篇不是「跨域」问题，那是
-       domain_concentration_penalty 的职责，两者不重复计罚。
-    3. **相似度阈值走既有 minhash 口径**（0.82 对齐 minhash_dedupe 的
-       0.85 略松一点，因为惩罚比删除温和，可以更早介入）。
-
-    正常场景不触发：多域并存的正常结果，内容本就该不同；真出现同一新闻
-    多家转载时，簇内只有 2-3 条且相似度中等，且最像原创的那条不受罚。
-    """
+    """同质内容簇降权系数（按 url 索引，乘子 ∈ [0.45, 1.0]，要求 ≥2 个不同 host）。"""
     if not results:
         return {}
     try:
@@ -772,42 +755,57 @@ def cross_domain_homogeneity_penalty(
     if not (0.0 < similarity_threshold <= 1.0) or min_cluster < 2:
         return {}
 
-    # 延迟导入：search_rank 在 import 链上游，rank_signals 不能反向依赖它
+    # 鸽巢无损索引：K 维 MinHash ≥ min_hits 相等 → 前 (K-min_hits+1) 维至少 1 维相等
     try:
-        from search_rank import _content_similarity
+        from cache_similarity import _MINHASH_PERM, _signature
     except Exception:
         return {}
 
-    rows: list[tuple[int, str, str, str]] = []   # (原始下标, host, sig, url)
-    for i, r in enumerate(results):
+    rows: list[tuple[str, tuple[int, ...], str]] = []  # (host, minhash_sig, url)
+    for r in results:
         if not isinstance(r, dict):
             continue
         host = host_of(r.get("url") or "")
-        sig = _result_content_sig(r)
-        if not host or len(sig) < 40:
-            # 过短的签名（标题+摘要不足 40 字符）相似度噪声太大，不判定
+        sig_text = _result_content_sig(r)
+        if not host or len(sig_text) < 40:
             continue
-        rows.append((i, host, sig, str(r.get("url") or "")))
+        mh = _signature(sig_text)
+        if mh:
+            rows.append((host, mh, str(r.get("url") or "")))
 
-    if len(rows) < min_cluster:
+    n = len(rows)
+    if n < min_cluster:
         return {}
 
-    penalty: dict[str, float] = {}
-    for ai, ahost, asig, aurl in rows:
-        mates = 0
-        for bi, bhost, bsig, _ in rows:
-            if bi == ai or bhost == ahost:
-                continue          # 只数异域同伙
-            try:
-                if _content_similarity(asig, bsig) >= similarity_threshold:
-                    mates += 1
-            except Exception:
+    k = _MINHASH_PERM
+    min_hits = math.ceil(similarity_threshold * k - 1e-12)
+    index_slots = max(1, min(k, k - min_hits + 1))
+    buckets: list[dict[int, list[int]]] = [{} for _ in range(index_slots)]
+    for idx, (_, mh, _) in enumerate(rows):
+        for s in range(index_slots):
+            buckets[s].setdefault(mh[s], []).append(idx)
+
+    mates = [0] * n
+    for i in range(n):
+        host_i, mh_i, _ = rows[i]
+        cands: set[int] = set()
+        for s in range(index_slots):
+            for j in buckets[s][mh_i[s]]:
+                if j > i:
+                    cands.add(j)
+        for j in cands:
+            if rows[j][0] == host_i:
                 continue
-        if mates + 1 < min_cluster:
+            mh_j = rows[j][1]
+            if sum(1 for a, b in zip(mh_i, mh_j) if a == b) >= min_hits:
+                mates[i] += 1
+                mates[j] += 1
+
+    penalty: dict[str, float] = {}
+    for i, (_, _, aurl) in enumerate(rows):
+        if mates[i] + 1 < min_cluster:
             continue
-        # 同伙越多罚得越重，但留 0.45 下限：单点判据的假阳性代价高于漏放，
-        # 且不把任何一条打到 0——最终排序还会叠加其它维度。
-        severity = min(1.0, (mates + 1 - min_cluster) / float(max(min_cluster, 1)))
+        severity = min(1.0, (mates[i] + 1 - min_cluster) / float(max(min_cluster, 1)))
         penalty[aurl] = round(1.0 - 0.55 * severity, 4)
     return penalty
 

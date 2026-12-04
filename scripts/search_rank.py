@@ -719,13 +719,12 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
         query, [(r.get("title", "") or "", r.get("snippet", "") or "")
                 for r in results], query_units=query_tokens, domain=domain)
 
-    # 先计算前四维静态分
+    # 先计算前四维静态分（开关外提，避免每条结果重复读 env 文件）
+    _comp_v2 = _completeness_v2_enabled()
     enriched = []
     for _i, r in enumerate(results):
-        title = r.get("title", "") or ""
-        snippet = r.get("snippet", "") or ""
-        url = r.get("url", "") or ""
-        source = r.get("source", "") or ""
+        title, snippet = r.get("title", "") or "", r.get("snippet", "") or ""
+        url, source = r.get("url", "") or "", r.get("source", "") or ""
         relevance = (_relevance_scores[_i] if _relevance_scores is not None else _score_relevance(query_tokens, title, snippet))
         if ctx_tokens:
             relevance = min(1.0, relevance + 0.35 * _score_relevance(ctx_tokens, title, snippet))
@@ -756,7 +755,7 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
                     freshness = max(freshness, fl["freshness"])
         else:
             authority, freshness = 0.5, 0.5
-        completeness = _score_completeness(title, snippet)
+        completeness = _score_completeness(title, snippet, _v2=_comp_v2)
         enriched.append({
             "r": r, "title": title,
             "relevance": relevance, "authority": authority,

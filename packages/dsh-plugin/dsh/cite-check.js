@@ -123,6 +123,15 @@ function anchorMisses(text, sources) {
   UNPARSED_RE.lastIndex = 0
   NUMBER_RE.lastIndex = 0
   const byKey = new Map()
+  const normalizedSourceCache = new Map()
+  const normalizedSourceText = (source) => {
+    let cached = normalizedSourceCache.get(source)
+    if (cached === undefined) {
+      cached = normalizeNumeric(sourceText(source))
+      normalizedSourceCache.set(source, cached)
+    }
+    return cached
+  }
   for (const source of sources || []) {
     const key = String(source?.key || '').toUpperCase()
     if (key) byKey.set(key, source)
@@ -141,7 +150,7 @@ function anchorMisses(text, sources) {
     UNPARSED_RE.lastIndex = 0
     MARKER_RE.lastIndex = 0
     const stripped = normalizeNumeric(sentence.replace(UNPARSED_RE, '').replace(MARKER_RE, ''))
-    const body = normalizeNumeric(resolved.map(sourceText).join('\n'))
+    const body = resolved.length === 1 ? normalizedSourceText(resolved[0]) : resolved.map(normalizedSourceText).join('\n')
     if (!body.trim()) continue
     const seen = new Set()
     NUMBER_RE.lastIndex = 0
