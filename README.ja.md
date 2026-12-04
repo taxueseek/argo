@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.22.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.23.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 | バージョン | 主な変更点 |
 | :--- | :--- |
+| **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
 | **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
 | **v2.21.0** | **Budget-bounded execution, domain-aware BM25 relevance, staged deep |
 | **v2.20.0** | **Reliability over expansion: zero new sources, honest reporting end |
@@ -99,9 +100,11 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 | **v2.13.0** | ドキュメント統合、22 ステートマシン SSOT、ディスパッチ待機改善 |
 
 <details>
-<summary>v2.22.0 リリース概要・機能サマリー</summary>
+<summary>v2.23.0 リリース概要・機能サマリー</summary>
 
-### 現時点の能力概要（v2.22.0）
+### 現時点の能力概要（v2.23.0）
+
+v2.23.0 は長い取得をその回の全文で採点します。80 字の交付窓で 0.91 の合格ページが 0.28 になって失敗扱いになった経路は止まります。交付窓の外の注入は本文アーカイブに入らず、検出器が失敗したときは隔離します。`argo fetch --max-chars` の正の値は最低 500 字を返します。`0` は上限なしのままです。業界調査は `argo-wide-research --preset industry` で、コマンドラインと DSH プラグインが同じ 4 トラックを使います。反証または数量の根拠が欠けると結論の上限は medium、揃っていれば high のままです。`--write-html` はスクリプトをエスケープした単一のオフラインページを書きます。fast は `ARGO_STRAGGLER_GRACE_S` 未設定時、結果が出た後の待ちを 1.5 秒から 0.5 秒に変えます。auto と deep は 1.5 秒のままです。`argo search --yaml` は実クエリ 8 件で平均 3604 バイトから 2713 バイトになりました。意味証拠は `ARGO_SUBQ_API_KEY` で SubQ Snap に切り替えできます（既定は gemini）。ローカルのアウトラインは、実際の outline 呼び出しが解析できる行を返したときだけ構文ツールを有効にします。DSH の追問履歴はホストが求める出典を付けます（Issue #63）。
 
 v2.22.0 では追加ネットワーク I/O なしのプロセス内 2 パス対照リランキング（`ARGO_LOOP_RERANK`）を既定有効化（BEIR 285 件で 6/6 全グループ正の利得、一般検索最大 +3.70 pts nDCG@10、学術 BM25 上でさらに +2.08 pts、オーバーヘッド < 1 ms/query；`ARGO_LOOP_RERANK=0` で解除可、旧 `ARGO_ADAPTIVE_TAIL` を廃止）、検索結果のタイトル・スニペット・要約に fail-closed コンテンツ安全ゲートと文単位の文脈ダウングレードを導入し技術解説・設定記事の誤検知を解消しました。さらに `argo-wide-research` に引用文バインディング（`--cite-bind`）と既定オンのソース独立性監査を CLI・DSH プラグイン共通で追加し、半開状態サーキットブレーカーの空結果スタック修正、スキップと実失敗の帰属分離、ログ schema v2 既定 PII 脱敏（失敗時拒否書き込み）と評価トラフィック隔離、期限切れキャッシュ更新失敗時の旧キャッシュフォールバックを反映しています（@Cursor・@Claude Code に感謝）。
 
@@ -112,6 +115,10 @@ v2.20.0 は新規ソースを追加せず、能力拡張から基盤の可用性
 v2.19.0 では Agent 向けコンパクト YAML 出力（`argo search --yaml`、サイズ 39.8%–46.7% 削減）とオフライン `--schema` を追加し、ローカルコード検索で識別子展開（`ARGO_LOCAL_FTS=1`、0.55ms ヒット）、コア定義優先順位付け、`--block` ワンホップ範囲取得（所要時間 -47.5%）、構文ベース構造検索（`ast-grep` 任意対応）を実現しました。さらに `argo table` 読み取り専用 SQL 分析・ローカル画像検索（`ARGO_LOCAL_IMAGE=1`）・ホットトピック検索修正・DSH プラグインの安定化（`plugin-fast-adapt` 継続最適化）を反映しています。
 
 v2.18.0 では Agent 向けエントリーポイント・専用 URL 取得・コミュニティ由来の SNS 検索を統合強化しました。`--agent` と `--intent` ルーティング（`intent_router.py`）、WeChat・X・arXiv・PDF を自動振り分けする `fetch_dispatch.py`、`local-seek` の `--outline` 範囲表示と `--symbol-body` 直読および Workbench 直結（`local-inspect`・`note-study`）、L2 変更検知テスト選択（`affected_tests.py`）を追加。さらに `@OMSociety` 氏による 4 件のコミュニティ PR（#52/#53/#54/#55：Zhihu 指定回答の本文・ページング要約取得、X キーワード検索検証と単体ポスト補完（313→314）、agent 出力での画像メタデータ保持、DSH 状態ロックディレクトリ初期化修正）を原作者署名付きで取り込みました。
+
+### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
+
+See [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
 

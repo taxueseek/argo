@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.22.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.23.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 
 | 버전 | 주요 업데이트 |
 | :--- | :--- |
+| **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
 | **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
 | **v2.21.0** | **Budget-bounded execution, domain-aware BM25 relevance, staged deep |
 | **v2.20.0** | **Reliability over expansion: zero new sources, honest reporting end |
@@ -99,9 +100,11 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 | **v2.13.0** | 문서 통합, 22개 상태 머신 SSOT, 디스패치 테일 유예 |
 
 <details>
-<summary>v2.22.0 릴리스 요약 및 기능 개요</summary>
+<summary>v2.23.0 릴리스 요약 및 기능 개요</summary>
 
-### 현재 기능 개요 (v2.22.0)
+### 현재 기능 개요 (v2.23.0)
+
+v2.23.0은 긴 본문을 그 번의 전체 캡처로 채점합니다. 80자 전달 창에서 0.91이던 통과 페이지가 0.28로 떨어져 실패로 표시되던 경로는 멈춥니다. 전달 창 밖의 주입은 본문 보관에 들어가지 않고, 검출기가 실패하면 격리합니다. `argo fetch --max-chars`의 양수는 최소 500자를 돌려줍니다. `0`은 상한 없음입니다. 산업 조사는 `argo-wide-research --preset industry`로, 명령줄과 DSH 플러그인이 같은 4개 트랙을 씁니다. 반증이나 수량 근거가 없으면 결론 상한은 medium, 갖추면 high를 유지합니다. `--write-html`은 스크립트를 이스케이프한 오프라인 페이지 한 장을 씁니다. fast는 `ARGO_STRAGGLER_GRACE_S`가 없을 때, 결과가 나온 뒤의 대기를 1.5초에서 0.5초로 바꿉니다. auto와 deep는 1.5초입니다. `argo search --yaml`은 실제 질의 8건에서 평균 3604바이트에서 2713바이트로 줄었습니다. 의미 증거는 `ARGO_SUBQ_API_KEY`로 SubQ Snap을 쓸 수 있습니다(기본은 gemini). 로컬 개요는 실제 outline 호출이 파싱되는 한 줄을 돌려줄 때만 문법 도구를 켭니다. DSH 이어 묻기는 호스트가 요구하는 메시지 출처를 붙입니다(Issue #63).
 
 v2.22.0은 추가 네트워크 I/O 없는 인프로세스 2패스 대조 리랭킹(`ARGO_LOOP_RERANK`)을 기본 활성화하고(BEIR 285건 6/6 전 구간 양의 개선, 일반 검색 최대 +3.70 pts nDCG@10, 학술 BM25 대비 +2.08 pts 추가 상승, 지연 < 1 ms/query; `ARGO_LOOP_RERANK=0`으로 해제 가능, 구 `ARGO_ADAPTIVE_TAIL` 제거), 검색 결과 제목·스니펫·요약에 fail-closed 콘텐츠 보안 게이트와 문장 단위 문맥 하향을 적용해 보안 글·설정 가이드 오탐을 해소했습니다. 또한 `argo-wide-research`에 인용문 바인딩(`--cite-bind`)과 기본 활성화 출처 독립성 감사를 CLI·DSH 플러그인 공통 규칙으로 추가했으며, 반개방 서킷 브레이커 빈 결과 정체 수정, 스케줄 스킵과 실제 실패 귀속 분리, 로그 schema v2 기본 PII 마스킹(실패 시 기록 거부) 및 평가 트래픽 격리, 만료 캐시 갱신 실패 시 기존 캐시 폴백을 반영했습니다(@Cursor, @Claude Code 감사).
 
@@ -112,6 +115,10 @@ v2.20.0에서는 새 소스 추가 없이 기능 확장에서 기반 가용성�
 v2.19.0에서는 Agent용 압축 YAML 출력(`argo search --yaml`, 크기 39.8%–46.7% 절감)과 오프라인 `--schema`를 추가하고, 로컬 코드 검색에 식별자 확장(`ARGO_LOCAL_FTS=1`, 0.55ms Top-1 매칭), 핵심 정의 우선 정렬, `--block` 원홉 블록 범위 반환(지연 -47.5%), 구문 기반 구조 검색(`ast-grep` 선택 지원)을 도입했습니다. 또한 `argo table` 읽기 전용 SQL 분석, 로컬 이미지 인덱싱(`ARGO_LOCAL_IMAGE=1`), 핫토픽 검색 수정 및 DSH 플러그인 안정화(`plugin-fast-adapt` 지속 최적화)를 반영했습니다.
 
 v2.18.0에서는 Agent 우선 진입점, 전용 URL 수집 및 커뮤니티 소셜 검색 기능을 통합 강화했습니다. `--agent` 스위치와 `--intent` 라우팅(`intent_router.py`), WeChat·X·arXiv·PDF 통합 분기(`fetch_dispatch.py`), `local-seek`의 `--outline` 범위 및 `--symbol-body` 심볼 원문 직독과 Workbench 직결(`local-inspect`·`note-study`), L2 변경 감지 테스트 선택(`affected_tests.py`)을 도입했습니다. 또한 `@OMSociety`의 커뮤니티 PR 4건(#52/#53/#54/#55: Zhihu 지정 답변 본문 및 페이징 요약 수집, X 키워드 검증 라우팅과 단건 FxTwitter 폴백(313→314), agent 출력 이미지 메타데이터 유지, DSH 상태 락 디렉터리 초기화 수정)을 원작자 서명과 함께 반영했습니다.
+
+### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
+
+See [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
 

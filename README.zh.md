@@ -26,7 +26,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.22.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.23.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -221,6 +221,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 | 版本 | 核心更新 |
 | :--- | :--- |
+| **v2.23.0** | 抓取按全文评分并隔离窗口外注入，行业研究两端输出同一份离线报告，fast 档缩短尾等待。 |
 | **v2.22.0** | 默认开启零额外网络开销的双遍对比重排、搜索结果接入 fail-closed 内容安全门禁与句级语境降级、多轨深度研究补齐引用句绑定与来源 |
 | **v2.21.0** | 预算闸全链路收口、学术与医学域默认开启语料级 BM25、研究包按问法分阶段早停，并补齐 Official MCP Registry 发布 |
 | **v2.20.0** | 本版零新增数据源，重心从能力扩张转向底层的可用性与可靠性，并确立「如实上报」原则——截断、失败、空结果必须如实标注，不再静默降级。 |
@@ -234,9 +235,11 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 | **v2.13.0** | 文档收口、22 台状态机单一真源、派发尾宽宽限 |
 
 <details>
-<summary>v2.22.0 版本摘要与当前能力</summary>
+<summary>v2.23.0 版本摘要与当前能力</summary>
 
-### 当前大致能力（v2.22.0）
+### 当前大致能力（v2.23.0）
+
+v2.23.0 抓取长文时按同一次抓到的全文评分，短交付窗口不再把 0.91 的合格页打成 0.28；窗口外的注入不会进入正文存档，检测失败时改为隔离。`argo fetch --max-chars` 的正数最小交付 500 字，`0` 仍表示不截断。行业研究使用 `argo-wide-research --preset industry`，命令行与 DSH 插件走出同一套四条轨道，缺证伪或口径时结论上限为 medium，写全则为 high，`--write-html` 写出转义过脚本标签的离线页面。fast 档在未设置 `ARGO_STRAGGLER_GRACE_S` 时，已有结果后的尾等待由 1.5 秒改为 0.5 秒（auto 与 deep 不变）。`argo search --yaml` 在 8 条真实查询上平均由 3604 字节降到 2713 字节。语义证据可改走 SubQ Snap（`ARGO_SUBQ_API_KEY`，默认仍是 gemini）。本地大纲只在语法工具真能返回结构时启用。DSH 追问补上宿主要求的消息来源（Issue #63）。
 
 v2.22.0 默认开启零额外网络开销的进程内双遍对比重排（`ARGO_LOOP_RERANK`，BEIR 285 条人工标注集 6/6 组全正增益，通用搜索最高 +3.70 pts nDCG@10、学术域在 BM25 之上再涨 +2.08 pts，额外延迟 < 1 ms/query；支持 `ARGO_LOOP_RERANK=0` 回退，移除旧开关 `ARGO_ADAPTIVE_TAIL`），为搜索结果标题、摘要与概要接入 fail-closed 内容安全门禁与句级语境降级（避免安全文章与配置教程误报），在 `argo-wide-research` 中补齐引用句绑定（`--cite-bind`）与默认开启的来源独立性双门禁并统一 CLI 与 DSH 插件规则，修复半开态空结果探测导致的熔断卡死，搜索归因分流调度跳过与真实失败，使用日志升级 schema v2 并默认 fail-closed 擦除个人敏感信息与隔离评测流量，过期缓存刷新失败时降级沿用旧缓存（感谢 @Cursor 与 @Claude Code）。
 
@@ -247,6 +250,10 @@ v2.20.0 零新增数据源，重心从能力扩张转向底层可用性与「如
 v2.19.0 新增 Agent 紧凑 YAML 输出（`argo search --yaml`，实测体积再降 39.8%–46.7% 且证据无损）与离线 `--schema` 自描述；升级本地代码检索，支持跨词搜连写符号（`ARGO_LOCAL_FTS=1`，0.55 ms Top-1 命中）、核心定义置顶、`--block` 一跳获取函数/章节边界（耗时降 47.5%）与语法级结构搜索（可选 `ast-grep`）；新增 `argo table` 只读 SQL 分析与 PDF 抽表联动及本地图片检索（`ARGO_LOCAL_IMAGE=1`）；修复全网热榜早停与霸屏问题，优化 DSH 插件细节并补充 `plugin-fast-adapt` 持续适配说明，同时升级跨平台启动与发版单源校验流程。
 
 v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强：新增 `--agent` 单开关与 `--intent` 高层意图路由（`intent_router.py`）、统一专用抓取分发层（`fetch_dispatch.py` 覆盖微信、推文、arXiv 论文与 PDF）、`local-seek` 模块化精读（`--outline` 行跨度与 `--symbol-body` 符号直读）并直连 DSH 工作台（`local-inspect` 路径沙箱与 `note-study` 管道）、L2 变更感知增量选测（`affected_tests.py`）；完整吸纳社区贡献者 `@OMSociety` 4 项 PR（#52/#53/#54/#55：知乎指定回答精确抓取与 `--answer-offset` 续查、X 关键词核验选路与单帖 FxTwitter 补读、agent 档图片元数据保留、工作台状态锁目录修复；源 313→314）。
+
+### v2.23.0: 抓取按全文评分并隔离窗口外注入，行业研究两端输出同一份离线报告，fast 档缩短尾等待。
+
+详见 [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.22.0: 默认开启零额外网络开销的双遍对比重排、搜索结果接入 fail-closed 内容安全门禁与句级语境降级、多轨深度研究补齐引用句绑定与来源独立性双门禁，并收口熔断
 
