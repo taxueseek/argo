@@ -19,7 +19,19 @@ const os = require('os');
 const REPO_ROOT = path.join(__dirname, '..');
 const CACHE_SCHEMA_VERSION = 2;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const BOOTSTRAP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const OPTIMAL_SCORE = 65; // Python >= 3.12 (30) + curl_cffi (20) + rapidfuzz (15)
+
+function getPreferredPythonVersion(repoRoot = REPO_ROOT, readFileSync = fs.readFileSync) {
+  try {
+    const raw = readFileSync(path.join(repoRoot, '.python-version'), 'utf8').trim();
+    const m = raw.match(/^(\d+\.\d+)/);
+    if (m) return m[1];
+  } catch (_) {
+    // 发版包未含 .python-version 时使用默认稳定性能档
+  }
+  return '3.12';
+}
 
 const PY_PROBE_CODE =
   'import sys, json, importlib.util as u\n' +
@@ -252,13 +264,17 @@ function findUvCommand(options) {
 }
 
 /**
- * 使用 uv 一次性创建持久化托管虚拟环境（优先 Python 3.12 + fast 档，失败自动降级 core 档）。
+ * 使用 uv 一次性创建持久化托管虚拟环境（优先自带锁版 Python + fast 档，
+ * 不支持时按「首选版本 fast → 3.12 fast → 首选/3.12/>=3.9 core」阶梯安全回落）。
  * 仅在 main() 真实执行阶段调用，resolveRuntime 保持纯函数无副作用。
  */
 function ensureManagedUvVenv(uvCmd, options = {}) {
   const env = options.env || process.env;
   const platform = options.platform || process.platform;
+  const repoRoot = options.repoRoot || REPO_ROOT;
   const existsSync = options.existsSync || fs.existsSync;
+  const readFileSync = options.readFileSync || fs.readFileSync;
+  const rmSync = options.rmSync || ((p) => fs.rmSync(p, { recursive: true, force: true }));
   const runSync = options.runSync || ((cmd, args, timeout) => spawnSync(cmd, args, {
     env,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -285,33 +301,142 @@ function ensureManagedUvVenv(uvCmd, options = {}) {
     return null;
   }
 
-  // 优先建 Python 3.12 venv；若目标版本拉取失败，退回 >=3.9
-  let mk = runSync(uvCmd, ['venv', venvDir, '--python', '3.12', '--quiet'], venvTimeout);
-  if (!mk || mk.status !== 0) {
-    mk = runSync(uvCmd, ['venv', venvDir, '--python', '>=3.9', '--quiet'], venvTimeout);
+  const preferred = options.preferredPython || getPreferredPythonVersion(repoRoot, readFileSync);
+  const pyChain = [];
+  for (const v of [preferred, '3.12', '>=3.9']) {
+    if (v && !pyChain.includes(v)) pyChain.push(v);
   }
-  if (!mk || mk.status !== 0 || !existsSync(venvPy)) return null;
 
-  // 先装 core 必选依赖
-  const coreInstall = runSync(
-    uvCmd,
-    ['pip', 'install', '--python', venvPy, '--quiet', 'pyyaml>=6.0'],
-    venvTimeout,
-  );
-  if (!coreInstall || coreInstall.status !== 0) return null;
-
-  let tier = 'core';
-  if (profile !== 'core') {
-    const fastInstall = runSync(
+  const tryCreateVenv = (pySpec) => {
+    try { rmSync(venvDir); } catch (_) { /* 忽略清理失败 */ }
+    const mk = runSync(uvCmd, ['venv', venvDir, '--python', pySpec, '--quiet'], venvTimeout);
+    if (!mk || mk.status !== 0 || !existsSync(venvPy)) return false;
+    const coreInstall = runSync(
       uvCmd,
-      ['pip', 'install', '--python', venvPy, '--quiet', 'curl_cffi>=0.7.0', 'rapidfuzz>=3.0.0'],
-      fastTimeout,
+      ['pip', 'install', '--python', venvPy, '--quiet', 'pyyaml>=6.0'],
+      venvTimeout,
     );
-    if (fastInstall && fastInstall.status === 0) {
-      tier = 'fast';
+    return Boolean(coreInstall && coreInstall.status === 0);
+  };
+
+  // 优先尝试自带锁版 + fast 档；若最新 Python 暂缺 fast 轮子，自动试下一个兼容版本（如 3.12）
+  if (profile !== 'core') {
+    let lastCoreOkVer = null;
+    for (const pySpec of pyChain) {
+      if (!tryCreateVenv(pySpec)) continue;
+      lastCoreOkVer = pySpec;
+      const fastInstall = runSync(
+        uvCmd,
+        ['pip', 'install', '--python', venvPy, '--quiet', 'curl_cffi>=0.7.0', 'rapidfuzz>=3.0.0'],
+        fastTimeout,
+      );
+      if (fastInstall && fastInstall.status === 0) {
+        return { command: venvPy, pyVersion: pySpec, tier: 'fast', created: true };
+      }
+      // 如果是最低保底 >=3.9 或已无更多 fast 候选，直接保留刚建好的 core 环境
+      if (pySpec === '>=3.9') {
+        return { command: venvPy, pyVersion: pySpec, tier: 'core', created: true };
+      }
+    }
+    if (lastCoreOkVer && existsSync(venvPy)) {
+      return { command: venvPy, pyVersion: lastCoreOkVer, tier: 'core', created: true };
+    }
+    return null;
+  }
+
+  // 显式要求 core 档：按版本链建第一个可用环境
+  for (const pySpec of pyChain) {
+    if (tryCreateVenv(pySpec)) {
+      return { command: venvPy, pyVersion: pySpec, tier: 'core', created: true };
     }
   }
-  return { command: venvPy, tier, created: true };
+  return null;
+}
+
+function getBootstrapCooldownPath(env = process.env, platform = process.platform) {
+  return path.join(getDefaultCacheRoot(env, platform), '.argo_uv_bootstrap_failed');
+}
+
+function isInBootstrapCooldown(options) {
+  const { env, platform, existsSync, readFileSync, now } = options;
+  const cooldownPath = getBootstrapCooldownPath(env, platform);
+  if (!existsSync(cooldownPath)) return false;
+  try {
+    const ts = Number(readFileSync(cooldownPath, 'utf8').trim());
+    return Number.isFinite(ts) && (now - ts) < BOOTSTRAP_COOLDOWN_MS;
+  } catch (_) {
+    return false;
+  }
+}
+
+function markBootstrapFailed(options) {
+  const { env, platform, writeFileSync, mkdirSync, now } = options;
+  try {
+    const p = getBootstrapCooldownPath(env, platform);
+    mkdirSync(path.dirname(p), { recursive: true });
+    writeFileSync(p, String(now), 'utf8');
+  } catch (_) {
+    // 只读环境静默跳过
+  }
+}
+
+/**
+ * 优先使用自带托管满血环境，不支持或离线时无缝回落兼容版本：
+ * - 当当前仅命中 uv 兜底，或仅命中系统裸 Python（无 fast 加速包）时，
+ *   若本机/随包存在 uv 且不在失败冷却期内，尝试一次性升级到持久化 uv-venv；
+ * - 升级失败则写入 24h 冷却并原样返回兼容运行时，绝不阻断或反复卡顿。
+ */
+function upgradeToManagedIfBetter(runtime, options = {}) {
+  const env = options.env || process.env;
+  const platform = options.platform || process.platform;
+  const arch = options.arch || process.arch;
+  const repoRoot = options.repoRoot || REPO_ROOT;
+  const existsSync = options.existsSync || fs.existsSync;
+  const readFileSync = options.readFileSync || fs.readFileSync;
+  const writeFileSync = options.writeFileSync || fs.writeFileSync;
+  const mkdirSync = options.mkdirSync || fs.mkdirSync;
+  const now = typeof options.now === 'number' ? options.now : Date.now();
+  const probe = options.probe || ((cmd, args) => defaultProbe(cmd, args, env));
+  const ensureFn = options.ensureManagedUvVenv || ensureManagedUvVenv;
+
+  if (!runtime || !runtime.ok) return runtime;
+  if (env.ARGO_NO_MANAGED_VENV === '1') return runtime;
+  if (runtime.source === 'env' || runtime.source === 'venv' || runtime.source === 'uv-venv') {
+    return runtime;
+  }
+  if (runtime.tier === 'fast' && !(runtime.source && runtime.source.startsWith('uv'))) {
+    return runtime;
+  }
+  if (isInBootstrapCooldown({ env, platform, existsSync, readFileSync, now })) {
+    return runtime;
+  }
+
+  let uvCmd = null;
+  if (runtime.source && runtime.source.startsWith('uv')) {
+    uvCmd = runtime.command;
+  } else {
+    const found = findUvCommand({ env, platform, arch, repoRoot, existsSync, probe });
+    if (found) uvCmd = found.command;
+  }
+  if (!uvCmd) return runtime;
+
+  const managed = ensureFn(uvCmd, options);
+  // 若原本是系统兼容 Python，只有升级出真正的 fast 档才替换，否则保留系统兼容版本
+  if (managed && (runtime.source.startsWith('uv') || managed.tier === 'fast')) {
+    return {
+      ok: true,
+      command: managed.command,
+      prefixArgs: [],
+      source: 'uv-venv',
+      pyVersion: managed.pyVersion || null,
+      tier: managed.tier,
+      fastPackages: managed.tier === 'fast' ? ['curl_cffi', 'rapidfuzz'] : [],
+      score: managed.tier === 'fast' ? 85 : 25,
+      cacheHit: false,
+    };
+  }
+  markBootstrapFailed({ env, platform, writeFileSync, mkdirSync, now });
+  return runtime;
 }
 
 /**
@@ -372,7 +497,7 @@ function resolveRuntime(options = {}) {
 
   const managedVenvPy = getManagedVenvPythonPath(env, platform);
   if (existsSync(managedVenvPy)) {
-    pushCand(managedVenvPy, [], 10, 'uv-venv');
+    pushCand(managedVenvPy, [], 20, 'uv-venv');
   }
 
   if (platform === 'win32') {
@@ -565,18 +690,28 @@ function main() {
     process.exit(1);
   }
 
-  // 若落到 uv 兜底且非只读环境，自动一次性建持久化托管 venv（优先 3.12 + fast 档）
-  if (runtime.source && runtime.source.startsWith('uv') && runtime.source !== 'uv-venv') {
-    const managed = ensureManagedUvVenv(runtime.command, { env });
-    if (managed) {
-      runtime = {
-        ok: true,
-        command: managed.command,
-        prefixArgs: [],
-        source: 'uv-venv',
-        tier: managed.tier,
-      };
-    }
+  // 优先使用自带托管满血环境（uv-venv fast），不支持或离线时无缝回落兼容版本
+  const upgraded = upgradeToManagedIfBetter(runtime, { env });
+  if (upgraded !== runtime && upgraded.source === 'uv-venv') {
+    runtime = upgraded;
+    writeRuntimeCache(getRuntimeCachePath(env, process.platform), {
+      pkgVersion: getPackageVersion(REPO_ROOT),
+      platform: process.platform,
+      command: runtime.command,
+      prefixArgs: runtime.prefixArgs,
+      source: runtime.source,
+      pyVersion: runtime.pyVersion,
+      tier: runtime.tier,
+      fastPackages: runtime.fastPackages,
+      score: runtime.score,
+    }, {
+      env,
+      statSync: fs.statSync,
+      writeFileSync: fs.writeFileSync,
+      mkdirSync: fs.mkdirSync,
+      renameSync: fs.renameSync,
+      now: Date.now(),
+    });
   }
 
   if (argv[0] === 'call') {
@@ -624,7 +759,9 @@ module.exports = {
   formatMissingRuntimeHelp,
   scorePythonProbe,
   parseProbePayload,
+  getPreferredPythonVersion,
   ensureManagedUvVenv,
+  upgradeToManagedIfBetter,
   UV_PREFIX_ARGS,
   UV_FAST_PREFIX_ARGS,
   OPTIMAL_SCORE,

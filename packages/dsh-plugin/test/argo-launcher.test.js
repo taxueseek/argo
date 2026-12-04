@@ -278,29 +278,105 @@ test('resolveRuntime: discovers bundled platform uv and respects ARGO_PROFILE=fa
   assert.deepEqual(res.prefixArgs, UV_FAST_PREFIX_ARGS)
 })
 
-test('ensureManagedUvVenv: falls back cleanly from fast to core tier when offline', () => {
+test('ensureManagedUvVenv: falls back from preferred 3.14 fast to 3.12 fast, and to core when offline', () => {
   const { ensureManagedUvVenv } = require(LAUNCHER_PATH)
-  let venvCreated = false
-  const calls = []
-  const res = ensureManagedUvVenv('uv', {
-    env: { ARGO_STATE_DIR: '/tmp/argo-test-managed-venv', ARGO_PROFILE: 'fast' },
+
+  // 场景 1：3.14 暂缺 fast 轮子 → 自动回落 3.12 fast 成功
+  let currentPy = null
+  const r1 = ensureManagedUvVenv('uv', {
+    env: { ARGO_STATE_DIR: '/tmp/argo-test-managed-venv-1', ARGO_PROFILE: 'fast' },
     platform: 'darwin',
-    existsSync: (p) => venvCreated && p.endsWith('/uv-venv/bin/python'),
-    runSync: (cmd, args) => {
-      calls.push([cmd, ...args])
+    preferredPython: '3.14',
+    existsSync: (p) => Boolean(currentPy) && p.endsWith('/uv-venv/bin/python'),
+    rmSync: () => { currentPy = null },
+    runSync: (_cmd, args) => {
       if (args[0] === 'venv') {
-        venvCreated = true
+        currentPy = args[3]
         return { status: 0 }
       }
       if (args.includes('pyyaml>=6.0')) return { status: 0 }
-      // 模拟离线/超时导致 fast 加速包安装失败
+      if (args.includes('curl_cffi>=0.7.0')) {
+        return { status: currentPy === '3.12' ? 0 : 1 }
+      }
+      return { status: 1 }
+    },
+  })
+  assert.ok(r1)
+  assert.equal(r1.pyVersion, '3.12')
+  assert.equal(r1.tier, 'fast')
+  assert.equal(r1.created, true)
+
+  // 场景 2：所有版本 fast 均离线失败 → 回落 core 档
+  currentPy = null
+  const r2 = ensureManagedUvVenv('uv', {
+    env: { ARGO_STATE_DIR: '/tmp/argo-test-managed-venv-2', ARGO_PROFILE: 'fast' },
+    platform: 'darwin',
+    preferredPython: '3.14',
+    existsSync: (p) => Boolean(currentPy) && p.endsWith('/uv-venv/bin/python'),
+    rmSync: () => { currentPy = null },
+    runSync: (_cmd, args) => {
+      if (args[0] === 'venv') {
+        currentPy = args[3]
+        return { status: 0 }
+      }
+      if (args.includes('pyyaml>=6.0')) return { status: 0 }
       if (args.includes('curl_cffi>=0.7.0')) return { status: 1 }
       return { status: 1 }
     },
   })
-  assert.ok(res)
-  assert.equal(res.tier, 'core')
-  assert.equal(res.created, true)
-  assert.match(res.command, /uv-venv\/bin\/python$/)
-  assert.equal(calls.length, 3)
+  assert.ok(r2)
+  assert.equal(r2.tier, 'core')
+  assert.equal(r2.created, true)
+  assert.match(r2.command, /uv-venv\/bin\/python$/)
+})
+
+test('upgradeToManagedIfBetter: upgrades bare system Python to managed fast uv-venv and cools down on offline failure', () => {
+  const { upgradeToManagedIfBetter } = require(LAUNCHER_PATH)
+  const bareSystem = {
+    ok: true,
+    command: '/usr/bin/python3',
+    prefixArgs: [],
+    source: 'path',
+    pyVersion: '3.9',
+    tier: 'core',
+    fastPackages: [],
+    score: 5,
+  }
+
+  // 场景 1：自带 uv 可建出 fast 档 → 优先切到自带 uv-venv
+  const upgraded = upgradeToManagedIfBetter(bareSystem, {
+    env: { ARGO_STATE_DIR: '/tmp/argo-upgrade-1' },
+    platform: 'darwin',
+    arch: 'arm64',
+    existsSync: () => false,
+    probe: (cmd) => (cmd === 'uv' ? { ok: true, status: 0 } : { ok: false }),
+    ensureManagedUvVenv: () => ({ command: '/tmp/argo-upgrade-1/uv-venv/bin/python', pyVersion: '3.14', tier: 'fast', created: true }),
+  })
+  assert.equal(upgraded.source, 'uv-venv')
+  assert.equal(upgraded.tier, 'fast')
+  assert.equal(upgraded.pyVersion, '3.14')
+
+  // 场景 2：离线导致升级失败 → 写冷却标记并无缝回落系统 3.9 兼容版本，二次调用零重试
+  const files = new Map()
+  let ensureCalls = 0
+  const fallbackOpts = {
+    env: { ARGO_STATE_DIR: '/tmp/argo-upgrade-2' },
+    platform: 'darwin',
+    arch: 'arm64',
+    now: 100000,
+    existsSync: (p) => files.has(p),
+    readFileSync: (p) => files.get(p),
+    writeFileSync: (p, data) => files.set(p, data),
+    mkdirSync: () => {},
+    probe: (cmd) => (cmd === 'uv' ? { ok: true, status: 0 } : { ok: false }),
+    ensureManagedUvVenv: () => { ensureCalls += 1; return null },
+  }
+  const firstFallback = upgradeToManagedIfBetter(bareSystem, fallbackOpts)
+  assert.equal(firstFallback.command, '/usr/bin/python3')
+  assert.equal(firstFallback.tier, 'core')
+  assert.equal(ensureCalls, 1)
+
+  const secondFallback = upgradeToManagedIfBetter(bareSystem, { ...fallbackOpts, now: 100500 })
+  assert.equal(secondFallback.command, '/usr/bin/python3')
+  assert.equal(ensureCalls, 1) // 冷却期内不再重复尝试
 })
