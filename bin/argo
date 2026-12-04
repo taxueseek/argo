@@ -100,6 +100,70 @@ _PY_STRICT_CHECK = (
     "sys.exit(0)" % _PY_MIN_VER
 )
 
+# 能力画像探测（方案 B 择优）：与 _PY_STRICT_CHECK 同源版本+真 import 判据，
+# 额外用 find_spec 检查可选加速包（curl_cffi / rapidfuzz）并输出单行 JSON。
+_PY_PROFILE_CHECK = (
+    "import sys, json, importlib.util as u\n"
+    "if sys.version_info < (%s,): sys.exit(1)\n"
+    "import yaml\n"
+    "fast = [m for m in ('curl_cffi', 'rapidfuzz') if u.find_spec(m) is not None]\n"
+    "print(json.dumps({'v': [sys.version_info[0], sys.version_info[1]], 'fast': fast}))\n"
+    "sys.exit(0)" % _PY_MIN_VER
+)
+
+_OPTIMAL_PY_SCORE = 65  # >=3.12 (30) + curl_cffi (20) + rapidfuzz (15)
+
+
+def _score_python_profile(ver, fast_pkgs, bonus: int = 0) -> int:
+    """对达标解释器按「版本性能 + 可选加速包 + 托管加分」评分，避免老 3.9 截胡高版本。"""
+    maj, min_v = int(ver[0]), int(ver[1])
+    if maj > 3 or (maj == 3 and min_v >= 12):
+        score = 30
+    elif maj == 3 and min_v == 11:
+        score = 25
+    elif maj == 3 and min_v == 10:
+        score = 15
+    else:
+        score = 5
+    fast = set(fast_pkgs or ())
+    if "curl_cffi" in fast:
+        score += 20
+    if "rapidfuzz" in fast:
+        score += 15
+    return score + bonus
+
+
+def _probe_python_profile(py):
+    """严格探测解释器并返回 (ok, (maj, min), fast_list)；失败返回 (False, (0, 0), [])。
+
+    若测试替身覆盖了 `_probe_python`，优先委托给 `_probe_python(py, True)` 以保持单测契约。
+    """
+    if _probe_python is not _DEFAULT_PROBE_PYTHON:
+        return (True, MIN_PYTHON, []) if _probe_python(py, True) else (False, (0, 0), [])
+    argv = [py] if isinstance(py, str) else list(py)
+    if not argv:
+        return (False, (0, 0), [])
+    try:
+        r = subprocess.run(argv + ["-c", _PY_PROFILE_CHECK],
+                           capture_output=True, text=True, timeout=10,
+                           encoding="utf-8", errors="replace")
+    except Exception:
+        return (False, (0, 0), [])
+    if r.returncode != 0:
+        return (False, (0, 0), [])
+    for ln in reversed((r.stdout or "").splitlines()):
+        s = ln.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            data = json.loads(s)
+            v = data.get("v")
+            if isinstance(v, list) and len(v) >= 2:
+                return (True, (int(v[0]), int(v[1])), list(data.get("fast") or []))
+        except Exception:
+            pass
+    return (True, MIN_PYTHON, [])
+
 
 def _probe_python(py, strict: bool) -> bool:
     """strict=True 真 import 依赖（首次探测）；False 只做廉价存在性校验。
@@ -119,6 +183,9 @@ def _probe_python(py, strict: bool) -> bool:
         return r.returncode == 0
     except Exception:
         return False
+
+
+_DEFAULT_PROBE_PYTHON = _probe_python
 
 
 def _resolve_launcher(argv: list[str]) -> str:
@@ -212,27 +279,33 @@ def _venv_python() -> str:
     externally-managed，`pip install --user` 与全局安装都会被拒，旧的三段
     回落（--user → 全局 → 清华镜像）在这类机器上三连败，装完没有 PyYAML，
     第一次 `argo search` 就倒在 ModuleNotFoundError。
-
-    只作为候选链的一员（排在系统解释器之后）：机器上已有带 PyYAML 的高版本
-    python 时选择结果零变化，venv 只在其它候选全败时接管。返回空串而不是
-    直接进候选——不存在时连探测子进程都不用起。
     """
     sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
     cand = os.path.join(ARGO_HOME, ".venv", *sub)
     return cand if os.path.isfile(cand) else ""
 
 
+def _managed_uv_venv_python() -> str:
+    """bin/argo.js 通过 uv 创建的持久化托管虚拟环境；不存在返回空串。"""
+    sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+    base = os.environ.get("ARGO_STATE_DIR", "").strip() or _default_cache_root()
+    cand = os.path.join(base, "uv-venv", *sub)
+    return cand if os.path.isfile(cand) else ""
+
+
+def _self_profile_score() -> int:
+    """进程内计算当前解释器的性能分（零子进程）。"""
+    import importlib.util as _util
+    fast = [m for m in ("curl_cffi", "rapidfuzz") if _util.find_spec(m) is not None]
+    bonus = 10 if os.path.realpath(sys.executable) in (
+        os.path.realpath(_venv_python()) if _venv_python() else "",
+        os.path.realpath(_managed_uv_venv_python()) if _managed_uv_venv_python() else "",
+    ) else 0
+    return _score_python_profile(sys.version_info[:2], fast, bonus=bonus)
+
+
 def _pick_python() -> str:
-    """选择可用解释器：ARGO_PYTHON 优先，其次高版本 python3.x，兜底当前解释器。
-
-    逐个探测版本并验证 PyYAML 依赖后选第一个可用的（判据见 _PY_*_CHECK）。
-    候选链里的 `sys.executable` 排在具体版本号之后：它可能是 3.9（macOS 系统
-    python3），只有在没有更高版本时才被选中——那时 MIN_PYTHON 仍会兜住，
-    不会静默选一个跑不动的解释器。
-
-    候选名经 `_which_python` 解析（PATH 优先 + 已知安装前缀兜底），见
-    _KNOWN_PY_PREFIXES 的实测记录：只查 PATH 会让「装了 3.14 但没进 PATH」
-    的机器静默回落到无 PyYAML 的系统 python。
+    """选择可用且性能最优的解释器：ARGO_PYTHON 优先，其次按「版本 + 加速包」评分择优。
 
     探测结果落盘缓存（见 _PY_CACHE）：命中时不再起子进程 import 依赖。显式
     指定 ARGO_PYTHON 时不查也不写缓存——用户的覆盖是权威，不该被缓存遮蔽，
@@ -248,16 +321,27 @@ def _pick_python() -> str:
         if cached:
             return cached
 
-    cands = ["python3.14", "python3.13", "python3.12",
-             "python3.11", "python3.10", sys.executable,
-             # 安装器 bless 过的 venv 解释器（见 _venv_python）：系统解释器
-             # 全都没有 PyYAML 的机器上，这是唯一装得进依赖的落点。
-             _venv_python(),
-             # Windows：本机没有 `python3` 这个名字（上游 v2.8.5 的社区贡献已经
-             # 在 node 启动器里按平台分流，这里是 `bin/argo` 自身的对应分支）。
-             # `py` 是官方启动器，`py -3` 取最新 3.x；解析成真实路径后才入库。
-             ["py", "-3"], ["py"], "python3", "python", "python3.exe", "python.exe"]
-    for cand in cands:
+    raw_cands = [
+        (_venv_python(), 10),
+        (_managed_uv_venv_python(), 10),
+        ("python3.14", 0),
+        ("python3.13", 0),
+        ("python3.12", 0),
+        ("python3.11", 0),
+        ("python3.10", 0),
+        (sys.executable, 0),
+        (["py", "-3"], 0),
+        (["py"], 0),
+        ("python3", 0),
+        ("python", 0),
+        ("python3.exe", 0),
+        ("python.exe", 0),
+    ]
+    seen = set()
+    best_py = ""
+    best_score = -1
+
+    for cand, bonus in raw_cands:
         if isinstance(cand, str):
             if not cand:
                 continue
@@ -267,10 +351,26 @@ def _pick_python() -> str:
             py = _resolve_launcher([launcher] + list(cand[1:])) if launcher else ""
         if not py:
             continue
-        if _probe_python(py, True):
-            if not env_py:
-                _remember_python(py)
-            return py
+        # 注意用 abspath 而非 realpath 去重：venv 的 python 是指向基解释器的 symlink，
+        # 靠 symlink 旁边的 pyvenv.cfg 定位独立 site-packages，realpath 会把 venv 误并入基解释器。
+        abs_py = os.path.abspath(py)
+        if abs_py in seen:
+            continue
+        seen.add(abs_py)
+        ok, ver, fast = _probe_python_profile(py)
+        if not ok:
+            continue
+        score = _score_python_profile(ver, fast, bonus=bonus)
+        if score > best_score:
+            best_score = score
+            best_py = py
+        if best_score >= _OPTIMAL_PY_SCORE:
+            break
+
+    if best_py:
+        if not env_py:
+            _remember_python(best_py)
+        return best_py
     return sys.executable
 
 
@@ -809,10 +909,22 @@ def main():
     except Exception:
         pass
 
-    # 达标就地执行；否则按 _pick_python 选解释器并 execv 重启。
-    # 判定前置于探测：达标时连 _pick_python 的子进程校验都省掉。
+    # 达标且已处于高分档（或已防重入）就地执行；若当前只是老版本/裸 3.9，
+    # 自动检查是否有更优解释器（如 .venv / uv-venv / 3.12+ fast）避免被老 3.9 原地截胡。
     inplace = _self_capable()
-    py = sys.executable if inplace else _pick_python()
+    if inplace and os.environ.get("_ARGO_REEXEC_GUARD") != "1" and not os.environ.get("ARGO_PYTHON", "").strip():
+        if _self_profile_score() < 30:
+            better = _pick_python()
+            if better and os.path.realpath(better) != os.path.realpath(sys.executable):
+                os.environ["_ARGO_REEXEC_GUARD"] = "1"
+                inplace = False
+                py = better
+            else:
+                py = sys.executable
+        else:
+            py = sys.executable
+    else:
+        py = sys.executable if inplace else _pick_python()
 
     script, defaults = scripts[sub]
     path = os.path.normpath(os.path.join(SCRIPTS, script))

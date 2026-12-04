@@ -232,5 +232,61 @@ class TestVenvInterpreter(unittest.TestCase):
         self.assertEqual(os.path.realpath(picked), os.path.realpath(venv_py))
 
 
+class TestProfileScoringAndSelection(unittest.TestCase):
+    """方案 B 能力评分择优：高版本 + 加速包胜出，绝不被老 3.9 或裸解释器截胡。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.entry = _load_entry_module()
+
+    def test_profile_check_rejects_poisoned_yaml(self):
+        code = self.entry["_PY_PROFILE_CHECK"]
+        rc = subprocess.run([sys.executable, "-c", _POISON_YAML + code],
+                            capture_output=True, timeout=30).returncode
+        self.assertNotEqual(rc, 0)
+
+    def test_score_python_profile_prefers_modern_and_fast(self):
+        score = self.entry["_score_python_profile"]
+        s_39_core = score((3, 9), [], 0)
+        s_311_core = score((3, 11), [], 0)
+        s_312_core = score((3, 12), [], 0)
+        s_312_fast = score((3, 12), ["curl_cffi", "rapidfuzz"], 0)
+        s_312_venv_fast = score((3, 12), ["curl_cffi", "rapidfuzz"], 10)
+        self.assertLess(s_39_core, s_311_core)
+        self.assertLess(s_311_core, s_312_core)
+        self.assertLess(s_312_core, s_312_fast)
+        self.assertLess(s_312_fast, s_312_venv_fast)
+
+    def test_pick_python_prefers_venv_fast_over_bare_system_python(self):
+        """即使系统 python3.14 达标（仅 PyYAML），带 fast 加速包的 .venv 必须胜出。"""
+        ns = _load_entry_module()
+        ns["_cached_python"] = lambda: ""
+        ns["_remember_python"] = lambda p: None
+        ns["_venv_python"] = lambda: "/fake/argo/.venv/bin/python"
+        ns["_managed_uv_venv_python"] = lambda: ""
+        ns["_which_python"] = lambda name: (
+            "/usr/local/bin/python3.14" if name == "python3.14"
+            else ("/usr/bin/python3" if name == "python3" else "")
+        )
+
+        def fake_profile(py):
+            if py == "/fake/argo/.venv/bin/python":
+                return (True, (3, 12), ["curl_cffi", "rapidfuzz"])
+            if py == "/usr/local/bin/python3.14":
+                return (True, (3, 14), [])
+            if py == "/usr/bin/python3":
+                return (True, (3, 9), [])
+            return (False, (0, 0), [])
+
+        ns["_probe_python_profile"] = fake_profile
+        old_env = os.environ.pop("ARGO_PYTHON", None)
+        try:
+            picked = ns["_pick_python"]()
+        finally:
+            if old_env is not None:
+                os.environ["ARGO_PYTHON"] = old_env
+        self.assertEqual(picked, "/fake/argo/.venv/bin/python")
+
+
 if __name__ == "__main__":
     unittest.main()

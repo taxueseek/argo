@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * npx / npm 入口：启动 Argo MCP Server 或单发 CLI 工具。
- * 运行时解析优先级（零手动配置优先）：
- *   1. ARGO_PYTHON / PYTHON 环境变量显式覆盖
- *   2. 仓库或安装目录自带 .venv
- *   3. PATH 中已安装 Python >= 3.9 且具备 PyYAML 的解释器（跳过 Windows Store 假桩）
- *   4. PATH 中 uv 自动兜底：`uv run --no-project --with pyyaml>=6.0 --python >=3.9 python`
- *   5. 全不可用时输出跨平台一键修复指引
+ * npx / npm 入口：启动 Argo MCP Server、单发 CLI 工具或运行时诊断。
+ * 方案 B 运行时解析优先级（零门槛 + 高兼容 + 择优性能）：
+ *   1. ARGO_PYTHON / PYTHON 环境变量显式覆盖（零探测）
+ *   2. 仓库或安装目录自带 .venv（零探测）
+ *   3. 持久化运行时缓存（校验包版本 + 可执行文件 mtime + TTL，命中 <1ms）
+ *   4. 多候选评分择优：自管 uv-venv、PATH 与惯例安装前缀中的 Python 3.14..3.9
+ *      按「版本分 + 加速包分（curl_cffi / rapidfuzz）」择优，满血档立即早停
+ *   5. 随包 / 缓存 / PATH / 惯例前缀中的 uv 零配置自举（优先建持久化 fast 档
+ *      uv-venv，离线或超时自动降级 core 档，只读环境退回 uv run）
+ *   6. 全不可用时输出跨平台一键修复指引
  */
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
@@ -14,20 +17,77 @@ const fs = require('fs');
 const os = require('os');
 
 const REPO_ROOT = path.join(__dirname, '..');
+const CACHE_SCHEMA_VERSION = 2;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const OPTIMAL_SCORE = 65; // Python >= 3.12 (30) + curl_cffi (20) + rapidfuzz (15)
+
 const PY_PROBE_CODE =
-  'import sys\n' +
+  'import sys, json, importlib.util as u\n' +
   'if sys.version_info < (3, 9): raise SystemExit(3)\n' +
   'try:\n' +
   '    import yaml\n' +
   'except Exception:\n' +
-  '    raise SystemExit(4)\n';
+  '    raise SystemExit(4)\n' +
+  'fast = [m for m in ("curl_cffi", "rapidfuzz") if u.find_spec(m) is not None]\n' +
+  'print(json.dumps({"v": [sys.version_info[0], sys.version_info[1]], "fast": fast, "exe": sys.executable}))\n';
+
 const UV_PREFIX_ARGS = ['run', '--no-project', '--with', 'pyyaml>=6.0', '--python', '>=3.9', 'python'];
+const UV_FAST_PREFIX_ARGS = [
+  'run', '--no-project',
+  '--with', 'pyyaml>=6.0',
+  '--with', 'curl_cffi>=0.7.0',
+  '--with', 'rapidfuzz>=3.0.0',
+  '--python', '>=3.11',
+  'python',
+];
+
+function getPackageVersion(repoRoot = REPO_ROOT, readFileSync = fs.readFileSync) {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    return pkg.version || 'unknown';
+  } catch (_) {
+    return 'unknown';
+  }
+}
+
+function getDefaultCacheRoot(env = process.env, platform = process.platform) {
+  if (env.ARGO_STATE_DIR && env.ARGO_STATE_DIR.trim()) {
+    return env.ARGO_STATE_DIR.trim();
+  }
+  if (platform === 'win32') {
+    const base = env.LOCALAPPDATA || os.homedir();
+    return path.join(base, 'unified-search');
+  }
+  const xdg = (env.XDG_CACHE_HOME || '').trim();
+  if (xdg) return path.join(xdg, 'unified-search');
+  return path.join(os.homedir(), '.cache', 'unified-search');
+}
+
+function getRuntimeCachePath(env = process.env, platform = process.platform) {
+  return path.join(getDefaultCacheRoot(env, platform), '.argo_js_runtime.json');
+}
+
+function getManagedVenvPythonPath(env = process.env, platform = process.platform) {
+  const root = path.join(getDefaultCacheRoot(env, platform), 'uv-venv');
+  return platform === 'win32'
+    ? path.join(root, 'Scripts', 'python.exe')
+    : path.join(root, 'bin', 'python');
+}
+
+function getKnownPrefixes(platform = process.platform, env = process.env) {
+  if (platform === 'win32') return [];
+  const home = env.HOME || os.homedir();
+  return [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/opt/local/bin',
+    path.join(home, '.local', 'bin'),
+  ];
+}
 
 /**
  * 子进程的退出码。
- *
- * `code === null` 表示子进程是被**信号**杀死的（SIGPIPE/SIGKILL/OOM killer…），
- * 此时 node 把信号名放在第二个参数里。按 shell 惯例折算成 128 + 信号号。
+ * `code === null` 表示子进程被信号杀死，按 shell 惯例折算为 128 + 信号号。
  */
 function exitCodeOf(code, signal) {
   if (code !== null && code !== undefined) return code;
@@ -39,70 +99,369 @@ function defaultProbe(cmd, args, env) {
   try {
     const res = spawnSync(cmd, args, {
       env,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
       timeout: 4000,
       windowsHide: true,
     });
     if (res.error) return { ok: false, error: res.error };
-    return { ok: res.status === 0, status: res.status };
+    return { ok: res.status === 0, status: res.status, stdout: res.stdout || '' };
   } catch (error) {
     return { ok: false, error };
   }
 }
 
+function parseProbePayload(stdout) {
+  if (!stdout || typeof stdout !== 'string') return null;
+  const lines = stdout.trim().split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && Array.isArray(parsed.v) && parsed.v.length >= 2) {
+        return {
+          v: [Number(parsed.v[0]) || 0, Number(parsed.v[1]) || 0],
+          fast: Array.isArray(parsed.fast) ? parsed.fast : [],
+          exe: typeof parsed.exe === 'string' ? parsed.exe : '',
+        };
+      }
+    } catch (_) {
+      // 忽略非 JSON 行，继续向上查找
+    }
+  }
+  return null;
+}
+
+function scorePythonProbe(info, extraBonus = 0) {
+  if (!info || !Array.isArray(info.v)) return 10 + extraBonus;
+  const [maj, min] = info.v;
+  let score = 5;
+  if (maj > 3 || (maj === 3 && min >= 12)) score = 30;
+  else if (maj === 3 && min === 11) score = 25;
+  else if (maj === 3 && min === 10) score = 15;
+  const fast = Array.isArray(info.fast) ? info.fast : [];
+  if (fast.includes('curl_cffi')) score += 20;
+  if (fast.includes('rapidfuzz')) score += 15;
+  return score + extraBonus;
+}
+
+function tierOfProbe(info) {
+  const fast = info && Array.isArray(info.fast) ? info.fast : [];
+  return fast.length > 0 ? 'fast' : 'core';
+}
+
+function readValidCache(options) {
+  const {
+    env, platform, pkgVersion, cachePath, existsSync, statSync, readFileSync, now,
+  } = options;
+  if (env.ARGO_NO_RUNTIME_CACHE === '1' || !cachePath) return null;
+  if (!existsSync(cachePath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(cachePath, 'utf8'));
+    if (!raw || raw.schemaVersion !== CACHE_SCHEMA_VERSION) return null;
+    if (raw.pkgVersion !== pkgVersion || raw.platform !== platform) return null;
+    if (typeof raw.command !== 'string' || !raw.command) return null;
+    if (now - (raw.savedAt || 0) > CACHE_TTL_MS) return null;
+    // 绝对路径必须存在且 mtime 未变，防解释器被删除或重装后命中脏缓存
+    if (path.isAbsolute(raw.command)) {
+      if (!existsSync(raw.command)) return null;
+      if (typeof raw.mtimeMs === 'number') {
+        const st = statSync(raw.command);
+        if (!st || st.mtimeMs !== raw.mtimeMs) return null;
+      }
+    }
+    return {
+      ok: true,
+      command: raw.command,
+      prefixArgs: Array.isArray(raw.prefixArgs) ? raw.prefixArgs : [],
+      source: 'cache',
+      cachedSource: raw.source || 'path',
+      pyVersion: raw.pyVersion || null,
+      tier: raw.tier || 'core',
+      fastPackages: Array.isArray(raw.fastPackages) ? raw.fastPackages : [],
+      score: typeof raw.score === 'number' ? raw.score : 10,
+      cacheHit: true,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeRuntimeCache(cachePath, record, options) {
+  const { env, statSync, writeFileSync, mkdirSync, renameSync } = options;
+  if (env.ARGO_NO_RUNTIME_CACHE === '1' || !cachePath) return;
+  try {
+    const payload = { ...record, schemaVersion: CACHE_SCHEMA_VERSION, savedAt: options.now };
+    if (path.isAbsolute(record.command) && statSync) {
+      try {
+        const st = statSync(record.command);
+        if (st && typeof st.mtimeMs === 'number') payload.mtimeMs = st.mtimeMs;
+      } catch (_) {
+        // 忽略 stat 失败
+      }
+    }
+    const dir = path.dirname(cachePath);
+    if (mkdirSync) mkdirSync(dir, { recursive: true });
+    const tmp = `${cachePath}.tmp.${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+    if (renameSync) renameSync(tmp, cachePath);
+  } catch (_) {
+    // 只读环境静默跳过缓存落盘
+  }
+}
+
+function findUvCommand(options) {
+  const { env, platform, arch, repoRoot, existsSync, probe } = options;
+  const exeName = platform === 'win32' ? 'uv.exe' : 'uv';
+
+  // 1. 随包 optionalDependencies（如 @taxueseek/uv-darwin-arm64）
+  const bundledPkg = path.join(repoRoot, 'node_modules', '@taxueseek', `uv-${platform}-${arch}`, 'bin', exeName);
+  if (existsSync(bundledPkg)) {
+    const r = probe(bundledPkg, ['--version']);
+    if (r && r.ok) return { command: bundledPkg, source: 'uv-bundled' };
+  }
+
+  // 2. 本地缓存自举 uv
+  const cachedUv = path.join(getDefaultCacheRoot(env, platform), 'bin', exeName);
+  if (existsSync(cachedUv)) {
+    const r = probe(cachedUv, ['--version']);
+    if (r && r.ok) return { command: cachedUv, source: 'uv-cached' };
+  }
+
+  // 3. PATH 上的 uv
+  const pathUv = probe('uv', ['--version']);
+  if (pathUv && pathUv.ok) return { command: 'uv', source: 'uv' };
+
+  // 4. POSIX 惯例安装前缀（GUI / 非交互 shell 常见 PATH 缺失）
+  if (platform !== 'win32') {
+    const home = env.HOME || os.homedir();
+    const uvPrefixes = [
+      path.join(home, '.local', 'bin', 'uv'),
+      path.join(home, '.cargo', 'bin', 'uv'),
+      '/opt/homebrew/bin/uv',
+      '/usr/local/bin/uv',
+    ];
+    for (const p of uvPrefixes) {
+      if (!existsSync(p)) continue;
+      const r = probe(p, ['--version']);
+      if (r && r.ok) return { command: p, source: 'uv' };
+    }
+  }
+  return null;
+}
+
 /**
- * 解析可用的 Python / uv 运行时。纯函数，可注入 probe/existsSync 单测。
+ * 使用 uv 一次性创建持久化托管虚拟环境（优先 Python 3.12 + fast 档，失败自动降级 core 档）。
+ * 仅在 main() 真实执行阶段调用，resolveRuntime 保持纯函数无副作用。
+ */
+function ensureManagedUvVenv(uvCmd, options = {}) {
+  const env = options.env || process.env;
+  const platform = options.platform || process.platform;
+  const existsSync = options.existsSync || fs.existsSync;
+  const runSync = options.runSync || ((cmd, args, timeout) => spawnSync(cmd, args, {
+    env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true,
+  }));
+
+  if (env.ARGO_NO_MANAGED_VENV === '1') return null;
+
+  const venvDir = path.join(getDefaultCacheRoot(env, platform), 'uv-venv');
+  const venvPy = getManagedVenvPythonPath(env, platform);
+  if (existsSync(venvPy)) {
+    return { command: venvPy, tier: 'fast', created: false };
+  }
+
+  const profile = (env.ARGO_PROFILE || 'fast').toLowerCase();
+  const venvTimeout = Number(env.ARGO_UV_BOOTSTRAP_TIMEOUT_MS) || 45000;
+  const fastTimeout = Number(env.ARGO_UV_FAST_TIMEOUT_MS) || 25000;
+
+  try {
+    fs.mkdirSync(path.dirname(venvDir), { recursive: true });
+  } catch (_) {
+    return null;
+  }
+
+  // 优先建 Python 3.12 venv；若目标版本拉取失败，退回 >=3.9
+  let mk = runSync(uvCmd, ['venv', venvDir, '--python', '3.12', '--quiet'], venvTimeout);
+  if (!mk || mk.status !== 0) {
+    mk = runSync(uvCmd, ['venv', venvDir, '--python', '>=3.9', '--quiet'], venvTimeout);
+  }
+  if (!mk || mk.status !== 0 || !existsSync(venvPy)) return null;
+
+  // 先装 core 必选依赖
+  const coreInstall = runSync(
+    uvCmd,
+    ['pip', 'install', '--python', venvPy, '--quiet', 'pyyaml>=6.0'],
+    venvTimeout,
+  );
+  if (!coreInstall || coreInstall.status !== 0) return null;
+
+  let tier = 'core';
+  if (profile !== 'core') {
+    const fastInstall = runSync(
+      uvCmd,
+      ['pip', 'install', '--python', venvPy, '--quiet', 'curl_cffi>=0.7.0', 'rapidfuzz>=3.0.0'],
+      fastTimeout,
+    );
+    if (fastInstall && fastInstall.status === 0) {
+      tier = 'fast';
+    }
+  }
+  return { command: venvPy, tier, created: true };
+}
+
+/**
+ * 解析可用的 Python / uv 运行时。纯函数，可注入 probe / existsSync / 缓存读写单测。
  */
 function resolveRuntime(options = {}) {
   const env = options.env || process.env;
   const platform = options.platform || process.platform;
+  const arch = options.arch || process.arch;
   const repoRoot = options.repoRoot || REPO_ROOT;
   const existsSync = options.existsSync || fs.existsSync;
+  const statSync = options.statSync || fs.statSync;
+  const readFileSync = options.readFileSync || fs.readFileSync;
+  const writeFileSync = options.writeFileSync || fs.writeFileSync;
+  const mkdirSync = options.mkdirSync || fs.mkdirSync;
+  const renameSync = options.renameSync || fs.renameSync;
+  const now = typeof options.now === 'number' ? options.now : Date.now();
   const probe = options.probe || ((cmd, args) => defaultProbe(cmd, args, env));
+  const useCache = options.useCache !== undefined ? options.useCache : !options.probe;
+  const pkgVersion = options.pkgVersion || getPackageVersion(repoRoot, readFileSync);
+  const cachePath = options.cachePath !== undefined
+    ? options.cachePath
+    : (useCache ? getRuntimeCachePath(env, platform) : null);
 
+  // 1. 环境变量显式覆盖（零探测）
   if (env.ARGO_PYTHON) {
-    return { ok: true, command: env.ARGO_PYTHON, prefixArgs: [], source: 'env' };
+    return { ok: true, command: env.ARGO_PYTHON, prefixArgs: [], source: 'env', tier: 'unknown', cacheHit: false };
   }
   if (env.PYTHON) {
-    return { ok: true, command: env.PYTHON, prefixArgs: [], source: 'env' };
+    return { ok: true, command: env.PYTHON, prefixArgs: [], source: 'env', tier: 'unknown', cacheHit: false };
   }
 
+  // 2. 仓库或安装目录自带 .venv（零探测）
   const venvPython = platform === 'win32'
     ? path.join(repoRoot, '.venv', 'Scripts', 'python.exe')
     : path.join(repoRoot, '.venv', 'bin', 'python');
   if (existsSync(venvPython)) {
-    return { ok: true, command: venvPython, prefixArgs: [], source: 'venv' };
+    return { ok: true, command: venvPython, prefixArgs: [], source: 'venv', tier: 'venv', cacheHit: false };
   }
 
-  const candidates = platform === 'win32'
-    ? [
-        { command: 'python', prefixArgs: [] },
-        { command: 'py', prefixArgs: ['-3'] },
-        { command: 'python3', prefixArgs: [] },
-      ]
-    : [
-        { command: 'python3', prefixArgs: [] },
-        { command: 'python', prefixArgs: [] },
-      ];
+  // 3. 持久化运行时缓存（零探测）
+  if (cachePath) {
+    const cached = readValidCache({
+      env, platform, pkgVersion, cachePath, existsSync, statSync, readFileSync, now,
+    });
+    if (cached) return cached;
+  }
 
+  // 4. 构建跨平台候选链：先查持久化 uv-venv，再按高版本到低版本 + 惯例前缀评分择优
+  const candidates = [];
+  const seen = new Set();
+  const pushCand = (command, prefixArgs, bonus = 0, source = 'path') => {
+    const key = `${command}\0${prefixArgs.join('\0')}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ command, prefixArgs, bonus, source });
+  };
+
+  const managedVenvPy = getManagedVenvPythonPath(env, platform);
+  if (existsSync(managedVenvPy)) {
+    pushCand(managedVenvPy, [], 10, 'uv-venv');
+  }
+
+  if (platform === 'win32') {
+    pushCand('python', []);
+    pushCand('py', ['-3']);
+    pushCand('python3', []);
+  } else {
+    const versionedNames = ['python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3.10'];
+    const prefixes = getKnownPrefixes(platform, env);
+    for (const name of versionedNames) {
+      pushCand(name, []);
+      for (const prefix of prefixes) {
+        const absPath = path.join(prefix, name);
+        if (existsSync(absPath)) pushCand(absPath, []);
+      }
+    }
+    pushCand('python3', []);
+    pushCand('python', []);
+  }
+
+  let best = null;
   let missingYamlCmd = null;
   let oldPythonCmd = null;
+
   for (const cand of candidates) {
     const r = probe(cand.command, [...cand.prefixArgs, '-c', PY_PROBE_CODE]);
     if (r && r.ok) {
-      return { ok: true, command: cand.command, prefixArgs: cand.prefixArgs, source: 'path' };
-    }
-    if (r && r.status === 4 && !missingYamlCmd) {
+      const info = parseProbePayload(r.stdout);
+      const score = scorePythonProbe(info, cand.bonus);
+      const resolvedCmd = (info && info.exe && path.isAbsolute(info.exe) && cand.prefixArgs.length === 0)
+        ? info.exe
+        : cand.command;
+      const entry = {
+        ok: true,
+        command: resolvedCmd,
+        prefixArgs: cand.prefixArgs,
+        source: cand.source,
+        pyVersion: info ? `${info.v[0]}.${info.v[1]}` : null,
+        tier: tierOfProbe(info),
+        fastPackages: info ? info.fast : [],
+        score,
+        cacheHit: false,
+      };
+      if (!best || entry.score > best.score) {
+        best = entry;
+      }
+      // 命中满血档（Python >= 3.12 + curl_cffi + rapidfuzz）或非版本化测试桩即早停
+      if (entry.score >= OPTIMAL_SCORE || !info) {
+        break;
+      }
+    } else if (r && r.status === 4 && !missingYamlCmd) {
       missingYamlCmd = [cand.command, ...cand.prefixArgs].join(' ');
     } else if (r && r.status === 3 && !oldPythonCmd) {
       oldPythonCmd = [cand.command, ...cand.prefixArgs].join(' ');
     }
   }
 
-  // 自动兜底 uv：即使本机未装 Python 或缺 PyYAML，也能零配置即用即走
-  const uvProbe = probe('uv', ['--version']);
-  if (uvProbe && uvProbe.ok) {
-    return { ok: true, command: 'uv', prefixArgs: [...UV_PREFIX_ARGS], source: 'uv' };
+  if (best) {
+    if (cachePath) {
+      writeRuntimeCache(cachePath, {
+        pkgVersion,
+        platform,
+        command: best.command,
+        prefixArgs: best.prefixArgs,
+        source: best.source,
+        pyVersion: best.pyVersion,
+        tier: best.tier,
+        fastPackages: best.fastPackages,
+        score: best.score,
+      }, { env, statSync, writeFileSync, mkdirSync, renameSync, now });
+    }
+    return best;
+  }
+
+  // 5. 自动兜底 uv：即使本机未装 Python 或缺 PyYAML，也能零配置即用即走
+  const uvFound = findUvCommand({ env, platform, arch, repoRoot, existsSync, probe });
+  if (uvFound) {
+    const wantFast = (env.ARGO_PROFILE || '').toLowerCase() === 'fast';
+    return {
+      ok: true,
+      command: uvFound.command,
+      prefixArgs: wantFast ? [...UV_FAST_PREFIX_ARGS] : [...UV_PREFIX_ARGS],
+      source: uvFound.source,
+      pyVersion: null,
+      tier: wantFast ? 'fast' : 'core',
+      fastPackages: wantFast ? ['curl_cffi', 'rapidfuzz'] : [],
+      score: wantFast ? 50 : 10,
+      cacheHit: false,
+    };
   }
 
   if (missingYamlCmd) {
@@ -124,7 +483,7 @@ function formatMissingRuntimeHelp(result, platform = process.platform) {
       `argo-search: 检测到 ${py}，但缺少依赖 PyYAML。`,
       `一键修复（任选其一）：`,
       `  1) ${py} -m pip install pyyaml`,
-      `  2) 安装 uv 后自动零配置运行：${uvInstall}`,
+      `  2) 安装 uv 后自动零配置运行（含 Python 3.12 与 fast 加速档）：${uvInstall}`,
     ].join('\n');
   }
   if (result && result.reason === 'python_too_old') {
@@ -136,7 +495,7 @@ function formatMissingRuntimeHelp(result, platform = process.platform) {
   }
   return [
     'argo-search: 未检测到可用的 Python 3.9+ 运行时（已跳过无效或未安装解释器）。',
-    '推荐方式（装完即用，自动补齐 Python 3.9+ 与 PyYAML）：',
+    '推荐方式（装完即用，自动补齐 Python 3.12、PyYAML 与 fast 加速包）：',
     `  ${uvInstall}`,
     '或手动安装 Python 3.9+ 后执行：pip install pyyaml',
   ].join('\n');
@@ -150,19 +509,12 @@ function main() {
     process.exit(1);
   }
 
-  // PEP 540 UTF-8 模式：Windows 默认 GBK 控制台/文件编码会打崩含中文的
-  // JSON 读取与 stderr 输出，显式打开 UTF-8 模式（Python 3.7+ 支持）。
+  // PEP 540 UTF-8 模式：Windows 默认 GBK 控制台/文件编码会打崩含中文的 JSON 与 stderr
   const env = { ...process.env, PYTHONUTF8: process.env.PYTHONUTF8 || '1' };
   const argv = process.argv.slice(2);
 
-  // 快速参数与帮助支持（无需探测 Python）
   if (argv[0] === '-v' || argv[0] === '--version') {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-      console.log(pkg.version);
-    } catch (_) {
-      console.log('unknown');
-    }
+    console.log(getPackageVersion(REPO_ROOT));
     process.exit(0);
   }
 
@@ -173,25 +525,60 @@ function main() {
   argo-search                         启动 MCP Stdio 服务（默认）
   argo-search mcp                     显式启动 MCP Stdio 服务
   argo-search call <tool> [json-args] CLI 单发调用指定 MCP 工具
+  argo-search runtime [--json]        诊断当前命中的 Python 运行时、加速档与缓存状态
   argo-search -v, --version           查看当前版本
   argo-search -h, --help              查看本帮助信息
 
-环境依赖:
-  需要 Python 3.9+ 及 PyYAML；若本机已安装 uv，缺省时会自动通过 uv 零配置拉起。
-  零门槛即用即走: npx -y argo-search
+环境变量:
+  ARGO_PYTHON / PYTHON                显式指定解释器路径（最高优先级）
+  ARGO_PROFILE=fast|core              控制 uv 托管环境档位（默认 fast，离线自动退回 core）
+  ARGO_NO_RUNTIME_CACHE=1             禁用运行时解析缓存
 `);
     process.exit(0);
   }
 
-  const runtime = resolveRuntime({ env });
+  const t0 = Date.now();
+  let runtime = resolveRuntime({ env });
+  const elapsedMs = Date.now() - t0;
+
+  if (argv[0] === 'runtime') {
+    const asJson = argv.includes('--json');
+    const report = { ...runtime, elapsedMs, platform: process.platform, arch: process.arch };
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else if (runtime.ok) {
+      console.log(
+        `runtime: ${runtime.command} ${runtime.prefixArgs.join(' ')}`.trim()
+        + `\nsource:  ${runtime.source}${runtime.cacheHit ? ` (cached:${runtime.cachedSource})` : ''}`
+        + `\npython:  ${runtime.pyVersion || 'unknown'} | tier: ${runtime.tier || 'core'}`
+        + (runtime.fastPackages && runtime.fastPackages.length ? ` (${runtime.fastPackages.join(', ')})` : '')
+        + `\nelapsed: ${elapsedMs}ms`,
+      );
+    } else {
+      console.error(formatMissingRuntimeHelp(runtime));
+    }
+    process.exit(runtime.ok ? 0 : 1);
+  }
+
   if (!runtime.ok) {
     console.error(formatMissingRuntimeHelp(runtime));
     process.exit(1);
   }
 
-  // 子命令分发：`argo-search call <tool> '<json-args>'` —— CLI 单发，与 stdio
-  // 服务共用 mcp_server.py --call / execute_tool 入口（同引擎同压缩），供 DSH
-  // 原生工具等调用方免 MCP 帧协议复用；无子命令或 'mcp' 保持原行为：启动 stdio 服务。
+  // 若落到 uv 兜底且非只读环境，自动一次性建持久化托管 venv（优先 3.12 + fast 档）
+  if (runtime.source && runtime.source.startsWith('uv') && runtime.source !== 'uv-venv') {
+    const managed = ensureManagedUvVenv(runtime.command, { env });
+    if (managed) {
+      runtime = {
+        ok: true,
+        command: managed.command,
+        prefixArgs: [],
+        source: 'uv-venv',
+        tier: managed.tier,
+      };
+    }
+  }
+
   if (argv[0] === 'call') {
     const tool = argv[1];
     if (!tool) {
@@ -210,7 +597,6 @@ function main() {
       process.exit(exitCodeOf(code, signal));
     });
   } else {
-    // 'mcp' 子命令作为 stdio 服务的显式别名，去除该前导参数
     const forwardedArgs = argv[0] === 'mcp' ? argv.slice(1) : argv;
     const proc = spawn(runtime.command, [...runtime.prefixArgs, SCRIPT, ...forwardedArgs], {
       stdio: ['pipe', 'pipe', 'inherit'],
@@ -232,7 +618,17 @@ function main() {
   }
 }
 
-module.exports = { exitCodeOf, resolveRuntime, formatMissingRuntimeHelp, UV_PREFIX_ARGS };
+module.exports = {
+  exitCodeOf,
+  resolveRuntime,
+  formatMissingRuntimeHelp,
+  scorePythonProbe,
+  parseProbePayload,
+  ensureManagedUvVenv,
+  UV_PREFIX_ARGS,
+  UV_FAST_PREFIX_ARGS,
+  OPTIMAL_SCORE,
+};
 
 if (require.main === module) {
   main();
