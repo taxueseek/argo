@@ -83,17 +83,18 @@ def test_rerank_degraded_is_complement_of_ok():
 
 
 def test_rerank_consumers_read_the_same_set():
-    """三处消费面（pipeline / postprocess / rank）必须指向同一个 frozenset。"""
+    """精排降级集合的消费面必须指向同一个 frozenset，不许手抄。"""
     import search_pipeline
     import search_rank
 
     assert search_pipeline._RERANK_DEGRADED_STATUSES is st.RERANK_DEGRADED_STATUSES
     # search_rank 保留旧名做别名（历史调用点仍 import 它）
     assert search_rank._RERANK_DEGRADED_STATUSES is st.RERANK_DEGRADED_STATUSES
-    # postprocess_signals 是函数内延迟导入，确认它取到的是同一对象
+    # 结果抛光已退出加工段。postprocess_signals 不再读这个集合，
+    # 避免一份延迟导入的副本和主管线各判一次「要不要保底」。
     src = (Path(__file__).resolve().parents[1] / "scripts" /
            "postprocess_signals.py").read_text(encoding="utf-8")
-    assert "from search_rank import _RERANK_DEGRADED_STATUSES" in src
+    assert "_RERANK_DEGRADED_STATUSES" not in src
 
 
 def test_plan_statuses_cover_exit_code_contract():

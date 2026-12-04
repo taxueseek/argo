@@ -464,7 +464,7 @@ PLUGIN_STATES = frozenset({
 
 # ── 11. 精排器（reranker）──────────────────────────────────────────────────
 # 一次精排调用的结局。`ok` 是唯一「远程精排真出了排序」的值；其余全部
-# 落到降级集合 RERANK_DEGRADED_STATUSES，由本地五维 / TF-IDF 保底接管。
+# 落到降级集合 RERANK_DEGRADED_STATUSES，由本地五维保底接管。
 #
 # 为什么降级集合必须是 frozenset 常量而不是各调用点手抄元组：2026-11-09
 # 审计发现 search_pipeline 的触发条件、postprocess_signals 的抛光条件、

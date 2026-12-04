@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 142 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 141 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 
 ### 能力开关（46）
@@ -91,7 +91,7 @@
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 
-### 行为调参（41）
+### 行为调参（40）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -121,7 +121,6 @@
 | `ARGO_DEDUP_FUZZY` | minhash 近似命中带内的 rapidfuzz 模糊近重复复核 | 默认开；=0 关；未装 rapidfuzz 时自动回退纯 minhash |
 | `ARGO_DEDUP_FUZZY_THR` | rapidfuzz 模糊去重判定阈值 | 默认 0.88（token_set_ratio 判定线） |
 | `ARGO_DEDUP_FUZZY_BAND` | minhash 近似去重判定带下限 | 默认 0.55 |
-| `ARGO_TFIDF_RERANK` | 精排降级时的零依赖 TF-IDF 语义抛光（防 SERP 壳链回顶） | 默认开；=0 关；fast/budget 档内建跳过 |
 | `ARGO_NUMBER_CROSSCHECK` | 数字交叉验证信号（多源同指标数值分歧标记） | 默认开；仅 deep/auto 且结果 ≥3；=0 关 |
 | `ARGO_TEXT_LEXICON` | 数字交叉验证的指标词表 JSON 路径 | 默认 backends/text_lexicon.json |
 | `ARGO_LOCAL_SEEK_GRACE_S` | 本地命中并入的宽限窗秒数 | 默认 0.25；覆盖 seek 常规 60~140ms |

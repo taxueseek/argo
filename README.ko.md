@@ -80,7 +80,7 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 
 - **AI 검색 통합**: 무료 채널(`tavily_free`, `parallel_free`, `anysearch`)과 **DeepSeek Search**, **Tencent Yuanbao (혼원)**, **Metaso**, **Bocha**, **Tavily**, **Exa** 등 주요 AI 검색 엔진을 단일 라우터로 통합.
 - **MCP 도구 19개** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search` 등), 3개 독립 스킬(`argo`, `argo-wide-research`, `local-seek`) 및 내부 파이프라인(`local-search`, `ego-search`, `js-run`) 제공.
-- **DSH 플러그인** (`dsh plugin --profile web add argo-search`): 18개 네이티브 도구, 35개 동작 스위치 및 병렬 리서치 오케스트레이션 지원 ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
+- **DSH 플러그인** (`dsh plugin --profile web add argo-search`): 18개 네이티브 도구, 34개 동작 스위치 및 병렬 리서치 오케스트레이션 지원 ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
 - **Antigravity + `agy-tune` 시너지**: 상류 Argo(`--yaml` 39.8%–46.7% 절감, `local-seek --outline` / `--block` 1홉 범위 조회)와 [agy-tune](https://github.com/taxueseek/agy-tune)의 ~4.5 ms 네이티브 C `read_file` 가드(피크 컨텍스트 **-44.8%**, 캐시 읽기 **-62.9%**)를 결합합니다. 설치: `npx -y agy-tune install` (또는 `agy plugin install https://github.com/taxueseek/agy-tune`).
 - 전체 문서: [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 

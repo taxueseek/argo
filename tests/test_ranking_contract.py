@@ -339,3 +339,39 @@ class TestDomainSourceScoreFloor:
             "thesportsdb relevance 保底 0.9 未写入 dims："
             f"{ranked[0]['rerank_dims']}"
         )
+
+
+class TestDeliveredOrderIsScoreOrder:
+    """交付顺序等于五维 score。
+
+    2026-12-04：降级路径在五维之后又跑 TF-IDF 余弦抛光，紧接着
+    `_apply_consensus_and_sort` 按 score 把次序排回去。抛光到不了交付，
+    却把 rank_method 写成 local_five_dim+tfidf。主管线不再调用抛光。
+    """
+
+    def test_sort_restores_score_order(self):
+        from search_rank import _apply_consensus_and_sort, local_five_dim_rerank
+        docs = [
+            {"url": "https://a.example/1", "title": "茅台 股价 年报",
+             "snippet": "贵州茅台股价与年报摘要", "source": "local_bing",
+             "_rrf_score": 0.04, "consensus_engines": ["local_bing"]},
+            {"url": "https://b.example/2", "title": "无关 天气",
+             "snippet": "明日降雨", "source": "anysearch",
+             "_rrf_score": 0.02, "consensus_engines": ["anysearch"]},
+            {"url": "https://c.example/3", "title": "茅台 年报 全文",
+             "snippet": "贵州茅台年报营收与净利", "source": "sogou",
+             "_rrf_score": 0.03, "consensus_engines": ["sogou", "local_bing"]},
+        ]
+        ranked = local_five_dim_rerank(
+            "贵州茅台年报", [dict(d) for d in docs], domain="general", top_n=3)
+        out = _apply_consensus_and_sort(list(reversed(ranked)), 3)
+        scores = [abs(r.get("score") or 0) for r in out]
+        assert scores == sorted(scores, reverse=True)
+        assert all("_tfidf_score" not in r and "_rerank_score" not in r for r in out)
+
+    def test_pipeline_does_not_call_tfidf_polish(self):
+        root = Path(__file__).resolve().parent.parent
+        pipe = (root / "scripts" / "search_pipeline.py").read_text(encoding="utf-8")
+        assert "apply_tfidf_polish" not in pipe
+        assert "rerank_tfidf" not in pipe
+        assert not (root / "scripts" / "rerank_tfidf.py").exists()

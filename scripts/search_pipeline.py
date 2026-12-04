@@ -55,7 +55,7 @@ from engine_env import env_flag
 from variant_recall import augment_with_variants, responded_engines
 from phrase_filter import apply_phrase_filter, extract_phrases
 from except_sets import OPT_IMPORT, SHAPE_BENIGN, STATE_BENIGN
-from postprocess_signals import apply_tfidf_polish, detect_number_conflict
+from postprocess_signals import detect_number_conflict
 from search_attribution import usage_log_attribution, is_synthetic_run
 from search_output import _collect_errors, _slow_query_ttl, build_funnel
 from serp_kill_log import clean_engine_lists
@@ -603,14 +603,9 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         except Exception as e:
             _log(
                 f"本地五维 rerank 跳过: {type(e).__name__}")
-    if domain != "hot_trending":
-        merged, rank_method, _tfidf_ran = apply_tfidf_polish(
-            query, merged, max_results, mode, reranker_status, rank_method, _log)
-    else:
-        _tfidf_ran = False
-    if not local_rerank_on and reranker_status in _RERANK_DEGRADED_STATUSES \
-            and not _tfidf_ran:
-        rank_method = "none"
+    # 最终顺序只认五维（或博查）写入的 score。此前降级路径还会跑一遍
+    # TF-IDF 余弦抛光，下一行 _apply_consensus_and_sort 又按 score 排回去，
+    # 抛光的次序到不了交付，rank_method 却写成 local_five_dim+tfidf。
 
     _tock(timing, "rerank", _tk_rerank)
     _tk_signals = _tick(timing)
