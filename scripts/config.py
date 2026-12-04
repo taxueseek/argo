@@ -168,7 +168,7 @@ def _resolve_relative_paths(config: dict[str, Any]) -> dict[str, Any]:
 
 
 _which_cache: tuple[str, object, float, dict[str, bool]] | None = None
-_validated_cfg_memo: dict[bool, tuple[tuple, float, dict[str, Any]]] = {}
+_validated_cfg_memo: dict[bool, tuple[tuple, float, dict[str, Any], dict[str, dict[str, Any]]]] = {}
 
 
 def _cached_which(name: str, which_fn: Any) -> bool:
@@ -617,19 +617,24 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
     return _config_cache
 
 
-def load_config(force: bool = False, *, include_local: bool = True) -> dict[str, Any]:
-    """加载配置；默认并入 config.local.yaml 本机覆盖层。"""
+def _load_validated_cached(force: bool = False, *, include_local: bool = True) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     cfg = _load_config_public(force)
     import shutil
     now = time.monotonic()
     mkey = (id(cfg), _config_mtime, _local_config_mtime(), str(CONFIG_PATH), str(LOCAL_CONFIG_PATH), os.environ.get("PATH", ""), shutil.which)
     cached = None if force else _validated_cfg_memo.get(include_local)
     if cached is not None and cached[0] == mkey and now - cached[1] < 1.0:
-        base = cached[2]
-        return {**base, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (base.get("engines") or {}).items()}}
+        return cached[2], cached[3]
     copied = {**cfg, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (cfg.get("engines") or {}).items()}}
     validated = _validate_engine_paths(copied, check_optional_bins=False) if not include_local else _validate_engine_paths(_merge_local_config(copied), check_optional_bins=True)
-    _validated_cfg_memo[include_local] = (mkey, now, validated)
+    enabled = {name: spec for name, spec in (validated.get("engines") or {}).items() if spec.get("enabled", True)}
+    _validated_cfg_memo[include_local] = (mkey, now, validated, enabled)
+    return validated, enabled
+
+
+def load_config(force: bool = False, *, include_local: bool = True) -> dict[str, Any]:
+    """加载配置；默认并入 config.local.yaml 本机覆盖层。"""
+    validated, _ = _load_validated_cached(force, include_local=include_local)
     return {**validated, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (validated.get("engines") or {}).items()}}
 
 
@@ -697,6 +702,9 @@ def get_engines(config: dict[str, Any] | None = None,
                     return dict(m_val)
         except ImportError:
             pass
+    if config is None and not routable_only:
+        _, enabled = _load_validated_cached()
+        return dict(enabled)
     cfg = config if config is not None else load_config()
     engines = cfg.get("engines", {})
     result = {name: spec for name, spec in engines.items() if spec.get("enabled", True)}
@@ -772,7 +780,7 @@ def _admission_ttl_mirror() -> float:
 
 def get_domains(config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """返回按优先级排序的域规则列表。"""
-    cfg = config if config is not None else load_config()
+    cfg = config if config is not None else _load_validated_cached()[0]
     return cfg.get("domains", [])
 
 
@@ -883,17 +891,17 @@ def peek_cache_db_path() -> str | None:
 
 
 def get_cache_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    cfg = config if config is not None else load_config()
+    cfg = config if config is not None else _load_validated_cached()[0]
     return cfg.get("cache", DEFAULT_CONFIG["cache"])
 
 
 def get_execution_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    cfg = config if config is not None else load_config()
+    cfg = config if config is not None else _load_validated_cached()[0]
     return cfg.get("execution", DEFAULT_CONFIG["execution"])
 
 
 def get_output_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    cfg = config if config is not None else load_config()
+    cfg = config if config is not None else _load_validated_cached()[0]
     return cfg.get("output", DEFAULT_CONFIG["output"])
 
 
@@ -903,7 +911,7 @@ def get_cost_tiers(config: dict[str, Any] | None = None) -> dict[str, list[str]]
     自 v2.6 起 cost_tiers 不再是独立配置段，新增引擎只需在 engines 段声明
     cost_tier 字段，此处自动归入对应分级。
     """
-    cfg = config if config is not None else load_config()
+    cfg = config if config is not None else _load_validated_cached()[0]
     tiers: dict[str, list[str]] = {}
     for name, spec in cfg.get("engines", {}).items():
         if not isinstance(spec, dict):

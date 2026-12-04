@@ -66,9 +66,10 @@ export async function quorumBoundedMap(items, concurrency, mapper, options = {})
       }
       ctrl.signal.addEventListener('abort', onStragglerAbort, { once: true })
     })
+    const mapperPromise = Promise.resolve().then(() => mapper(item, index, ctrl.signal))
     try {
       const outcome = await Promise.race([
-        Promise.resolve().then(() => mapper(item, index, ctrl.signal)),
+        mapperPromise,
         stragglerPromise,
       ])
       results[index] = outcome
@@ -82,6 +83,8 @@ export async function quorumBoundedMap(items, concurrency, mapper, options = {})
           : String(err),
       }
     } finally {
+      // Absorb late rejection if straggler cutoff won the race
+      mapperPromise.catch(() => {})
       ctrl.signal.removeEventListener('abort', onStragglerAbort)
       settled[index] = true
       completedCount += 1
@@ -120,17 +123,17 @@ export function buildFollowUpPlan(outcomes, maxTracks = 2) {
   const limit = Math.max(0, Math.floor(maxTracks))
   if (limit === 0 || !Array.isArray(outcomes) || outcomes.length === 0) return []
   const followUps = []
-  const seen = new Set()
+  const seenTracks = new Set()
 
   // 优先补救被长尾剪枝或失败的轨道
   for (const outcome of outcomes) {
     if (followUps.length >= limit) break
     if (!outcome?.error || !outcome.track) continue
-    const id = `${outcome.track.id}-followup`
-    if (seen.has(id)) continue
-    seen.add(id)
+    const trackKey = String(outcome.track.id || '')
+    if (trackKey && seenTracks.has(trackKey)) continue
+    if (trackKey) seenTracks.add(trackKey)
     followUps.push({
-      id,
+      id: `${outcome.track.id}-followup`,
       title: `补漏：${outcome.track.title}`,
       question: outcome.track.question,
       rationale: `Targeted retry after track failure (${String(outcome.error).slice(0, 120)}).`,
@@ -138,18 +141,18 @@ export function buildFollowUpPlan(outcomes, maxTracks = 2) {
     })
   }
 
-  // 其次针对已成轨明确回报的证据缺口做 1 轮靶向补漏
+  // 其次针对已成轨明确回报的证据缺口做 1 轮靶向补漏（同一轨不重复占槽）
   for (const outcome of outcomes) {
     if (followUps.length >= limit) break
     const gaps = outcome?.result?.gaps
     if (!Array.isArray(gaps) || gaps.length === 0 || !outcome.track) continue
     const topGap = String(gaps[0] || '').trim()
     if (!topGap) continue
-    const id = `${outcome.track.id}-gap`
-    if (seen.has(id)) continue
-    seen.add(id)
+    const trackKey = String(outcome.track.id || '')
+    if (trackKey && seenTracks.has(trackKey)) continue
+    if (trackKey) seenTracks.add(trackKey)
     followUps.push({
-      id,
+      id: `${outcome.track.id}-gap`,
       title: `缺口补证：${outcome.track.title}`,
       question: `${outcome.track.question} — 重点核实缺口：${topGap}`,
       rationale: `Targeted follow-up for reported evidence gap: ${topGap.slice(0, 180)}`,

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkLoopbackAndOrigin, isLoopbackAddress, isLoopbackHost } from '../dsh/route-guard.js'
 import { exactIndependentCount, scanCitations } from '../dsh/cite-check.js'
+import { buildFollowUpPlan, quorumBoundedMap } from '../dsh/wide-research-scheduler.js'
 
 function mulberry32(seed) {
   let a = seed >>> 0
@@ -105,5 +106,48 @@ test('property: cite-check ignores citations inside code fences/inline code and 
   for (let i = 0; i < 30; i += 1) {
     const shuffled = [...sources].sort(() => rng() - 0.5)
     assert.equal(exactIndependentCount(shuffled), baseCount)
+  }
+})
+
+test('property: wide-research-scheduler prevents double follow-up per track and absorbs late straggler rejections', async () => {
+  // 1. A track with both error and partial gaps must consume at most 1 follow-up slot
+  const outcomes = [
+    {
+      track: { id: 't1', title: 'Track 1', question: 'Q1' },
+      error: 'timeout',
+      result: { gaps: ['missing Q1 revenue'] },
+    },
+    {
+      track: { id: 't2', title: 'Track 2', question: 'Q2' },
+      result: { gaps: ['missing Q2 margin'] },
+    },
+  ]
+  const plan = buildFollowUpPlan(outcomes, 2)
+  assert.equal(plan.length, 2)
+  assert.deepEqual(plan.map(p => p.id), ['t1-followup', 't2-gap'])
+
+  // 2. Late rejection from a straggler mapper after cutoff must not trigger unhandledRejection
+  let unhandled = 0
+  const onUnhandled = () => { unhandled += 1 }
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const items = [{ id: 'fast' }, { id: 'slow' }]
+    const res = await quorumBoundedMap(
+      items,
+      2,
+      (item) => {
+        if (item.id === 'fast') return Promise.resolve({ track: item, status: 'ok' })
+        return new Promise((_, reject) => {
+          setTimeout(() => reject(new Error('late boom after cutoff')), 40)
+        })
+      },
+      { quorumRatio: 0.5, graceMs: 10 },
+    )
+    assert.equal(res[0].status, 'ok')
+    assert.equal(res[1].status, 'cancelled_straggler')
+    await new Promise(r => setTimeout(r, 70))
+    assert.equal(unhandled, 0, 'late straggler rejection must be absorbed')
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
   }
 })

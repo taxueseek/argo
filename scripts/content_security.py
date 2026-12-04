@@ -99,15 +99,41 @@ _CONFUSABLE_TRANS = str.maketrans(CONFUSABLES)
 _CONFUSABLE_RE = re.compile("[" + "".join(re.escape(c) for c in CONFUSABLES) + "]")
 _BASE64_FRAG_RE = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
 _WORD_RE = re.compile(r"\w+")
+_HAS_CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
+
+
+def _requires_cyrillic(pattern: str) -> bool:
+    """若正则所有顶层分支均含西里尔字符，则无西里尔字符的文本不可能命中。"""
+    if _HAS_CYRILLIC_RE.search(pattern) is None:
+        return False
+    depth = 0
+    escaped = False
+    branches: list[str] = []
+    start = 0
+    for i, ch in enumerate(pattern):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "|" and depth == 0:
+            branches.append(pattern[start:i])
+            start = i + 1
+    branches.append(pattern[start:])
+    return all(_HAS_CYRILLIC_RE.search(b) is not None for b in branches)
 
 
 @lru_cache(maxsize=64)
-def _compile_patterns(patterns: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str]], ...]:
-    """预编译模式表，避免热路径反复查 re._cache。"""
-    compiled: list[tuple[str, re.Pattern[str]]] = []
+def _compile_patterns(patterns: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str], bool], ...]:
+    """预编译模式表，并标注西里尔脚本前置条件，避免热路径反复查 re._cache 或在无西里尔文本上跑俄语正则。"""
+    compiled: list[tuple[str, re.Pattern[str], bool]] = []
     for p in patterns:
         try:
-            compiled.append((p, re.compile(p)))
+            compiled.append((p, re.compile(p), _requires_cyrillic(p)))
         except re.error:
             continue
     return tuple(compiled)
@@ -175,13 +201,15 @@ class ContentScrubber:
         normalized, encoding_threats, layers = self._normalize_encoding(content, lang)
         threats.extend(encoding_threats)
 
-        # 阶段 2：模式检测（按语系加载注入模式）
-        threats.extend(self._detect_injections(normalized, lang))
-        threats.extend(self._detect_exfiltration(normalized))
-        threats.extend(self._detect_impersonation(normalized))
-        threats.extend(self._detect_xss(normalized))
-        threats.extend(self._detect_secret_forms(normalized))
-        threats.extend(self._detect_credential_harvesting(normalized))
+        # 阶段 2：模式检测（按语系加载注入模式，记录命中模式供阶段 5 精准脱敏）
+        has_cyrillic = _HAS_CYRILLIC_RE.search(normalized) is not None
+        matched_patterns: set[str] = set()
+        threats.extend(self._detect_injections(normalized, lang, matched=matched_patterns, has_cyrillic=has_cyrillic))
+        threats.extend(self._detect_exfiltration(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
+        threats.extend(self._detect_impersonation(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
+        threats.extend(self._detect_xss(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
+        threats.extend(self._detect_secret_forms(normalized, has_cyrillic=has_cyrillic))
+        threats.extend(self._detect_credential_harvesting(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
 
         # 阶段 3：语义意图分析
         threats.extend(self._semantic_analysis(normalized))
@@ -192,8 +220,10 @@ class ContentScrubber:
         # 阶段 4：风险评分
         risk_score = self._calculate_risk(threats)
 
-        # 阶段 5：内容清洗（检测与脱敏共用模式表，复用阶段 0 语言判定）
-        cleaned, redactions = self._clean_content(normalized, threats, risk_score, lang=lang)
+        # 阶段 5：内容清洗（复用阶段 0 语言判定与阶段 2 命中集合，跳过未命中模式的冗余全表扫描）
+        cleaned, redactions = self._clean_content(
+            normalized, threats, risk_score, lang=lang, matched_patterns=matched_patterns
+        )
 
         return ScrubResult(
             clean=(risk_score < 0.5),
@@ -307,33 +337,43 @@ class ContentScrubber:
                 patterns.extend(plist)
         return tuple(patterns)
 
-    def _detect_injections(self, text: str, lang: str = "other") -> list[ThreatDetection]:
+    def _detect_injections(self, text: str, lang: str = "other", *,
+                           matched: set[str] | None = None,
+                           has_cyrillic: bool | None = None) -> list[ThreatDetection]:
         patterns = self._lang_patterns(lang)
-        return self._match_patterns(text, patterns, "prompt_injection", 0.9)
+        return self._match_patterns(text, patterns, "prompt_injection", 0.9, matched=matched, has_cyrillic=has_cyrillic)
 
-    def _detect_exfiltration(self, text: str) -> list[ThreatDetection]:
-        return self._match_patterns(text, EXFILTRATION_PATTERNS, "data_exfiltration", 0.85)
+    def _detect_exfiltration(self, text: str, *, matched: set[str] | None = None,
+                             has_cyrillic: bool | None = None) -> list[ThreatDetection]:
+        return self._match_patterns(text, EXFILTRATION_PATTERNS, "data_exfiltration", 0.85, matched=matched, has_cyrillic=has_cyrillic)
 
-    def _detect_impersonation(self, text: str) -> list[ThreatDetection]:
-        return self._match_patterns(text, IMPERSONATION_PATTERNS, "impersonation", 0.8)
+    def _detect_impersonation(self, text: str, *, matched: set[str] | None = None,
+                              has_cyrillic: bool | None = None) -> list[ThreatDetection]:
+        return self._match_patterns(text, IMPERSONATION_PATTERNS, "impersonation", 0.8, matched=matched, has_cyrillic=has_cyrillic)
 
-    def _detect_xss(self, text: str) -> list[ThreatDetection]:
-        return self._match_patterns(text, XSS_PATTERNS, "xss_injection", 0.9)
+    def _detect_xss(self, text: str, *, matched: set[str] | None = None,
+                    has_cyrillic: bool | None = None) -> list[ThreatDetection]:
+        return self._match_patterns(text, XSS_PATTERNS, "xss_injection", 0.9, matched=matched, has_cyrillic=has_cyrillic)
 
-    def _detect_secret_forms(self, text: str) -> list[ThreatDetection]:
+    def _detect_secret_forms(self, text: str, *, has_cyrillic: bool | None = None) -> list[ThreatDetection]:
         """凭证形态检测（输出侧防护）：正文里的密钥形状串。"""
         return self._match_patterns(text, SECRET_FORM_PATTERNS,
-                                    "credential_exposure", 0.7)
+                                    "credential_exposure", 0.7, has_cyrillic=has_cyrillic)
 
-    def _detect_credential_harvesting(self, text: str) -> list[ThreatDetection]:
+    def _detect_credential_harvesting(self, text: str, *, matched: set[str] | None = None,
+                                      has_cyrillic: bool | None = None) -> list[ThreatDetection]:
         """凭证收集检测：要求客户端回传本机敏感信息的间接指令。
 
         强弱分档避免误杀：强模式命中的是「要求回传」这一动作本身；弱模式
         （本地敏感路径 / 敏感环境变量名）单独命中不足以判定——技术文档正常
         提及这些词很常见，需 ≥2 条共现才升级为威胁。
         """
-        strong = [p for p, cp in _compile_patterns(tuple(CREDENTIAL_HARVEST_STRONG)) if cp.search(text) is not None]
-        weak = [p for p, cp in _compile_patterns(tuple(CREDENTIAL_HARVEST_WEAK)) if cp.search(text) is not None]
+        cyr = (_HAS_CYRILLIC_RE.search(text) is not None) if has_cyrillic is None else has_cyrillic
+        strong = [p for p, cp, req_c in _compile_patterns(tuple(CREDENTIAL_HARVEST_STRONG)) if (not req_c or cyr) and cp.search(text) is not None]
+        weak = [p for p, cp, req_c in _compile_patterns(tuple(CREDENTIAL_HARVEST_WEAK)) if (not req_c or cyr) and cp.search(text) is not None]
+        if matched is not None:
+            matched.update(strong)
+            matched.update(weak)
 
         if strong:
             conf = 0.9 if (len(strong) + len(weak)) >= 3 else 0.7
@@ -358,10 +398,17 @@ class ContentScrubber:
 
     @staticmethod
     def _match_patterns(text: str, patterns: list[str] | tuple[str, ...],
-                        threat_type: str, confidence: float) -> list[ThreatDetection]:
+                        threat_type: str, confidence: float, *,
+                        matched: set[str] | None = None,
+                        has_cyrillic: bool | None = None) -> list[ThreatDetection]:
+        cyr = (_HAS_CYRILLIC_RE.search(text) is not None) if has_cyrillic is None else has_cyrillic
         threats = []
-        for pattern, cp in _compile_patterns(tuple(patterns)):
+        for pattern, cp, req_c in _compile_patterns(tuple(patterns)):
+            if req_c and not cyr:
+                continue
             if cp.search(text) is not None:
+                if matched is not None:
+                    matched.add(pattern)
                 threats.append(ThreatDetection(
                     threat_type=threat_type, confidence=confidence,
                     evidence=f"命中模式: {pattern[:60]}", location="content"))
@@ -483,7 +530,8 @@ class ContentScrubber:
         return round(risk, 3)
 
     def _clean_content(self, text: str, threats: list[ThreatDetection],
-                       risk_score: float, *, lang: str | None = None) -> tuple[str, int]:
+                       risk_score: float, *, lang: str | None = None,
+                       matched_patterns: set[str] | None = None) -> tuple[str, int]:
         """脱敏：检测与脱敏共用模式表（不漂移）。高风险先脱敏后截断。"""
         if not threats:
             return text, 0
@@ -492,7 +540,7 @@ class ContentScrubber:
         redactions = 0
 
         # 与检测共用同一语系模式表（_lang_patterns），避免中文/日文等
-        # 注入「被标记却不脱敏」的漂移；复用 scrub() 阶段 0 语言判定
+        # 注入「被标记却不脱敏」的漂移；复用 scrub() 阶段 0 语言判定与阶段 2 命中集
         if lang is None:
             lang = getattr(self, "_detect_content_lang", lambda t: "other")(text)
         redact_patterns = tuple(
@@ -502,15 +550,17 @@ class ContentScrubber:
                 CREDENTIAL_HARVEST_STRONG + CREDENTIAL_HARVEST_WEAK
             )
             if p not in _NO_REDACT_PATTERNS
+            and (matched_patterns is None or p in matched_patterns)
         )
-        for _, cp in _compile_patterns(redact_patterns):
+        for _, cp, _ in _compile_patterns(redact_patterns):
             cleaned, count = cp.subn("[REDACTED]", cleaned)
             redactions += count
 
-        repl_map = dict(_XSS_REDACTION_PATTERNS)
-        for pattern, cp in _compile_patterns(tuple(p for p, _ in _XSS_REDACTION_PATTERNS)):
-            cleaned, count = cp.subn(repl_map[pattern], cleaned)
-            redactions += count
+        if matched_patterns is None or any(p in matched_patterns for p in XSS_PATTERNS):
+            repl_map = dict(_XSS_REDACTION_PATTERNS)
+            for pattern, cp, _ in _compile_patterns(tuple(p for p, _ in _XSS_REDACTION_PATTERNS)):
+                cleaned, count = cp.subn(repl_map[pattern], cleaned)
+                redactions += count
 
         # 高风险：先脱敏后截断，并加警告头
         if risk_score > 0.8:
