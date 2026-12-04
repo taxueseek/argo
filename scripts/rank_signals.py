@@ -8,7 +8,7 @@
 
 设计约束（与 search_rank 一致）：
   - 零外部依赖，只用 stdlib + re，单次调用微秒级
-  - 纯函数，无全局可变状态（延迟编译的正则除外，只写一次）
+  - 纯函数；唯一的进程内记忆是分词结果缓存（同一字符串重复切词，值不变）
   - 所有开关走 ARGO_* 环境变量，默认开启，=0 退回旧行为
 
 文献依据见 research/argo-低质内容检测调研.md；实证数据见
@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
@@ -74,27 +75,14 @@ CJK_STOPCHARS: frozenset[str] = frozenset(
 # 处理，用**非对称覆盖率**（分母只算查询单元）。停用字不参与，避免
 # 「怎么选」这类无信息词撑起分数。堆砌由 _title_stuffing_penalty 单独处理。
 
-_WORD_RE = None
-_CJK_RUN_RE = None
+_WORD_RE = re.compile(r"[a-zA-Z0-9]+")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _LEGACY_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
 
 
-def relevance_units(text: str) -> list[str]:
-    """相关性比对单元（有序、含重复）：CJK 字符二元组 + 小写拉丁/数字词。
-
-    **返回 list 而非 set**：`title_stuffing_penalty` 要数「同一单元在标题里
-    出现了几次」，set 会把重复折叠掉，堆砌检测就永不触发。需要集合语义的
-    调用方自己 `set(...)`。
-
-    与 serp_guard._extract_tokens 同口径（CJK bigram + 拉丁词），但那里是
-    「有无交集」的粗判，这里要算覆盖率，故独立成实现——serp_guard 刻意
-    不 import search_rank（冷启动热路径），与本模块也不共享代码。
-    """
-    global _WORD_RE, _CJK_RUN_RE
-    if _WORD_RE is None:
-        _WORD_RE = re.compile(r"[a-zA-Z0-9]+")
-        _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
-    low = (text or "").lower()
+@lru_cache(maxsize=1024)
+def _units_frozen(low: str) -> tuple[str, ...]:
+    """已小写文本的单元序列。一次精排对同一标题/摘要会切 5 次以上，缓存后值不变。"""
     units: list[str] = []
     for run in _CJK_RUN_RE.findall(low):
         # 先剔停用字再取 bigram：否则「怎么选枕头」里的字会与相邻字组成
@@ -105,7 +93,16 @@ def relevance_units(text: str) -> list[str]:
         else:
             units.extend(kept[i] + kept[i + 1] for i in range(len(kept) - 1))
     units.extend(_WORD_RE.findall(low))
-    return units
+    return tuple(units)
+
+
+def relevance_units(text: str) -> list[str]:
+    """相关性比对单元（有序、含重复）：CJK 字符二元组 + 小写拉丁/数字词。
+
+    返回新 list，不是 set：堆砌检测要数重复次数。与 serp_guard 同口径但
+    不共享实现（那边不 import 本模块，避免冷启动把精排拉进来）。
+    """
+    return list(_units_frozen((text or "").lower()))
 
 
 _LOW_SPECIFICITY_CHARS = frozenset(
@@ -166,7 +163,8 @@ def _coverage(units: set[str], title: str, snippet: str) -> tuple[float, float]:
     return _calc(t_units), _calc(s_units)
 
 
-def keyword_density(text: str, units: set[str]) -> float:
+def keyword_density(text: str, units: set[str],
+                    doc_units: list[str] | None = None) -> float:
     """查询词密度：命中单元数 / 文档单元总数（0-1）。
 
     **这个量与「命中次数」是不同的事，是本模块 2026-09-27 最重要的修正。**
@@ -195,7 +193,8 @@ def keyword_density(text: str, units: set[str]) -> float:
     """
     if not units or not text:
         return 0.0
-    doc_units = relevance_units(text)
+    if doc_units is None:
+        doc_units = relevance_units(text)
     if not doc_units:
         return 0.0
     hits = sum(1 for u in doc_units if u in units)
@@ -246,9 +245,13 @@ def stuffing_density_penalty(title: str, snippet: str,
     """
     if not units or not (title or snippet):
         return 1.0
-    text = f"{title or ''} {snippet or ''}"
+    # 空格把标题和摘要隔开，二元组不跨字段。拼接后再切与两段单元的
+    # 多重集相同，密度只看次数，所以直接接起来，不再扫第三遍整段。
+    doc_units = relevance_units(title or "")
+    if snippet:
+        doc_units.extend(relevance_units(snippet))
     # 长度不足不判：比率型判据在分母太小时必然失真（见 STUFFING_MIN_UNITS）
-    if len(relevance_units(text)) < STUFFING_MIN_UNITS:
+    if len(doc_units) < STUFFING_MIN_UNITS:
         return 1.0
     # 「关键词流」形态不判：SERP 摘要常被上游抽成空格分隔的词条
     # （实测金标用例「青藏高原 形成成因 印度 板块 与 欧亚 板块 碰撞 隆起」）。
@@ -257,7 +260,7 @@ def stuffing_density_penalty(title: str, snippet: str,
     # 来源（金标 floor MRR 1.0 → 0.5 就是这么掉的）。
     if _looks_like_keyword_stream(snippet or ""):
         return 1.0
-    density = keyword_density(text, units)
+    density = keyword_density(title or snippet, units, doc_units)
     if density < STUFFING_DENSITY_THRESHOLD:
         return 1.0
     # 密度 0.22 → ×1.0（不罚），线性降到 0.60 → ×0.35（地板）。

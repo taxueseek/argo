@@ -212,6 +212,39 @@ class TestDensityInRelevance:
         assert r_stuffed < r_normal, \
             f"正文堆砌未被压分（堆砌 {r_stuffed} 不低于正常 {r_normal}）"
 
+    def test_density_reuses_field_units_not_joined_text(self):
+        """堆砌密度必须用标题单元接摘要单元。
+
+        空格隔断后，二元组不跨字段，两段单元的多重集与拼接后再切相同。
+        旧实现先拼成一整段再切，同一次打分里标题和摘要会被多切一遍。
+        把拼接串再送进 relevance_units，本用例转红。
+        """
+        import rank_signals
+        title = "空气净化器推荐怎么选"
+        snippet = "对比滤芯寿命、噪音和价格，并给出更换步骤。"
+        seen: list[str] = []
+        real = rank_signals.relevance_units
+
+        def wrap(text: str) -> list[str]:
+            seen.append(text)
+            return real(text)
+
+        rank_signals.relevance_units = wrap
+        try:
+            rank_signals.stuffing_density_penalty(title, snippet, _u("空气净化器"))
+        finally:
+            rank_signals.relevance_units = real
+        assert f"{title} {snippet}" not in seen
+        assert title in seen and snippet in seen
+
+    def test_unit_cache_returns_a_copy(self):
+        """分词缓存不得把内部元组的别名交出去，调用方追加不得污染下一次。"""
+        from rank_signals import relevance_units
+        text = "空气净化器推荐实测"
+        got = relevance_units(text)
+        got.append("POISON")
+        assert "POISON" not in relevance_units(text)
+
     def test_relevance_applies_density_penalty(self):
         """密度惩罚必须真的作用到 score_relevance 上（否则只是死代码）。"""
         from rank_signals import score_relevance
