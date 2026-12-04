@@ -35,6 +35,12 @@ import {
 } from './workbench-suggestions.js'
 import { checkLoopbackAndOrigin, resolveAuthStatusWithBgVerify } from './route-guard.js'
 import {
+  deleteCustomSource,
+  discoverHostMcpServers,
+  listCustomSources,
+  probeAndAdaptSource,
+} from './custom-sources.js'
+import {
   acquireStateFileLock,
   breakerFilePath,
   loadWatches,
@@ -452,6 +458,62 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
 
       if (path === '/argo/api/diagnostics' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, items: diagnostics })
+        return
+      }
+
+      if (path === '/argo/api/custom-sources' && req.method === 'GET') {
+        try {
+          const listed = await listCustomSources()
+          const userIds = (listed.engines || []).map((e) => e.engine_id)
+          const hostMcps = discoverHostMcpServers({ existingUserIds: userIds })
+          sendJson(res, 200, { ok: true, dir: listed.dir, engines: listed.engines || [], hostMcps })
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (path === '/argo/api/custom-sources/probe' && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        try {
+          const result = await probeAndAdaptSource(body)
+          sendJson(res, result.ok ? 200 : 422, result)
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (path === '/argo/api/custom-sources/import-mcp' && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        try {
+          const result = await probeAndAdaptSource({
+            kind: 'mcp',
+            transport: body.transport || (body.command ? 'stdio' : 'http'),
+            url: body.url || '',
+            command: Array.isArray(body.command) ? body.command : undefined,
+            tool: body.tool || '',
+            headers: body.headers,
+            engineId: body.engineId || body.suggestedEngineId || '',
+            canary: body.canary || 'python',
+            save: body.save !== false,
+            overwrite: Boolean(body.overwrite),
+          })
+          sendJson(res, result.ok ? 200 : 422, result)
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (path === '/argo/api/custom-sources/delete' && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        try {
+          const result = await deleteCustomSource(body.engineId || body.id || '')
+          sendJson(res, result.ok ? 200 : 404, result)
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        }
         return
       }
 

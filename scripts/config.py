@@ -227,13 +227,11 @@ def _validate_engine_paths(config: dict[str, Any], *,
 
 
 def _load_external_engine_specs() -> dict[str, dict[str, Any]]:
-    """加载 engines/specs/*.yaml 外置声明（唯一声明源）。
-
-    文件名（去后缀）默认为 engine_id；文件内 engine_id / name 可覆盖。
-    跳过：_ 前缀文件。
-    """
+    """加载外置引擎声明：仓库 `engines/specs/*.yaml` + 用户级 `~/.config/argo/engines/*.yaml`。"""
     result: dict[str, dict[str, Any]] = {}
-    if not ENGINES_DIR.is_dir():
+    from engine_env import user_engines_dir
+    user_dir = user_engines_dir()
+    if not ENGINES_DIR.is_dir() and not user_dir.is_dir():
         return result
     try:
         yaml = _require_yaml()
@@ -241,7 +239,7 @@ def _load_external_engine_specs() -> dict[str, dict[str, Any]]:
         return result
     from yaml_load import loads as _yaml_loads
 
-    def _load_dir(directory: Path) -> None:
+    def _load_dir(directory: Path, *, user_custom: bool = False) -> None:
         if not directory.is_dir():
             return
         for path in sorted(directory.glob("*.yaml")):
@@ -253,21 +251,22 @@ def _load_external_engine_specs() -> dict[str, dict[str, Any]]:
                 continue
             if not isinstance(data, dict):
                 continue
-            # 允许 {engine_id, ...} 或直接是 engine spec
             engine_id = data.get("engine_id") or data.get("name") or path.stem
             if not isinstance(engine_id, str) or not engine_id:
                 continue
             spec = dict(data)
             spec.pop("engine_id", None)
-            # name 字段若是展示名且与 id 不同，保留；type 必须有
             if "type" not in spec and "url" in spec:
                 spec["type"] = "http"
             if "enabled" not in spec:
                 spec["enabled"] = True
             spec["_external_spec"] = str(path)
+            if user_custom:
+                spec["_user_custom"] = True
             result[engine_id] = spec
 
     _load_dir(ENGINES_DIR / "specs")
+    _load_dir(user_dir, user_custom=True)
     return result
 
 
@@ -375,40 +374,36 @@ _ext_scan_cache: tuple[float, tuple[float, int, int, str]] | None = None  # (mon
 
 
 def _external_engines_scan_uncached() -> tuple[float, int, int, str]:
-    """扫一遍外置声明目录 → (最新 mtime, 文件数, 总字节, 声明集摘要)。
+    """扫外置声明目录（仓库 + 用户级）→ (最新 mtime, 文件数, 总字节, 声明集摘要)。
 
-    为什么不能只报 mtime：**max 对「删除」与「回填旧时间」是盲的**——删掉一个
-    不是最新的声明（engines/specs/train.yaml 之类），max 不变；`cp -p` 拷进来
-    一个新声明（mtime 被保留成旧值），max 也不变。两者都会让写入文件配置缓存继续
-    命中，表现为「引擎删了还在 / 加了不生效」（审计实测）。文件数与总字节对
-    集合变化敏感；摘要按**每个文件**的 (相对路径, 大小, mtime_ns, ctime_ns)
-    聚合成一个值，能识别「总量不变但换了文件」这类集合替换。
-
-    这里刻意**不读文件内容**：65 个声明逐个 read_bytes 实测 9.5 ms，等于把省下
-    的时间吃掉一半。跨平台语义保底交给 config.yaml 的内容摘要（它是决定状态
-    目录的那份文件，见 _config_content_digest）：Windows 上 st_ctime 是创建
-    时间而非元数据变更时间，本摘要因此退化为「路径集 + 大小 + mtime」，仍能
-    覆盖编辑器改文件（mtime 变）与增删声明；只有「改写内容并还原 mtime」这种
-    刻意手法在 Windows 上漏检，而 POSIX 上 ctime 仍然兜着。
+    不能只看 max(mtime)：删文件或 `cp -p` 保留旧 mtime 时 max 不变。文件数、总字节
+    与每文件 (tag:相对路径, 大小, mtime_ns, ctime_ns) 摘要合起来覆盖增删改与替换，
+    且不读文件内容（避免 9.5 ms 额外开销）。
     """
     latest = 0.0
     count = 0
     total = 0
     digest = hashlib.blake2b(digest_size=16)
-    if not ENGINES_DIR.is_dir():
-        return latest, count, total, digest.hexdigest()
-    for path in sorted(ENGINES_DIR.rglob("*.yaml")):
-        if "plugins" in path.parts:
+    from engine_env import user_engines_dir
+    scan_roots: list[tuple[str, Path, bool]] = [("repo", ENGINES_DIR, True), ("user", user_engines_dir(), False)]
+    for tag, root_dir, recursive in scan_roots:
+        if not root_dir.is_dir():
             continue
-        try:
-            st = path.stat()
-            rel = path.relative_to(ENGINES_DIR)
-        except (OSError, ValueError):
-            continue
-        count += 1
-        total += st.st_size
-        latest = max(latest, st.st_mtime)
-        digest.update(f"{rel}\0{st.st_size}\0{st.st_mtime_ns}\0{st.st_ctime_ns}\n".encode())
+        paths = sorted(root_dir.rglob("*.yaml") if recursive else root_dir.glob("*.yaml"))
+        for path in paths:
+            if recursive and "plugins" in path.parts:
+                continue
+            if not recursive and path.name.startswith("_"):
+                continue
+            try:
+                st = path.stat()
+                rel = path.relative_to(root_dir)
+            except (OSError, ValueError):
+                continue
+            count += 1
+            total += st.st_size
+            latest = max(latest, st.st_mtime)
+            digest.update(f"{tag}:{rel}\0{st.st_size}\0{st.st_mtime_ns}\0{st.st_ctime_ns}\n".encode())
     return latest, count, total, digest.hexdigest()
 
 

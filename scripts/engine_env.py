@@ -41,9 +41,30 @@ _envfile_cache: dict[str, str] = {}
 _envfile_sig: tuple = ()
 
 ENV_ENV_FILE = "ARGO_ENV_FILE"
+ENV_USER_ENGINES_DIR = "ARGO_USER_ENGINES_DIR"
 ENV_XDG_CONFIG = "XDG_CONFIG_HOME"
 ENV_APPDATA = "APPDATA"
 _LEGACY_ENVFILE = "~/.config/argo/env"
+_LEGACY_USER_ENGINES_DIR = "~/.config/argo/engines"
+
+
+def user_engines_dir(env: "os._Environ[str] | dict[str, str] | None" = None,
+                     platform: str | None = None) -> Path:
+    """用户级外置引擎目录（仓库外真源，升级不冲突、CLI/MCP/DSH/AGY 共读）。
+
+    解析顺序与 `_envfile_paths` 同口径：
+      1. ARGO_USER_ENGINES_DIR（显式指定，测试隔离与自定义目录用）
+      2. 平台配置根 / argo / engines（Windows: %APPDATA%\\argo\\engines；POSIX: $XDG_CONFIG_HOME/argo/engines）
+      3. ~/.config/argo/engines
+    """
+    env_map = os.environ if env is None else env
+    explicit = str(env_map.get(ENV_USER_ENGINES_DIR) or "").strip()
+    if explicit:
+        return Path(os.path.expanduser(explicit))
+    root = _platform_config_root(env=env_map, platform=platform)
+    if root is not None:
+        return root / "argo" / "engines"
+    return Path(os.path.expanduser(_LEGACY_USER_ENGINES_DIR))
 
 
 def _platform_config_root(env: "os._Environ[str] | dict[str, str] | None" = None,

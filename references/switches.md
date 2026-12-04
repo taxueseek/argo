@@ -7,7 +7,7 @@
 > 142 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 
-### 能力开关（45）
+### 能力开关（46）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -27,6 +27,7 @@
 | `ARGO_ENABLE_ENGINES` | 临时强行启用的引擎名单（逗号分隔） | 覆盖 config.yaml 的禁用状态 |
 | `ARGO_ENGINE_HTTP_CLIENT` | HttpClient 渐进增强层（UA 轮换/自适应节流/重试） | 默认开；=0 回退 urllib 保底 |
 | `ARGO_ENV_FILE` | 单一配置真源文件的绝对路径 | 默认读取 ~/.config/argo/env；指定时只读此文件不做合并 |
+| `ARGO_USER_ENGINES_DIR` | 用户级自定义外置引擎目录的绝对路径 | 默认读取 ~/.config/argo/engines（Windows 为 %APPDATA%\argo\engines），优先级高于仓库 engines/specs/ |
 | `ARGO_FULLTEXT` | 网页抓取全文持久化存档开关 | 随 CLI --full 默认开启；=0 关闭存档 |
 | `ARGO_HTTP_POOL` | HTTP keep-alive 连接池 | 默认开，同主机复用 TCP+TLS；=0 每次新建连接（对拍/应急用） |
 | `ARGO_IDENTITY_MEMORY` | 客户端身份识别持久化记忆 | 默认开；=0 关闭 |

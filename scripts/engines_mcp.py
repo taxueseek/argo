@@ -168,6 +168,16 @@ class _HttpChannel:
         })
         self._request("notifications/initialized", notify=True)
 
+    def list_tools(self) -> list[dict[str, Any]]:
+        obj = self._request("tools/list", {})
+        if obj is None:
+            raise RuntimeError("MCP tools/list returned empty response")
+        if obj.get("error"):
+            err = obj["error"]
+            raise RuntimeError(f"MCP tools/list error: {err.get('code')} {err.get('message', '')[:200]}")
+        tools = (obj.get("result") or {}).get("tools")
+        return [t for t in tools if isinstance(t, dict)] if isinstance(tools, list) else []
+
     def call_tool(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
         obj = self._request("tools/call", {"name": tool, "arguments": arguments})
         if obj is None:
@@ -265,6 +275,19 @@ class _StdioChannel:
         }, notify=False)
         self._next_id += 1
         self._exchange({"jsonrpc": "2.0", "method": "notifications/initialized"}, notify=True)
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        self._next_id += 1
+        obj = self._exchange({
+            "jsonrpc": "2.0", "id": self._next_id, "method": "tools/list", "params": {},
+        }, notify=False)
+        if obj is None:
+            raise RuntimeError("MCP tools/list returned empty response")
+        if obj.get("error"):
+            err = obj["error"]
+            raise RuntimeError(f"MCP tools/list error: {err.get('code')} {err.get('message', '')[:200]}")
+        tools = (obj.get("result") or {}).get("tools")
+        return [t for t in tools if isinstance(t, dict)] if isinstance(tools, list) else []
 
     def call_tool(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
         self._next_id += 1

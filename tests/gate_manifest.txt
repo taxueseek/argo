@@ -45,6 +45,7 @@ tests/test_engine_budget.py
 tests/test_engine_budget_edges.py
 tests/test_engine_catalog.py
 tests/test_engine_fingerprint_health.py
+tests/test_engine_probe_adapt.py
 tests/test_engine_states.py
 tests/test_env_alias_consistency.py
 tests/test_env_binding_gate.py

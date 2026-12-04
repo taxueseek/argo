@@ -104,3 +104,10 @@ clients:
     detect_win32: [AppData/Roaming/Code/User/globalStorage/rooveterinaryinc.roo-cline]
     detect_linux: [.config/Code/User/globalStorage/rooveterinaryinc.roo-cline]
 
+  - id: antigravity
+    name: Antigravity
+    config_path: .gemini/config/mcp_config.json
+    servers_key: mcpServers
+    format: json
+    detect: [.gemini/config, .gemini/antigravity]
+
