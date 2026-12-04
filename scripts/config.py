@@ -660,13 +660,15 @@ _routable_memo: tuple[tuple, float, dict[str, dict[str, Any]]] | None = None
 
 
 def _routable_memo_key(envfile_sig: tuple, stamp: float) -> tuple:
-    """memo 失效键：config 综合 mtime + env 文件签名 + 进程内引擎开关 + PATH。"""
+    """memo 失效键。隔离指纹必须在键里：memo 窗口可长于隔离缓存的 1 s。"""
+    from source_lifecycle import state_stamp
     return (
         stamp,
         envfile_sig,
         os.environ.get("ARGO_ENABLE_ENGINES", ""),
         os.environ.get("ARGO_DISABLE_ENGINES", ""),
         os.environ.get("PATH", ""),
+        state_stamp(),
     )
 
 
@@ -675,14 +677,12 @@ def get_engines(config: dict[str, Any] | None = None,
                 routable_only: bool = False) -> dict[str, dict[str, Any]]:
     """返回启用的引擎配置字典。
 
-    routable_only=True 时额外过滤：
-      - ARGO_ENABLE/DISABLE_ENGINES
-      - 缺 API Key
-      - admission blocked
+    routable_only=True 时额外过滤：env 白黑名单、缺 API Key、admission blocked、
+    源生命周期隔离、explicit_only（逐项判据见 _routable_filter）。
 
     不带 config 调用时结果按 1s 时窗记忆化（键含 config_stamp / env 文件
-    签名 / 进程内引擎开关，详见 _routable_memo 注释）；显式传 config 则
-    逐次精确过滤。ARGO_ADMISSION_TTL_S=0 时 memo 一并关闭。
+    签名 / 进程内引擎开关 / 隔离状态指纹，详见 _routable_memo 注释）；
+    显式传 config 则逐次精确过滤。ARGO_ADMISSION_TTL_S=0 时 memo 一并关闭。
     """
     global _routable_memo
     if config is None and routable_only:
@@ -726,7 +726,8 @@ def get_engines(config: dict[str, Any] | None = None,
 
 
 def _routable_filter(result: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """逐引擎可路由过滤（env 白黑名单 → 密钥就绪 → 未被准入拉黑 → explicit_only）。
+    """逐引擎可路由过滤（env 白黑名单 → 密钥就绪 → 未被准入拉黑
+    → 未被源生命周期隔离 → explicit_only）。
 
     explicit_only 这道是 2026-10-19 补的契约收口：spec 声明「不进自动路由，
     只等显式 --engine」，engine_status 的 routable 判定一直排除它，两边注释
@@ -738,23 +739,27 @@ def _routable_filter(result: dict[str, dict[str, Any]]) -> dict[str, dict[str, A
     并行调起来扣费。声明是 spec 对路由器的承诺，在候选池的生产者一处兑现，
     好过在每个消费路径各判一次（漏一条就是一个新泄漏路径）。
     显式 --engine 路径不经 enabled，不受影响。
+
+    隔离这道是 2026-12-04 补的：`source_lifecycle` 建立隔离状态后原本只有
+    `engine_status` 读它，路由侧不读——连续两次契约失败的源仍会进 combo
+    （白占一个并行槽位并拉长尾部等待）。同在候选池生产者一处兑现。
     """
     from engine_env import is_engine_allowed_by_env, env_ready
     from engine_admission import is_blocked, _default_admission_dir
+    from source_lifecycle import filter_quarantined
     adm_dir = _default_admission_dir()
+    quarantined = set(result) - set(filter_quarantined(result))
     filtered: dict[str, dict[str, Any]] = {}
     for name, spec in result.items():
-        if not is_engine_allowed_by_env(name):
+        if not is_engine_allowed_by_env(name) or not env_ready(name, spec):
             continue
-        if not env_ready(name, spec):
+        if name in quarantined:
             continue
         try:
             blocked = is_blocked(name, _adm_dir=adm_dir)
         except TypeError:
             blocked = is_blocked(name)
-        if blocked:
-            continue
-        if spec.get("explicit_only"):
+        if blocked or spec.get("explicit_only"):
             continue
         filtered[name] = spec
     return filtered

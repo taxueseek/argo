@@ -820,9 +820,18 @@ def route_query(query: str, engine_override: str = "auto",
     # memo（真实环境全量过滤 13ms/次，连调多次成主热点；2026-09-30 修）。
     # 不包 try/except TypeError：兼容层死代码，改坏签名须显式报错。
     enabled = set(get_engines(routable_only=True).keys())
-    # 若过滤过狠导致空集，回退到非 explicit_only 的 enabled 集
+    # 若过滤过狠导致空集，回退到非 explicit_only 的 enabled 集。
+    # 隔离源仍排除在外：这条回退是为了「全都没配密钥」这类正常场景不至于
+    # 无源可用，不是为了把已隔离的源放回来——回退本身若把 quarantine 撤销，
+    # 隔离就永远拦不住（全隔离时 enabled 恰好为空，正是最该拦住的时候）。
+    # 回退后仍为空则由下游的 combo 兜底接管（最终落 anysearch）。
     if not enabled:
-        enabled = {k for k, s in get_engines().items() if not s.get("explicit_only")}
+        from source_lifecycle import quarantined_engines
+        quarantined = quarantined_engines()
+        enabled = {
+            k for k, s in get_engines().items()
+            if not s.get("explicit_only") and k not in quarantined
+        }
     quota_mgr = get_quota_manager()  # 预算过滤 + auto/deep 硬耗尽剔除（fail-open）
     if mode in ("fast", "budget"):
         enabled = {e for e in enabled if quota_mgr.is_available(e, mode=mode)}

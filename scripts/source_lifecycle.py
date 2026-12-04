@@ -24,6 +24,12 @@ _LOG = logging.getLogger("unified_search")
 _CACHE_LOCK = threading.Lock()
 _CACHE_KEY: tuple[str, int, int] | None = None
 _CACHE_STATE: dict[str, Any] | None = None
+# 隔离集合的进程内 TTL 记忆（供路由热路径逐引擎判定）。
+# 逐次 load_state() 是「stat + 深拷贝」，实测 45 µs/次；一次路由要对 3–6 个
+# 候选各问一次，白付 0.2–0.3 ms。TTL 与 admission 读缓存默认值同源（1 s），
+# 写路径主动失效，所以本进程内的 canary 结果立即可见，跨进程最多慢 1 s。
+_QUAR_CACHE: tuple[str, float, frozenset[str]] | None = None
+_QUARANTINE_TTL_S = 1.0
 
 
 def _state_path() -> Path:
@@ -70,7 +76,7 @@ def load_state() -> dict[str, Any]:
 
 
 def _save_unlocked(state: dict[str, Any]) -> None:
-    global _CACHE_KEY, _CACHE_STATE
+    global _CACHE_KEY, _CACHE_STATE, _QUAR_CACHE
     from argo_paths import atomic_write_json
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,10 +84,13 @@ def _save_unlocked(state: dict[str, Any]) -> None:
     stat = path.stat()
     _CACHE_KEY = (str(path), stat.st_mtime_ns, stat.st_size)
     _CACHE_STATE = json.loads(json.dumps(state, ensure_ascii=False))
+    # 写路径立即失效隔离集合的记忆：canary 刚隔离/恢复的源不该在本进程内
+    # 再被路由选中或继续排除 1 秒。
+    _QUAR_CACHE = None
 
 
 def reset_state() -> None:
-    global _CACHE_KEY, _CACHE_STATE
+    global _CACHE_KEY, _CACHE_STATE, _QUAR_CACHE
     with _CACHE_LOCK:
         try:
             _state_path().unlink(missing_ok=True)
@@ -89,6 +98,7 @@ def reset_state() -> None:
             _LOG.warning("source lifecycle reset failed: %s", exc)
         _CACHE_KEY = None
         _CACHE_STATE = _empty_state()
+        _QUAR_CACHE = None
 
 
 def canary_tier(spec: dict[str, Any]) -> str:
@@ -136,15 +146,57 @@ def lifecycle_status(engine: str) -> dict[str, Any]:
     })
 
 
+def state_stamp() -> tuple[int, int]:
+    """隔离状态的持久化指纹（mtime_ns, size），供上层缓存失效判据。
+
+    上层（config 的 routable memo）按它判断「隔离集合是否变过」；文件不存在
+    返回 (0, 0)，与首次创建后不同，因此首次写入必然触发重算。
+    """
+    try:
+        st = _state_path().stat()
+    except OSError:
+        return (0, 0)
+    return (st.st_mtime_ns, st.st_size)
+
+
 def is_quarantined(engine: str) -> bool:
-    return lifecycle_status(engine).get("state") == "quarantined"
+    return engine in quarantined_engines()
 
 
 def quarantined_engines() -> set[str]:
-    return {
-        name for name, row in load_state()["engines"].items()
-        if row.get("state") == "quarantined"
-    }
+    """当前被隔离（连续契约失败 ≥2）的引擎集合。
+
+    路由准入每决策要问 3–6 次「这个候选能不能用」，所以这里按 1 s TTL 记忆
+    一次集合，而不是每次读盘。写路径（record_result / restore_engine /
+    reset_state）都会失效本缓存，本进程内不陈旧；跨进程边界最多 1 s，与
+    admission 读缓存同一口径。
+    """
+    global _QUAR_CACHE
+    path = str(_state_path())
+    now = time.monotonic()
+    cached = _QUAR_CACHE
+    if cached is not None and cached[0] == path and now - cached[1] < _QUARANTINE_TTL_S:
+        return set(cached[2])
+    rows = load_state()["engines"]
+    names = frozenset(
+        name for name, row in rows.items() if row.get("state") == "quarantined"
+    )
+    _QUAR_CACHE = (path, now, names)
+    return set(names)
+
+
+def filter_quarantined(engines: Iterable[str]) -> list[str]:
+    """从候选名单里摘掉隔离源（顺序不变）。
+
+    路由侧的唯一入口：读失败按「无隔离」返回原名单（fail-open），与
+    engine_status 的读失败口径一致——一次磁盘异常不该让全部源退出路由。
+    """
+    names = list(engines)
+    try:
+        bad = quarantined_engines()
+    except Exception:
+        return names
+    return [e for e in names if e not in bad]
 
 
 def record_result(engine: str, ok: bool | None, reason: str = "") -> dict[str, Any]:

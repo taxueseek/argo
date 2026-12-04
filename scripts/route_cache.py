@@ -113,6 +113,15 @@ def _route_state_fingerprint() -> str:
         parts.append("cb=" + ",".join(sorted(get_breaker().auto_disabled())))
     except Exception:
         return ""
+    # 源隔离集合与 cb 同类：都是「哪些源当前不可路由」的派生集合，与 mtime
+    # 无关。不进指纹的后果是实测过的：隔离某源后，1 小时内（_ROUTE_CACHE_TTL_S）
+    # 的重复查询仍会从缓存里拿到包含该源的 combo。取派生集合而不是文件指纹，
+    # 理由同 cb——没有隔离时它是空集常量，不会让缓存无谓失效。
+    try:
+        from source_lifecycle import quarantined_engines
+        parts.append("q=" + ",".join(sorted(quarantined_engines())))
+    except Exception:
+        return ""
     # 路由旋钮的 env 覆盖必须参与指纹：否则「设了 ARGO_GENERAL_FALLBACK_LEAD
     # 却因缓存命中不生效」，逃生开关与 A/B 臂都变成摆设（2026-10-21 实测踩中）。
     # LEGACY 是同一类开关（改通用兜底链的成员），一并入指纹，避免只修一个入口。

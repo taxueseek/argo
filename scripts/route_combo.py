@@ -217,7 +217,7 @@ def is_engine_routable(
     lang: str = "",
     specs: dict | None = None,
 ) -> bool:
-    """单一引擎路由准入谓词：统一收口 enabled / 依赖 / 熔断 / 配额硬耗尽 / 死源 / 语言可达。"""
+    """单一引擎路由准入谓词：统一收口 enabled / 依赖 / 熔断 / 配额硬耗尽 / 死源 / 语言可达 / 源隔离。"""
     if enabled is not None and engine_id not in enabled:
         return False
     if check_deps and not _dep_ready(engine_id, specs):
@@ -230,7 +230,10 @@ def is_engine_routable(
         return False
     if check_hard_down and _hard_down_blocked(engine_id):
         return False
-    return True
+    # 隔离（连续 2 次契约失败）必须在谓词里判，不能只靠候选池过滤：
+    # TF-IDF 注入 / 语言补充 / 槽位回填 / 空兜底都在候选池之外追加引擎。
+    from source_lifecycle import is_quarantined
+    return not is_quarantined(engine_id)
 
 
 def backfill_after_breaker(combo: list[str], enabled: set[str],

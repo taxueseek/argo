@@ -287,8 +287,20 @@ def candidate_allowed(engine: str, enabled: set[str], mode: str) -> bool:
     两条通用路径都要用这一处判据：`rank_general_candidates` 的池过滤，
     以及 `tfidf_lead_combo` 的最终 `out` 过滤。后者的 `if e in enabled`
     曾把 paid 候选单独丢掉——池排序里有它，组合装配时又被剔掉。
+
+    隔离判定必须覆盖付费白名单分支：付费候选绕开 enabled 直接进池，只靠
+    候选池生产者的过滤会漏掉「付费源被隔离后仍被插入」那条路径。隔离状态
+    读不到按未隔离处理（fail-open），与 `_usable` 的 quota 口径一致。
     """
-    return engine in enabled or _paid_candidate_allowed(engine, mode)
+    if engine in enabled:
+        return True
+    if not _paid_candidate_allowed(engine, mode):
+        return False
+    try:
+        from source_lifecycle import is_quarantined
+        return not is_quarantined(engine)
+    except Exception:
+        return True
 
 
 def rank_general_candidates(

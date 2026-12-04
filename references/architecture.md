@@ -181,7 +181,19 @@ Python 运行时校验位于 `scripts/search_outcome.py`，DSH 插件校验位�
 `scripts/source_lifecycle.py` 维护 `<state>/source_lifecycle.json`，统一记录源的
 active / quarantined 状态、连续契约失败数与最近探活结果。`scripts/source_canary.py`
 负责 T0 每日全量、T1 七日轮转、T2 按月或按需探活；连续 2 次契约失败自动隔离，
-真实 canary 成功或手动 restore 后恢复。`engine_status.py` 与路由可用性读取同一份状态。
+真实 canary 成功或手动 restore 后恢复。
+
+隔离状态在四个读点生效，缺任一处都会让隔离形同虚设：
+
+1. `config._routable_filter` —— 自动路由候选池的生产者，一处收口掉绝大多数路径；
+2. `route_combo.is_engine_routable` —— 候选池之外追加引擎的四条路径（TF-IDF 注入、
+   语言补充、槽位回填、空兜底）；
+3. `route.route_query` 的空集回退 —— 回退不得把隔离源放回 `enabled`；
+4. `route_cache._route_state_fingerprint` —— 隔离集合进路由缓存指纹，否则 1 小时
+   内的重复查询会从缓存拿到含隔离源的旧 combo。
+
+隔离集合按 1 s TTL 进程内记忆，写路径主动失效；读失败一律按「未隔离」处理
+（fail-open），与 `engine_status` 同一口径。
 
 ## 输出 JSON Schema
 
