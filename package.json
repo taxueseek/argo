@@ -27,6 +27,7 @@
     "argo-search": "bin/argo.js"
   },
   "files": [
+    ".python-version",
     "bin/",
     "scripts/",
     "config.yaml",

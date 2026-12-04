@@ -91,7 +91,7 @@
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 
-### 行为调参（40）
+### 行为调参（45）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -135,6 +135,11 @@
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |
 | `ARGO_TOOL_CALL_COALESCE` | MCP 工具并发单飞合并（single-flight）开关 | 默认 1（同一毫秒内相同请求合并执行）；=0 关闭 |
+| `ARGO_PROFILE` | `bin/argo.js` 托管 `uv` 环境档位（`fast` 含 `curl_cffi`/`rapidfuzz`，`core` 仅 `pyyaml`） | 默认 `fast`；离线或轮子不支持时自动降级 `core` |
+| `ARGO_NO_RUNTIME_CACHE` | 关闭 `bin/argo.js` 持久化运行时解析缓存，强制每次重新探测 | 默认开运行时缓存（命中 <0.1ms）；=1 关闭 |
+| `ARGO_NO_MANAGED_VENV` | 关闭 `bin/argo.js` 通过 `uv` 自动创建持久化 `uv-venv` 托管环境 | 默认开托管自举；=1 关闭，退回系统 Python 或 `uv run` |
+| `ARGO_UV_BOOTSTRAP_TIMEOUT_MS` | `bin/argo.js` 通过 `uv` 创建虚拟环境与安装 `core` 依赖的超时（毫秒） | 默认 45000；超时后回落兼容环境并写入 24h 冷却 |
+| `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
 
 ### 路径与数据位置（13）
 

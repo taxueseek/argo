@@ -37,7 +37,7 @@ def _code_switches() -> set[str]:
     遍历范围沿用原口径（scripts/ + bin/argo），`__pycache__` 显式跳过。
     """
     out: set[str] = set()
-    targets = [REPO / "scripts", REPO / "bin" / "argo"]
+    targets = [REPO / "scripts", REPO / "bin" / "argo", REPO / "bin" / "argo.js"]
     for target in targets:
         files = [target] if target.is_file() else sorted(target.rglob("*.py"))
         for f in files:
@@ -47,8 +47,10 @@ def _code_switches() -> set[str]:
                 text = f.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            out.update(re.findall(r'"ARGO_[A-Z_0-9]+"', text))
-    return {m.strip('"') for m in out}
+            out.update(m.strip('"') for m in re.findall(r'"ARGO_[A-Z_0-9]+"', text))
+            if f.suffix == ".js":
+                out.update(re.findall(r'\benv\.(ARGO_[A-Z_0-9]+)\b', text))
+    return out
 
 
 def _dispatch_commands() -> set[str]:
