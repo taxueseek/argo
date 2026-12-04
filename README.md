@@ -151,6 +151,19 @@ Search engines optimize for clicks; agents need **verifiable facts**. Argo score
 
 ---
 
+## Security &amp; Privacy by Default
+
+Web retrieval touches untrusted pages and third-party endpoints. Argo enables five practical safeguards out of the box:
+
+- **No plaintext secrets or PII leaks**: API keys live in `~/.config/argo/env` (`0600`), logs and errors automatically scrub secrets and PII, and `--from-curl` / custom HTTP probes convert auth headers into `{ARGO_*_API_KEY}` placeholders instead of storing raw tokens.
+- **SSRF protection**: All HTTP search, fetch, and Streamable HTTP MCP calls block `localhost`, private networks, and cloud metadata endpoints by default.
+- **Prompt-injection isolation**: Search snippets and fetched pages run through fail-closed content-security checks; text outside the delivery window is never archived or exposed to offset reads.
+- **Safe defaults for high-privilege &amp; custom extensions**: Private URL access, recompute execution, and login-session `ego-search` are off by default; custom API/MCP specs live outside the repo in `~/.config/argo/engines/` (`0600`, `explicit_only: true`) so upgrades stay clean and unverified sources never enter automatic routing.
+
+See [docs/SECURITY.md](docs/SECURITY.md) for the full security model, controls, and history.
+
+---
+
 ## AI Search &amp; Sub-skills
 
 ### Skills &amp; Internal Modules
