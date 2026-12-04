@@ -76,6 +76,7 @@ CJK_STOPCHARS: frozenset[str] = frozenset(
 
 _WORD_RE = None
 _CJK_RUN_RE = None
+_LEGACY_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
 
 
 def relevance_units(text: str) -> list[str]:
@@ -305,10 +306,8 @@ def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
     if not relevance_v2_enabled():
         # 逃生门：旧单字覆盖率。注意调用方需相应地传单字集合
         # （见 search_rank.local_five_dim_rerank 的开关分支）。
-        t_tokens = set(re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
-                       .findall((title or "").lower()))
-        s_tokens = set(re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
-                       .findall((snippet or "").lower()))
+        t_tokens = set(_LEGACY_TOKEN_RE.findall((title or "").lower()))
+        s_tokens = set(_LEGACY_TOKEN_RE.findall((snippet or "").lower()))
         title_cov = len(query_units & t_tokens) / len(query_units)
         snip_cov = len(query_units & s_tokens) / len(query_units)
         return round(min(1.0, 0.65 * title_cov + 0.35 * snip_cov), 4)

@@ -16,6 +16,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 USAGE = (REPO / "references" / "usage.md").read_text(encoding="utf-8")
+_SWITCHES_PATH = REPO / "references" / "switches.md"
+SWITCHES = _SWITCHES_PATH.read_text(encoding="utf-8") if _SWITCHES_PATH.is_file() else USAGE
 BIN_ARGO = (REPO / "bin" / "argo").read_text(encoding="utf-8")
 
 
@@ -76,16 +78,16 @@ class TestUsageDocCommands(unittest.TestCase):
 class TestUsageDocSwitches(unittest.TestCase):
     def test_doc_switches_exist_in_code(self):
         code_vars = _code_switches()
-        doc_vars = set(re.findall(r"ARGO_[A-Z_0-9]+", USAGE))
+        doc_vars = set(re.findall(r"ARGO_[A-Z_0-9]+", USAGE + "\n" + SWITCHES))
         phantom = doc_vars - code_vars
         self.assertEqual(phantom, set(),
-                         f"usage.md 写了代码里不存在的开关：{phantom}")
+                         f"usage.md / switches.md 写了代码里不存在的开关：{phantom}")
 
     def test_switch_table_covers_code_vars(self):
         """代码新增开关必须入表（总表节双向锁定，防表外漂移）。"""
         code_vars = _code_switches()
-        m = re.search(r"## 功能开关总表.*?(?=\n## |\Z)", USAGE, re.S)
-        self.assertIsNotNone(m, "usage.md 缺「功能开关总表」节")
+        m = re.search(r"## 功能开关总表.*?(?=\n## |\Z)", SWITCHES, re.S)
+        self.assertIsNotNone(m, "switches.md 缺「功能开关总表」节")
         table_vars = set(re.findall(r"ARGO_[A-Z_0-9]+", m.group(0)))
         self.assertEqual(code_vars - table_vars, set(),
                          f"代码有但总表未收录（表是唯一事实）：{code_vars - table_vars}")
@@ -97,8 +99,8 @@ class TestUsageDocSwitches(unittest.TestCase):
         标题，而标题数字不在双向锁定射程内（门禁只查集合成员）。计数是
         给人看的第一眼承诺，错它比少一行更难察觉（读者会以为自己看漏了）。
         """
-        m = re.search(r"## 功能开关总表.*?(?=\n## |\Z)", USAGE, re.S)
-        self.assertIsNotNone(m, "usage.md 缺「功能开关总表」节")
+        m = re.search(r"## 功能开关总表.*?(?=\n## |\Z)", SWITCHES, re.S)
+        self.assertIsNotNone(m, "switches.md 缺「功能开关总表」节")
         bad = []
         for sec in re.split(r"\n### ", m.group(0))[1:]:
             title = sec.split("\n")[0]

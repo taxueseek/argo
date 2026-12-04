@@ -28,7 +28,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_MD = ROOT / "AGENTS.md"
-USAGE_MD = ROOT / "references" / "usage.md"
+_SWITCHES_MD = ROOT / "references" / "switches.md"
+USAGE_MD = _SWITCHES_MD if _SWITCHES_MD.is_file() else (ROOT / "references" / "usage.md")
 
 # 这些前缀的不是文件路径，是命令或变量名。
 _NON_PATH_PREFIXES = ("http", "ARGO_", "pytest ", "bash ", "python3 ",

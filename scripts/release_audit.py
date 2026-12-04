@@ -44,7 +44,7 @@ def _ver_tuple(ver: str) -> tuple[int, int, int]:
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args], cwd=root, capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
+        encoding="utf-8", errors="replace", timeout=60,
     )
 
 

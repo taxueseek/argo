@@ -127,6 +127,7 @@ def _load_yaml(text: str) -> dict[str, Any]:
 _config_cache: dict[str, Any] | None = None
 _config_mtime: float = 0.0
 _config_load_error: str | None = None
+_warned_missing_yaml: bool = False
 
 
 def _expand_value(value: Any) -> Any:
@@ -577,12 +578,16 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
             base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG))))
             _config_cache = _merge_external_engines(base)
     except ImportError as e:
+        global _warned_missing_yaml
         _config_load_error = str(e)
-        import sys as _sys
-        print(f"[unified-search] PyYAML 未安装，使用内置默认配置。安装：pip install pyyaml。原因：{e}", file=_sys.stderr)
+        if not _warned_missing_yaml:
+            _warned_missing_yaml = True
+            import sys as _sys
+            print(f"[unified-search] PyYAML 未安装，使用内置默认配置。安装：pip install pyyaml。原因：{e}", file=_sys.stderr)
         if _config_cache is None:
             base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG))))
             _config_cache = _merge_external_engines(base)
+        _config_mtime = combined_mtime
         return _config_cache
     except Exception as e:
         _config_load_error = str(e)

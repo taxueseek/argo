@@ -74,7 +74,7 @@ def _run_template(tid: str, adds: list[str], dry_run: bool,
 
     argv = [sys.executable, os.path.join(SCRIPTS_DIR, script)]
     argv += defaults + [query] + forwarded
-    proc = subprocess.run(argv, encoding="utf-8", errors="replace")
+    proc = subprocess.run(argv, encoding="utf-8", errors="replace", timeout=120)
     return proc.returncode
 
 

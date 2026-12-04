@@ -133,7 +133,7 @@ def commit_code_diff_paths(rev: str) -> list[str]:
     """列出某提交改动的文件路径（读不到该提交时返回空，调用方自行定夺）。"""
     r = subprocess.run(
         ["git", "-C", str(ROOT), "show", "--name-only", "--pretty=format:", rev],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     if r.returncode != 0:
         return []
     return [ln for ln in r.stdout.splitlines() if ln.strip()]
@@ -166,7 +166,7 @@ def check(text: str) -> dict:
 def _read_git_message(ref: str) -> str | None:
     r = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%B", ref],
                        capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", timeout=30)
     return r.stdout if r.returncode == 0 else None
 
 

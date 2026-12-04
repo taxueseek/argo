@@ -251,7 +251,7 @@ def git_changed_files(*, staged: bool = False, diff_ref: str | None = None, root
         cmd = ["git", "status", "--porcelain"]
     proc = subprocess.run(
         cmd, cwd=str(root), capture_output=True, text=True,
-        encoding="utf-8", errors="replace", check=False,
+        encoding="utf-8", errors="replace", check=False, timeout=30,
     )
     if proc.returncode != 0:
         return []
@@ -316,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *selected],
         cwd=str(ROOT),
         check=False,
+        timeout=600,
     )
     return proc.returncode
 

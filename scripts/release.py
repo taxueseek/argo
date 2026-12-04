@@ -218,7 +218,7 @@ def content_problems(root: Path, ver: str) -> list[str]:
 def catalog_stale(root: Path) -> str:
     r = subprocess.run(
         [sys.executable, str(root / "scripts" / "gen_engine_catalog.py"), "--check"],
-        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if r.returncode == 0:
         return ""
     out = (r.stdout + r.stderr).strip()
@@ -233,7 +233,7 @@ def readme_art_stale(root: Path) -> str:
         return ""
     r = subprocess.run(
         [sys.executable, str(script), "--check"],
-        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if r.returncode == 0:
         return ""
     return (r.stdout + r.stderr).strip() or "assets/readme/*.svg 过期，请跑 python3 scripts/gen_readme_art.py"
@@ -255,7 +255,7 @@ def check(root: Path = ROOT) -> list[str]:
 
 # ── git 前置 ────────────────────────────────────────────────────────────────
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
 
 
 def _is_git_repo(root: Path) -> bool:
@@ -293,7 +293,7 @@ def bump(root: Path, new: str, dry: bool = False, force_branch: bool = False,
 def _npm_version_exists(pkg: str, ver: str) -> bool:
     r = subprocess.run(
         ["npm", "view", f"{pkg}@{ver}", "version", f"--registry={NPM_REGISTRY}"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
     )
     return r.returncode == 0
 
@@ -313,7 +313,7 @@ def _npm_publish(root: Path, cwd_rel: str, pkg: str, ver: str, extra: list[str])
         return
     r = subprocess.run(
         ["npm", "publish", f"--registry={NPM_REGISTRY}", *extra],
-        cwd=root / cwd_rel, text=True, encoding="utf-8", errors="replace",
+        cwd=root / cwd_rel, text=True, encoding="utf-8", errors="replace", timeout=180,
     )
     if r.returncode != 0:
         raise ReleaseError(f"npm publish {pkg} 失败（退出码 {r.returncode}）")
@@ -324,7 +324,7 @@ def _wait_npm(pkg: str, ver: str, timeout: int) -> bool:
     while time.time() - start < timeout:
         r = subprocess.run(
             ["npm", "view", pkg, "dist-tags.latest", f"--registry={NPM_REGISTRY}"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         if r.stdout.strip() == ver:
             print(f"  - {pkg} latest = {ver}（{int(time.time() - start)}s）")
@@ -339,7 +339,7 @@ def _wait_release(ver: str, timeout: int) -> str:
     while time.time() - start < timeout:
         r = subprocess.run(
             ["gh", "release", "view", f"v{ver}", "--json", "url,assets"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace")
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         if r.returncode == 0:
             data = json.loads(r.stdout)
             assets = ", ".join(a["name"] for a in data.get("assets", []))
@@ -369,7 +369,7 @@ def publish(root: Path, new: str, yes: bool = False, skip_tests: bool = False,
         raise ReleaseError("发布是对外动作，确认后加 --yes 重跑：\n  - " + "\n  - ".join(plan))
 
     if not skip_tests:
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=root, text=True, encoding="utf-8", errors="replace")
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=root, text=True, encoding="utf-8", errors="replace", timeout=600)
         if r.returncode != 0:
             raise ReleaseError("pytest 未过，已停止")
 

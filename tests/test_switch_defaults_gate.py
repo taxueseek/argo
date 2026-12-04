@@ -44,7 +44,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
-USAGE = (ROOT / "references" / "usage.md").read_text(encoding="utf-8")
+_SWITCHES_PATH = ROOT / "references" / "switches.md"
+USAGE = (_SWITCHES_PATH if _SWITCHES_PATH.is_file() else ROOT / "references" / "usage.md").read_text(encoding="utf-8")
 PRECOMMIT = (ROOT / "scripts" / "pre-commit").read_text(encoding="utf-8")
 
 # 数值提取：抓完整数字（含小数），允许紧跟单位字母（1.5s / 0.25）。

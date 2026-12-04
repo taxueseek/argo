@@ -528,8 +528,12 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
     """
     if spec is None:
         try:
-            from engines import get_engine_spec
-            spec = get_engine_spec(engine_id)
+            engines_mod = sys.modules.get("engines")
+            if engines_mod is not None and hasattr(engines_mod, "get_engine_spec"):
+                spec = engines_mod.get_engine_spec(engine_id)
+            else:
+                from config import get_engines, load_config
+                spec = get_engines(load_config()).get(engine_id)
         except Exception:
             spec = None
     spec = spec or {}
