@@ -140,6 +140,26 @@ class TestLoopRerank(unittest.TestCase):
             self.assertGreaterEqual(item["rerank_dims"]["relevance"], 0.0)
             self.assertLessEqual(item["rerank_dims"]["relevance"], 1.0)
 
+    def test_zero_scores_early_exit_skips_tokenization_and_dedupes_repeated_texts(self) -> None:
+        """全零 1-pass 分数直接早退零分词；重复标题/空摘要单次调用内只切一次词。"""
+        calls = 0
+
+        def counting_units(text: str) -> list[str]:
+            nonlocal calls
+            calls += 1
+            return rank_signals.relevance_units(text)
+
+        # 全零分：必须 0 次分词直接早退
+        docs_zero = [("alpha title", "beta snippet")] * 6
+        out = loop_rerank.refine_relevance_scores(docs_zero, [0.0] * 6, {"zzz"}, counting_units)
+        self.assertEqual(out, [0.0] * 6)
+        self.assertEqual(calls, 0)
+
+        # 重复文本：5 篇文档共享相同空摘要与重复标题，调用次数远小于 2 * n_docs = 10
+        docs_dup = [("same title", ""), ("same title", ""), ("other title", ""), ("other title", ""), ("third", "")]
+        loop_rerank.refine_relevance_scores(docs_dup, [0.9, 0.8, 0.7, 0.2, 0.1], {"q"}, counting_units)
+        self.assertEqual(calls, 4)  # 仅 3 个不重复标题 + 1 个空串
+
 
 if __name__ == "__main__":
     unittest.main()

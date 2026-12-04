@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""loop_rerank.py — 进程内双遍对比重排（Loop-Rerank + LoopCD，默认关闭）。
+"""loop_rerank.py — 进程内双遍对比重排（Loop-Rerank + LoopCD，默认开启）。
 
 原理（借鉴 Recurrent Depth / LoopCD 的两遍精炼机制）：
   - Pass 1：完全冻结既有 1-pass 相关性算子（覆盖率或 BM25），不改动原逻辑；
@@ -9,7 +9,7 @@
     （实测单查询额外开销 < 1 ms）。
 
 开关：
-  - `ARGO_LOOP_RERANK=1` 开启（默认关闭，关时 1-pass 逐位等同既有行为）。
+  - `ARGO_LOOP_RERANK` 默认开启（`=0` 关闭，关时 1-pass 逐位等同既有行为）。
   - 285 条 BEIR 人工 qrels 实测（scifact_bm25_120 / scifact_overlap_120 /
     nfcorpus_overlap_150 × general/academic 6 组）：6/6 组 nDCG@10 全正增益
     （general 最高 +4.48 pts，academic 在 BM25 之上再涨 +2.09 pts），开销 < 1 ms/q。
@@ -64,23 +64,43 @@ def refine_relevance_scores(
     if n_docs < _MIN_POOL or lam <= 0.0 or len(base_scores) != n_docs:
         return list(base_scores)
 
-    doc_tfs: list[Counter[str]] = []
-    df: Counter[str] = Counter()
-    for title, snippet in docs:
-        counts: Counter[str] = Counter(unit_fn(snippet))
-        for u in unit_fn(title):
-            counts[u] += 2
-        doc_tfs.append(counts)
-        for u in counts:
-            df[u] += 1
-
+    # 先判 Top-K 是否全零：零分池无需任何分词，直接 O(n) 早退
     order = sorted(range(n_docs), key=lambda i: base_scores[i], reverse=True)
     top_idx = [i for i in order[:k_top] if base_scores[i] > 0.0]
     if not top_idx:
         return list(base_scores)
 
+    # 单次调用内按文本去重切词（重复标题/空摘要只切一次，数学结果逐位等价）
+    tok_cache: dict[str, list[str]] = {}
+
+    def _tok(text: str) -> list[str]:
+        cached = tok_cache.get(text)
+        if cached is None:
+            cached = unit_fn(text)
+            tok_cache[text] = cached
+        return cached
+
+    doc_tfs: list[Counter[str]] = []
+    df: Counter[str] = Counter()
+    for title, snippet in docs:
+        counts: Counter[str] = Counter(_tok(snippet))
+        for u in _tok(title):
+            counts[u] += 2
+        doc_tfs.append(counts)
+        for u in counts:
+            df[u] += 1
+
     w_sum = sum(base_scores[i] for i in top_idx) or 1.0
     max_df = n_docs * _MAX_DF_RATIO
+    idf_cache: dict[int, float] = {}
+
+    def _idf(doc_freq: int) -> float:
+        val = idf_cache.get(doc_freq)
+        if val is None:
+            val = math.log(1.0 + (n_docs - doc_freq + 0.5) / (doc_freq + 0.5))
+            idf_cache[doc_freq] = val
+        return val
+
     pos_weights: Counter[str] = Counter()
     for i in top_idx:
         pw = base_scores[i] / w_sum
@@ -91,20 +111,21 @@ def refine_relevance_scores(
             doc_freq = df[u]
             if doc_freq < 2 or doc_freq > max_df:
                 continue
-            idf = math.log(1.0 + (n_docs - doc_freq + 0.5) / (doc_freq + 0.5))
-            pos_weights[u] += pw * (cnt / tot) * idf
+            pos_weights[u] += pw * (cnt / tot) * _idf(doc_freq)
 
-    if beta_neg > 0.0:
+    if beta_neg > 0.0 and pos_weights:
         bot_idx = order[max(k_top, n_docs // 2):]
         if bot_idx:
             bw = 1.0 / len(bot_idx)
+            pos_keys = tuple(pos_weights.keys())
             for i in bot_idx:
-                tot = sum(doc_tfs[i].values()) or 1
-                for u, cnt in doc_tfs[i].items():
-                    if u in pos_weights:
-                        doc_freq = df[u]
-                        idf = math.log(1.0 + (n_docs - doc_freq + 0.5) / (doc_freq + 0.5))
-                        pos_weights[u] -= beta_neg * bw * (cnt / tot) * idf
+                counts_i = doc_tfs[i]
+                tot = sum(counts_i.values()) or 1
+                inv_tot = beta_neg * bw / tot
+                for u in pos_keys:
+                    cnt = counts_i.get(u, 0)
+                    if cnt > 0:
+                        pos_weights[u] -= inv_tot * cnt * _idf(df[u])
 
     top_terms = [(u, w) for u, w in pos_weights.most_common(m_terms) if w > 0.0]
     if not top_terms:
