@@ -31,8 +31,8 @@ engines 段（165 个引擎 + 170 行决策注释）已迁移到 engines/specs/*
 （每引擎一文件，唯一声明源）。config.yaml 的 engines: 段保留空键仅为兼容
 读顶层键的调用方。注释档案现在分布在两处：
 
-  - config.yaml：cache / domains / execution / output / semantic_evidence /
-    network 各段的注释
+  - config.yaml：cache / domains / execution / semantic_evidence / network
+    各段的注释
   - engines/specs/*.yaml：每个引擎的决策注释（实测数据 / 停用原因 / 重开
     条件 / 档位取值由来）
 
@@ -62,13 +62,16 @@ SPECS_DIR = ROOT / "engines" / "specs"
 COMMENT_FLOOR = 373
 
 # 必须存在的顶层段。整文件重写若丢段（例如 network 被合并/删掉），这里红。
+# 2026-12-05 移除 output：该段与 execution.budget 子节自 v2.0.0 起全仓无读取点
+# （唯一读它们的 get_output_config / get_budget_config 自身零引用，已在 5e71964
+# 删除），属同文件里 parallel_timeout / retry_on_empty 那类「配了不生效」的
+# 假承诺，随配置一起删除。删段是契约变更，所以改这张表而不是绕过门禁。
 REQUIRED_TOP_LEVEL = (
     "cache",
     "domains",
     "engines",
     "execution",
     "network",
-    "output",
     "semantic_evidence",
 )
 

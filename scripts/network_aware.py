@@ -6,8 +6,8 @@ network_aware.py — 网络环境感知（v2.7 新增）
 自适应策略建议。核心洞察：
   - adaptive.get_score 已经综合了 success × latency × cost，
     是天然的「网络传感器」（慢网 → 延迟高 → 分数低）
-  - 不同网络环境应使用不同策略：慢网放大超时预算、快网收紧、
-    受限网优先本地引擎
+  - 不同网络环境应使用不同策略：慢网放大超时预算、快网收紧
+    （受限网优先本地引擎的建议字段 prefer_local 全仓零读点，2026-12-05 删除）
 
 纯 stdlib，无外部依赖。任何失败都返回中性建议，不阻断搜索。
 """
@@ -78,7 +78,6 @@ def network_profile(engines: list[str]) -> dict[str, Any]:
           "network": "fast" | "normal" | "slow" | "unknown",
           "avg_latency_ms": float | None,
           "timeout_scale": float,      # 超时缩放（0.8 ~ 1.8）
-          "prefer_local": bool,        # 受限网偏好本地引擎
         }
     """
     now = time.time()
@@ -90,7 +89,6 @@ def network_profile(engines: list[str]) -> dict[str, Any]:
         "network": "unknown",
         "avg_latency_ms": None,
         "timeout_scale": 1.0,
-        "prefer_local": False,
     }
     try:
         from adaptive import get_learner
@@ -107,7 +105,6 @@ def network_profile(engines: list[str]) -> dict[str, Any]:
             elif avg > _SLOW_THRESHOLD_MS:
                 profile["network"] = "slow"
                 profile["timeout_scale"] = _TIMEOUT_SCALE_MAX
-                profile["prefer_local"] = True
             else:
                 profile["network"] = "normal"
                 profile["timeout_scale"] = 1.0

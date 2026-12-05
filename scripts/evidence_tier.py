@@ -40,14 +40,6 @@ TIER_WEIGHTS = {
     EvidenceTier.D: 0.0,
 }
 
-# 等级排序（用于比较）
-TIER_RANK = {
-    EvidenceTier.A: 4,
-    EvidenceTier.B: 3,
-    EvidenceTier.C: 2,
-    EvidenceTier.D: 1,
-}
-
 
 # ── 域名 → 证据等级映射 ────────────────────────────────────────────
 

@@ -21,10 +21,10 @@
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `scripts/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose` |
-| 提交前自检 | — | `bash scripts/pre-commit`（112 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `scripts/affected_tests.py` + `ego-search` 子技能测试 + 全量 DSH 插件 Node 测试，2026-12-04 实测 ~18s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（113 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `scripts/affected_tests.py` + `ego-search` 子技能测试+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `python3 -m pytest tests/ -q`（2026-12-04 实测约 7 分钟，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
-| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——112 条 4 片并行实测 ~18s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
+| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——113 条 4 片并行实测 ~18s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
 
 ## 不可回退的决定
 
@@ -32,7 +32,7 @@
 先在 PR 描述里说明理由并等 owner 拍板。改动这些开关的默认值会让既有用户的
 行为静默变化，而这类变化在搜索工具里表现为「结果莫名其妙变了」。
 
-**默认关闭的能力开关**（口径唯一真源：`references/usage.md` 的开关总表）：
+**能力开关的默认值**（口径唯一真源：`references/switches.md`）：
 
 - `ARGO_USAGE_LOG_MASK`：使用日志原文掩码（query/final_query 落盘改存长度与哈希摘要）
 - `ARGO_LOCAL_IMAGE`：本地图片检索。需要 macOS + swiftc + numpy

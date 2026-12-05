@@ -15,11 +15,12 @@
 2. 作业还在（gates/unit/extras/smoke；nightly 三件 + notify）；
 3. PR 不跑 live、不跑 nightly、`pull_request_target` 不出现（fork 提权的经典口子）；
 4. 分片参数与耗时表还在（`--splits 4 --group`、`--durations-path tests/.test_durations`），
-   否则「分片」退化成「四份全量」，分钟数悄悄乘四。
+   否则「分片」退化成「四份全量」，分钟数悄悄乘四；耗时表条目指向现存的测试文件；
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
@@ -68,6 +69,19 @@ def test_unit_is_sharded_with_durations():
     assert "--durations-path tests/.test_durations" in text
     # 耗时表必须真的在仓库里，否则切片会退化成按名字糊切
     assert (ROOT / "tests" / ".test_durations").exists()
+
+
+def test_durations_entries_point_to_existing_files():
+    """耗时表条目必须指向还在仓库里的测试文件。
+
+    耗时表是查找表：被删测试的条目不参与分片，所以删测试不会红，条目只会
+    累积（2026-12-05 实测 125 条陈旧，其中 39 条所在文件已删）。重新生成的
+    命令长期不带 --clean-durations，这道门把「删文件」这一半拦在提交前；
+    文件还在、节点已删的条目要收集整仓才能判，留给重新生成时清理。
+    """
+    data = json.loads((ROOT / "tests" / ".test_durations").read_text(encoding="utf-8"))
+    gone = sorted(k for k in data if not (ROOT / k.split("::")[0]).exists())
+    assert not gone, f"耗时表里有 {len(gone)} 条指向已删除的测试文件：{gone[:5]}"
 
 
 def test_pr_does_not_run_live_or_nightly():

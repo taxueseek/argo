@@ -94,8 +94,10 @@ def test_gate_named_tests_are_registered():
 # 2026-12-04：test_cli_switches_are_live 入册（它抓 dead switch，属 L1 硬契约，
 # 文件名却不含 gate/consistency 等词根，此前只靠 CI 全量兜底并已实红一次），
 # 实测 339。
+# 2026-12-05：test_ci_workflows 入册（CI 工作流形状与耗时表条目此前只靠 CI 兜底，
+# 耗时表 125 条陈旧条目无人报），实测 338。
 # 与 BROAD_SILENT_CATCH_BASELINE / AUTO_EMPTY_PROFILE_BASELINE 同范式。
-UNREGISTERED_TEST_BASELINE = 339
+UNREGISTERED_TEST_BASELINE = 338
 
 
 def _registered() -> set[str]:

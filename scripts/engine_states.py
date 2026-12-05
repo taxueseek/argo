@@ -462,7 +462,7 @@ PLUGIN_STATES = frozenset({
 # 落到降级集合 RERANK_DEGRADED_STATUSES，由本地五维保底接管。
 #
 # 为什么降级集合必须是 frozenset 常量而不是各调用点手抄元组：2026-11-09
-# 审计发现 search_pipeline 的触发条件、postprocess_signals 的抛光条件、
+# 审计发现 search_pipeline 的触发条件、postprocess_signals 的抛光（已于 2026-12-04 删除）、
 # ab_eval 的断言三处各写一份，新增一个状态时漏改任何一处都是**静默退化**
 # （既不精排也不保底，顺序退回 RRF 原始序且无信号）。
 

@@ -2213,24 +2213,10 @@ execution:
   # 用户体感阈值 10s；且应 ≥ default_timeout(8s)，否则单次正常尝试会被截断。
   # 调小 → 更快切备选但可能误杀慢网下的正常源；调大 → 更容忍慢源但体感变差。
   per_engine_budget_s: 10
-  budget:
-    fast:
-      max_cost_per_query: 0.0
-      allow_paid: false
-    auto:
-      max_cost_per_query: 0.01
-      allow_paid: true
-    deep:
-      max_cost_per_query: 1.0
-      allow_paid: true
-    budget:
-      max_cost_per_query: 0.005
-      allow_paid: false
-      quota_threshold: 0.2
-output:
-  format: auto
-  include_routing_decision: true
-  include_scores: true
+  # 已移除本节的 budget 子节与顶层 output 节（2026-12-05）：自 v2.0.0 起全仓无读取点，
+  # 唯一读它们的 get_budget_config / get_output_config 自身也是零引用。用户照着
+  # allow_paid: false 配置并不会拦住付费源——付费与成本控制走 quota.py 的引擎级
+  # 预算，不读这两节。与上面的 parallel_timeout / retry_on_empty 同一类假承诺。
 
 # ── 语义证据层（可选，默认关闭）─────────────────────────────────────────
 # 用 classifier.dev 的零样本分类，为显式核验链路（search --verify /

@@ -340,5 +340,3 @@ def is_unusable_row(row: dict) -> bool:
         return is_content_farm(url, row.get("title", ""), row.get("snippet", ""))
     return is_unusable_url(row.get("url", ""), row.get("title", ""), row.get("snippet", ""))
 
-
-# ── 自适应放宽建议（2026-10-23 方案四）───────────────────────────────────

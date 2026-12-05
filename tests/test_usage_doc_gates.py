@@ -95,25 +95,33 @@ class TestUsageDocSwitches(unittest.TestCase):
                          f"代码有但总表未收录（表是唯一事实）：{code_vars - table_vars}")
 
     def test_switch_group_headers_match_row_counts(self):
-        """分组标题的计数必须等于该组实际行数（2026-09-29）。
+        """分组标题的计数必须等于该组实际行数，总数行必须等于六组之和（2026-09-29）。
 
         实测漂移：「能力开关（30）」实际 33 行——新增开关只改了表格忘了
         标题，而标题数字不在双向锁定射程内（门禁只查集合成员）。计数是
         给人看的第一眼承诺，错它比少一行更难察觉（读者会以为自己看漏了）。
+        总数行同理（2026-12-05 实测：写 140，六组之和 147，四笔增删开关的
+        提交都沿用了旧基数）。
         """
         m = re.search(r"## 功能开关总表.*?(?=\n## |\Z)", SWITCHES, re.S)
         self.assertIsNotNone(m, "switches.md 缺「功能开关总表」节")
         bad = []
+        header_total = 0
         for sec in re.split(r"\n### ", m.group(0))[1:]:
             title = sec.split("\n")[0]
             hm = re.match(r"(.+?)（(\d+)）", title)
             if not hm:
                 continue
             rows = re.findall(r"^\| `ARGO_[A-Z_0-9]+`", sec, re.M)
+            header_total += int(hm.group(2))
             if int(hm.group(2)) != len(rows):
                 bad.append(f"{hm.group(1)}：标注 {hm.group(2)}，实际 {len(rows)}")
         self.assertEqual(bad, [], "分组标题计数与实际行数不符：\n  "
                          + "\n  ".join(bad))
+        tm = re.search(r"(\d+)\s*个开关", m.group(0))
+        if tm is not None:
+            self.assertEqual(int(tm.group(1)), header_total,
+                             f"总数行标注 {tm.group(1)} 个开关，六组标题之和 {header_total}")
 
 
 class TestCommandOverviewGate(unittest.TestCase):

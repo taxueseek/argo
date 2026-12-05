@@ -30,10 +30,11 @@ SCIENCE = ROOT / "scripts" / "engines_builders_science.py"
 
 
 def test_deep_parallel_branch_has_tail_grace():
-    """全量并行分支必须传 tail_grace_s / tail_grace_fn。
+    """全量并行分支必须传 tail_grace_s。
 
     判据：`elif parallel and to_run:` 分支内的 `_run_engines_bounded` 调用
-    必须带这两个参数。缺一个即红——那正是 2026-11-09 之前的形态。
+    必须带这个参数。缺了即红——那正是 2026-11-09 之前的形态。
+    （同名的 tail_grace_fn 回调随 ARGO_ADAPTIVE_TAIL 一并删除，不再断言。）
     """
     text = DISPATCH.read_text(encoding="utf-8")
     # 定位全量并行分支

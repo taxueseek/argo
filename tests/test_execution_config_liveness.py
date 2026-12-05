@@ -14,8 +14,10 @@
 正是这样躲过了第一轮人工排查。把 config.py 排除在读取点之外，才让判据指向
 「真的有运行时读它」。
 
-范围只到 execution 段下的**标量**键；嵌套段（如 budget）的键由各自策略读取，
-不在此门射程。
+范围到 execution 段下的**全部叶子键**：标量键与嵌套节里的键都算。原先只查标量键，
+嵌套节以「由各自策略读取」为由豁免——2026-12-05 实测这个前提不成立：budget 子节
+（allow_paid / max_cost_per_query / quota_threshold）自 v2.0.0 起全仓无读取点，
+用户照着 allow_paid: false 配置并不会拦住付费源。死节连同豁免一并删除。
 """
 
 from __future__ import annotations
@@ -38,6 +40,20 @@ def _exec_scalar_keys() -> set[str]:
     return {k for k, v in ex.items() if not isinstance(v, (dict, list))}
 
 
+def _exec_leaf_keys() -> set[str]:
+    """execution 段全部叶子键：标量键加嵌套节里逐层下探到的键（列表不算键）。"""
+    cfg = yaml.safe_load(CONFIG_YAML.read_text(encoding="utf-8")) or {}
+    keys: set[str] = set()
+    stack = [cfg.get("execution", {}) or {}]
+    while stack:
+        for k, v in stack.pop().items():
+            if isinstance(v, dict):
+                stack.append(v)
+            elif not isinstance(v, list):
+                keys.add(k)
+    return keys
+
+
 def _referenced(name: str) -> bool:
     """键名是否以字符串字面量出现在「真的会读它」的地方。
 
@@ -53,7 +69,7 @@ def _referenced(name: str) -> bool:
 
 
 def test_execution_keys_are_read_somewhere():
-    dead = sorted(k for k in _exec_scalar_keys() if not _referenced(k))
+    dead = sorted(k for k in _exec_leaf_keys() if not _referenced(k))
     assert dead == [], (
         "execution 段有键全仓无读取点（「配了不生效」的假承诺）。"
         "要么接线让它生效，要么删除并说明：\n  " + "\n  ".join(dead))

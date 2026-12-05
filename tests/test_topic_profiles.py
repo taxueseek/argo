@@ -63,9 +63,6 @@ def test_unknown_alias_returns_none():
     print("  ✅ 未知别名返回 None")
 
 
-# ── Apply Profile ──────────────────────────────────────────────────────────
-
-
 # ── 引擎与专业域 ──────────────────────────────────────────────────
 
 def test_ai_profile_has_zhihu_and_arxiv():

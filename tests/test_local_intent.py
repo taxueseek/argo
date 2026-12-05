@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """tests/test_local_intent.py — 公域查询跳过本机检索的判据与边界。
 
-守四条：
-  1. 判据与 local_seek._LOCAL_INTENT_PATTERN 同口径（见 test_local_intent_parity）；
-  2. 公域 + 无本地信号 → 跳过；公域 + 有本地信号 → 不跳；
-  3. 非公域（general / 本地相关域）→ 不跳（宁可多搜也不误杀）；
-  4. 显式 include_local=True 恒尊重，不被判据推翻。
+守三条：
+  1. 公域 + 无本地信号 → 跳过；公域 + 有本地信号 → 不跳；
+  2. 非公域（general / 本地相关域）→ 不跳（宁可多搜也不误杀）；
+  3. 显式 include_local=True 恒尊重，不被判据推翻。
 """
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
@@ -25,15 +23,7 @@ import local_intent  # noqa: E402
 import local_seek  # noqa: E402
 
 
-# ── 1. 判据同口径 ─────────────────────────────────────────────────────────────
-
-def test_intent_pattern_matches_local_seek():
-    """两处判据必须逐字一致——否则「该不该跳」与「该不该判本地意图」分叉。"""
-    assert (local_intent._LOCAL_SIGNAL_RE.pattern
-            == local_seek._LOCAL_INTENT_PATTERN.pattern)
-
-
-# ── 2. 跳过判据 ───────────────────────────────────────────────────────────────
+# ── 1. 跳过判据 ───────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("domain,query", [
     ("weather_query", "北京天气"),
@@ -59,7 +49,7 @@ def test_public_domain_with_local_signal_does_not_skip(domain, query):
     assert local_intent.should_skip_local(domain, query) is False, (domain, query)
 
 
-# ── 3. 非公域不跳 ─────────────────────────────────────────────────────────────
+# ── 2. 非公域不跳 ─────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("domain,query", [
     ("general", "Python asyncio error handling"),
@@ -76,7 +66,7 @@ def test_local_only_domain_list_not_empty():
     assert len(local_intent._PUBLIC_ONLY_DOMAINS) >= 20
 
 
-# ── 4. 显式意图恒尊重 ─────────────────────────────────────────────────────────
+# ── 3. 显式意图恒尊重 ─────────────────────────────────────────────────────────
 
 def test_explicit_include_local_not_overridden():
     """resolve_include_local 的显式分支不受判据影响（用户点名要搜就搜）。"""

@@ -4,7 +4,7 @@
 覆盖：
   1. 方案一：锚点词前置快筛候选收敛性与准确性；
   2. 方案二：多意图命中时长词跨度次域加权提拔与前序特化域稳定性；
-  3. 方案四：SERP 守卫场景下的自适应放宽查询生成与年份/度/长尾词剥离。
+  3. 方案四：放宽查询的年份、年度与报告、数据等过度限制词剥离（recovery.relax_query）。
 """
 
 import sys
@@ -14,6 +14,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+from recovery import relax_query  # noqa: E402
 from route import route_query  # noqa: E402
 from route_domains import (  # noqa: E402
     match_domains,
@@ -50,3 +51,19 @@ def test_secondary_domain_rescoring():
     domain_names = [h["name"] for h in hits]
     # academic 在 intent_gate 让位后必须居首，次域保持稳定
     assert "academic" in domain_names
+
+
+def test_relaxed_query_cleans_year_and_tail():
+    """方案四：放宽查询精准切除年份、年度及报告/数据等过度限制词。
+
+    只断言 recovery.relax_query；原先一并断言的 serp_guard.suggest_relaxed_query
+    只是它的一层包装，全仓零引用，2026-12-05 删除。
+    """
+    cases = [
+        ("2026年新能源汽车销量数据", "新能源汽车销量"),
+        ("2025年度中国芯片产业分析报告", "中国芯片产业"),
+        ("上海天气预报最新一览", "上海天气预报"),
+        ("Python asyncio tutorial 2026", "Python asyncio tutorial"),
+    ]
+    for raw, expected in cases:
+        assert relax_query(raw) == expected

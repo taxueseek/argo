@@ -75,9 +75,6 @@ def offline_http(monkeypatch):
     monkeypatch.setattr(fetch_v3, "open_url", lambda *a, **k: _EmptyResp())
 
 
-# ── 域名判定 ────────────────────────────────────────────────────────────────
-
-
 # ── 分流行为 ────────────────────────────────────────────────────────────────
 
 def test_wechat_url_delegates_to_wx_chain(wx_stub):

@@ -90,13 +90,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 无 ARGO_STATE_DIR 时展开结果与历史默认一致，存量缓存不失效。
     "cache": {"enabled": True, "db_path": str(argo_paths.db_path()), "ttl": 3600, "max_size_mb": 200},
     "execution": {"default_timeout": 8, "max_parallel_engines": 6, "retry_count": 0},
-    "budget": {
-        "fast": {"max_cost_per_query": 0.0, "allow_paid": False},
-        "auto": {"max_cost_per_query": 0.01, "allow_paid": True},
-        "deep": {"max_cost_per_query": 1.0, "allow_paid": True},
-        "budget": {"max_cost_per_query": 0.005, "allow_paid": False, "quota_threshold": 0.2},
-    },
-    "output": {"format": "auto", "include_scores": True, "include_routing_decision": True},
 }
 
 

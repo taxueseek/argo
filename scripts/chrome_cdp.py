@@ -215,9 +215,6 @@ def _ws_recv(sock: socket.socket, timeout: float = 5.0) -> str | None:
         return None
 
 
-# ─── CDP 命令发送器（HTTP 模式，无 WS 事件订阅）─────────────────────────────
-
-
 # ─── 最小 CDP WebSocket 客户端 ───────────────────────────────────────────────
 
 class _CDPSession:

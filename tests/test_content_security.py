@@ -628,7 +628,7 @@ if __name__ == "__main__":
 
 
 class TestNetworkAware(unittest.TestCase):
-    """网络环境感知：慢网/快网自适应超时与本地偏好。"""
+    """网络环境感知：慢网/快网自适应超时的三档缩放与下限。"""
 
     def setUp(self):
         import network_aware
@@ -642,6 +642,24 @@ class TestNetworkAware(unittest.TestCase):
         import network_aware
         self._mock_latency(lambda e: 100.0)
         self.assertGreaterEqual(network_aware.adjusted_timeout(1, ["wikipedia"]), 1)
+        network_aware._cache.clear()
+
+    def test_slow_network_scales_timeout_up(self):
+        import network_aware
+        self._mock_latency(lambda e: 5000.0)  # 5s = 慢网
+        self.assertEqual(network_aware.adjusted_timeout(10, ["wikipedia"]), 18)
+        network_aware._cache.clear()
+
+    def test_fast_network_scales_timeout_down(self):
+        import network_aware
+        self._mock_latency(lambda e: 100.0)  # 100ms = 快网
+        self.assertEqual(network_aware.adjusted_timeout(10, ["wikipedia"]), 8)
+        network_aware._cache.clear()
+
+    def test_no_data_is_neutral(self):
+        import network_aware
+        self._mock_latency(lambda e: None)  # 无数据
+        self.assertEqual(network_aware.adjusted_timeout(10, ["wikipedia"]), 10)
         network_aware._cache.clear()
 
 

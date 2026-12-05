@@ -21,7 +21,7 @@ import re
 # 本地工程/文件意图信号：
 # 1. 显式工程信号：代码关键字、扩展名、工程配置文件、中文本地说法
 # 2. 隐式工程信号：代码异常类（ZeroDivisionError 等）、内部私有标识符（_foo_bar）、函数调用特征（foo()）
-# 与 local_seek._LOCAL_INTENT_PATTERN 同口径，两处必须逐字一致——见下方 test_local_intent_parity。
+# 本判据的单一真源：local_seek 里曾有一份逐字副本，它的读点删除后副本已一并移除（2026-12-05）。
 _LOCAL_SIGNAL_RE = re.compile(
     r"(?i)(?:\b(?:def|class|function|fn|import|export|const|var|struct|enum)\b|"
     r"\.(?:py|js|ts|tsx|jsx|json|yaml|yml|toml|md|rs|go|c|cpp|h|hpp|sh|sql|conf|cfg|ini|log)\b|"

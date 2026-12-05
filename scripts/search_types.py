@@ -3,14 +3,14 @@
 
 `slot_record` / `slot_field` / `slot_replace` 是为热路径准备的
 `@dataclass` / `field` / `replace` 零依赖替代：`dataclasses` 的导入链是
-`dataclasses → inspect → tokenize → dis`（实测 ~8ms），而 `SearchResult`
+`dataclasses → inspect → tokenize → dis`（实测 ~8ms），而搜索运行态、路由结果
 这类记录在每次搜索都要构造，导入成本全落在固定开销上。
 
 兼容面：挂 `__dataclass_fields__`，标准库的 `dataclasses.replace` /
 `is_dataclass` / `fields` 对实例照常工作（`_field_type` 惰性解析）。
 
-仍不建议新代码接入本模块的 `SearchResult`（引擎输出直接透传 dict，运行时
-防御在 engines_base/safe_search 里）；这里的价值在**替代实现本身**。
+引擎输出直接透传 dict，运行时防御在 engines_base/safe_search 里；本模块原有的
+`SearchResult` 记录全仓零引用，2026-12-05 删除。这里的价值在**替代实现本身**。
 """
 from __future__ import annotations
 
@@ -110,35 +110,6 @@ def slot_replace(obj: Any, **changes: Any) -> Any:
     kw = {k: getattr(obj, k) for k in obj._slot_fields}
     kw.update(changes)
     return type(obj)(**kw)
-
-
-@slot_record
-class SearchResult:
-    """统一的搜索结果数据类。"""
-    title: str
-    url: str = ""
-    snippet: str = ""
-    score: float = 0.5
-    source: str = ""
-    metadata: dict = slot_field(default_factory=dict)
-    social_meta: dict | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        """转为字典，省略空值/默认值字段。"""
-        d: dict[str, Any] = {"title": self.title}
-        if self.url:
-            d["url"] = self.url
-        if self.snippet:
-            d["snippet"] = self.snippet[:300]
-        if self.score != 0.5:
-            d["score"] = round(self.score, 3)
-        if self.source:
-            d["source"] = self.source
-        if self.metadata:
-            d["metadata"] = self.metadata
-        if self.social_meta:
-            d["social_meta"] = self.social_meta
-        return d
 
 
 class Stage(str, Enum):

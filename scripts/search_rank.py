@@ -993,7 +993,7 @@ def filter_results_by_domains(
 # 「bocha 没有产出排序」的唯一来源：落到本地五维保底的状态全集。
 #
 # 2026-11-09 收口到 engine_states.RERANK_DEGRADED_STATUSES：此前是本文件里的
-# 手抄字面量，search_pipeline 的触发条件、postprocess_signals 的抛光条件、
+# 手抄字面量，search_pipeline 的触发条件、postprocess_signals 的抛光（已于 2026-12-04 删除）、
 # ab_eval 的断言又各写一份——新增状态漏改任何一处都是**静默退化**（既不精排
 # 也不保底，顺序退回 RRF 原始序且无信号）。
 _RERANK_DEGRADED_STATUSES = engine_states.RERANK_DEGRADED_STATUSES

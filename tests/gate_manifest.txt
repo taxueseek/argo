@@ -31,6 +31,7 @@ tests/test_caliber_registry_sync.py
 tests/test_check_commit_report.py
 tests/test_child_env_gate.py
 tests/test_ci_drift_gate.py
+tests/test_ci_workflows.py
 tests/test_cite_bind_gate.py
 tests/test_cli_switches_are_live.py
 tests/test_config_integrity_gate.py

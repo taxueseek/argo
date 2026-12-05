@@ -160,7 +160,8 @@ python3 -m pytest --splits 4 --group 2 --durations-path tests/.test_durations --
 缺这些件的环境里，相关用例会 skip 并写明原因（`tests/_deps.py`），而不是报 import 错误。
 
 分片文件靠历史耗时切，用例增删后重新生成一次（约 5 分钟）：
-`python3 -m pytest tests -q --store-durations --durations-path tests/.test_durations`
+`python3 -m pytest tests -q --store-durations --durations-path tests/.test_durations --clean-durations`
+`--clean-durations` 会同时删掉本次没有收集到的条目；不带它，被删测试的条目会一直留在表里。
 
 漂移基线（`tests/golden/drift_baseline*.json`）只在**确认变好**时重录，
 不要因为某天红了就覆盖——那等于把回归擦掉：

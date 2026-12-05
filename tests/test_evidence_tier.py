@@ -8,7 +8,6 @@ from evidence_tier import (
     EvidenceTier,
     assess_evidence_tier,
     TIER_WEIGHTS,
-    TIER_RANK,
 )
 
 
