@@ -44,14 +44,6 @@ _TOKEN_PATTERN = re.compile(
     r"\u0600-\u06ff\u0590-\u05ff\u0370-\u03ff\u0900-\u097f]+"
 )
 
-# 通用搜索泛域（与 route_combo._GENERAL_ENGINES 的 catch-all 部分对齐，但不含
-# arxiv/wikipedia 这类有明确用途的宽域源）：这些引擎的 domain_profiles 文档
-# 覆盖大量通用词，概念向量对它们几乎恒为高值，会挤掉垂直引擎。
-_CATCH_ALL_CONCEPT = frozenset({
-    "anysearch", "byted", "bocha", "octen", "local_search", "zhihu",
-    "wechat_sogou", "uapi", "tavily", "brave", "bocha_ai", "seltz",
-})
-
 
 def tokenize(text: str) -> list[str]:
     """多语种分词：CJK 单字 + 泰语 2-gram + 西里尔/阿拉伯/希伯来/希腊/天城文/拉丁扩展词。
@@ -322,23 +314,6 @@ class SemanticRouter:
                 for eng_name, e_unit in posts:
                     sim_by_eng[eng_name] = sim_by_eng.get(eng_name, 0.0) + q_unit * e_unit
 
-        # P2: 静态概念语义向量 (Model2Vec 思想，零依赖快速查表)
-        concept_vec = None
-        cl = None
-        try:
-            from concept_lookup import (
-                get_concept_lookup,
-                concept_router_enabled,
-                strip_context_dims,
-            )
-            if concept_router_enabled():
-                cl = get_concept_lookup()
-                if cl.is_available:
-                    # 地名维清零：避免含地名的查询被航空/测绘类引擎凭地名重叠拉高
-                    concept_vec = strip_context_dims(cl.text_vector(query))
-        except Exception:
-            concept_vec = None
-
         scores = []
         quota_state = _load_quota_state() if quota_aware else {}
         cost_profiles = _load_cost_profiles()
@@ -350,32 +325,8 @@ class SemanticRouter:
                 sim = sim_by_eng.get(name, 0.0)
             else:
                 sim = cosine_similarity(query_vec, self.engine_vectors.get(name, {}))
-            eff_sim = sim
-            c_sim = 0.0
-            if concept_vec is not None and cl is not None:
-                eng_cvec = cl.get_stripped_engine_vector(name)
-                if eng_cvec is not None:
-                    c_sim = cl.vector_cosine(concept_vec, eng_cvec)
-                    catch_all = name in _CATCH_ALL_CONCEPT
-                    if c_sim >= 0.75:
-                        if catch_all:
-                            # 泛域引擎词表覆盖面广，概念相似度易虚高，只作弱辅助；
-                            # 无词面交集时不允许概念单独把它拉上第一
-                            eff_sim = (max(sim, 0.90 * sim + 0.10 * c_sim)
-                                       if sim > 0 else sim)
-                        elif sim > 0:
-                            eff_sim = max(sim, 0.70 * sim + 0.30 * c_sim)
-                        else:
-                            eff_sim = c_sim * 0.50
-                    elif sim > 0 and c_sim > 0.40:
-                        if catch_all:
-                            eff_sim = max(sim, 0.95 * sim + 0.05 * c_sim)
-                        else:
-                            eff_sim = max(sim, 0.80 * sim + 0.20 * c_sim)
 
             parts = []
-            if c_sim >= 0.75 and sim <= 0:
-                parts.append(f"concept={c_sim:.2f}")
 
             # boost 加权（使用预编译小写词表）
             boost = 1.0
@@ -410,7 +361,7 @@ class SemanticRouter:
             if hit_combos:
                 parts.append(f"combo:{','.join(hit_combos)}")
 
-            final_score = eff_sim * boost
+            final_score = sim * boost
 
             # 成本感知（profiles 已缓存，不再每引擎读盘）
             cf = _cost_factor(name, cost_profiles)
@@ -428,7 +379,7 @@ class SemanticRouter:
                     final_score *= 0.5 + qr
                     parts.append(f"配额偏低({qr:.0%})")
 
-            reason = f"sim={eff_sim:.3f}" + (f", {', '.join(parts)}" if parts else "")
+            reason = f"sim={sim:.3f}" + (f", {', '.join(parts)}" if parts else "")
             scores.append((name, round(final_score, 4), reason))
 
         scores.sort(key=lambda x: -x[1])
@@ -467,12 +418,6 @@ def get_router() -> SemanticRouter:
 def semantic_route(query: str, top_k: int = 3) -> list[tuple[str, float, str]]:
     """便捷函数：语义路由。"""
     return get_router().route(query, top_k=top_k)
-
-
-def semantic_route_auto(query: str) -> str:
-    """便捷函数：返回最优引擎名。"""
-    scores = semantic_route(query, top_k=1)
-    return scores[0][0] if scores else "anysearch"
 
 
 # ── CLI 测试 ──────────────────────────────────────────────────────────────────

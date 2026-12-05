@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "sub-skills" / "local-seek" / "scripts"))
 
-from concept_lookup import ConceptLookup, get_concept_lookup, concept_router_enabled
+from concept_lookup import ConceptLookup, get_concept_lookup
 from seek_rank import rank_rows
 
 
@@ -80,35 +80,12 @@ class TestConceptLookup(unittest.TestCase):
         self.assertIsNone(fake_lookup.get_vector("test"))
         self.assertEqual(fake_lookup.concept_similarity("a", "b"), 0.0)
 
-    def test_geo_dims_stripped_from_concept_routing(self):
-        """地名维（43/44）不参与概念路由，只保留意图语义维。
-
-        地名是定位上下文而非意图，参与相似度会让含地名的查询被航空/测绘类
-        引擎凭地名重叠拉高（实测「北京旅游攻略」对 opensky 余弦 0.979）。
-        """
-        from concept_lookup import GEO_DIMS, strip_context_dims
-        self.assertEqual(GEO_DIMS, {43, 44})
-        stripped = strip_context_dims([1] * 64)
-        self.assertEqual(len(stripped), 64)
-        self.assertTrue(all(stripped[i] == 0 for i in GEO_DIMS))
-        self.assertTrue(all(stripped[i] == 1 for i in range(64) if i not in GEO_DIMS))
-
-    def test_geo_dims_match_clusters_definition(self):
-        """GEO_DIMS 必须与 build_concept_table 中的聚类名称动态索引严格一致。
-
-        防止离线构建脚本聚类增减或顺序调整时，生产环境的 GEO_DIMS 发生静默错位。
-        """
-        from build_concept_table import get_context_dim_indices
-        from concept_lookup import GEO_DIMS
-        self.assertEqual(
-            GEO_DIMS,
-            get_context_dim_indices(),
-            "concept_lookup.GEO_DIMS 编号与 build_concept_table.py 的聚类定义脱节！"
-        )
-
-
     def test_geo_query_not_hijacked_by_geo_engine(self):
-        """含地名的旅游查询不被航空数据源顶到第一；天气查询仍命中专业源。"""
+        """含地名的旅游查询不被航空数据源顶到第一；天气查询仍命中专业源。
+
+        路由是纯词面 TF-IDF：概念分注入已于 2026-12 移除（201 条语料上证伪），
+        本例同时钉住「移除后词面行为不变」。
+        """
         import tfidf_router
         tfidf_router._router = None
         scores = tfidf_router.get_router().route("北京旅游攻略", top_k=3)

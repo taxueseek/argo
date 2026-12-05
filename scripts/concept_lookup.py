@@ -4,17 +4,19 @@
 纯 Python 标准库零依赖实现（零 PyTorch/ONNX，零 C 扩展）：
   - 基于 mmap 内存映射读取 backends/concept_vectors.bin
   - 64 维 int8 对称量化向量，单次点积耗时 < 2 微秒
-  - 提供跨语言与同义近义概念余弦相似度计算，赋能 tfidf_router 与 seek_rank
-  - 自动加载 backends/engine_concept_vectors.json 引擎语义中心向量
-  - 任何文件损坏或缺失时严格 fail-open，不阻断主链路搜索
+  - 提供跨语言与同义近义概念余弦相似度计算；生产读点只有 local-seek 的
+    seek_rank（概念对齐扩展）
+  - 任何文件损坏或缺失时严格 fail-open，不阻断调用方
+
+概念分混进 TF-IDF 路由的注入已于 2026-12 移除：2026-11-02 在 201 条路由
+语料上实测，概念分改了 9 条主源，至少 5 条明显错、只有 1 条明显对，且会
+越过 0.6 强注入阈值绕过域规则已有的否决。路由保持纯词面。
 """
 
 from __future__ import annotations
 
-import json
 import math
 import mmap
-import os
 import struct
 from pathlib import Path
 from typing import Optional
@@ -22,26 +24,8 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parent.parent
 BACKENDS_DIR = ROOT / "backends"
 BIN_PATH = BACKENDS_DIR / "concept_vectors.bin"
-ENGINE_VECS_PATH = BACKENDS_DIR / "engine_concept_vectors.json"
 
 _NORM_SCALE = 10000.0
-
-# 地理测绘与地点位置两族（编号须与 scripts/build_concept_table.py 的 CLUSTERS
-# 一致）：43 geography / 44 location_poi。地名在查询里是「定位上下文」而非意图
-# 本身，参与概念相似度会让含地名的查询被航空/测绘类引擎凭地名重叠拉高——实测
-# 「北京旅游攻略」对 opensky 余弦 0.979（两者仅同属 geo_weather 大域、共享 0.2
-# 组内亲和力），而 opensky 是航空交通源，与旅游意图无关。
-# 只清这两维，保留 45 旅游 / 46 天气 / 47 灾害：这些族的词本身就是意图核心
-# （「weather Tokyo」靠 weather 匹配 open_meteo，清零会让天气源反而落选）。
-# 地名匹配交回 boost_keywords 与域规则。
-GEO_DIMS = frozenset({43, 44})
-
-
-def strip_context_dims(vec: list[int] | None) -> list[int] | None:
-    """把地理/天气维清零，只保留意图语义维（地名匹配交给 boost_keywords）。"""
-    if vec is None:
-        return None
-    return [0 if i in GEO_DIMS else v for i, v in enumerate(vec)]
 
 
 class ConceptLookup:
@@ -55,8 +39,6 @@ class ConceptLookup:
         self._vec_offset = 0
         self._vocab_size = 0
         self._dim = 64
-        self._engine_vecs: dict[str, list[int]] = {}
-        self._stripped_engine_vecs: dict[str, list[int]] = {}
         self._available = False
         self._load()
 
@@ -99,17 +81,6 @@ class ConceptLookup:
                     pass
             self._mm = None
             self._f = None
-
-        # 尝试加载引擎预置向量并一次性预计算去地名维向量（避免每次查询为 200 引擎重复拷贝）
-        if ENGINE_VECS_PATH.exists():
-            try:
-                self._engine_vecs = json.loads(ENGINE_VECS_PATH.read_text(encoding="utf-8"))
-                self._stripped_engine_vecs = {
-                    k: strip_context_dims(v) for k, v in self._engine_vecs.items() if v
-                }
-            except Exception:
-                self._engine_vecs = {}
-                self._stripped_engine_vecs = {}
 
     @property
     def is_available(self) -> bool:
@@ -184,18 +155,6 @@ class ConceptLookup:
             return 0.0
         return self.vector_cosine(va, vb)
 
-    def get_engine_vector(self, engine: str) -> list[int] | None:
-        """获取引擎的预计算语义中心向量。"""
-        return self._engine_vecs.get(engine)
-
-    def get_stripped_engine_vector(self, engine: str) -> list[int] | None:
-        """获取预剥离上下文维（GEO_DIMS）的引擎概念向量。"""
-        v = self._stripped_engine_vecs.get(engine)
-        if v is not None:
-            return v
-        raw = self._engine_vecs.get(engine)
-        return strip_context_dims(raw) if raw is not None else None
-
 
 _GLOBAL_LOOKUP: Optional[ConceptLookup] = None
 
@@ -206,20 +165,3 @@ def get_concept_lookup() -> ConceptLookup:
     if _GLOBAL_LOOKUP is None:
         _GLOBAL_LOOKUP = ConceptLookup()
     return _GLOBAL_LOOKUP
-
-
-def concept_router_enabled() -> bool:
-    """概念语义路由开关：默认关，ARGO_CONCEPT_ROUTER=1 时开启。
-
-    默认关的理由（2026-11-02 实测）：在 201 条路由语料上概念分改了 9 条
-    主源，至少 5 条明显错（github/devto 来自英文二元组、itunes 逆向覆盖中文
-    音乐、cnii 跨域、xiaohongshu 不可执行），只有 1 条明显对。概念分还直接
-    混进 TF-IDF 分数并越过 0.6 强注入阈值，绕过域规则已有的否决。先收回到
-    v2.10.1 的纯词面行为；等标注集证明 precision 后再按需开启。
-    """
-    try:
-        from engine_env import env_flag
-        return env_flag("ARGO_CONCEPT_ROUTER", False)
-    except Exception:
-        val = os.environ.get("ARGO_CONCEPT_ROUTER", "0").strip().lower()
-        return val in ("1", "on", "yes", "true")

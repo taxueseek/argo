@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """build_concept_table.py — 构建 Argo 静态概念向量表 (P2, Model2Vec 思想)。
 
-离线构建 64 维 int8 紧凑概念向量表 backends/concept_vectors.bin 与引擎中心向量：
+离线构建 64 维 int8 紧凑概念向量表 backends/concept_vectors.bin：
   1. 覆盖 64 个核心中英双语语义族（工程、系统、AI、学术、金融、法律、医疗、地理、天气等）
   2. 自动吸纳 backends/query_synonyms_cn.json、text_lexicon.json 及 domain_profiles.json 词元
   3. 通过多族亲和图 + SVD 降维投影，保证跨语言同义词向量内积 > 0.80，正交不相关领域内积 ~ 0.0
   4. 向量经 L2 归一化后对称量化为 int8（模长锚定为 100.0），支持零依赖纯整数快速点乘
-  5. 生成 backends/engine_concept_vectors.json 供 tfidf_router.py 零延迟秒级查表
+
+消费方只有 local-seek 的 seek_rank（概念对齐扩展）。引擎中心向量
+engine_concept_vectors.json 已随概念路由注入一并移除（2026-11-02 在 201 条
+路由语料上证伪），本脚本不再产出。
 
 生成格式：
   [Header: 32 bytes]  magic: b"ARGOVEC1", vocab_size(uint32), dim=64(uint16), quant=1(uint8)
@@ -29,7 +32,6 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 BACKENDS = ROOT / "backends"
 BIN_OUT = BACKENDS / "concept_vectors.bin"
-ENGINE_VECS_OUT = BACKENDS / "engine_concept_vectors.json"
 
 DIM = 64
 NORM_TARGET = 100.0
@@ -462,17 +464,6 @@ CLUSTERS: list[dict[str, list[str]]] = [
     ]},
 ]
 
-# 上下文/定位维度簇名：在语义路由中属于背景修饰而非意图本体，
-# concept_lookup.GEO_DIMS 依此清零，避免地名重叠导致航空/测绘引擎虚高
-CONTEXT_DIM_NAMES: tuple[str, ...] = ("geography", "location_poi")
-
-
-def get_context_dim_indices() -> frozenset[int]:
-    """返回 CLUSTERS 中上下文维度的下标集合（供 concept_lookup.py 对齐验证）。"""
-    names = set(CONTEXT_DIM_NAMES)
-    return frozenset(i for i, c in enumerate(CLUSTERS) if c["name"] in names)
-
-
 
 def _quantize_pure_python(
     vocab: list[str],
@@ -612,42 +603,7 @@ def build():
     file_size_kb = BIN_OUT.stat().st_size / 1024.0
     print(f"[build_concept_table] 导出二进制概念表: {BIN_OUT} ({file_size_kb:.2f} KB)")
 
-    # 4. 为 backends/domain_profiles.json 内各引擎预算中心向量
-    prof_file = BACKENDS / "domain_profiles.json"
-    engine_vecs: dict[str, list[int]] = {}
-    if prof_file.exists():
-        try:
-            profs = json.loads(prof_file.read_text(encoding="utf-8"))
-            vocab_to_idx = {w: i for i, w in enumerate(vocab)}
-            for eng, p in profs.items():
-                if eng.startswith("_"):
-                    continue
-                tokens: list[str] = []
-                tokens.extend(p.get("boost_keywords", {}).keys())
-                for doc in p.get("documents", []):
-                    for part in doc.split():
-                        p_low = part.lower().strip()
-                        if p_low in vocab_to_idx:
-                            tokens.append(p_low)
-                v_sum = [0.0] * DIM
-                cnt = 0
-                for t in tokens:
-                    idx = vocab_to_idx.get(t.lower())
-                    if idx is not None:
-                        row = int8_list[idx]
-                        for d in range(DIM):
-                            v_sum[d] += row[d]
-                        cnt += 1
-                if cnt >= 3:
-                    v_norm = math.sqrt(sum(v * v for v in v_sum))
-                    if v_norm > 0:
-                        engine_vecs[eng] = [int(round((v / v_norm) * NORM_TARGET)) for v in v_sum]
-            ENGINE_VECS_OUT.write_text(json.dumps(engine_vecs, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"[build_concept_table] 导出引擎概念向量: {ENGINE_VECS_OUT} ({len(engine_vecs)} 个引擎)")
-        except Exception as e:
-            print(f"[build_concept_table] 预计算引擎向量警告: {e}")
-
-    # 5. 校验双语内积与相关性
+    # 4. 校验双语内积与相关性
     v_map = {w: int8_list[i] for i, w in enumerate(vocab)}
     def _cos(w1, w2):
         if w1 not in v_map or w2 not in v_map:
