@@ -228,6 +228,74 @@ def test_no_deadline_runs_all_skipped():
     assert info is not None
 
 
+# ── 契约 4：管线接线 ──────────────────────────────────────────────────────────
+
+def test_pipeline_runs_l0_before_recovery_tree():
+    """postprocess 在 early-stop 误判归零后先补跑同域引擎，交付即不进恢复树。
+
+    c9362c2 抽离恢复执行器时把这段调用带丢，L0 此后在生产零调用（恢复流
+    472 条里没有一条 L0）。把 search_pipeline 里的 L0 调用删掉，本测试必须红：
+    被跳过的引擎不会被补跑，恢复树会被点火。
+    """
+    import dataclasses
+
+    import engine_states
+    import search_pipeline as sp
+
+    real = [{"title": "同域结果", "snippet": "同域摘要",
+             "url": "https://example.com/a/1"}]
+
+    req = sp._SearchRequest(
+        query="热搜榜 今日", decision={}, engines=["engine_a", "engine_b"],
+        engines_combo=["engine_a", "engine_b"], domain="general",
+        mode="auto", depth="fast", timeout=10, max_results=5,
+        retrieval_query="热搜榜 今日", parallel=True, eff_timeout=10.0,
+        exclude_terms=[], qu=None, since_iso=None, until_iso=None,
+        since_ts=None, until_ts=None, time_aware=False, skip_cache=False,
+        timing=None, on_progress=None, sort="relevance", cache=None,
+        engine_label="auto", cache_engine_key="auto",
+        emit_usage_log=None, breaker=None)
+
+    class _Hooks:
+        primary_grace_s = 0.0
+
+        @staticmethod
+        def engine_search(*_a, **_k):
+            raise AssertionError("L0 已交付，恢复树不应再点火")
+
+        @staticmethod
+        def available_engines(*_a, **_k):
+            return {"engine_a", "engine_b"}
+
+    class _Batch:
+        def add(self, *_a):
+            pass
+
+        def flush(self):
+            pass
+
+    calls: list[str] = []
+
+    def _run_one(eng):
+        calls.append(eng)
+        return eng, [dict(r) for r in real], [], 1.0
+
+    # engine_a 交壳（早停后被 SERP 过滤清零），engine_b 被早停跳过
+    run = sp._SearchRun(
+        raw_results={"engine_a": _shells(3)}, engine_outcomes=[], merged=[],
+        early_stopped=True, budget_used_ms=500)
+    run = dataclasses.replace(
+        run, run_one=_run_one, ingest=lambda *a: None, quota_batch=_Batch())
+
+    out = sp.postprocess(req, run, _Hooks())
+
+    assert calls == ["engine_b"], f"应只补跑被跳过的同域引擎：{calls}"
+    assert out.recovery_info is not None
+    assert out.recovery_info["level_used"] == engine_states.RECOVERY_LEVEL_L0
+    assert out.recovery_info["recovered"] is True
+    assert [r.get("url") for r in out.merged] == ["https://example.com/a/1"]
+
+
 if __name__ == "__main__":
     import pytest
     pytest.main([__file__, "-v"])

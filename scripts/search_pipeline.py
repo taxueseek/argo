@@ -568,6 +568,9 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             emit_usage_fn=_emit_usage,
             recovery_engines_set=_recovery_engines,
             engine_domain_extra=_dk,
+            l0_early_stopped=run.early_stopped, l0_run_one=_run_one,
+            l0_ingest=_ingest, l0_budget_used_ms=run.budget_used_ms,
+            l0_stranded={s[0] for s in (run.stranded or ()) if s},
         )
         if _rec_info:
             recovery_info = _rec_info

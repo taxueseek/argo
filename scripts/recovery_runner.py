@@ -37,9 +37,43 @@ def run_pipeline_recovery(
     emit_usage_fn: Any = None,
     recovery_engines_set: set[str] | None = None,
     engine_domain_extra: dict[str, Any] | None = None,
+    # L0 入参（2026-12-05 接回）：early-stop 误判后补跑被跳过的同域引擎所需的
+    # 调度闭包与预算账。不传 l0_run_one 即跳过 L0，行为与接回前逐位一致。
+    l0_early_stopped: bool = False,
+    l0_run_one: Any = None,
+    l0_ingest: Any = None,
+    l0_budget_used_ms: int | None = None,
+    l0_stranded: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """执行恢复链（L1 放宽 / L2 变体 / L3 换引擎）：有界并发对冲跑候选引擎并复检壳。"""
+    """执行恢复链（L0 补跑同域 / L1 放宽 / L2 变体 / L3 换引擎）：有界并发对冲跑候选引擎并复检壳。
+
+    L0 排在最前：同域引擎比 L3 换跨域引擎更可能交付本域结果。这段调用在
+    c9362c2 抽离本执行器时被带丢，L0 自 2026-10-22 起生产零调用（恢复流
+    472 条里没有一条 L0）。死线 = 用户声明的整体超时扣掉 dispatch 已耗
+    墙钟，补跑不得把总时长推出用户预算；仍在后台跑的 stranded 引擎不重发，
+    交给 tail_completion 收割进缓存。
+    """
     recovery_info = None
+    if not merged and l0_early_stopped and l0_run_one is not None:
+        try:
+            import time as _time
+            from recovery_l0 import maybe_retry_skipped
+            try:
+                _l0_deadline = _time.monotonic() + max(
+                    0.0, float(timeout or 0)
+                    - float(l0_budget_used_ms or 0) / 1000.0)
+            except (TypeError, ValueError):
+                _l0_deadline = None
+            l0_merged, l0_info = maybe_retry_skipped(
+                True,
+                [e for e in engines if e not in l0_stranded],
+                raw_results, available_engines_fn, query,
+                l0_run_one, l0_ingest, max_results, emit_usage_fn,
+                deadline=_l0_deadline)
+        except SHAPE_BENIGN:
+            l0_merged, l0_info = [], None
+        if l0_merged and l0_info:
+            return l0_merged, l0_info
     try:
         from recovery import run_recovery
         tried = list(raw_results.keys()) or list(engines)
