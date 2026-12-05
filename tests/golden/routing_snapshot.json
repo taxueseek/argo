@@ -760,6 +760,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "北京在哪个省",
+   "domain": "geo_places",
+   "kind": "regex",
+   "expect": "geo_places",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "北京首都机场 航空气象 METAR",
    "domain": "aviation_weather",
    "kind": "regex",
@@ -976,6 +984,14 @@
    "src": "SUBSTRING_ACCIDENTS"
   },
   {
+   "query": "巴黎在哪个国家",
+   "domain": "geo_places",
+   "kind": "regex",
+   "expect": "geo_places",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "布洛芬 说明书 用法用量",
    "domain": "medical",
    "kind": "regex",
@@ -1100,6 +1116,14 @@
    "domain": "sports_search",
    "kind": "regex",
    "expect": "sports_search",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
+   "query": "杭州在哪个区",
+   "domain": "geo_places",
+   "kind": "regex",
+   "expect": "geo_places",
    "forbid": null,
    "src": "LEGITIMATE_ROUTES"
   },
