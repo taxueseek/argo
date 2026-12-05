@@ -260,39 +260,3 @@ def _assess_content_signals(content: str) -> dict:
         "has_citation": has_citation,
         "is_thin": is_thin,
     }
-
-
-def compute_weighted_score(assessments: list[EvidenceAssessment]) -> dict:
-    """计算加权证据评分
-
-    参数:
-        assessments: 证据评估结果列表
-
-    返回:
-        包含加权平均分、等级分布、总体评级的字典
-    """
-    if not assessments:
-        return {
-            "weighted_score": 0.0,
-            "tier_distribution": {},
-            "overall_tier": EvidenceTier.D,
-            "assessment_count": 0,
-        }
-
-    total_weight = sum(a.tier_weight for a in assessments)
-    weighted_score = total_weight / len(assessments)
-
-    # 等级分布
-    tier_dist = {}
-    for a in assessments:
-        tier_dist[a.tier] = tier_dist.get(a.tier, 0) + 1
-
-    # 总体评级：取最低等级（短板效应）
-    min_tier = min(assessments, key=lambda a: TIER_RANK[a.tier]).tier
-
-    return {
-        "weighted_score": round(weighted_score, 3),
-        "tier_distribution": tier_dist,
-        "overall_tier": min_tier,
-        "assessment_count": len(assessments),
-    }

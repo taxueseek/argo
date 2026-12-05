@@ -75,9 +75,6 @@ def test_engine_detail_status_is_display_vocabulary():
 def test_rerank_degraded_is_complement_of_ok():
     """降级集合必须由全集派生：新增 skipped_* 却漏进降级集合 = 静默退化。"""
     assert st.RERANK_STATUSES - st.RERANK_DEGRADED_STATUSES == {st.RERANK_OK}
-    assert st.is_rerank_degraded(st.RERANK_OK) is False
-    for status in st.RERANK_STATUSES - {st.RERANK_OK}:
-        assert st.is_rerank_degraded(status) is True, status
     # 缓存命中也是「没精排」，必须落在保底集合里（search_entry 写这个值）
     assert st.RERANK_SKIPPED_CACHE in st.RERANK_DEGRADED_STATUSES
 

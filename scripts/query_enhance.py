@@ -150,8 +150,3 @@ def complexity_gate(query: str, qu=None) -> str:
     if conf >= 0.6 and length <= 30 and not multi_hop:
         return "low"
     return "medium"
-
-
-def low_complexity(query: str, qu=None) -> bool:
-    """是否为「首轮即可解决」的低复杂度查询。"""
-    return complexity_gate(query, qu) == "low"

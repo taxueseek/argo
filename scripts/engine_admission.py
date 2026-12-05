@@ -360,29 +360,3 @@ def is_admitted(engine_id: str) -> bool:
     if rec is None:
         return False
     return bool(rec.get("admitted_at")) and not bool(rec.get("blocked"))
-
-
-def list_admissions() -> dict[str, dict[str, Any]]:
-    result: dict[str, dict[str, Any]] = {}
-    d = admission_dir()
-    for path in sorted(d.glob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("engine_id"):
-                result[data["engine_id"]] = data
-            else:
-                result[path.stem] = data if isinstance(data, dict) else {}
-        except Exception:
-            continue
-    return result
-
-
-def filter_routable(engine_ids: list[str] | set[str]) -> list[str]:
-    """过滤掉 blocked 引擎，保持原顺序。"""
-    adm_dir = _default_admission_dir()
-    out = []
-    for e in engine_ids:
-        if is_blocked(e, _adm_dir=adm_dir):
-            continue
-        out.append(e)
-    return out

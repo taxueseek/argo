@@ -65,11 +65,6 @@ _cache_instance = None
 _module_cache: dict[str, Any] = {}
 
 
-def _lazy_import(module_name: str):
-    """延迟导入模块，首次调用时加载（进程内缓存）。"""
-    return importlib.import_module(module_name)
-
-
 def _lazy_cached(module_name: str):
     """带进程内缓存的延迟导入，避免重复 importlib 开销。"""
     m = _module_cache.get(module_name)

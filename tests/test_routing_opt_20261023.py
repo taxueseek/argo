@@ -20,8 +20,6 @@ from route_domains import (  # noqa: E402
     _get_candidate_domain_indices,
     _extract_anchors,
 )
-from recovery import relax_query  # noqa: E402
-from serp_guard import suggest_relaxed_query  # noqa: E402
 
 
 def test_anchor_fast_filter_covers_target():
@@ -52,16 +50,3 @@ def test_secondary_domain_rescoring():
     domain_names = [h["name"] for h in hits]
     # academic 在 intent_gate 让位后必须居首，次域保持稳定
     assert "academic" in domain_names
-
-
-def test_relaxed_query_cleans_year_and_tail():
-    """方案四：自适应放宽精准切除年份、年度及报告/数据等过度限制词。"""
-    cases = [
-        ("2026年新能源汽车销量数据", "新能源汽车销量"),
-        ("2025年度中国芯片产业分析报告", "中国芯片产业"),
-        ("上海天气预报最新一览", "上海天气预报"),
-        ("Python asyncio tutorial 2026", "Python asyncio tutorial"),
-    ]
-    for raw, expected in cases:
-        assert relax_query(raw) == expected
-        assert suggest_relaxed_query(raw) == expected

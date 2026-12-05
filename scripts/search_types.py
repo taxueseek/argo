@@ -141,34 +141,6 @@ class SearchResult:
         return d
 
 
-def normalize_result(item: dict, engine: str, default_score: float = 0.5) -> SearchResult:
-    """将任意引擎输出统一为 SearchResult。
-
-    处理字段名混乱（score/relevance_score/snippet/content/summary 混用）。
-    """
-    snippet = (
-        item.get("snippet")
-        or item.get("content")
-        or item.get("summary")
-        or item.get("description", "")
-    )
-    raw_score = item.get("score", item.get("relevance_score", default_score))
-    try:
-        score = float(raw_score) if isinstance(raw_score, (int, float, str)) else default_score
-    except (ValueError, TypeError):
-        score = default_score
-
-    return SearchResult(
-        title=item.get("title", "")[:200],
-        url=item.get("url", ""),
-        snippet=snippet[:300] if snippet else "",
-        score=score,
-        source=item.get("source", engine),
-        metadata=item.get("metadata", {}),
-        social_meta=item.get("social_meta"),
-    )
-
-
 class Stage(str, Enum):
     """进度回调的阶段名（on_progress 契约）。
 

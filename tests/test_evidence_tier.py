@@ -7,7 +7,6 @@ import pytest
 from evidence_tier import (
     EvidenceTier,
     assess_evidence_tier,
-    compute_weighted_score,
     TIER_WEIGHTS,
     TIER_RANK,
 )
@@ -108,66 +107,3 @@ class TestEvidenceTier:
             content="Short.",
         )
         assert result.tier == EvidenceTier.C
-
-
-class TestWeightedScore:
-    """加权评分测试"""
-
-    def test_empty_list(self):
-        """空列表返回默认值"""
-        result = compute_weighted_score([])
-        assert result["weighted_score"] == 0.0
-        assert result["overall_tier"] == EvidenceTier.D
-
-    def test_single_a_tier(self):
-        """单条 A 级来源"""
-        assessments = [
-            assess_evidence_tier(
-                url="https://www.gov.cn/zhengce/zhengceku/202401/content_6925837.htm",
-                source_type="gov",
-                is_official=True,
-            )
-        ]
-        result = compute_weighted_score(assessments)
-        assert result["weighted_score"] == 1.0
-        assert result["overall_tier"] == EvidenceTier.A
-
-    def test_mixed_tiers(self):
-        """混合等级"""
-        assessments = [
-            assess_evidence_tier(
-                url="https://www.gov.cn/zhengce/zhengceku/202401/content_6925837.htm",
-                source_type="gov",
-                is_official=True,
-            ),
-            assess_evidence_tier(
-                url="https://random-site-12345.com/article",
-                source_type="unknown",
-                is_official=False,
-            ),
-        ]
-        result = compute_weighted_score(assessments)
-        assert result["weighted_score"] == 0.5  # (1.0 + 0.0) / 2
-        assert result["overall_tier"] == EvidenceTier.D  # 短板效应
-
-    def test_tier_distribution(self):
-        """等级分布统计"""
-        assessments = [
-            assess_evidence_tier(
-                url="https://www.gov.cn/zhengce/zhengceku/202401/content_6925837.htm",
-                source_type="gov",
-                is_official=True,
-            ),
-            assess_evidence_tier(
-                url="https://docs.python.org/3/library/os.html",
-                source_type="docs-site",
-                is_official=True,
-            ),
-            assess_evidence_tier(
-                url="https://random-site-12345.com/article",
-                source_type="unknown",
-                is_official=False,
-            ),
-        ]
-        result = compute_weighted_score(assessments)
-        assert result["tier_distribution"] == {"official": 2, "unverified": 1}

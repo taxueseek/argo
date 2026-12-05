@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -208,27 +207,6 @@ _CAPABILITY_GROUPS: list[tuple[str, list[str], list[tuple[str, str]]]] = [
          ("车型 厂商 VIN 查询", "vehicle_data"),
      ]),
 ]
-
-
-def _extract_trigger_words(domain_spec: dict[str, Any]) -> list[str]:
-    """从域声明里抽触发词（用于校验生成的查询是否真的覆盖该域）。"""
-    pats = domain_spec.get("patterns", [])
-    if not isinstance(pats, list):
-        return []
-    out = []
-    for p in pats[:3]:
-        if isinstance(p, dict):
-            p = p.get("match")
-        if not isinstance(p, str):
-            continue
-        # 抽第一个字面 alternation
-        m = re.search(r"\(([^()]+)\)", p)
-        if m:
-            for w in m.group(1).split("|"):
-                w = w.strip()
-                if w and len(w) >= 2 and not w.startswith("(?"):
-                    out.append(w)
-    return out
 
 
 def build(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:

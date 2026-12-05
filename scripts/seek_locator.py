@@ -58,11 +58,6 @@ def resolve_seek_py() -> str:
     return _BUNDLED
 
 
-def seek_py_exists() -> bool:
-    """本地搜索能力是否可用（seek.py 实际存在）。"""
-    return os.path.isfile(resolve_seek_py())
-
-
 if __name__ == "__main__":  # pragma: no cover
     import sys
     print(resolve_seek_py())

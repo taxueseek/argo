@@ -82,15 +82,6 @@ def has(name: str) -> bool:
     return name in _PARSERS
 
 
-def list_parsers() -> dict[str, str]:
-    """列出全部已注册解析器（name -> docstring 首行）。"""
-    out: dict[str, str] = {}
-    for name, fn in _PARSERS.items():
-        doc = (fn.__doc__ or "").strip().split("\n")[0]
-        out[name] = doc
-    return out
-
-
 def resolve(spec: dict) -> list[Parser]:
     """从 spec 的 response.parser 字段解析出解析器列表。
 

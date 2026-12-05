@@ -8,9 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from topic_research_profiles import (
     get_profile,
     list_profiles,
-    apply_profile,
     detect_topic_from_query,
-    is_deep_research_trigger,
     build_profile_sub_queries,
     list_triggers,
     DEEP_RESEARCH_TRIGGERS,
@@ -66,37 +64,6 @@ def test_unknown_alias_returns_none():
 
 
 # ── Apply Profile ──────────────────────────────────────────────────────────
-
-def test_apply_profile_merges_correctly():
-    profile = get_profile("ai")
-    # 显式参数已在 kwargs 中 → 保留
-    result = apply_profile(profile, {"sub_queries": 3, "max_results": 5, "depth": "balanced"})
-    assert result["sub_queries"] == 3
-    assert result["max_results"] == 5
-    assert result["depth"] == "balanced"
-    assert result["engines_priority"] == profile["engines_priority"]
-    assert "quality_gates" in result
-    print("  ✅ apply_profile 参数合并正确")
-
-
-def test_apply_profile_fills_defaults():
-    """kwargs 为空时填入 profile 默认"""
-    profile = get_profile("finance")
-    result = apply_profile(profile, {})
-    assert result["depth"] == "deep"
-    assert result["sub_queries"] == 5
-    assert result["discipline"] == "finance"
-    assert len(result["quality_gates"]) >= 3
-    print(f"  ✅ finance 默认: depth={result['depth']}, sub={result['sub_queries']}")
-
-
-def test_apply_profile_respects_explicit_overrides():
-    profile = get_profile("tech")
-    result = apply_profile(profile, {"sub_queries": 5, "max_results": 10, "depth": "deep"})
-    assert result["sub_queries"] == 5
-    assert result["max_results"] == 10
-    assert result["depth"] == "deep"
-    print("  ✅ 显式参数优先")
 
 
 # ── 引擎与专业域 ──────────────────────────────────────────────────
@@ -159,20 +126,15 @@ def test_freshness_cutoffs():
 
 # ── 触发词与自动推断 ──────────────────────────────────────────────────
 
-def test_deep_research_triggers():
-    assert is_deep_research_trigger("请做一份深度研究：固态电池")
-    assert is_deep_research_trigger("deep research on solid state battery")
-    assert is_deep_research_trigger("需要文献综述 CRISPR")
-    assert is_deep_research_trigger("/argo-research 台积电")
-    assert not is_deep_research_trigger("搜一下天气")
+
+def test_trigger_tables_shape():
+    """触发词表与斜杠命令表是 list_triggers 对外的形状，条目下限钉住。"""
     assert len(DEEP_RESEARCH_TRIGGERS) >= 8
     assert "/argo-research" in RESEARCH_SLASH_COMMANDS
     from topic_research_profiles import ARGO_MAIN_SLASH, ARGO_SUB_SLASH_COMMANDS
     assert ARGO_MAIN_SLASH == "/argo"
     assert "/argo-search" in ARGO_SUB_SLASH_COMMANDS
     assert "/argo-evidence" in ARGO_SUB_SLASH_COMMANDS
-    print(f"  ✅ 触发词 {len(DEEP_RESEARCH_TRIGGERS)} 个, 主命令 {ARGO_MAIN_SLASH}, "
-          f"子斜杠 {len(ARGO_SUB_SLASH_COMMANDS)} 个")
 
 
 def test_detect_topic_from_query():
@@ -211,16 +173,13 @@ if __name__ == "__main__":
         ("Profile 完整性", test_all_profiles_have_required_keys),
         ("别名解析", test_aliases_resolve_correctly),
         ("未知别名 → None", test_unknown_alias_returns_none),
-        ("参数合并", test_apply_profile_merges_correctly),
-        ("空 kwargs 填默认", test_apply_profile_fills_defaults),
-        ("显式参数优先", test_apply_profile_respects_explicit_overrides),
         ("AI → zhihu+arxiv", test_ai_profile_has_zhihu_and_arxiv),
         ("投资 → eastmoney", test_investment_profile_has_eastmoney),
         ("学术 → 学术引擎+门禁", test_academic_profile_prefers_scholarly_engines),
         ("金融 → IC 门禁", test_finance_profile_ic_style_gates),
         ("社交 → 多平台", test_social_profile_has_platform_engines),
         ("新鲜度阈值", test_freshness_cutoffs),
-        ("深度研究触发词", test_deep_research_triggers),
+        ("触发词表与斜杠命令形状", test_trigger_tables_shape),
         ("自动选题", test_detect_topic_from_query),
         ("模板子查询", test_build_profile_sub_queries),
         ("list_triggers", test_list_triggers_shape),

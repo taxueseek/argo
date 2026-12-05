@@ -2,7 +2,7 @@
 """tests/test_local_intent.py — 公域查询跳过本机检索的判据与边界。
 
 守四条：
-  1. 判据与 local_seek.has_local_code_intent 同口径（防两处漂移）；
+  1. 判据与 local_seek._LOCAL_INTENT_PATTERN 同口径（见 test_local_intent_parity）；
   2. 公域 + 无本地信号 → 跳过；公域 + 有本地信号 → 不跳；
   3. 非公域（general / 本地相关域）→ 不跳（宁可多搜也不误杀）；
   4. 显式 include_local=True 恒尊重，不被判据推翻。

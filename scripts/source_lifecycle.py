@@ -246,12 +246,6 @@ def restore_engine(engine: str, reason: str = "manual restore") -> dict[str, Any
         return json.loads(json.dumps(row, ensure_ascii=False))
 
 
-def iter_canary_specs(cfg: dict[str, Any], tier: str) -> Iterable[tuple[str, dict[str, Any]]]:
-    for name, spec in (cfg.get("engines") or {}).items():
-        if isinstance(spec, dict) and canary_tier({"engine_id": name, **spec}) == tier:
-            yield name, spec
-
-
 def main() -> int:
     import argparse
     from cli_io import dumps

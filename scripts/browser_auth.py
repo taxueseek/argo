@@ -382,29 +382,6 @@ def verify_live_session(
                 pass
 
 
-def bound_comments(
-    comments: list[dict],
-    *,
-    max_items: int = 30,
-    max_chars: int = 800,
-) -> dict:
-    """评论/回复上下文封顶器：最多保留 max_items 条，单条正文截断至 max_chars，显式标 truncated。"""
-    total = len(comments or [])
-    kept: list[dict] = []
-    truncated = total > max_items
-    for raw in (comments or [])[:max_items]:
-        if not isinstance(raw, dict):
-            continue
-        item = dict(raw)
-        for text_key in ("text", "content", "body"):
-            val = item.get(text_key)
-            if isinstance(val, str) and len(val) > max_chars:
-                item[text_key] = val[:max_chars] + "…"
-                truncated = True
-        kept.append(item)
-    return {"items": kept, "total": total, "truncated": truncated}
-
-
 # ─── CLI（bin/argo 的 auth 子命令入口）──────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> None:

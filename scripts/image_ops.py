@@ -54,12 +54,6 @@ _IMG_SIZE_PATH_SEG = re.compile(
     r"preview|small|medium|large|orig(?:inal)?|full)$",
     re.I,
 )
-# 图片扩展名（判断一个 URL 是不是图片直链）
-IMAGE_EXTS = frozenset(
-    (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff",
-     ".heic", ".heif", ".avif", ".svg", ".jfif")
-)
-
 # 可用性阈值。定的是「素材能不能用」的下限而不是审美标准：
 #   800x600 是 PPT/公众号配图的常见可用下限，低于这个尺寸放大就糊；
 #   16:1 以上（或 1:16 以下）通常是横幅/通栏素材，作为普通配图会裁得很难看。
@@ -104,19 +98,6 @@ def image_key(image_url: str) -> str:
             kept.append(pair.lower())
     key = f"{host}/{'/'.join(segs)}"
     return f"{key}?{'&'.join(sorted(kept))}" if kept else key
-
-
-def looks_like_image_url(url: str) -> bool:
-    """URL 是否像图片直链（扩展名判定，不发起请求）。"""
-    raw = str(url or "").strip()
-    if not raw:
-        return False
-    try:
-        path = (urlsplit(raw).path or "").lower()
-    except ValueError:
-        path = raw.lower()
-    dot = path.rfind(".")
-    return dot > 0 and path[dot:] in IMAGE_EXTS
 
 
 def deduplicate_images(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -222,12 +203,6 @@ def filter_usable_images(
             continue
         dropped[reason] = dropped.get(reason, 0) + 1
     return kept, dropped
-
-
-def has_image_result(results: list[dict[str, Any]]) -> bool:
-    """结果集里是否含图片条目（用于判断这是不是一次图片检索）。"""
-    return any(str(r.get("image_url") or "").strip()
-               for r in results if isinstance(r, dict))
 
 
 # 声明式 output_map 的图片字段映射。新增一个图片元数据字段时只改这里，

@@ -22,7 +22,6 @@ from query_enhance import (  # noqa: E402
     normalize_query,
     retrieval_variants,
     complexity_gate,
-    low_complexity,
 )
 
 
@@ -86,10 +85,6 @@ class TestComplexity(unittest.TestCase):
             complexity_gate("python 教程 additional context stuff sdk framework"),
             "medium",
         )
-
-    def test_low_complexity_bool(self):
-        self.assertTrue(low_complexity("python 教程"))
-
 
 if __name__ == "__main__":
     unittest.main()

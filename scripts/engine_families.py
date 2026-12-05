@@ -734,15 +734,6 @@ def family_label(family: str) -> str:
     return FAMILY_LABELS.get(family, family)
 
 
-def group_by_family(engines: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
-    """把引擎字典按能力族分组。"""
-    groups: dict[str, list[str]] = {}
-    for name, spec in engines.items():
-        f = family_of(name, spec)
-        groups.setdefault(f, []).append(name)
-    return groups
-
-
 def dedupe_by_family(engine_list: list[str], max_per_family: int = 2,
                      spec_lookup: dict[str, dict[str, Any]] | None = None,
                      limit_families: frozenset[str] | None = None) -> list[str]:

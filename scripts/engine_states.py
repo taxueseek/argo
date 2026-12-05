@@ -287,11 +287,6 @@ OUTCOME_TO_BREAKER_KIND = {
 OUTCOME_NO_RESULTS_CACHED = "no-results-cached"
 
 
-def is_contributing_outcome(status: str) -> bool:
-    """该结局是否对最终答案有贡献。"""
-    return status in CONTRIBUTING_OUTCOMES
-
-
 # 注：`is_state_failure_outcome` 的**唯一实现**在 cache_guard.py，入参是
 # outcome dict，判据除状态名外还看 detail 里的缺密钥线索，且刻意不收
 # `blocked`（那是源站侧事实，换环境不一定能好）。本模块曾有一个同名纯函数
@@ -489,11 +484,6 @@ RERANK_STATUSES = frozenset({
 
 # 不是 ok 即降级：需要本地保底接管的状态全集。
 RERANK_DEGRADED_STATUSES = RERANK_STATUSES - {RERANK_OK}
-
-
-def is_rerank_degraded(status: str) -> bool:
-    """该精排结局是否意味着「远程精排没出排序」（需要本地保底）。"""
-    return status in RERANK_DEGRADED_STATUSES
 
 
 # ── 12. 搜索计划（plan）─────────────────────────────────────────────────────

@@ -78,12 +78,6 @@ def key_for(parsed: Any, proxy_url: str | None) -> tuple:
     return (scheme, host, port, proxy_url or "")
 
 
-def key_of_url(url: str, proxy_url: str | None) -> tuple:
-    """便捷入口：从 URL 字符串算键（测试与调试用）。"""
-    from urllib.parse import urlparse as _up
-    return key_for(_up(url), proxy_url)
-
-
 def _close(conn: Any) -> None:
     try:
         conn.close()

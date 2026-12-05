@@ -7,13 +7,11 @@ import re
 import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from search_outcome import normalize_engine_rows, validate_search_outcome
+from search_outcome import normalize_engine_rows
 
 
 def test_normalize_engine_rows_separates_errors_from_items():
@@ -25,13 +23,6 @@ def test_normalize_engine_rows_separates_errors_from_items():
     out = normalize_engine_rows("demo", rows)
     assert [x["title"] for x in out["items"]] == ["ok", "partial"]
     assert out["errors"] == [{"engine": "demo", "error": "quota exhausted", "source": "demo"}]
-    validate_search_outcome(out)
-
-
-def test_validate_search_outcome_rejects_error_rows_in_items():
-    out = {"items": [{"error": "bad"}], "errors": [], "warnings": []}
-    with pytest.raises(ValueError, match="items.*error"):
-        validate_search_outcome(out)
 
 
 def test_contract_files_exist_and_are_valid_json():

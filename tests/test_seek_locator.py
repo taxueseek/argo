@@ -75,7 +75,7 @@ class TestSeekLocator(unittest.TestCase):
         self.assertNotIn("~/.claude/skills", logic)
 
     def test_isfile_uses_actual(self):
-        # seek_py_exists 反映真实存在性，不受环境覆盖影响（指向不存在文件时为 False）。
+        # 解析结果反映真实存在性，不受环境覆盖影响（指向不存在文件时为 False）。
         os.environ["ARGO_LOCAL_SEEK_PATH"] = "/nonexistent/seek.py"
         self.assertTrue(Path(seek_locator.resolve_seek_py()).is_file())
 

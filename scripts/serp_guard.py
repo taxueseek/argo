@@ -341,33 +341,4 @@ def is_unusable_row(row: dict) -> bool:
     return is_unusable_url(row.get("url", ""), row.get("title", ""), row.get("snippet", ""))
 
 
-def filter_content_farms(results: list) -> list:
-    """过滤结果列表里的内容农场条目。"""
-    if not results or not guard_enabled():
-        return results or []
-    kept = []
-    for r in results:
-        if not isinstance(r, dict):
-            continue
-        u = r.get("url") or ""
-        t = r.get("title") or ""
-        s = r.get("snippet") or ""
-        if is_content_farm(u, t, s):
-            continue
-        kept.append(r)
-    return kept
-
-
 # ── 自适应放宽建议（2026-10-23 方案四）───────────────────────────────────
-
-def suggest_relaxed_query(query: str) -> str:
-    """针对 SERP 守卫击杀场景的自适应放宽查询（剥离过度约束的修饰与年份词）。
-
-    与恢复链 L1 放宽同一口径，直接复用 `recovery.relax_query`：此前这里抄了一份
-    同样的尾修饰正则，两份一起把「GB/T 15834」切成「GB T 4」。
-    """
-    if not query or not isinstance(query, str):
-        return ""
-    from recovery import relax_query
-    return relax_query(query)
-

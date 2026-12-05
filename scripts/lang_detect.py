@@ -130,8 +130,6 @@ ENGINE_LANG_PARAM_VALUES: dict[str, dict[str, str]] = {
     },
 }
 
-_LANG_PARAM_KEYS = frozenset(ENGINE_LANG_PARAM_VALUES.keys())
-
 # 纯汉字日文特征词：简体/繁体中文查询中均不出现（或极罕见）的日语词汇。
 # 用于区分「无假名日文查询」与「中文查询」，避免被 han/total 分支误判为 zh。
 _JA_KANJI_ONLY_SIGNALS = (
@@ -284,11 +282,6 @@ def engine_lang_param(param: str, query: str, preferred_lang: str = "") -> str:
         if preferred_lang in table:
             return table[preferred_lang]
     return table.get(lang, "")
-
-
-def is_lang_param(key: str) -> bool:
-    """extra_params 键是否为可动态覆盖的语言参数。"""
-    return key in _LANG_PARAM_KEYS
 
 
 def language_features(query: str) -> dict[str, Any]:

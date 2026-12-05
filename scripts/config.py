@@ -900,11 +900,6 @@ def get_execution_config(config: dict[str, Any] | None = None) -> dict[str, Any]
     return cfg.get("execution", DEFAULT_CONFIG["execution"])
 
 
-def get_output_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
-    cfg = config if config is not None else _load_validated_cached()[0]
-    return cfg.get("output", DEFAULT_CONFIG["output"])
-
-
 def get_cost_tiers(config: dict[str, Any] | None = None) -> dict[str, list[str]]:
     """返回成本分级：从引擎声明的 cost_tier 字段聚合（唯一来源 config.yaml engines 段）。
 
@@ -919,13 +914,6 @@ def get_cost_tiers(config: dict[str, Any] | None = None) -> dict[str, list[str]]
         tier = spec.get("cost_tier", "free")
         tiers.setdefault(tier, []).append(name)
     return tiers
-
-
-def get_budget_config(mode: str = "auto") -> dict[str, Any]:
-    """返回预算模式配置。"""
-    cfg = load_config()
-    budgets = cfg.get("execution", {}).get("budget", DEFAULT_CONFIG["budget"])
-    return budgets.get(mode, budgets.get("auto", {}))
 
 
 def cost_tier_of(engine: str) -> str:

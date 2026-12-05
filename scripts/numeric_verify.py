@@ -31,7 +31,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 # 状态词表唯一真源：verdict 值域与降权集合（2026-11-09 收口）
 import engine_states
@@ -333,19 +333,3 @@ def reorder_by_numeric(results: list[dict[str, Any]],
     moved = sum(1 for i, u in enumerate(new_order)
                 if i < len(old_order) and u != old_order[i])
     return {"reordered": True, "adjusted": adjusted, "moved": moved}
-
-
-def maybe_verify_numbers(results: list[dict[str, Any]],
-                         query: str,
-                         top_k: int = 3,
-                         fetch_fn: Callable[..., dict[str, Any]] | None = None,
-                         ) -> Optional[dict[str, Any]]:
-    """便利入口：无数字可核时返回 None（调用方不落任何键，输出逐位不变）。"""
-    has_nums = any(
-        isinstance(r, dict) and extract_critical_numbers(
-            f"{r.get('title') or ''} {r.get('snippet') or r.get('summary') or ''}")
-        for r in (results or [])[:max(top_k, 1) * 3]
-    )
-    if not has_nums:
-        return None
-    return numeric_verify_results(results, query, top_k=top_k, fetch_fn=fetch_fn)

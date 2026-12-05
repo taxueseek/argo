@@ -174,12 +174,12 @@ class TestColdEnvironmentReachable:
     """
 
     def test_admission_passes_everyone_when_cold(self, cold_env):
-        from engine_admission import filter_routable
+        from engine_admission import is_blocked
 
         stripped: list[str] = []
         for d in _domains():
             combo = list(d["engines_combo"])
-            kept = filter_routable(combo)
+            kept = [e for e in combo if not is_blocked(e)]
             if kept != combo:
                 stripped.append(f"{d['name']}: {combo} → {kept}")
         assert not stripped, (

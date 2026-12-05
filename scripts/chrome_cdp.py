@@ -217,20 +217,6 @@ def _ws_recv(sock: socket.socket, timeout: float = 5.0) -> str | None:
 
 # ─── CDP 命令发送器（HTTP 模式，无 WS 事件订阅）─────────────────────────────
 
-def _cdp_send_http(host: str, port: int, session_id: str,
-                   method: str, params: dict | None = None, timeout: float = 15.0) -> dict:
-    """通过 HTTP 发送 CDP 命令（JSON-RPC over HTTP）。
-
-    Chrome 的 /json/protocol 是只读的，但每个 session 的 CDP 命令
-    必须通过 WebSocket 发送。所以这里退化为：
-    1. 用 HTTP GET /json 获取 ws endpoint
-    2. 用最小 WS 客户端发命令
-    """
-    # 获取 ws path
-    resp = _http_request(host, port, f"/json/protocol", timeout=5)
-    # 不需要这个，直接建 WS 连接
-    return {}
-
 
 # ─── 最小 CDP WebSocket 客户端 ───────────────────────────────────────────────
 

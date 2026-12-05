@@ -11,7 +11,6 @@ sys.path.insert(0, os.path.abspath(SCRIPT_DIR))
 
 from numeric_verify import (  # noqa: E402
     extract_critical_numbers,
-    maybe_verify_numbers,
     numeric_verify_results,
     reorder_by_numeric,
 )
@@ -141,12 +140,6 @@ class TestVerdictAndFetch(unittest.TestCase):
             "fetch_method": "http"})
         self.assertEqual(out["summary"]["checked"], 2)
         self.assertEqual(out["summary"]["confirmed"], 2)
-
-    def test_noop_when_no_numbers(self):
-        res = [_mk("https://x.example/1", "t", "没有数字")]
-        out = maybe_verify_numbers(res, "q", fetch_fn=lambda *a, **k: {})
-        self.assertIsNone(out)
-
 
 class TestReorder(unittest.TestCase):
     def test_missing_drops_score_and_resorts(self):

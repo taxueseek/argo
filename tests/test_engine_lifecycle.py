@@ -85,8 +85,9 @@ class TestAdmission(unittest.TestCase):
         self.assertTrue(engine_admission.is_admitted("demo_engine"))
         engine_admission.set_blocked("demo_engine", True, reason="test")
         self.assertTrue(engine_admission.is_blocked("demo_engine"))
-        filtered = engine_admission.filter_routable(["demo_engine", "other"])
-        self.assertEqual(filtered, ["other"])
+        # 准入拦截在生产里的读点就是 is_blocked：被拦引擎不进候选
+        kept = [e for e in ("demo_engine", "other") if not engine_admission.is_blocked(e)]
+        self.assertEqual(kept, ["other"])
 
 
 class TestExternalSpecMerge(unittest.TestCase):

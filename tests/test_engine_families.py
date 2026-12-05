@@ -18,7 +18,6 @@ from config import get_engines, load_config
 from engine_families import (
     FAMILY_LABELS,
     family_of,
-    group_by_family,
     dedupe_by_family,
     complement_refill,
 )

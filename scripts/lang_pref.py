@@ -276,10 +276,6 @@ def effective_engine_lang(query_lang: str, preferred: list[str] | None = None) -
     return "en"
 
 
-def is_weak_query_lang(lang: str) -> bool:
-    return (lang or "") in WEAK_QUERY_LANGS
-
-
 def lang_pref_snapshot(query_lang: str | None = None) -> dict[str, Any]:
     """供 search 结果顶层观测字段。"""
     sys_tag = system_lang()

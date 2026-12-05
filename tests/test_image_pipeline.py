@@ -325,21 +325,6 @@ class TestFilterUsableImages:
         assert dropped["extreme_aspect"] == 1
 
 
-class TestLooksLikeImageUrl:
-    @pytest.mark.parametrize("url", [
-        "https://x/a.jpg", "https://x/a.PNG", "https://x/a.webp?w=1",
-        "https://x/a.jpeg", "https://x/a.avif",
-    ])
-    def test_yes(self, url):
-        assert io.looks_like_image_url(url)
-
-    @pytest.mark.parametrize("url", [
-        "https://x/a.html", "https://x/page", "", None, "https://x/a",
-    ])
-    def test_no(self, url):
-        assert not io.looks_like_image_url(url)
-
-
 # ── 5. 图源引擎的字段契约（mock 网络）─────────────────────────────────────
 
 class _FakeResp:

@@ -138,9 +138,3 @@ def adjusted_timeout(base_timeout: int, engines: list[str]) -> int:
     profile = network_profile(engines)
     scale = profile.get("timeout_scale", 1.0)
     return max(1, int(base_timeout * scale))
-
-
-def should_prefer_local(engines: list[str]) -> bool:
-    """受限网偏好本地引擎（零成本、少外部依赖）。"""
-    profile = network_profile(engines)
-    return bool(profile.get("prefer_local"))

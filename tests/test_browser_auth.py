@@ -195,17 +195,6 @@ def test_verify_live_session_and_missing_profile(state_dir):
     fake_cdp.stop.assert_called_once()
 
 
-def test_bound_comments_caps_items_and_length():
-    from browser_auth import bound_comments
-
-    raw = [{"id": i, "text": "x" * 900} for i in range(35)]
-    out = bound_comments(raw, max_items=30, max_chars=800)
-    assert out["total"] == 35
-    assert len(out["items"]) == 30
-    assert out["truncated"] is True
-    assert len(out["items"][0]["text"]) == 801
-
-
 def test_cdp_network_capture_collects_json():
     from chrome_cdp import ChromeCDP
 

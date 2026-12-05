@@ -96,26 +96,6 @@ def should_attach_plan(
     return tier == "professional"
 
 
-def requires_user_confirmation(
-    mode: str = "auto",
-    depth: str = "fast",
-    context: str = "search",
-    input_kind: str = "keyword",
-    plan_status: str | None = None,
-) -> bool:
-    """日常搜索永不要求用户确认。
-
-    仅下列情况可能为 True（且仍非交互阻塞，只是 status 提示）：
-      - needs_authorization（显式站内登录敏感查询）
-    known-url handoff 是工具分流，不是「请确认后搜索」。
-    """
-    if plan_status == engine_states.PLAN_NEEDS_AUTHORIZATION:
-        return True
-    # daily / professional / research 的 keyword 与 url-seed 均不弹确认
-    _ = (mode, depth, context, input_kind)
-    return False
-
-
 def extract_urls(text: str) -> list[str]:
     if not text:
         return []

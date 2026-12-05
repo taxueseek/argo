@@ -277,17 +277,6 @@ def _create_note_bundle(
     }
 
 
-def create_study_bundle(
-    *, root: Path | None = None, slug: str, title: str, url: str,
-    archive_text: str = "", related: str = "无", output: Path | None = None,
-) -> dict[str, Any]:
-    """单篇精研研报标准化生成。"""
-    return _create_note_bundle(
-        "study", root=root, slug=slug, title=title, target=url,
-        related=related, archive_text=archive_text, output=output,
-    )
-
-
 def create_explore_bundle(
     *, root: Path | None = None, slug: str, title: str, problem: str,
     related: str = "无", output: Path | None = None,

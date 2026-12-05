@@ -498,50 +498,6 @@ def list_profiles() -> list[dict[str, Any]]:
     ]
 
 
-def apply_profile(profile: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any]:
-    """将 profile 参数合并到 research 参数字典中。
-
-    kwargs 中已有的「非默认」值不会被覆盖的语义由调用方保证；
-    此处：仅当键不在 kwargs 时写入 profile 默认值。
-    """
-    merged = dict(kwargs)
-
-    for key in (
-        "engines_priority",
-        "vertical_engines",
-        "depth",
-        "sub_queries",
-        "max_results",
-        "evidence_weights",
-        "query_templates",
-        "quality_gates",
-        "report_sections",
-        "source_grades",
-        "discipline",
-        "freshness_cutoff_days",
-        "research_modes",
-    ):
-        if key not in merged and profile.get(key) is not None:
-            merged[key] = profile[key]
-
-    return merged
-
-
-def is_deep_research_trigger(text: str) -> bool:
-    """用户话术是否明确触发深度研究（非日常 SERP）。"""
-    if not text:
-        return False
-    low = text.lower()
-    for t in DEEP_RESEARCH_TRIGGERS:
-        if t.lower() in low:
-            return True
-    # 斜杠命令
-    for cmd in RESEARCH_SLASH_COMMANDS:
-        if cmd in text or cmd.lstrip("/") in text.split()[:1]:
-            return True
-    return False
-
-
 def detect_topic_from_query(query: str) -> str | None:
     """从查询文本启发式推断 topic key（显式 --topic 优先于本函数）。
 

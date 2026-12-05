@@ -39,24 +39,3 @@ def normalize_engine_rows(engine: str, rows: Any) -> SearchOutcome:
         item.setdefault("_engine", engine)
         items.append(item)
     return {"items": items, "errors": errors, "warnings": warnings}
-
-
-def validate_search_outcome(outcome: Any) -> None:
-    """校验交付契约，发现错误混入结果时立即失败。"""
-    if not isinstance(outcome, dict):
-        raise TypeError("search outcome must be a dict")
-    for key in ("items", "errors", "warnings"):
-        if key not in outcome:
-            raise ValueError(f"search outcome missing {key!r}")
-        if not isinstance(outcome[key], list):
-            raise TypeError(f"search outcome {key!r} must be a list")
-    for index, item in enumerate(outcome["items"]):
-        if not isinstance(item, dict):
-            raise TypeError(f"items[{index}] must be a dict")
-        if "error" in item:
-            raise ValueError(f"items[{index}] contains error; errors must be separated")
-    for index, error in enumerate(outcome["errors"]):
-        if not isinstance(error, dict):
-            raise TypeError(f"errors[{index}] must be a dict")
-        if not error.get("engine") or not error.get("error"):
-            raise ValueError(f"errors[{index}] requires engine and error")

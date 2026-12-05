@@ -15,7 +15,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from plan import (  # noqa: E402
     build_plan, classify_input_kind, extract_urls, canonicalize_url, is_pure_url,
-    execution_tier, should_attach_plan, requires_user_confirmation,
+    execution_tier, should_attach_plan,
 )
 from candidate_envelope import (  # noqa: E402
     attach_envelope, result_to_candidate, build_coverage, canonicalize_url as c2,
@@ -82,13 +82,6 @@ class TestExecutionTier(unittest.TestCase):
         # research 顶层挂 plan，子查询 super_search 不重复
         self.assertFalse(should_attach_plan("auto", "balanced", context="research"))
         self.assertTrue(should_attach_plan("auto", "fast", plan_only=True))
-
-    def test_daily_never_requires_confirmation(self):
-        self.assertFalse(requires_user_confirmation("auto", "fast"))
-        self.assertFalse(requires_user_confirmation("deep", "deep"))
-        self.assertTrue(
-            requires_user_confirmation(plan_status="needs_authorization")
-        )
 
     def test_plan_no_import_search_cycle(self):
         """静态保证：plan 模块不 import search/research（注释可提名字）。"""

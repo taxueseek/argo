@@ -1190,12 +1190,6 @@ def _strip_html_unless_needed(result: dict, need_html: bool) -> dict:
     return result
 
 
-def _is_wechat_article_url(url: str) -> bool:
-    """公众号文章页（/s?__biz= 与 /s/ 两种）。按 host+path 判，代理 URL 不误分流。"""
-    p = urlparse(url)
-    return (p.hostname or "") == "mp.weixin.qq.com" and (p.path == "/s" or p.path.startswith("/s/"))
-
-
 def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
              use_browser_fallback: bool = True,
              actions: list[dict] | None = None,

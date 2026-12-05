@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Iterable
+from typing import Any
 
 # kwargs 名 → 键内短名。顺序固定，保证键的构造是确定性的。
 _VDOM_TAGS: tuple[tuple[str, str], ...] = (
@@ -105,14 +105,3 @@ def combo_policy_stamp(root: str | None = None) -> str:
         if v:
             h.update(f"{k}={v}\0".encode("utf-8"))
     return h.hexdigest()[:12]
-
-
-def has_vdom(vdom: dict[str, Any] | None) -> bool:
-    """是否指定了任意垂直域维度（供需要早退的调用方省一次拼键）。"""
-    return bool(cache_key_vdom(vdom))
-
-
-def vdom_of(iterable: Iterable[tuple[str, str]]) -> dict[str, str]:
-    """`cache_key_vdom` 的逆（按登记顺序还原成长名 → 值）。"""
-    rev = {tag: name for name, tag in _VDOM_TAGS}
-    return {rev[tag]: val for tag, val in iterable if tag in rev}
