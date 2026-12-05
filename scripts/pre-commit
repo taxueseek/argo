@@ -151,6 +151,18 @@ printf "[pre-commit] argo 快门禁（%s 条 4 片并行，实测 ~8s，解释�
 #
 # 分片插件与 CI 同源（pytest-split + tests/.test_durations），保证本地与
 # CI 看到同一份清单。pytest-split 缺失时回落串行并显式告警——不静默跳过。
+# local-seek 回归测试按改动触发（2026-12-05 补盲）：176 用例实测 ~3s，无条件进
+# hook 会把墙钟顶过 20s 红线，所以只在 staged 改动触及 sub-skills/local-seek/ 时跑，
+# 并与下面的分片并行同窗启动、分片收齐后再等它，墙钟不随它增加。
+# 漏口实证：seek_rank 经 parents[3] 把主仓 scripts/ 塞进 sys.path 再 import
+# concept_lookup，与它自述的零依赖纪律相悖；这批用例与 CI 默认 testpaths 都没覆盖。
+LOCAL_SEEK_PID=""
+if [ -d sub-skills/local-seek/tests ] \
+        && git diff --cached --name-only -- sub-skills/local-seek | grep -q .; then
+    "$PY" -m pytest -q -p no:cacheprovider sub-skills/local-seek/tests &
+    LOCAL_SEEK_PID=$!
+fi
+
 GATE_SPLITS=4
 if ! "$PY" -c "import pytest_split" >/dev/null 2>&1; then
     echo "[pre-commit] 警告：缺 pytest-split，快门禁回落串行（本地与 CI 清单仍一致，只是慢）" >&2
@@ -171,6 +183,11 @@ else
         echo "[pre-commit] 快门禁有分片失败（见上方输出）" >&2
         exit 1
     fi
+fi
+
+# 收 local-seek 的后台结果：非零退出由 set -e 终止 hook
+if [ -n "$LOCAL_SEEK_PID" ]; then
+    wait "$LOCAL_SEEK_PID"
 fi
 
 # L2 变更感知增量选测（2026-11-24 方案三）：按 staged 改动反查未入册的 343 个
