@@ -625,9 +625,17 @@ class _Server:
         signal.signal(signal.SIGINT, _on_term)
 
         def _watchdog() -> None:
+            canary_checked = False
             while not self.stop_evt.wait(5.0):
-                if self.idle_exit_s > 0 and self.active == 0 \
-                        and time.monotonic() - self.last_activity > self.idle_exit_s:
+                idle_s = time.monotonic() - self.last_activity
+                if not canary_checked and self.active == 0 and idle_s > 60.0:
+                    canary_checked = True
+                    try:
+                        from source_canary import maybe_run_background_canary
+                        maybe_run_background_canary()
+                    except (ImportError, OSError, RuntimeError):
+                        pass
+                if self.idle_exit_s > 0 and self.active == 0 and idle_s > self.idle_exit_s:
                     print(f"[daemon] 空闲 {self.idle_exit_s:.0f}s，自杀退出", flush=True)
                     self.stop_evt.set()
 

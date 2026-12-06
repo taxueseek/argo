@@ -291,8 +291,13 @@ def _config() -> dict[str, Any]:
         return {}
 
 
+def _has_any_semantic_key() -> bool:
+    """任一语义证据通道（Gemini / JEV / SubQ）已配置密钥时返回 True。"""
+    return bool(gemini_api_key() or jev_api_key() or subq_api_key())
+
+
 def enabled() -> bool:
-    """开关判定：环境变量优先，其次 config.yaml；两者都缺省 → 关闭。
+    """开关判定：环境变量优先，其次 config.yaml；`auto` 在任一通道有密钥时自动启用。
 
     用 engine_env.get_env/env_flag 读（全仓唯一的布尔解析），所以
     `ARGO_SEMANTIC_EVIDENCE=off`、写进 ~/.config/argo/env 的写法都生效。
@@ -303,7 +308,10 @@ def enabled() -> bool:
             return env_flag("ARGO_SEMANTIC_EVIDENCE", default=False)
     except Exception:  # pragma: no cover - 环境层不可用时不冒险开启
         return False
-    return bool(_config().get("enabled", False))
+    cfg_val = _config().get("enabled", False)
+    if isinstance(cfg_val, str) and cfg_val.strip().lower() == "auto":
+        return _has_any_semantic_key()
+    return bool(cfg_val)
 
 
 def _endpoint() -> str:

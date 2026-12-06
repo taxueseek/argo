@@ -193,14 +193,16 @@ _ENABLE_ENV = "ARGO_LOCAL_IMAGE"
 
 
 def local_image_enabled() -> bool:
-    """本能力默认关闭：需 `ARGO_LOCAL_IMAGE=1` 显式开启（见模块 docstring）。
-
-    为什么默认关：它要 macOS + swiftc 编译辅助、要 numpy，还要先建一份
-    ~226MB/7.7 万张 的指纹索引才可用——对绝大多数安装是纯负担。默认关 = 不建库、
-    不占资源；要用的人显式打开一次。
-    """
-    return os.environ.get(_ENABLE_ENV, "").strip().lower() in (
-        "1", "true", "yes", "on")
+    """显式环境变量优先；缺省时在具备 macOS + swiftc + numpy 的机器上自动启用。"""
+    raw = os.environ.get(_ENABLE_ENV, "").strip().lower()
+    if raw in ("0", "false", "no", "off", "disable", "disabled"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if not vision_available():
+        return False
+    import importlib.util
+    return importlib.util.find_spec("numpy") is not None
 
 
 def open_db(db_path: Path | str | None = None) -> sqlite3.Connection:

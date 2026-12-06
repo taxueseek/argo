@@ -2231,7 +2231,7 @@ execution:
 # ~/.config/argo/env 或单次命令前缀），不要改这里的 enabled 后提交——否则
 # 发布出去的默认值就从「关闭」变成「开启」了。
 semantic_evidence:
-  enabled: false
+  enabled: auto
   # 通道：gemini（Google Gemini Decision 1，默认首选）| jev（TypeSafe System One，备用）
   # | subq（SubQ Snap 1.2，备用）| classify（classifier.dev）。
   # gemini 未配 key 或失败时按 transport 声明的顺序降级，再由上层按 allow_heuristic

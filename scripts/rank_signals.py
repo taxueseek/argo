@@ -362,6 +362,8 @@ def score_relevance(query_units: set[str], title: str, snippet: str, *, _v2: boo
 
 _BM25_K1 = 1.5
 _BM25_B = 0.0
+_BM25F_TITLE_WEIGHT = 3.0
+_BM25F_SNIPPET_WEIGHT = 1.0
 _BM25_DEFAULT_DOMAINS = frozenset({"academic", "medical"})
 
 
@@ -383,46 +385,43 @@ def bm25_relevance_scores(
     *,
     query_units: set[str] | None = None,
 ) -> list[float]:
-    """对一批文档算**语料级 BM25 相关度**，归一化到 [0,1]。
+    """对一批文档算**零拷贝字段加权 BM25F 相关度**，归一化到 [0,1]。
 
     ``docs`` 是 `(title, snippet)` 列表，返回与之等长的分数列表。
-
-    归一化方式：按本次语料的最高分归一到 1（保序，不放大）。这不是
-    「概率」也不是跨查询可比的绝对分——它的用途只是在**同一次搜索内**
-    给五维精排提供一个比覆盖率更有分辨力的相关性信号。跨查询不可比是
-    特性不是缺陷：五维精排也是 per-query 的。
-
-    Fail-soft：查询切不出单元、语料为空、或全部文档零命中时，返回全 0，
-    由 `apply_bm25_relevance`（混合的单一入口）回退到纯覆盖率。BM25 只在
-    「有词面信号」时才有话语权，不能因为语料里没人命中就宣布所有结果都
-    不相关——那时覆盖率同样给不出信息，但至少有 domain floor 兜底。
+    直接复用 `_units_frozen` 缓存元组按字段权重（title × 3.0 + snippet × 1.0）
+    累计伪词频，避免构造 `t * 3 + s` 中间列表与二次全表扫描。
     """
     n_docs = len(docs)
     if n_docs == 0:
         return []
 
-    units = query_units if query_units is not None else set(relevance_units(query))
+    units = query_units if query_units is not None else set(_units_frozen((query or "").lower()))
     if not units:
         return [0.0] * n_docs
 
-    # 文档侧切词：标题 3 遍、摘要 1 遍（与 bm25.py 的 BM25F 近似同思路——
-    # 标题是结果的核心表述，正式文献里 BM25F 对 title 给更高字段权重）。
-    tokenized: list[list[str]] = []
-    for title, snippet in docs:
-        t = relevance_units(title or "")
-        s = relevance_units(snippet or "")
-        tokenized.append(t * 3 + s)
-
-    avgdl = sum(len(d) for d in tokenized) / n_docs
-    if avgdl <= 0:
-        return [0.0] * n_docs
-
-    # 文档频率（只统计查询单元，省掉对整个语料建全量倒排）
+    # 单遍提取各文档的查询词加权词频（BM25F）与文档频率，零列表拷贝
+    doc_tfs: list[dict[str, float]] = []
+    doc_lens: list[float] = []
     df: dict[str, int] = {}
-    for d in tokenized:
-        for u in set(d):
+    for title, snippet in docs:
+        t_units = _units_frozen((title or "").lower())
+        s_units = _units_frozen((snippet or "").lower())
+        dl = len(t_units) * _BM25F_TITLE_WEIGHT + len(s_units) * _BM25F_SNIPPET_WEIGHT
+        doc_lens.append(dl)
+        tf: dict[str, float] = {}
+        for u in t_units:
             if u in units:
-                df[u] = df.get(u, 0) + 1
+                tf[u] = tf.get(u, 0.0) + _BM25F_TITLE_WEIGHT
+        for u in s_units:
+            if u in units:
+                tf[u] = tf.get(u, 0.0) + _BM25F_SNIPPET_WEIGHT
+        for u in tf:
+            df[u] = df.get(u, 0) + 1
+        doc_tfs.append(tf)
+
+    avgdl = sum(doc_lens) / n_docs
+    if avgdl <= 0 or not df:
+        return [0.0] * n_docs
 
     idf = {
         u: math.log(1.0 + (n_docs - n + 0.5) / (n + 0.5))
@@ -430,22 +429,16 @@ def bm25_relevance_scores(
     }
 
     raw: list[float] = []
-    for d in tokenized:
-        if not d:
+    for tf, dl in zip(doc_tfs, doc_lens):
+        if not tf:
             raw.append(0.0)
             continue
-        tf: dict[str, int] = {}
-        for u in d:
-            if u in units:
-                tf[u] = tf.get(u, 0) + 1
-        dl = len(d)
         score = 0.0
+        norm_base = _BM25_K1 * (1.0 - _BM25_B + _BM25_B * dl / avgdl)
         for u, f in tf.items():
             w = idf.get(u)
-            if not w:
-                continue
-            denom = f + _BM25_K1 * (1.0 - _BM25_B + _BM25_B * dl / avgdl)
-            score += w * (f * (_BM25_K1 + 1.0)) / denom
+            if w:
+                score += w * (f * (_BM25_K1 + 1.0)) / (f + norm_base)
         raw.append(score)
 
     peak = max(raw) if raw else 0.0
@@ -461,8 +454,8 @@ def apply_bm25_relevance(
     query_units: set[str] | None = None,
     weight: float = 0.6,
 ) -> list[float]:
-    """把 BM25 分与覆盖率分混合；BM25 侧同受堆砌惩罚与 Anchor Gate 约束。"""
-    q_units = set(query_units) if query_units is not None else set(relevance_units(query))
+    """把 BM25F 分与覆盖率分混合；BM25 侧同受堆砌惩罚与 Anchor Gate 约束。"""
+    q_units = set(query_units) if query_units is not None else set(_units_frozen((query or "").lower()))
     from_coverage = [score_relevance(q_units, t, s) for t, s in docs]
     if weight <= 0:
         return from_coverage
@@ -476,8 +469,11 @@ def apply_bm25_relevance(
         if b > 0:
             pen = min(title_stuffing_penalty(t, q_units),
                       stuffing_density_penalty(t, s, q_units))
-            if anchors and not (anchors & (set(relevance_units(t)) | set(relevance_units(s)))):
-                pen *= 0.25
+            if anchors:
+                t_u = _units_frozen((t or "").lower())
+                s_u = _units_frozen((s or "").lower())
+                if not any(u in anchors for u in t_u) and not any(u in anchors for u in s_u):
+                    pen *= 0.25
             b *= pen
         out.append(round(min(1.0, (1.0 - w) * c + w * b), 4))
     return out

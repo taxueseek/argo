@@ -67,6 +67,36 @@ def run_canary(targets: list[str], *, timeout: float = 10.0, strict: bool = Fals
     return {"ok": ok, "counts": counts, "reports": reports}
 
 
+def maybe_run_background_canary(*, interval_s: float = 86400.0, timeout: float = 8.0) -> bool:
+    """daemon 空闲期调用：按 24h 节流异步跑一次 T0 分层探活，结果写入 source_lifecycle。"""
+    import os
+    import threading
+    import time
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    try:
+        import argo_paths
+        stamp = argo_paths.ensure_state_dir() / "canary_t0_last_run"
+        if stamp.exists() and (time.time() - stamp.stat().st_mtime) < interval_s:
+            return False
+        stamp.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        return False
+
+    def _worker() -> None:
+        try:
+            cfg = load_config(include_local=False)
+            day = date.today().timetuple().tm_yday
+            targets = collect_targets(cfg, tier="T0", day=day % 7, shards=7)
+            if targets:
+                run_canary(targets, timeout=timeout, strict=False)
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+            pass
+
+    threading.Thread(target=_worker, name="argo-canary-t0", daemon=True).start()
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Argo 分层源 canary")
     parser.add_argument("--tier", choices=("T0", "T1", "T2"), default="T1")

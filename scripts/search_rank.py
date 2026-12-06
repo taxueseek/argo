@@ -327,18 +327,7 @@ def minhash_dedupe(
     results: list[dict[str, Any]], threshold: float = 0.85,
     enabled: bool | None = None, max_keep: int | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """结果级近重复去重（MMR 前置）：同一事件多引擎同质网页堆叠时去重。
-
-    流程：URL 归一键已去重 → 剩余按(score, selection)降序贪心，content_similarity ≥ threshold 视为近重复，仅留首条；minhash 落在 [0.55, 0.85) 近似命中带内时再由 rapidfuzz token_set_ratio 复核（可选依赖，ARGO_DEDUP_FUZZY=0 关，实现见 rank_signals.fuzzy_near_dup）。
-    开关：ARGO_MINHASH_DEDUPE=0 时关闭；默认开启（阈值可由 ARGO_MINHASH_THRESHOLD 覆盖，默认 0.85）。
-    返回 (deduped, removed_count)，每条被移除的结果记 `_near_dup=True`。
-
-    max_keep：只保证「前 max_keep 条非重复结果」与不设上限时逐位一致，到达
-    上限即停。调用侧拿到结果后紧接着就截断到同一个上限，所以这不改变任何
-    输出，却把 O(n²) 的两两比较降成 O(n · max_keep)——实测 800 条结果时快
-    677 倍（输出前 max_keep 条完全相同）。`removed` 相应变为下界：只统计到
-    提前停为止，被截掉的尾部本来也不参与输出。
-    """
+    """结果级近重复去重（SimHash O(1) 剪枝 + MinHash/rapidfuzz 复核，ARGO_MINHASH_DEDUPE=0 关）。"""
     if enabled is None:
         enabled = env_flag("ARGO_MINHASH_DEDUPE")
     if not enabled or not results or len(results) <= 1:
@@ -354,28 +343,34 @@ def minhash_dedupe(
         reverse=True,
     )
     kept: list[dict[str, Any]] = []
-    # 已保留项的 (内容签名, 归一 URL)。此前是两条并行数组再 zip——两者必须
-    # 同步推进才有意义，拆散了就是一个静默的错位陷阱。
-    kept_keys: list[tuple[str, str]] = []
+    # 已保留项的 (内容签名, 归一 URL, 64-bit SimHash 或 None)。
+    # 长文本（>=40 字符）先用 O(1) SimHash 汉明距离快速排除明显不相关项，
+    # 短文本或汉明距离 <= 20 的候选再走精确 minhash / rapidfuzz，兼顾速度与精度。
+    from pipeline_stages import simhash64
+    kept_keys: list[tuple[str, str, int | None]] = []
     removed = 0
     for r in pool:
         if max_keep is not None and len(kept) >= max_keep:
             break
         sig = _content_sig(r)
         rkey = _canonical_url(r.get("url", ""))
-        # 数据行豁免先于模糊判定：fred/worldbank 观测期行只差日期数值，不排除会被 token_set_ratio 并成一条。
-        is_dup = any(
-            not _distinct_data_rows(rkey, ku)
-            and ((_sim := _content_similarity(sig, ks)) >= threshold
-                 or fuzzy_near_dup(sig, ks, _sim))
-            for ks, ku in kept_keys
-        )
+        rhash = simhash64(sig) if len(sig) >= 40 else None
+        is_dup = False
+        for ks, ku, kh in kept_keys:
+            if _distinct_data_rows(rkey, ku):
+                continue
+            if rhash is not None and kh is not None and (rhash ^ kh).bit_count() > 22:
+                continue
+            _sim = _content_similarity(sig, ks)
+            if _sim >= threshold or fuzzy_near_dup(sig, ks, _sim):
+                is_dup = True
+                break
         if is_dup:
             removed += 1
             r["_near_dup"] = True
         else:
             kept.append(r)
-            kept_keys.append((sig, rkey))
+            kept_keys.append((sig, rkey, rhash))
     return kept, removed
 
 def deduplicate_by_url(results: list[dict[str, Any]]) -> list[dict[str, Any]]:

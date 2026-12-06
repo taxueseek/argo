@@ -378,171 +378,70 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     # 补搜引擎的记账永远落不了盘（2026-09-13 审查实锤）。
     _tock(timing, "fusion", _tk_fusion)
     _tk_dedupe = _tick(timing)
-    # ── P0：过滤 SERP/跳转 URL（搜索结果页、baidu.com/link 等不可当信源正文）──
-    # 漏斗第 4 格必须**在 SERP 过滤之前**取值。此前取值点在下面 minhash 之后
-    # （:366），于是 SERP 丢弃的条目被算进「跨引擎去重」那格的损耗里：
-    # 实测 `local_bing` 返回 10 条全是裸 bing.com/search、全部被 SERP 过滤掉，
-    # 漏斗报的是 `returned 11 → deduped 0`，把人指向「去重削没了」——而
-    # 去重根本无辜（ARGO_MINHASH_DEDUPE=0 时照样归零）。funnel_collapse 会
-    # 回答「结果在 deduped 归零 = 被当重复削掉」，那个归因在这里是错的，
-    # 而它恰是 0 结果的首要诊断入口。
-    _funnel_deduped = len(merged)
-    if merged:
-        try:
-            from serp_guard import is_unusable_row as _is_unusable_row  # SERP + 内容农场，标定见 test_content_farm_guard.py
-            # url_kind: none（issue #29 口径 B）：spec 显式声明条目不以 url 为身份，缺 url 的题录/语义片段不再被当壳页整批吞；serp_dropped 丢弃落账见 build_funnel docstring
-            merged = [r for r in merged if not _is_unusable_row(r)]
-        except ImportError:
-            pass  # serp_guard 不可用时跳过（本地五维 rerank 已对 SERP 降权）
-    _funnel_serp_dropped = _funnel_deduped - len(merged)
-
-    # ── minhash 近重复去重（结果级，RRF 后 / SERP 后）─────────────────────
-    # max_keep 与下方放宽截断同源：去重只需要保证「前 N 条非重复」正确，
-    # 因为多出来的条目下一行就被截掉了。不设上限时是 O(结果数²) 的两两比较。
+    # ── Stage 3a：SERP 过滤 + SimHash/MinHash 近重复去重 + 图片去重 ──────────
+    from pipeline_stages import run_filter_chain, run_serp_and_dedupe
     _pool_limit = _rerank_pool_limit(max_results)
-    minhash_removed = 0
-    if merged and len(merged) > 1:
-        try:
-            deduped, minhash_removed = minhash_dedupe(merged, max_keep=_pool_limit)
-            merged = deduped
-        except Exception as _e:
-            _log(f"minhash 去重跳过: {type(_e).__name__}")
-    # ── 图片级去重（文本去重之后，图片粒度）─────────────────────────────
-    # 上面两道去重都只看页面（URL/标题/正文），对图本身无感知：同一素材在
-    # 不同 CDN 上的 URL 不同、标题也可能不同，两道都判不出来——实测
-    # 「雪景 壁纸」的结果里存在同一张图占两位的情况。这里按图片直链归一键
-    # 补一刀。放在文本去重之后：文本重复量大且比较便宜，先削一批再比图片。
-    image_dup_removed = 0
-    if merged and len(merged) > 1:
-        try:
-            from image_ops import deduplicate_images as _dedupe_images
-            merged, image_dup_removed = _dedupe_images(merged)
-        except Exception as _e:
-            _log(f"图片去重跳过: {type(_e).__name__}")
+    (
+        merged,
+        _funnel_deduped,
+        _funnel_serp_dropped,
+        minhash_removed,
+        image_dup_removed,
+    ) = run_serp_and_dedupe(
+        merged,
+        pool_limit=_pool_limit,
+        minhash_dedupe_fn=minhash_dedupe,
+        log_fn=_log,
+    )
     _tock(timing, "dedupe", _tk_dedupe)
-    # 三个子段各自计时，**不能共用一个 tick**：
-    # `filter`（否定词 + 时间窗过滤）是纯本地遍历；`recovery` 是**网络调用**
-    # （域路由零结果时的救援链，见下）；`rerank` 是纯本地重排。此前三者共用
-    # 一个 tick 且整个挂在 "rerank" 名下，实测「python 怎么读csv」的 rerank
-    # 阶段报 706ms（占全查询 40%），而真正的重排只用 3.6ms——那 700ms 是恢复
-    # 链打的一次 anysearch。`--explain-timing` 的全部价值就是回答「瓶颈在哪」，
-    # 报错桶等于把人指向错误的优化对象。
+
+    # ── Stage 3b：单阶段过滤链（语言软排 + 视频/时长 + 截断 + 否定词 + 时间窗 + 图片）──
     _tk_filter = _tick(timing)
-
-    # ── P2：多语言语言偏好软排序（属目标语言书写系统的结果前置，软排不删除）──
-    # 判据在 search_rank._LANG_SCRIPT 这张表里；此处只问「该语言被追踪吗」。
-    # 原先这里是 `_p_lang in ("ja", "ko")`，与 rerank 入口、噪声门构成三处
-    # 各自独立的硬编码闸门，于是 zh 被三处同时排除（详见 search_rank 注释）。
-    try:
-        _p_lang = ((decision or {}).get("features") or {}).get("primary_lang")
-        if _p_lang in _LANG_SCRIPT:
-            merged = _lang_prefer_rerank(merged, _p_lang)
-    except OPT_IMPORT + SHAPE_BENIGN:  # 软排序增强，任何失败按「不排序」处理
-        pass
-
-    # ── 视频模式/时长过滤（--video / --min-duration）──
-    # 必须在 _pool_limit 截断之前：--video 的候选池同时混着 anysearch 的
-    # 网页结果，若先截 top-N 再过滤，B 站结果可能整批落在池外（实测
-    # --video --min-duration 600 时 6 条 B 站结果在过滤前就被截掉，只剩
-    # 1 条 YouTube）。先过滤再截断，池里才都是候选视频。
-    video_filtered = 0
-    duration_filtered = 0
-    duration_unknown = 0
-    _video_only = bool((decision or {}).get("video_only"))
-    _min_d = (decision or {}).get("min_duration")
-    _max_d = (decision or {}).get("max_duration")
-    if merged and (_video_only or _min_d is not None or _max_d is not None):
-        from video_meta import filter_duration, filter_video_results
-        if _video_only:
-            merged, video_filtered = filter_video_results(merged)
-        if _min_d is not None or _max_d is not None:
-            merged, duration_filtered, duration_unknown = filter_duration(
-                merged, _min_d, _max_d)
-        _log(f"视频过滤：非视频 {video_filtered}，时长不符 {duration_filtered}，"
-             f"时长未知保留 {duration_unknown}")
-
-    # 放宽截断：rerank 阶段看到 _pool_limit 条，最终输出再截断 max_results
-    merged = merged[:_pool_limit]
-
-    # ── P0-001：按 exclude_terms 过滤（否定约束）──
-    excluded_count = 0
-    if merged and exclude_terms:
-        kept = []
-        low_terms = [t.lower() for t in exclude_terms if t]
-        for r in merged:
-            hay = f"{r.get('title', '')} {r.get('snippet', '')} {r.get('url', '')}".lower()
-            if any(t in hay for t in low_terms):
-                excluded_count += 1
-                continue
-            kept.append(r)
-        merged = kept
-
-    # ── 时间窗结果后过滤保底 ──
-    # 仅当组合内含带时间能力引擎时执行：无时间字段引擎的结果没有可滤对象，
-    # 跳过遍历省开销；语义上与缓存键隔离保持一致（7d/30d 共享同一缓存内容）。
-    time_filtered = 0
-    if time_aware and (since_ts is not None or until_ts is not None) and merged:
-        merged, time_filtered = _apply_time_window(merged, since_ts, until_ts)
-        if time_filtered:
-            _log(
-                f"时间窗后过滤剔除 {time_filtered} 条（since={since_iso}, until={until_iso}）")
-    # 漏斗第 5 格：否定词过滤 + 时间窗过滤之后（见 build_funnel）
-    _funnel_filtered = len(merged)
+    merged, _frep, _video_scope = run_filter_chain(
+        merged,
+        decision=decision,
+        pool_limit=_pool_limit,
+        exclude_terms=exclude_terms,
+        time_aware=time_aware,
+        since_ts=since_ts,
+        until_ts=until_ts,
+        since_iso=since_iso,
+        until_iso=until_iso,
+        domain=domain,
+        engines=engines,
+        lang_script=_LANG_SCRIPT,
+        lang_prefer_rerank_fn=_lang_prefer_rerank,
+        apply_time_window_fn=_apply_time_window,
+        log_fn=_log,
+    )
+    video_filtered = _frep.video_filtered
+    duration_filtered = _frep.duration_filtered
+    duration_unknown = _frep.duration_unknown
+    excluded_count = _frep.excluded_count
+    time_filtered = _frep.time_filtered
+    _funnel_filtered = _frep.funnel_filtered
+    image_dropped = _frep.image_dropped
+    time_filter_warning = _frep.time_filter_warning
     _tock(timing, "filter", _tk_filter)
 
-    # ── 图片可用性过滤（仅图片检索域）─────────────────────────────────
-    # 只在 image_search 这种「用户要的就是图」的查询上启用：普通网页搜索的结果
-    # 也可能带 image_url（正文配图），图小不构成丢弃整篇文章的理由。判据与阈值见
-    # image_ops。以图搜图的条目是出处页（pixiv/bgm），按分辨率判它们全数不合格，
-    # 故显式只点反搜图引擎时跳过。剔除明细进 image_dropped 供诊断。
-    image_dropped: dict[str, int] = {}
-    from plan import REVERSE_IMAGE_ENGINES, URL_INPUT_ENGINES  # plan 模块级拖 argparse，热路径外导入
-    _reverse_scope = bool(engines) and set(engines) <= REVERSE_IMAGE_ENGINES
-    if merged and domain == "image_search" and not _reverse_scope:
-        try:
-            from image_ops import filter_usable_images as _filter_imgs
-            merged, image_dropped = _filter_imgs(merged)
-        except Exception as _e:
-            _log(f"图片可用性过滤跳过: {type(_e).__name__}")
-
-    # D5：时间窗空操作告警——用户指定了时间窗，组合内含时间能力引擎，
-    # 但结果没有任何 published_at（下推缺失/源端未返回）：
-    # `--since/--until` 实际未生效（宽松策略保留无时间字段条目，
-    # time_filtered 恒 0）。透传 warning 而非静默降级。
-    # 组合内不含时间能力引擎时是已知常态，不重复告警。
-    time_filter_warning: str | None = None
-    if time_aware and (since_ts is not None or until_ts is not None) and merged:
-        if not any(r.get("published_at") for r in merged):
-            time_filter_warning = (
-                f"引擎未返回 published_at，时间窗 {since_iso or '任意'} ~ "
-                f"{until_iso or '任意'} 未实际过滤"
-            )
-
-    # ── P0-002：空结果错误恢复决策树 ──
+    # ── Stage 4：空结果/回声统一恢复决策树 ─────────────────────────────────
+    from plan import URL_INPUT_ENGINES  # plan 模块级拖 argparse，热路径外导入
     recovery_info: dict[str, Any] | None = None
-    # 复杂度门控：低复杂度查询只允许低成本放宽（L1/L2），
-    # 禁用高价多源/跨语言（L3/L4）——简单问题不搞多轮，省 token。
     _max_rec_level: str | None = None
     try:
         from query_enhance import complexity_gate
         if qu is not None and complexity_gate(query, qu) == "low":
             _max_rec_level = "L2"
-    except OPT_IMPORT + SHAPE_BENIGN:  # 门控判定失败按「不限制放宽档位」处理
+    except OPT_IMPORT + SHAPE_BENIGN:
         pass
     _tk_recovery = _tick(timing)
     _recovery_engines: set[str] = set()
-    # 查询词回声（2026-10-17 实锤）：有结果但整批退化时同样要恢复——`if not merged`
-    # 只看「有没有结果」，不看「是不是垃圾」。判据见 query_signals.is_query_echo。
     try:
         from postprocess_signals import echo_recovery_needed as _echo_needed
         _echo_triggered = _echo_needed(merged, query, domain=domain)
-    except OPT_IMPORT + SHAPE_BENIGN:  # 守卫不可用不设卡（fail-open）
+    except OPT_IMPORT + SHAPE_BENIGN:
         _echo_triggered = False
-    # 视频/时长模式不做恢复链：恢复链会跨域补搜普通网页，补进来的结果要么被
-    # video_only 过滤掉（白付一轮网络），要么绕过时长过滤（带回已筛掉的长/短视频）。
-    # 0 条就直接返回空，条件由调用方自己放宽。
-    _video_scope = (_video_only or _min_d is not None or _max_d is not None)
-    _url_extract_only = bool(engines) and set(engines) <= URL_INPUT_ENGINES  # 目标就是那一条，替身网页不是它
+    _url_extract_only = bool(engines) and set(engines) <= URL_INPUT_ENGINES
     if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only:
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
@@ -707,7 +606,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     }
     # 只有真的用了视频/时长过滤才输出这三个账；普通搜索不塞无意义的 0
     # （输出契约：不适用就整个键缺席）。
-    if _video_only or _min_d is not None or _max_d is not None:
+    if _video_scope:
         result_payload.update(
             video_filtered=video_filtered,
             duration_filtered=duration_filtered,

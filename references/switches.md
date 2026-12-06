@@ -31,7 +31,7 @@
 | `ARGO_HTTP_POOL` | HTTP keep-alive 连接池 | 默认开，同主机复用 TCP+TLS；=0 每次新建连接（对拍/应急用） |
 | `ARGO_IDENTITY_MEMORY` | 客户端身份识别持久化记忆 | 默认开；=0 关闭 |
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |
-| `ARGO_LOCAL_IMAGE` | 本地图片检索能力（local-image 子命令） | 默认关；需 macOS+swiftc+numpy，=1 开启 |
+| `ARGO_LOCAL_IMAGE` | 本地图片检索能力（local-image 子命令） | 具备 macOS+swiftc+numpy 时自动启用；=0 强制关闭，=1 强制开启 |
 | `ARGO_LOCAL_RERANK` | 本地五维重排算子（相关性/权威度/时效/完整性/多样性） | 默认开；=0 关闭 |
 | `ARGO_MAX_REDIRECTS` | 抓取与请求的最大重定向跳数 | 默认 5（合法范围 1-20，越界回落默认） |
 | `ARGO_MCPJOBS_DIR` | mcp-jobs 招聘工具与环境安装根目录 | 默认随平台缓存根 argo-mcpjobs |
@@ -48,7 +48,7 @@
 | `ARGO_RESPECT_ROBOTS` | 抓取遵守目标站点 robots.txt 协议 | 默认遵守；=0 强制忽略 |
 | `ARGO_ROUTE_CACHE` | 智能路由决策跨进程缓存 | 默认开；测试环境默认关，=0 强制关闭 |
 | `ARGO_RRF_WEIGHTED` | RRF 加权融合算法 | 默认开；`=0` 逃生回退等权融合 |
-| `ARGO_SEMANTIC_EVIDENCE` | 可选语义证据层（Gemini Decision 1 / TypeSafe JEV） | 默认关；配置 key 后可选开启 |
+| `ARGO_SEMANTIC_EVIDENCE` | 可选语义证据层（Gemini Decision 1 / TypeSafe JEV / SubQ Snap） | 默认 auto（配置任一通道 key 自动启用，无 key 跳过）；=0 强制关，=1 强制开 |
 | `ARGO_SERP_GUARD` | SERP 垃圾与壳链结果守卫（过滤无效跳转与空壳） | 默认开；=0 关闭 |
 | `ARGO_USAGE_LOG` | 本地使用日志流（JSONL，stats 统计数据源） | 默认开；=0 整体关闭 |
 | `ARGO_USAGE_LOG_MASK` | 使用日志 query 原文整条哈希掩码（仅留长度与 SHA-256 前 12 位摘要），分析精度归零，只给「连查询词都不能留」的场景 | 默认关；=1 开启。不开时也已默认过 `secret_guard` 凭据脱敏 + `usage_privacy` 个人信息擦除（邮箱/手机/身份证/订单号/家目录/token 链接） |
