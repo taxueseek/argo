@@ -155,7 +155,9 @@ def test_pipeline_imports_the_wired_entry():
     2026-10-28 升级为 is_unusable_row：issue #29 口径 B（url_kind: none 只豁免
     空 url 判壳页），农场判定不豁免。
     """
-    src = (SCRIPTS / "search_pipeline.py").read_text(encoding="utf-8")
-    assert "is_unusable_row" in src, "search_pipeline 未接线条目级内容农场过滤"
-    assert "is_serp_or_jump_url as _is_serp" not in src, \
+    sp_src = (SCRIPTS / "search_pipeline.py").read_text(encoding="utf-8")
+    ps_src = (SCRIPTS / "pipeline_stages.py").read_text(encoding="utf-8")
+    assert "run_serp_and_dedupe" in sp_src and "is_unusable_row" in ps_src, \
+        "search_pipeline / pipeline_stages 未接线条目级内容农场过滤"
+    assert "is_serp_or_jump_url as _is_serp" not in (sp_src + ps_src), \
         "仍在使用只管 SERP 的旧入口，内容农场判定被绕过"
