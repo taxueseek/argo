@@ -35,6 +35,17 @@ def _code_switches() -> set[str]:
     换成 Python 自己的遍历：读的是**磁盘真实内容**，与 git 索引状态无关。
     附带两个好处：不必在跑测试前先 git add；`.pyc` 天然被排除（只认 .py）。
     遍历范围沿用原口径（scripts/ + bin/argo），`__pycache__` 显式跳过。
+
+    2026-12-06 补两个漏网来源（原口径只扫 scripts/ 与 bin/argo，导致
+    「双向锁定」实际是单向：引擎声明与子技能里的开关从不进表，文档漂移
+    无人拦截）：
+      - backends/env_passthrough.txt：由 sync_backends.py 从引擎声明派生的
+        密钥/端点名单，是引擎侧 env key 的机器真源。用派生件而不是直接扫
+        engines/specs/*.yaml，是因为 spec 注释里会出现历史拼写错误
+        （unpaywall.yaml 的 `ARGO_ARGO_UNPAYWALL_EMAIL`），扫注释会把
+        幻影开关塞进总表。
+      - sub-skills/*/scripts/*.py：local-seek / ego-search 的开关实存处，
+        只扫 scripts 不扫 tests，避免把测试专用变量算成产品开关。
     """
     out: set[str] = set()
     targets = [REPO / "scripts", REPO / "bin" / "argo", REPO / "bin" / "argo.js"]
@@ -50,6 +61,20 @@ def _code_switches() -> set[str]:
             out.update(m.strip('"') for m in re.findall(r'"ARGO_[A-Z_0-9]+"', text))
             if f.suffix == ".js":
                 out.update(re.findall(r'\benv\.(ARGO_[A-Z_0-9]+)\b', text))
+    passthrough = REPO / "backends" / "env_passthrough.txt"
+    if passthrough.is_file():
+        for line in passthrough.read_text(encoding="utf-8").splitlines():
+            name = line.strip()
+            if name.startswith("ARGO_"):
+                out.add(name)
+    for f in sorted((REPO / "sub-skills").glob("*/scripts/*.py")):
+        if "__pycache__" in f.parts:
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        out.update(m.strip('"') for m in re.findall(r'"ARGO_[A-Z_0-9]+"', text))
     return out
 
 

@@ -1,7 +1,7 @@
 engine_id: jikan
 type: http
 enabled: false
-disabled_reason: builder 逻辑已验证正确，待检索端点恢复后把 enabled 改回 true（见文件头注释）；重开前需实测端点可用性
+disabled_reason: builder 逻辑已验证正确，待检索端点恢复后把 enabled 改回 true（见文件头注释）。2026-12-06 实测：api.jikan.moe 连接超时（curl 15s 无响应，http 000），同网络下 api.github.com 0.39s 正常，故判定为上游不可达而非本机网络问题；重开前需重测端点
 cost_tier: free
 timeout: 20
 method: GET

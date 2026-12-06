@@ -2,8 +2,8 @@
 """test_plan_ab_architecture.py — 方案 A + 方案 B 架构优化回归与性质测试。"""
 from __future__ import annotations
 
+import importlib
 import os
-import random
 import sys
 import unittest
 from pathlib import Path
@@ -12,7 +12,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import engine_state_store as ess
 import local_image
 import pipeline_stages as ps
 import rank_signals as rs
@@ -66,29 +65,38 @@ class TestDormantCapabilitiesEnabled(unittest.TestCase):
         self.assertFalse(source_canary.maybe_run_background_canary())
 
 
-class TestEngineStateStore(unittest.TestCase):
-    def test_thompson_score_monotonicity_and_latency(self):
-        good = ess.thompson_score(20, 1, latency_ms=500, deterministic=True)
-        bad = ess.thompson_score(1, 20, latency_ms=500, deterministic=True)
-        slow = ess.thompson_score(20, 1, latency_ms=8000, deterministic=True)
-        self.assertGreater(good, bad)
-        self.assertGreater(good, slow)
-        self.assertGreaterEqual(bad, 0.0)
-        self.assertLessEqual(good, 1.0)
+class TestNoParallelStateAggregator(unittest.TestCase):
+    """engine_state_store 已删除：它的两个聚合器与既有单一真源重复。
 
-    def test_thompson_sampling_with_seeded_rng(self):
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("PYTEST_CURRENT_TEST", None)
-            s1 = ess.thompson_score(5, 2, latency_ms=1000, deterministic=False, rng=random.Random(42))
-            s2 = ess.thompson_score(5, 2, latency_ms=1000, deterministic=False, rng=random.Random(42))
-            self.assertEqual(s1, s2)
-            self.assertGreater(s1, 0.0)
+    回退测试：把 scripts/engine_state_store.py 放回去，本类必须挂。
+    重复点：
+      - is_engine_available 只查 4 项（隔离/准入/熔断/配额），而
+        route_combo.is_engine_routable 查 7 项，多出 enabled、外部依赖、
+        语言可达、已证实死源、配额硬耗尽。接上去等于把有过实测事故的
+        判据丢掉（缺 xhs CLI 仍被路由到首位，由 fallback 悄悄接管）。
+      - get_engine_state 与 engine_status.engine_detail 同口径，后者已在
+        engine_status 里同时给出准入/熔断/配额/隔离/自适应分。
+      - rank_candidates_by_state 用 score×samples 反推伯努利计数，而
+        score 是 success_rate × latency × cost × quality 四因子乘积：
+        延迟被算两次，成本与质量被误当成功率，(1-score) 也不是失败数。
+    """
 
-    def test_is_engine_available_short_circuits_quarantined(self):
+    def test_parallel_aggregator_module_is_gone(self):
+        self.assertFalse(
+            (ROOT / "scripts" / "engine_state_store.py").exists(),
+            "engine_state_store.py 不应复活：状态聚合已有 route_combo 与 "
+            "engine_status 两个单一真源")
+        with self.assertRaises(ImportError):
+            importlib.import_module("engine_state_store")
+
+    def test_routable_predicate_still_covers_quarantine_and_deps(self):
+        """幸存的可路由谓词必须仍含隔离与依赖两项（被删模块缺的正是这些）。"""
+        import route_combo
         with patch("source_lifecycle.is_quarantined", return_value=True):
-            ok, reason = ess.is_engine_available("demo_src")
-            self.assertFalse(ok)
-            self.assertEqual(reason, "quarantined")
+            self.assertFalse(route_combo.is_engine_routable("demo_src"))
+        with patch.object(route_combo, "_dep_ready", return_value=False):
+            self.assertFalse(route_combo.is_engine_routable("demo_src"),
+                             "依赖缺失必须挡住路由")
 
 
 class TestSimhashAndPipelineStages(unittest.TestCase):

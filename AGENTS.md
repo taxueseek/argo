@@ -48,6 +48,8 @@
 - `ARGO_ALLOW_RECOMPUTE`：调度器执行子进程。**安全边界，非必要不动**
 - `ARGO_PIXIV_ALLOW_R18`：pixiv 放行 R-18 作品
 - `ARGO_SEEK_SUBPROCESS`：强制 `local_seek_adapter` 优先走子进程隔离调用 `local-seek`（默认优先进程内降尾延迟）
+- `ARGO_LOCAL_FTS`：local-seek 的 FTS5 持久倒排索引。默认关，opt-in——索引曾建到 963MB 后删除，未设时查询走 rg（0.6-0.7s/次）。开它是用磁盘换延迟，要 owner 拍板
+- `ARGO_SEEK_FRECENCY`：local-seek 频次新近度排序。默认关——local-seek 的排序契约是确定性，开启后同一查询两次结果次序会变
 - `ARGO_SAUCENAO_API_KEY` / `ARGO_SERPAPI_API_KEY`：反搜图引擎，仅显式反搜时需要
 
 **已停用的引擎**：`docs/ENGINE_CATALOG.md` 的「已停用」清单（当前 8 个）。

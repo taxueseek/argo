@@ -4,10 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 145 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 157 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
+> 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
+> 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
+> 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（44）
+### 能力开关（48）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -55,8 +58,12 @@
 | `ARGO_VIDEO_ASR_CMD` | 视频语音转写兜底命令模板（无字幕时调用） | 默认空，含 {url} 或自动追加 URL；shlex.split 执行 |
 | `ARGO_WOLFRAM_APPID` | WolframAlpha 知识计算引擎的 AppID | 缺省则跳过该引擎 |
 | `ARGO_XHS_TIMEOUT` | 小红书平台抓取请求超时上限（秒） | 默认 3.0s；慢网调试时可调大 |
+| `ARGO_LOCAL_FTS` | local-seek 内容搜索的 FTS5 持久倒排索引 | 默认关；=1 启用（索引曾建到 963MB 后删除，未设时查询走 rg 约 0.6-0.7s/次） |
+| `ARGO_SEEK_CONTENT_RERANK` | local-seek 池内内容重排（按查询词切分后的深行评分） | 默认开；=0 关闭并退回 (路径, 行号) 基准序 |
+| `ARGO_SEEK_FRECENCY` | local-seek 频次新近度排序 | 默认关；=1 启用（开启后排序不再确定性，local-seek 的排序契约是确定性，故默认关） |
+| `ARGO_SEEK_GRAPH_PAGERANK` | local-seek 图排序（PageRank）加分 | 默认开；=0 关闭 |
 
-### API 密钥（值放 ~/.config/argo/env）（28）
+### API 密钥（值放 ~/.config/argo/env）（34）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -88,6 +95,12 @@
 | `ARGO_YDC_API_KEY` | 对应引擎/服务的凭据（you.com） | 缺密钥=该源跳过或降级 |
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
+| `ARGO_DEEPSEEK_API_KEY` | DeepSeek Search 引擎凭据（裸名 `DEEPSEEK_API_KEY` 同样识别） | 缺密钥=该源自动停用，路由跳过 |
+| `ARGO_FOURGET_URL` | 4get 自建节点检索端点（裸名 `FOURGET_URL` 同样识别） | 缺省=该源跳过；仅 `--engine fourget` 显式调用 |
+| `ARGO_HELVE_API_KEY` | Helve web search API 凭据（裸名 `HELVE_API_KEY` 同样识别） | 缺密钥=该源跳过；按次付费，仅 `--engine helve` 显式调用 |
+| `ARGO_KEENABLE_API_KEY` | Keenable 通用网页搜索凭据（按 credits 计费） | 缺密钥=该源跳过或降级 |
+| `ARGO_SCIVERSE_API_TOKEN` | SciVerse 学术检索凭据（裸名 `SCIVERSE_API_TOKEN` 同样识别） | 缺密钥=该源跳过或降级 |
+| `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 
 ### 行为调参（44）
 
@@ -138,7 +151,7 @@
 | `ARGO_UV_BOOTSTRAP_TIMEOUT_MS` | `bin/argo.js` 通过 `uv` 创建虚拟环境与安装 `core` 依赖的超时（毫秒） | 默认 45000；超时后回落兼容环境并写入 24h 冷却 |
 | `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
 
-### 路径与数据位置（13）
+### 路径与数据位置（15）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -155,6 +168,8 @@
 | `ARGO_STATE_DIR` | Argo 运行时状态主目录 | 默认 ~/.cache/unified-search（或平台缓存目录） |
 | `ARGO_TEMPLATES_FILE` | 用户查询模板注册表路径覆盖 | 默认 ~/.config/argo/query-templates.yaml（见 query-templates.md） |
 | `ARGO_USAGE_LOG_DIR` | 本地使用日志（JSONL 流）存放目录 | 默认 <状态目录>/usage_log/ |
+| `ARGO_CACHE_DIR` | local-seek 多跳检索的缓存目录 | 默认 `$XDG_CACHE_HOME/argo/local_seek_multihop`，否则 `~/.cache/argo/local_seek_multihop` |
+| `ARGO_SEEK_FRECENCY_DB` | local-seek 频次新近度状态文件路径 | 默认 `~/.cache/local-seek/frecency.json`；仅 `ARGO_SEEK_FRECENCY=1` 时有意义 |
 
 ### MCP 运行配置（6）
 
