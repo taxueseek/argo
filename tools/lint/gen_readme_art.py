@@ -32,7 +32,7 @@ import json
 import sys
 from pathlib import Path
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
+SKILL_DIR = Path(__file__).resolve().parents[2]
 SCRIPTS = SKILL_DIR / "scripts"
 SVG_PATH = SKILL_DIR / "assets" / "readme" / "proof-routes.svg"
 

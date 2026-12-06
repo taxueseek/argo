@@ -53,7 +53,7 @@ def staged_new_test_files(root: Path) -> list[str]:
 
 
 def main() -> int:
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     manifest = root / "tests" / "gate_manifest.txt"
     if not manifest.exists():
         print("[gate-manifest] 缺 tests/gate_manifest.txt，无法判定新增测试归属，门禁视为失败", file=sys.stderr)

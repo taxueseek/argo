@@ -228,7 +228,7 @@ def catalog_stale(root: Path) -> str:
 
 
 def readme_art_stale(root: Path) -> str:
-    script = root / "scripts" / "gen_readme_art.py"
+    script = root / "tools" / "lint" / "gen_readme_art.py"
     if not script.is_file():
         return ""
     r = subprocess.run(
@@ -236,7 +236,7 @@ def readme_art_stale(root: Path) -> str:
         cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if r.returncode == 0:
         return ""
-    return (r.stdout + r.stderr).strip() or "assets/readme/*.svg 过期，请跑 python3 scripts/gen_readme_art.py"
+    return (r.stdout + r.stderr).strip() or "assets/readme/*.svg 过期，请跑 python3 tools/lint/gen_readme_art.py"
 
 
 def check(root: Path = ROOT) -> list[str]:

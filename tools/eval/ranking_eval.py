@@ -42,16 +42,17 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from cli_io import dumps
 
 # 状态目录隔离必须在 import 任何 argo 模块之前：熔断/配额的可靠性因子读
 # 本机状态文件，金标评测要跨机器确定性，一律落空态（可靠性=1.0）。
 os.environ.setdefault("ARGO_STATE_DIR",
                       tempfile.mkdtemp(prefix="argo-ranking-eval-"))
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parents[2] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+
+from cli_io import dumps
 
 GOLDEN_PATH = SCRIPT_DIR.parent / "tests" / "golden" / "ranking_golden.json"
 

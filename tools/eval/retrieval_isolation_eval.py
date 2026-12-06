@@ -51,7 +51,7 @@ from pathlib import Path
 
 os.environ.setdefault("ARGO_STATE_DIR", tempfile.mkdtemp(prefix="argo-retiso-"))
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parents[2] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 

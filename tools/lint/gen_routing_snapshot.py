@@ -45,7 +45,7 @@ from pathlib import Path
 # ARGO_STATE_DIR 时尊重之（便于复现某个具体状态）。
 os.environ.setdefault("ARGO_STATE_DIR", tempfile.mkdtemp(prefix="argo-snapshot-"))
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 TESTS = ROOT / "tests"
 SNAPSHOT = TESTS / "golden" / "routing_snapshot.json"
@@ -54,6 +54,7 @@ SNAPSHOT = TESTS / "golden" / "routing_snapshot.json"
 def _collect_corpus() -> list[dict]:
     """三处标注集合并去重。期望域/禁入域作上下文记录，不参与对账。"""
     sys.path.insert(0, str(SCRIPTS))
+    sys.path.insert(0, str(ROOT / "tools" / "eval"))
     sys.path.insert(0, str(TESTS))
     entries: dict[str, dict] = {}
 

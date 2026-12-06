@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "scripts" / "gen_readme_art.py"
+SCRIPT = ROOT / "tools" / "lint" / "gen_readme_art.py"
 
 
 class TestReadmeArt:

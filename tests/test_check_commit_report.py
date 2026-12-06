@@ -151,11 +151,11 @@ def test_strict_exit_code_on_missing_segments(tmp_path):
     msg = tmp_path / "msg.txt"
     msg.write_text("feat(engines): 接入 X\n", encoding="utf-8")
     strict = subprocess.run(
-        [sys.executable, str(SCRIPTS / "check_commit_report.py"),
+        [sys.executable, str(SCRIPTS.parent / "tools" / "lint" / "check_commit_report.py"),
          "--message-file", str(msg), "--strict"],
         capture_output=True, text=True)
     loose = subprocess.run(
-        [sys.executable, str(SCRIPTS / "check_commit_report.py"),
+        [sys.executable, str(SCRIPTS.parent / "tools" / "lint" / "check_commit_report.py"),
          "--message-file", str(msg)],
         capture_output=True, text=True)
     assert strict.returncode == 1

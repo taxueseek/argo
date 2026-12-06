@@ -37,14 +37,7 @@ SCRIPTS = ROOT / "scripts"
 # 子进程跑的是本仓自己的 `argo` CLI（受测对象），命令由本文件生成、不含外部
 # 输入拼进 argv，执行体可信，故全量继承是刻意选择（基准要复现真实运行环境，
 # 包括代理与 ARGO_ 开关），不是泄露面。
-GRANDFATHERED: dict[str, tuple[int, str]] = {
-    "scripts/ab_eval.py": (
-        1,
-        "A/B 尾延迟基准：--cmd-a/--cmd-b 由调用者给，默认跑本仓 search.py；"
-        "全量继承才能复现真实搜索环境（代理/ARGO_*），且只对内部命令注入 "
-        "ARGO_USAGE_LOG。子进程不执行不可信代码。",
-    ),
-}
+GRANDFATHERED: dict[str, tuple[int, str]] = {}
 
 
 def _is_full_environ_copy(value: ast.AST) -> bool:

@@ -316,7 +316,7 @@ def _pep701_by_string_token(tokens: list) -> list[tuple[int, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     bin_argo = root / "bin" / "argo"
 
     minver = read_min_python(bin_argo)

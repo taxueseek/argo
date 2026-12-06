@@ -54,7 +54,6 @@ GRANDFATHERED: dict[str, tuple[int, str]] = {
     "scripts/engines_base.py": (1470, "引擎基类、HTTP 出口与声明式输出映射共用此模块；1f8ac52 逐条解链预算闸 +11 行；2026-12-01 +9：HTTP 失败响应体进归因寄存器前过内容安全门禁，检测判定复用 content_security.body_is_hostile（fail-closed）"),
     "scripts/cache.py": (1389, "存储实现与门面；2026-11-20 收紧 -1：提取 _copy_hit 并给 _read_many 补浅拷贝、60s 节流 accessed_at、复用 set 连接；2026-11-30 +14：combo 缓存键接策略指纹（维度实现外置 cache_key_vdom.combo_policy_stamp），cache.py 只留键拼装与软命中校验"),
     "scripts/job.py": (1150, "招聘多平台聚合，各平台解析各成一段（数据表性质）"),
-    "scripts/matrix_search_eval.py": (1311, "离线路由矩阵，用例表占多数；2026-11-17 收紧 -2：金标 blob 不再拼 engines_used/engine，删失效的 used 污染空循环"),
     "sub-skills/local-seek/scripts/seek.py": (1931, "本机检索 CLI 入口与多引擎后端；2026-11-28 纳入体积棘轮（补齐 sub-skills 盲区）"),
     "sub-skills/local-search/search_v3.py": (1118, "本地零成本聚合检索管线；2026-11-28 纳入体积棘轮（补齐 sub-skills 盲区）"),
 }

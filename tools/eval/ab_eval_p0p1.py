@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "scripts")
 sys.path.insert(0, SCRIPT_DIR)
 
 # 状态隔离必须早于任何状态模块 import：本脚本会走真实搜索路径

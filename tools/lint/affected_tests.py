@@ -28,7 +28,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Iterable
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ROOT / "scripts"
 TESTS_DIR = ROOT / "tests"
 MANIFEST_PATH = TESTS_DIR / "gate_manifest.txt"

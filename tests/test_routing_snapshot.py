@@ -30,7 +30,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GEN = ROOT / "scripts" / "gen_routing_snapshot.py"
+GEN = ROOT / "tools" / "lint" / "gen_routing_snapshot.py"
 
 
 class TestRoutingSnapshot(unittest.TestCase):

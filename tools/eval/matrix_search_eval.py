@@ -16,20 +16,21 @@
 
 from __future__ import annotations
 
-if __name__ == "__main__": from argo_paths import isolate_state_dir as _isol; _isol("argo-bench")  # 状态隔离(2026-10-10 方案甲)：真实搜索路径会写生产状态（夹具引擎已实测混入 circuit_breaker/usage_log），须先于 argo 状态模块导入，机制见 isolate_state_dir docstring
-
 import argparse
 import json
 import sys
 import time
 from pathlib import Path
 from typing import Any
-from cli_io import dumps, dumps_pretty
 
-_SCRIPTS = Path(__file__).resolve().parent
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 _ROOT = _SCRIPTS.parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
+
+if __name__ == "__main__": from argo_paths import isolate_state_dir as _isol; _isol("argo-bench")  # 状态隔离(2026-10-10 方案甲)：真实搜索路径会写生产状态（夹具引擎已实测混入 circuit_breaker/usage_log），须先于 argo 状态模块导入，机制见 isolate_state_dir docstring
+
+from cli_io import dumps, dumps_pretty
 
 
 # 中文专用源：非中文主语言不得入 combo
@@ -870,7 +871,7 @@ def run_offline_reachability(c: Checker) -> None:
 
     try:
         dp = _json.loads(
-            (_Path(__file__).resolve().parent.parent
+            (_Path(__file__).resolve().parents[2]
              / "backends" / "domain_profiles.json").read_text(encoding="utf-8"))
         reachable |= {k for k, v in dp.items()
                       if isinstance(v, dict) and (v.get("documents") or [])}

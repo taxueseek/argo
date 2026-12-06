@@ -38,7 +38,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 # 高风险模式（与 docs/COMMIT_STANDARD.md 的「哪些提交算高风险」一一对应）。
 # 顺序无关，命中任一即高风险。

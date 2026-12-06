@@ -69,13 +69,16 @@ def test_in_process_eval_scripts_are_covered_by_name_rule():
     """名字含评测词且进程内调真实搜索的脚本，名字规则必须覆盖。"""
     pat_call = re.compile(r"\b(super_search|execute_search)\(")
     covered, missed = [], []
-    for py in (ROOT / "scripts").glob("*.py"):
-        if not any(tok in py.name.lower() for tok in usage_log._EVAL_ENTRY_TOKENS):
+    for scan_dir in (ROOT / "scripts", ROOT / "tools" / "eval"):
+        if not scan_dir.is_dir():
             continue
-        if not pat_call.search(py.read_text(encoding="utf-8", errors="ignore")):
-            continue
-        (covered if any(tok in py.name.lower() for tok in usage_log._EVAL_ENTRY_TOKENS)
-         else missed).append(py.name)
+        for py in scan_dir.glob("*.py"):
+            if not any(tok in py.name.lower() for tok in usage_log._EVAL_ENTRY_TOKENS):
+                continue
+            if not pat_call.search(py.read_text(encoding="utf-8", errors="ignore")):
+                continue
+            (covered if any(tok in py.name.lower() for tok in usage_log._EVAL_ENTRY_TOKENS)
+             else missed).append(py.name)
     assert not missed, missed
     assert {"matrix_search_eval.py", "replay_eval.py"} <= set(covered)
 

@@ -12,16 +12,16 @@
 | 你要做的事 | 先读 | 然后跑什么 |
 |-----------|------|-----------|
 | 新增或改搜索源 | `engines/specs/*.yaml`（唯一真源）+ `docs/ADDING_NEW_ENGINE.md` | `python3 scripts/sync_backends.py && python3 scripts/sync_backends.py --check` → `python3 -m pytest tests/ -q` |
-| 改路由（域/语言/引擎组合） | `references/engines.md` + `scripts/route_domains.py` 文件头 | `scripts/matrix_search_eval.py --offline` → `pytest tests/test_route_*.py` |
-| 改排序或融合 | `references/architecture.md` 的量化公式节 | `scripts/replay_eval.py --check` → `pytest tests/test_ranking_*.py` |
+| 改路由（域/语言/引擎组合） | `references/engines.md` + `scripts/route_domains.py` 文件头 | `tools/eval/matrix_search_eval.py --offline` → `pytest tests/test_route_*.py` |
+| 改排序或融合 | `references/architecture.md` 的量化公式节 | `tools/eval/replay_eval.py --check` → `pytest tests/test_ranking_*.py` |
 | 改状态词表（25+ 台状态机） | `scripts/engine_states.py` 文件头 | `pytest tests/test_engine_states.py tests/test_state_registry.py tests/test_state_literal_drift.py` |
 | 改 SKILL.md / 常驻文档 | `references/operations.md` 工程纪律节 | `pytest tests/test_context_budget.py tests/test_usage_doc_gates.py` |
 | 改 MCP 工具面 | `scripts/mcp_tools.py`（单一真源）+ `references/operations.md` | `pytest tests/test_mcp_*.py` |
 | 改抓取链 | `references/usage.md` 的降级链节 | `pytest tests/test_fetch_*.py` |
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
-| 写提交 | `docs/COMMIT_STANDARD.md` | `scripts/check_commit_report.py --last` |
+| 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose` |
-| 提交前自检 | — | `bash scripts/pre-commit`（114 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `scripts/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（114 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `python3 -m pytest tests/ -q`（2026-12-04 实测约 7 分钟，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
 | 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——114 条 4 片并行实测 ~18s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
@@ -76,7 +76,7 @@
 `未跑`；确实没漏写 `未跑: 无`，不能整段省略。
 
 口径与示例见 `docs/COMMIT_STANDARD.md`，机械检查是
-`scripts/check_commit_report.py`。
+`tools/lint/check_commit_report.py`。
 
 **理由**：跑了的门禁全绿，没跑的那条门没人知道它该跑——省略不写是默认行为，
 而默认行为正是这类事故的成因。

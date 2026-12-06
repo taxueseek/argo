@@ -63,16 +63,17 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
-from cli_io import dumps, dumps_pretty
 
 # 状态目录隔离必须放在 import 任何 argo 模块之前：熔断、配额、自适应学习都读本机
 # 状态文件，重跑要跨机器得到同样结果，所以一律落到一个空的临时目录。同 ranking_eval.py。
 os.environ.setdefault("ARGO_STATE_DIR",
                       tempfile.mkdtemp(prefix="argo-replay-eval-"))
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parents[2] / "scripts"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+
+from cli_io import dumps, dumps_pretty
 
 ROOT = SCRIPT_DIR.parent
 DEFAULT_DATA_PATH = ROOT / "tests" / "golden" / "pipeline_golden.json"
