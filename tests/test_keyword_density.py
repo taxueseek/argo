@@ -258,13 +258,3 @@ class TestDensityInRelevance:
             "选机械键盘时，轴体是第一道门槛。机械键盘推荐红轴还是青轴，"
             "取决于你要线性手感还是段落感。机械键盘推荐上 PBT 键帽。")
         assert stuffed < normal, f"堆砌 {stuffed} 未低于正常 {normal}"
-
-    def test_escape_hatch_disables_density_penalty(self, monkeypatch):
-        """逃生门：关掉 v2 算子时整体退回旧行为，密度惩罚不参与。"""
-        from rank_signals import score_relevance
-        monkeypatch.setenv("ARGO_RELEVANCE_V2", "0")
-        uq = set("机械键盘推荐")   # 旧口径是单字
-        r = score_relevance(
-            uq, "机械键盘推荐_机械键盘推荐哪个好", "机械键盘推荐。机械键盘推荐轴体。")
-        # 旧口径：只用单字覆盖率，不乘任何堆砌惩罚 → 满分
-        assert r == pytest.approx(1.0), r

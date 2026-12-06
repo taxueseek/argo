@@ -56,7 +56,6 @@ def _resolve_query_similarity():
 from rank_signals import (  # noqa: E402,F401
     CJK_STOPCHARS as _CJK_STOPCHARS,
     combined_source_penalties as _combined_source_penalties,
-    completeness_v2_enabled as _completeness_v2_enabled,
     # 兼容转出：搜索路径走 combined_source_penalties，不再直接调这三个，
     # 但 tests 直接 from search_rank import 它们，删掉会 ImportError。
     cross_domain_homogeneity_enabled as _cross_domain_homogeneity_enabled,
@@ -70,7 +69,6 @@ from rank_signals import (  # noqa: E402,F401
     host_of as _host_of,
     ranking_relevance_scores as _ranking_relevance_scores,
     relevance_units as _relevance_units,
-    relevance_v2_enabled as _relevance_v2_enabled,
     score_completeness as _score_completeness,
     score_relevance as _score_relevance,
     title_stuffing_penalty as _title_stuffing_penalty,
@@ -692,14 +690,9 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
     except ImportError:
         _has_evidence = False
 
-    # 相关性比对单元（2026-09-27 换算子）：CJK 二元组 + 拉丁词，不再是中文
-    # 单字。ARGO_RELEVANCE_V2=0 时 _score_relevance 退回旧口径，而那时它需要
-    # 单字集合——故按开关形态分别构造，保证逃生门「逐位回到旧行为」成立。
-    query_tokens = (set(_tokens(query)) if not _relevance_v2_enabled()
-                    else set(_relevance_units(query)))
+    query_tokens = set(_relevance_units(query))
     ctx_raw = " ".join(str(t) for t in context_terms if t) if context_terms else ""
-    ctx_tokens = ((set(_tokens(ctx_raw)) if not _relevance_v2_enabled()
-                   else set(_relevance_units(ctx_raw))) - query_tokens) if ctx_raw else set()
+    ctx_tokens = (set(_relevance_units(ctx_raw)) - query_tokens) if ctx_raw else set()
     floors = _domain_score_floors().get(domain, {})
 
     # 来源侧惩罚（域级集中 + 跨域同质），均为 _static4 的乘子（≤1），在
@@ -714,8 +707,7 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
         query, [(r.get("title", "") or "", r.get("snippet", "") or "")
                 for r in results], query_units=query_tokens, domain=domain)
 
-    # 先计算前四维静态分（开关外提，避免每条结果重复读 env 文件）
-    _comp_v2 = _completeness_v2_enabled()
+    # 先计算前四维静态分
     enriched = []
     for _i, r in enumerate(results):
         title, snippet = r.get("title", "") or "", r.get("snippet", "") or ""
@@ -750,7 +742,7 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]],
                     freshness = max(freshness, fl["freshness"])
         else:
             authority, freshness = 0.5, 0.5
-        completeness = _score_completeness(title, snippet, _v2=_comp_v2)
+        completeness = _score_completeness(title, snippet)
         enriched.append({
             "r": r, "title": title,
             "relevance": relevance, "authority": authority,

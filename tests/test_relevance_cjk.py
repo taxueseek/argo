@@ -109,20 +109,6 @@ class TestRelevanceScoring:
         """空查询返回中性分（既有契约，不得被本次改动破坏）。"""
         assert _score_relevance(set(), "任意标题", "") == 0.5
 
-    def test_escape_hatch_restores_legacy(self, monkeypatch):
-        """逃生门：ARGO_RELEVANCE_V2=0 必须回到旧单字覆盖率。"""
-        import search_rank
-        monkeypatch.setenv("ARGO_RELEVANCE_V2", "0")
-        try:
-            from engine_env import clear_env_cache
-            clear_env_cache()
-        except Exception:
-            pass
-        q_legacy = set(search_rank._tokens("颈椎病 枕头 推荐"))
-        got = _score_relevance(q_legacy, "颈椎病患者如何选择合适的枕头", "")
-        # 旧口径下正常标题的覆盖率即为分数（无堆砌惩罚）
-        assert 0.0 <= got <= 1.0
-
 
 # ── 2. 完整性维度 ──────────────────────────────────────────────────────────
 

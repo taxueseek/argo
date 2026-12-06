@@ -4,10 +4,10 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 147 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 145 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 
-### 能力开关（45）
+### 能力开关（44）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -19,7 +19,6 @@
 | `ARGO_CONTACT_EMAIL` | Crossref/OpenAlex 礼貌池联系方式（运行时注入 mailto 查询参数，真源 engines_http.contact_email） | 可选；未配置则 mailto 参数整体不发送，礼貌池降级为普通池（发保留域假邮箱会被官方降权，故诚实缺省） |
 | `ARGO_CONTENT_RISK_GATE` | 内容风险安全门禁（高风险正文隔离清洗替换） | 默认开；=0 放行高风险内容（应急排障用） |
 | `ARGO_CONTENT_RISK_THRESHOLD` | 内容风险判定阈值（risk_score ≥ 此值即隔离清洗） | 默认 0.5 |
-| `ARGO_COMPLETENESS_V2` | 完整性维度 QSDM 信息/噪声比评估算子 | 默认开；=0 退回旧长度启发式 |
 | `ARGO_CROSS_DOMAIN_HOMOGENEITY` | 跨域内容同质惩罚（异域搬运同一内容降权） | 默认开；=0 关闭 |
 | `ARGO_DOMAIN_CONCENTRATION` | 域级聚合惩罚（同域结果占比过半时降权） | 默认开；=0 关闭 |
 | `ARGO_DISABLE_ENGINES` | 临时强行禁用的引擎名单（逗号分隔） | 覆盖 config.yaml 的启用状态 |
@@ -90,7 +89,7 @@
 | `ARGO_YUANBAO_API_KEY` | 对应引擎/服务的凭据（腾讯元宝搜索，官方名 `TENCENTCLOUD_WSA_APIKEY` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_ZHIHU_ACCESS_SECRET` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 
-### 行为调参（45）
+### 行为调参（44）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -127,7 +126,6 @@
 | `ARGO_MAX_PARALLEL_ENGINES` | 单轮编排并发引擎数上限（config.yaml `execution.max_parallel_engines` 的环境覆盖，供 A/B 对拍/运维应急） | 默认随配置（6）；非法值回落配置不报错 |
 | `ARGO_MINHASH_THRESHOLD` | MinHash 近重复内容去重的相似度判定阈值 | 默认 0.85 |
 | `ARGO_NO_DAEMON` | 关闭 UDS 快路径，search 恒走常态冷进程 | 默认开快路径；=1 关闭 |
-| `ARGO_RELEVANCE_V2` | 相关性算子：CJK 二元组覆盖率 | 默认开；=0 退回旧单字覆盖率 |
 | `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`scripts/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
 | `ARGO_LOOP_RERANK` | 进程内双遍对比重排（Loop-Rerank + LoopCD，`scripts/loop_rerank.py`） | 默认开；=0 关闭退回 1-pass（BEIR 285 条 qrels 实测 6/6 组 nDCG@10 正增益，general 最高 +3.70 pts，academic 在 BM25 之上再涨 +2.08 pts，额外开销 < 1 ms/q） |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |

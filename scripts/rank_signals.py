@@ -37,14 +37,15 @@ except ImportError:  # pragma: no cover - 独立导入时的兜底
 
 
 def _env_flag(name: str, default: bool = True) -> bool:
-    """读 ARGO_* 开关：未设置取 default，=0/off/no/false 判 False。"""
+    """委托全仓唯一的 engine_env.env_flag 解析 ARGO_* 布尔开关。"""
     try:
-        v = get_env(name)
-    except Exception:
+        from engine_env import env_flag
+        return env_flag(name, default=default)
+    except ImportError:
         v = os.environ.get(name)
-    if v is None or str(v).strip() == "":
-        return default
-    return str(v).strip().lower() not in ("0", "off", "no", "false", "disable", "disabled")
+        if v is None or not v.strip():
+            return default
+        return v.strip().lower() not in ("0", "off", "no", "false", "disable", "disabled")
 
 
 # 中文停用字：高频但无区分度。内容信号模块（content_signals._ZH_STOPCHARS）
@@ -77,7 +78,6 @@ CJK_STOPCHARS: frozenset[str] = frozenset(
 
 _WORD_RE = re.compile(r"[a-zA-Z0-9]+")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
-_LEGACY_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
 
 
 @lru_cache(maxsize=1024)
@@ -122,11 +122,6 @@ def _is_low_specificity_unit(u: str) -> bool:
     if len(u) >= 2 and all(c in _LOW_SPECIFICITY_CHARS for c in u):
         return True
     return False
-
-
-def relevance_v2_enabled() -> bool:
-    """相关性算子开关：ARGO_RELEVANCE_V2=0 退回旧单字覆盖率。"""
-    return _env_flag("ARGO_RELEVANCE_V2")
 
 
 def _coverage(units: set[str], title: str, snippet: str) -> tuple[float, float]:
@@ -298,28 +293,16 @@ def title_stuffing_penalty(title: str, units: set[str]) -> float:
     return round(max(0.35, 1.0 - 0.30 * (excess - 1.0)), 4)
 
 
-def score_relevance(query_units: set[str], title: str, snippet: str, *, _v2: bool | None = None) -> float:
-    """相关性：查询单元在 title/snippet 的覆盖率 × 标题堆砌惩罚。
+def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
+    """相关性：查询单元在 title/snippet 的覆盖率 × 标题/密度堆砌惩罚。
 
     非对称覆盖率——分母只算查询侧单元，文档侧的冗长不摊薄分数（这是
     「长文档天然占优」的对立面）。堆砌由 title_stuffing_penalty 单独处理。
     """
     if not query_units:
         return 0.5
-    if not (relevance_v2_enabled() if _v2 is None else _v2):
-        # 逃生门：旧单字覆盖率。注意调用方需相应地传单字集合
-        # （见 search_rank.local_five_dim_rerank 的开关分支）。
-        t_tokens = set(_LEGACY_TOKEN_RE.findall((title or "").lower()))
-        s_tokens = set(_LEGACY_TOKEN_RE.findall((snippet or "").lower()))
-        title_cov = len(query_units & t_tokens) / len(query_units)
-        snip_cov = len(query_units & s_tokens) / len(query_units)
-        return round(min(1.0, 0.65 * title_cov + 0.35 * snip_cov), 4)
     t_cov, s_cov = _coverage(query_units, title, snippet)
     raw = 0.65 * t_cov + 0.35 * s_cov
-    # 两个堆砌判据取**更严**的一个（min），不是相乘：相乘会双重折同一类
-    # 滥用（同一份文本既标题堆砌又高密度时白吃两次罚），且让「两个信号
-    # 都不强但都沾边」的情形过度惩罚。取 min 的语义是「哪条判据更确信
-    # 这是滥用，就用哪条」。
     penalty = min(title_stuffing_penalty(title, query_units),
                   stuffing_density_penalty(title, snippet, query_units))
     return round(min(1.0, raw * penalty), 4)
@@ -483,15 +466,13 @@ def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *,
                              query_units: set[str] | None = None,
                              domain: str = "general",
                              ) -> list[float] | None:
-    """精排相关性维度单一取值入口：V2 逃生门关或 BM25 关返回 None（回退覆盖率），
+    """精排相关性维度单一取值入口：BM25 关返回 None（回退覆盖率），
     开时返回混合分；ARGO_LOOP_RERANK=1 时对 1-pass 相关性做进程内双遍对比精炼。"""
-    if not relevance_v2_enabled():
-        return None
     base = apply_bm25_relevance(query, docs, query_units=query_units) if relevance_bm25_enabled(domain) else None
     from loop_rerank import maybe_refine_scores
     return maybe_refine_scores(
         query, docs, base, query_units, relevance_units,
-        lambda qu, t, s: score_relevance(qu, t, s, _v2=True),
+        lambda qu, t, s: score_relevance(qu, t, s),
     )
 
 
@@ -512,11 +493,6 @@ COMPLETENESS_IDEAL_TITLE_CHARS = (8, 40)
 
 _STRUCTURE_MARK_RE = None
 _TITLE_SEP_RE = None
-
-
-def completeness_v2_enabled() -> bool:
-    """完整性算子开关：ARGO_COMPLETENESS_V2=0 退回旧长度启发式。"""
-    return _env_flag("ARGO_COMPLETENESS_V2")
 
 
 def title_quality_term(title: str) -> float:
@@ -551,15 +527,8 @@ def title_quality_term(title: str) -> float:
     return max(0.2, length_term * sep_term)
 
 
-def score_completeness(title: str, snippet: str, *, _v2: bool | None = None) -> float:
+def score_completeness(title: str, snippet: str) -> float:
     """完整性：QSDM 式信息/噪声比（标题质量 + 实义密度 + 数字密度 + 结构）。"""
-    if not (completeness_v2_enabled() if _v2 is None else _v2):
-        length = len(snippet or "")
-        length_score = min(length / 200.0, 1.0)
-        has_digit = 1.0 if any(c.isdigit() for c in (snippet or "")) else 0.0
-        has_title = 1.0 if (title or "").strip() else 0.0
-        return round(min(1.0, 0.6 * length_score + 0.2 * has_digit + 0.2 * has_title), 4)
-
     global _STRUCTURE_MARK_RE
     if _STRUCTURE_MARK_RE is None:
         # 可读性/结构标记：列表、序号、定义、对比、步骤（中英）
