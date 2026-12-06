@@ -266,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  合计省 {report['saved_ms_total'] / 1000:.1f}s；"
           f"放弃的慢源交付 {report['slow_delivery_lost']} 次（需人工评估这些查询是否本来就要慢源）")
     if args.record:
-        out_dir = Path(__file__).resolve().parent.parent / "docs-local"
+        out_dir = Path(__file__).resolve().parents[2] / "docs-local"
         out_dir.mkdir(exist_ok=True)
         path = out_dir / f"tail_ab_{time.strftime('%Y%m%d')}.json"
         path.write_text(json.dumps({"candidate": args.candidate, **report},

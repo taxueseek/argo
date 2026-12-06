@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
+SKILL_DIR = Path(__file__).resolve().parents[2]
 TESTS_DIR = SKILL_DIR / "tests"
 
 # 打桩入口：(*, 目标在第一个位置参数的字符串字面量里)

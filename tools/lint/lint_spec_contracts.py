@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
+SKILL_DIR = Path(__file__).resolve().parents[2]
 SPECS_DIR = SKILL_DIR / "engines" / "specs"
 
 # C1 的显式豁免名单（engine_id）：规格声明的 CLI 默认输出就是机器可读、

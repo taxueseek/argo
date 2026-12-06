@@ -44,11 +44,6 @@ GRANDFATHERED: dict[str, tuple[int, str]] = {
         "全量继承才能复现真实搜索环境（代理/ARGO_*），且只对内部命令注入 "
         "ARGO_USAGE_LOG。子进程不执行不可信代码。",
     ),
-    "scripts/bench_general_pool.py": (
-        1,
-        "通用层选源对拍：子进程跑本仓 argo CLI，命令由本文件生成；"
-        "全量继承用于复现真实运行环境（含代理），执行体可信。",
-    ),
 }
 
 

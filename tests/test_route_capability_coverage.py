@@ -117,7 +117,7 @@ class TestRouteCapabilityCoverage(unittest.TestCase):
         """
         import subprocess
         r = subprocess.run(
-            [sys.executable, str(SCRIPTS / "build_route_labels.py"), "--reproduce"],
+            [sys.executable, str(ROOT / "tools" / "eval" / "build_route_labels.py"), "--reproduce"],
             capture_output=True, text=True, timeout=300, cwd=str(ROOT))
         self.assertEqual(r.returncode, 0,
                          f"语料与生成脚本不同源：\n{r.stdout}{r.stderr}")

@@ -26,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 
 FIXTURE = REPO / "tests" / "golden" / "lowquality_calibration.json"

@@ -20,6 +20,12 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import sys as _sys
+from pathlib import Path as _Path
+for _sub in ('scripts', 'tools/eval', 'tools/lint'):
+    _p = str(_Path(__file__).resolve().parent.parent / _sub)
+    if _p not in _sys.path:
+        _sys.path.insert(0, _p)
 
 os.environ.setdefault("ARGO_ENGINE_HTTP_CLIENT", "0")
 
@@ -110,9 +116,11 @@ def _isolate_measure_clock():
 
 @pytest.fixture(autouse=True)
 def _isolate_conn_pool():
-    scripts = Path(__file__).resolve().parent.parent / "scripts"
-    if str(scripts) not in sys.path:
-        sys.path.insert(0, str(scripts))
+    root = Path(__file__).resolve().parent.parent
+    for sub in ("scripts", "tools/eval", "tools/lint"):
+        p = str(root / sub)
+        if p not in sys.path:
+            sys.path.insert(0, p)
     try:
         import conn_pool
     except ImportError:
