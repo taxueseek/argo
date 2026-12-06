@@ -1,7 +1,3 @@
-/*
- * @taxueseek/argo-dsh — 工作台样式与安全 Markdown 渲染器
- */
-
 export const CSS = `
 .aw-root {
   --aw-brand: #2563eb;
@@ -45,9 +41,7 @@ body[data-ds-dark-theme] .aw-root {
   padding: 40px 24px 56px;
   background-image: radial-gradient(58% 38% at 50% 0%, rgba(234, 88, 12, 0.06), transparent 72%);
 }
-.aw-hero-top {
-  position: absolute; top: 14px; right: 18px; display: flex; gap: 8px; align-items: center;
-}
+.aw-hero-top { position: absolute; top: 14px; right: 18px; display: flex; gap: 8px; align-items: center; }
 .aw-hero-inner { width: 100%; max-width: 780px; display: flex; flex-direction: column; align-items: center; }
 .aw-slogan {
   font-size: 30px; font-weight: 600; letter-spacing: 0.20em; margin: 0 0 10px;
@@ -71,17 +65,13 @@ body[data-ds-dark-theme] .aw-root {
   border-radius: 999px; padding: 5px 13px; font-size: 12px; cursor: pointer; transition: all .15s;
 }
 .aw-mode-btn:hover { border-color: var(--aw-brand); color: var(--aw-text); }
-.aw-mode-btn.active {
-  background: var(--aw-brand-soft); border-color: var(--aw-brand); color: var(--aw-brand); font-weight: 600;
-}
+.aw-mode-btn.active { background: var(--aw-brand-soft); border-color: var(--aw-brand); color: var(--aw-brand); font-weight: 600; }
 .aw-topic-chip {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
   background: rgba(79, 70, 229, 0.12); border: 1px solid rgba(79, 70, 229, 0.35);
   color: var(--aw-brand); font-size: 12px; font-weight: 600;
 }
-.aw-topic-chip button {
-  border: none; background: transparent; color: inherit; cursor: pointer; font-size: 13px; padding: 0 2px; line-height: 1;
-}
+.aw-topic-chip button { border: none; background: transparent; color: inherit; cursor: pointer; font-size: 13px; padding: 0 2px; line-height: 1; }
 .aw-send {
   width: 34px; height: 34px; border-radius: 999px; border: none; cursor: pointer;
   background: var(--aw-grad); color: #fff; display: inline-flex; align-items: center; justify-content: center;
@@ -89,7 +79,6 @@ body[data-ds-dark-theme] .aw-root {
 }
 .aw-send:disabled { opacity: 0.45; cursor: not-allowed; }
 .aw-send:not(:disabled):hover { transform: translateY(-1px); }
-
 .aw-sec-head {
   width: 100%; display: flex; align-items: center; justify-content: space-between;
   margin: 26px 0 10px; font-size: 12px; font-weight: 600; color: var(--aw-text-3);
@@ -109,7 +98,6 @@ body[data-ds-dark-theme] .aw-root {
   border: none; padding: 0; cursor: pointer; font-weight: 600;
 }
 .aw-preset-try:hover { text-decoration: underline; }
-
 .aw-topbar {
   position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 8px;
   padding: 10px 18px; background: var(--aw-bg); border-bottom: 1px solid var(--aw-border);
@@ -183,14 +171,12 @@ body[data-ds-dark-theme] .aw-root {
 .aw-cite.ok { background: var(--aw-brand-soft); color: var(--aw-brand); cursor: pointer; }
 .aw-cite.ok:hover { background: var(--aw-brand); color: #fff; }
 .aw-cite.miss { background: var(--aw-sunken); color: var(--aw-text-3); cursor: default; }
-
 .aw-followup {
   margin-top: 20px; display: flex; gap: 8px; align-items: center;
   background: var(--aw-layer); border: 1px solid var(--aw-border-2); border-radius: 16px; padding: 6px 8px 6px 14px;
   box-shadow: var(--aw-shadow);
 }
 .aw-followup input { flex: 1; border: none; outline: none; background: transparent; color: var(--aw-text); font-size: 14px; }
-
 .aw-right-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .aw-filters { display: flex; gap: 6px; flex-wrap: wrap; }
 .aw-filter {
@@ -229,9 +215,7 @@ body[data-ds-dark-theme] .aw-root {
   background: var(--aw-layer); border: 1px solid var(--aw-border-2); border-radius: 14px;
   padding: 14px; box-shadow: var(--aw-shadow-hi); font-size: 12px;
 }
-.aw-watch-row {
-  padding: 10px 0; border-bottom: 1px solid var(--aw-border); display: flex; flex-direction: column; gap: 5px;
-}
+.aw-watch-row { padding: 10px 0; border-bottom: 1px solid var(--aw-border); display: flex; flex-direction: column; gap: 5px; }
 .aw-watch-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .aw-sel-pill {
   position: fixed; z-index: 90; display: inline-flex; align-items: center; gap: 6px;
@@ -241,19 +225,14 @@ body[data-ds-dark-theme] .aw-root {
 }
 .aw-sel-pill:hover { border-color: #2563eb; color: #2563eb; }
 `
-
 function renderInline(h, text, cards, onCite) {
   const parts = []
   const tokenRe = /(\[\d+\]|`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g
-  let last = 0
-  let m
-  let k = 0
+  let last = 0; let m; let k = 0
   while ((m = tokenRe.exec(text)) !== null) {
-    if (m.index > last) parts.push(text.slice(last, m.index))
-    const tok = m[0]
+    if (m.index > last) parts.push(text.slice(last, m.index)); const tok = m[0]
     if (tok.startsWith('[') && /^\[(\d+)\]$/.test(tok)) {
-      const idx = Number(tok.slice(1, -1))
-      const card = cards.find(c => c.index === idx)
+      const idx = Number(tok.slice(1, -1)); const card = cards.find(c => c.index === idx)
       parts.push(h('button', {
         key: `c-${k++}`,
         type: 'button',
@@ -275,27 +254,18 @@ function renderInline(h, text, cards, onCite) {
           rel: 'noopener noreferrer',
           style: { color: 'var(--aw-brand)' },
         }, lm[1]))
-      } else {
-        parts.push(tok)
-      }
+      } else { parts.push(tok) }
     }
     last = m.index + tok.length
   }
-  if (last < text.length) parts.push(text.slice(last))
-  return parts
+  if (last < text.length) parts.push(text.slice(last)); return parts
 }
-
 export function renderMarkdown(h, markdown, cards, onCite) {
-  const lines = String(markdown || '').split('\n')
-  const blocks = []
-  let i = 0
-  let key = 0
-
+  const lines = String(markdown || '').split('\n'); const blocks = []; let i = 0; let key = 0
   while (i < lines.length) {
     const line = lines[i]
     if (line.trim().startsWith('```')) {
-      const lang = line.trim().slice(3).trim() || 'text'
-      const codeLines = []
+      const lang = line.trim().slice(3).trim() || 'text'; const codeLines = []
       i++
       while (i < lines.length && !lines[i].trim().startsWith('```')) {
         codeLines.push(lines[i])
@@ -314,12 +284,8 @@ export function renderMarkdown(h, markdown, cards, onCite) {
         h('pre', { className: 'aw-codepre' }, codeText)))
       continue
     }
-
     if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1])) {
-      const parseRow = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(s => s.trim())
-      const headers = parseRow(line)
-      i += 2
-      const rows = []
+      const parseRow = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(s => s.trim()); const headers = parseRow(line); i += 2; const rows = []
       while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
         rows.push(parseRow(lines[i]))
         i++
@@ -329,7 +295,6 @@ export function renderMarkdown(h, markdown, cards, onCite) {
         h('tbody', null, rows.map((r, rIdx) => h('tr', { key: rIdx }, r.map((cell, cIdx) => h('td', { key: cIdx }, renderInline(h, cell, cards, onCite))))))))
       continue
     }
-
     const hm = line.match(/^(#{1,3})\s+(.+)$/)
     if (hm) {
       const tag = `h${hm[1].length}`
@@ -337,7 +302,6 @@ export function renderMarkdown(h, markdown, cards, onCite) {
       i++
       continue
     }
-
     if (line.trim().startsWith('> ')) {
       const qLines = []
       while (i < lines.length && lines[i].trim().startsWith('> ')) {
@@ -347,7 +311,6 @@ export function renderMarkdown(h, markdown, cards, onCite) {
       blocks.push(h('blockquote', { key: `bq-${key++}` }, renderInline(h, qLines.join(' '), cards, onCite)))
       continue
     }
-
     if (/^\s*[-*]\s+/.test(line)) {
       const items = []
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -357,7 +320,6 @@ export function renderMarkdown(h, markdown, cards, onCite) {
       blocks.push(h('ul', { key: `ul-${key++}` }, items.map((it, idx) => h('li', { key: idx }, renderInline(h, it, cards, onCite)))))
       continue
     }
-
     if (/^\s*\d+\.\s+/.test(line)) {
       const items = []
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -367,12 +329,10 @@ export function renderMarkdown(h, markdown, cards, onCite) {
       blocks.push(h('ol', { key: `ol-${key++}` }, items.map((it, idx) => h('li', { key: idx }, renderInline(h, it, cards, onCite)))))
       continue
     }
-
     if (line.trim() === '') {
       i++
       continue
     }
-
     const pLines = [line]
     i++
     while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,3}\s|```|>\s|\s*[-*]\s|\s*\d+\.\s)/.test(lines[i])) {
@@ -381,6 +341,5 @@ export function renderMarkdown(h, markdown, cards, onCite) {
     }
     blocks.push(h('p', { key: `p-${key++}` }, renderInline(h, pLines.join(' '), cards, onCite)))
   }
-
   return blocks
 }

@@ -1,17 +1,12 @@
 """Read the visible text of one verified, expanded Zhihu answer."""
-
 from __future__ import annotations
-
 import json
 import math
 import re
 import time
 import threading
-
 from browser_auth import auth_profile_for_fetch
 from chrome_cdp import ChromeCDP
-
-
 _INSPECT = r"""(url, current) => {
     if (current !== url || document.readyState !== 'complete') return '';
     const visible = el => el.getClientRects().length && el.checkVisibility();
@@ -42,27 +37,19 @@ _INSPECT = r"""(url, current) => {
     return body.innerText.trim();
 }"""
 
-
 def read_body(question: str, answer: str, timeout: float) -> str:
     """Return expanded answer text, or an empty string when verification fails."""
-    if not all(isinstance(i, str) and re.fullmatch(r'[1-9][0-9]{0,19}', i) for i in (question, answer)):
-        return ''
-    if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
-        return ''
+    if not all(isinstance(i, str) and re.fullmatch(r'[1-9][0-9]{0,19}', i) for i in (question, answer)): return ''
+    if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0: return ''
     url = f'https://www.zhihu.com/question/{question}/answer/{answer}'
     deadline = time.monotonic() + timeout
-    if not _PROFILE_BUSY.acquire(blocking=False):
-        return ''
+    if not _PROFILE_BUSY.acquire(blocking=False): return ''
     result = []
-
     def run():
         try:
             result.append(_read(url, deadline))
         finally:
             _PROFILE_BUSY.release()
-
-    # ChromeCDP owns its own startup, evaluation and shutdown timeouts. Keep
-    # ownership until its context manager exits, even after the caller times out.
     worker = threading.Thread(target=run, name='zhihu-answer-body', daemon=False)
     try:
         worker.start()
@@ -71,10 +58,7 @@ def read_body(question: str, answer: str, timeout: float) -> str:
         return ''
     worker.join(min(threading.TIMEOUT_MAX, max(0, deadline - time.monotonic())))
     return result[0] if result and time.monotonic() < deadline else ''
-
-
 _PROFILE_BUSY = threading.Lock()
-
 
 def _read(url: str, deadline: float) -> str:
     probe = f'({_INSPECT})({json.dumps(url)}, location.origin + location.pathname)'
@@ -82,15 +66,12 @@ def _read(url: str, deadline: float) -> str:
         profile = auth_profile_for_fetch(url)
         if profile:
             with ChromeCDP(user_data_dir=profile) as browser:
-                if time.monotonic() >= deadline:
-                    return ''
+                if time.monotonic() >= deadline: return ''
                 browser.navigate(url, wait_until='load', timeout=min(5.0, deadline - time.monotonic()))
                 while time.monotonic() < deadline:
                     text = browser.evaluate(probe)
-                    if isinstance(text, str) and text and time.monotonic() < deadline:
-                        return text
+                    if isinstance(text, str) and text and time.monotonic() < deadline: return text
                     time.sleep(max(0.0, min(0.2, deadline - time.monotonic())))
     except Exception:
-        # The public result does not carry browser, transport, or session diagnostics.
         return ''
     return ''

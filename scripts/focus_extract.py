@@ -39,8 +39,7 @@ def _tokens(text: str) -> list[str]:
     """
     out: list[str] = []
     for t in _TOKEN_RE.findall((text or "").lower()):
-        if len(t) >= 2 or _CJK_CHAR_RE.match(t):
-            out.append(t)
+        if len(t) >= 2 or _CJK_CHAR_RE.match(t): out.append(t)
     return out
 
 
@@ -68,10 +67,8 @@ _TOC_LINE_RATIO = 0.6   # 索引行占比达到此值即判为目录
 def _is_toc_block(block: str) -> bool:
     """块是否为目录/索引（导航性质，不参与 focus 选块）。"""
     lines = [ln for ln in block.splitlines() if ln.strip()]
-    if len(lines) < _TOC_MIN_LINES:
-        return False
-    hits = sum(1 for ln in lines
-               if _TOC_LEADER.search(ln) or _TOC_MD_LINK.match(ln))
+    if len(lines) < _TOC_MIN_LINES: return False
+    hits = sum(1 for ln in lines if _TOC_LEADER.search(ln) or _TOC_MD_LINK.match(ln))
     return hits / len(lines) >= _TOC_LINE_RATIO
 
 
@@ -90,13 +87,10 @@ def _boilerplate_blocks(blocks: list[str]) -> set[int]:
     """返回样板块索引集合（文本重复出现、且长度较短的块）。"""
     norm: dict[str, list[int]] = {}
     for i, b in enumerate(blocks):
-        if len(b) > _DUP_MAX_CHARS:
-            continue
+        if len(b) > _DUP_MAX_CHARS: continue
         key = " ".join(b.split()).lower()
-        if key:
-            norm.setdefault(key, []).append(i)
-    return {i for idxs in norm.values() if len(idxs) >= _DUP_MIN_REPEAT
-            for i in idxs}
+        if key: norm.setdefault(key, []).append(i)
+    return {i for idxs in norm.values() if len(idxs) >= _DUP_MIN_REPEAT for i in idxs}
 
 
 def _split_blocks(text: str) -> list[str]:
@@ -105,18 +99,14 @@ def _split_blocks(text: str) -> list[str]:
     current: list[str] = []
     for line in text.splitlines():
         if line.strip() == "":
-            if current:
-                blocks.append("\n".join(current))
-                current = []
+            if current: blocks.append("\n".join(current)); current = []
         else:
             current.append(line)
-    if current:
-        blocks.append("\n".join(current))
+    if current: blocks.append("\n".join(current))
     return blocks
 
 
-def _fit_to_budget(keep: list[int], blocks: list[str],
-                   scores: list[float], budget: int) -> list[int]:
+def _fit_to_budget(keep: list[int], blocks: list[str], scores: list[float], budget: int) -> list[int]:
     """按相关度优先裁剪保留集，直到正文总长落入预算。
 
     为什么需要：结果最终按**文档顺序**输出、再由调用方按 max_chars 截断。
@@ -127,19 +117,15 @@ def _fit_to_budget(keep: list[int], blocks: list[str],
     按分数降序装填（装不下的跳过而不是中断，好让短块也能补上），
     输出顺序仍由调用方还原为文档序。
     """
-    if budget <= 0:
-        return keep
+    if budget <= 0: return keep
     total = sum(len(blocks[i]) for i in keep) + 2 * max(len(keep) - 1, 0)
-    if total <= budget:
-        return keep
+    if total <= budget: return keep
     kept: list[int] = []
     acc = 0
     for i in sorted(keep, key=lambda i: scores[i], reverse=True):
         seg = len(blocks[i]) + 2
-        if acc + seg > budget:
-            continue
-        kept.append(i)
-        acc += seg
+        if acc + seg > budget: continue
+        kept.append(i); acc += seg
     if not kept:
         # 一个完整块都装不下时，至少留下最高分的那个（交由调用方截断）。
         # 否则输出只剩头部提示行，而调用方还会以为「聚焦成功」——
@@ -148,10 +134,7 @@ def _fit_to_budget(keep: list[int], blocks: list[str],
     return kept
 
 
-def focus_extract(content: str, query: str, top_k: int = 5,
-                  budget: int = 0,
-                  context_terms: list[str] | tuple[str, ...] | set[str] | None = None,
-                  context_weight: float = 0.6) -> str:
+def focus_extract(content: str, query: str, top_k: int = 5, budget: int = 0, context_terms: list[str] | tuple[str, ...] | set[str] | None = None, context_weight: float = 0.6) -> str:
     """BM25 聚焦提取：从长文本提取与查询最相关的段落。纯 Python，无依赖。
 
     budget > 0 时在选块阶段即按相关度装入预算，避免高相关块在后续按
@@ -160,35 +143,26 @@ def focus_extract(content: str, query: str, top_k: int = 5,
     提升跨段指代与多跳证据召回；为空时与原版逐位等价。
     """
     # 空查询或短文本直接返回原文
-    if not query or not content or not content.strip():
-        return content
-    if len(content) < 2000:
-        return content
+    if not query or not content or not content.strip(): return content
+    if len(content) < 2000: return content
     blocks = _split_blocks(content)
-    if len(blocks) <= 1:
-        return content
+    if len(blocks) <= 1: return content
     qterms = set(_tokens(query))
-    if not qterms:
-        return content
+    if not qterms: return content
     cterms: set[str] = set()
-    if context_terms:
-        ctx_raw = " ".join(str(t) for t in context_terms if t)
-        cterms = set(_tokens(ctx_raw)) - qterms
+    if context_terms: ctx_raw = " ".join(str(t) for t in context_terms if t); cterms = set(_tokens(ctx_raw)) - qterms
 
-    block_tokens = [_tokens(bl) for bl in blocks]
-    n = len(blocks)
+    block_tokens = [_tokens(bl) for bl in blocks]; n = len(blocks)
     # `else 1.0`：没有段落时避免除零。此前写作 `else 0.0 or 1.0`（等价但读起来
     # 像是「0 也当 1 用」），且让紧随其后的 `if avgdl == 0` 看着像死代码——
     # 那条其实是活的：n>0 但所有段落都切不出词元时 avgdl 仍是 0。
     avgdl = (sum(len(t) for t in block_tokens) / n) if n else 1.0
-    if avgdl == 0:
-        avgdl = 1.0
+    if avgdl == 0: avgdl = 1.0
 
     # 文档频率（每个词出现在多少个段落中）
     df: dict[str, int] = {}
     for toks in block_tokens:
-        for t in set(toks):
-            df[t] = df.get(t, 0) + 1
+        for t in set(toks): df[t] = df.get(t, 0) + 1
 
     def idf(term: str) -> float:
         d = df.get(term, 0)
@@ -197,64 +171,47 @@ def focus_extract(content: str, query: str, top_k: int = 5,
 
     def score(i: int) -> float:
         toks = block_tokens[i]
-        if not toks:
-            return 0.0
+        if not toks: return 0.0
         tf: dict[str, int] = {}
-        for t in toks:
-            tf[t] = tf.get(t, 0) + 1
-        dl = len(toks)
-        s = 0.0
-        denom_len = _K1 * (1 - _B + _B * dl / avgdl)
+        for t in toks: tf[t] = tf.get(t, 0) + 1
+        dl = len(toks); s = 0.0; denom_len = _K1 * (1 - _B + _B * dl / avgdl)
         for term in qterms:
             f = tf.get(term)
-            if f:
-                s += idf(term) * (f * (_K1 + 1)) / (f + denom_len)
+            if f: s += idf(term) * (f * (_K1 + 1)) / (f + denom_len)
         if cterms and context_weight > 0:
             for term in cterms:
                 f = tf.get(term)
-                if f:
-                    s += context_weight * idf(term) * (f * (_K1 + 1)) / (f + denom_len)
+                if f: s += context_weight * idf(term) * (f * (_K1 + 1)) / (f + denom_len)
         return s
 
     scores = [score(i) for i in range(n)]
     # 目录与样板块不参与选块——阈值档与兜底档都要排除，否则兜底会把它们
     # 重新捞回来（这两类都不是「内容」，而是导航与重复装饰）
-    excluded = _boilerplate_blocks(blocks)
-    candidates = [i for i in range(n)
-                  if i not in excluded and not _is_toc_block(blocks[i])]
+    excluded = _boilerplate_blocks(blocks); candidates = [i for i in range(n) if i not in excluded and not _is_toc_block(blocks[i])]
     keep = [i for i in candidates if scores[i] >= _THRESHOLD]
 
     # 如果没有段落超过阈值，回靠取得分最高的 top_k 个
-    if not keep:
-        keep = sorted(candidates, key=lambda i: scores[i], reverse=True)[:top_k]
+    if not keep: keep = sorted(candidates, key=lambda i: scores[i], reverse=True)[:top_k]
 
     # 预算内按相关度择优（不改变输出顺序，见 _fit_to_budget）
-    if budget:
-        keep = _fit_to_budget(keep, blocks, scores, budget)
+    if budget: keep = _fit_to_budget(keep, blocks, scores, budget)
 
     keep_set = set(keep)
     # 保留被保留段落前的标题（提供上下文）
     for i in keep:
-        if i > 0 and _is_heading(blocks[i - 1]) and not _is_heading(blocks[i]):
-            keep_set.add(i - 1)
+        if i > 0 and _is_heading(blocks[i - 1]) and not _is_heading(blocks[i]): keep_set.add(i - 1)
 
     # 标题回填可能把总量顶回预算之上，再按分数裁一次（标题不参与裁剪，
     # 它是幸存块的语义锚点）
     if budget:
         total = sum(len(blocks[i]) for i in keep_set) + 2 * max(len(keep_set) - 1, 0)
         if total > budget:
-            headings = {i for i in keep_set if _is_heading(blocks[i])}
-            body = [i for i in keep_set if i not in headings]
-            room = budget - sum(len(blocks[i]) + 2 for i in headings)
-            keep_set = headings | set(
-                _fit_to_budget(body, blocks, scores, max(room, 0)))
+            headings = {i for i in keep_set if _is_heading(blocks[i])}; body = [i for i in keep_set if i not in headings]; room = budget - sum(len(blocks[i]) + 2 for i in headings)
+            keep_set = headings | set(_fit_to_budget(body, blocks, scores, max(room, 0)))
 
     # 按原始顺序输出
     kept = "\n\n".join(blocks[i] for i in range(n) if i in keep_set)
-    header = (
-        f"[Focus: {query!r}; showing {len(keep_set)} of {n} blocks "
-        f"by BM25 relevance. Pass focus='' for the full page.]"
-    )
+    header = (f"[Focus: {query!r}; showing {len(keep_set)} of {n} blocks " f"by BM25 relevance. Pass focus='' for the full page.]")
     return header + "\n\n" + kept
 
 
@@ -277,15 +234,11 @@ FOCUS_MAX_FETCH_CHARS = 200_000
 
 def focus_fetch_chars(max_chars: int, query: str | None) -> int:
     """聚焦场景实际使用的抓取额度；无 query 时原样返回 max_chars。"""
-    if not query:
-        return max_chars
-    return min(max(max_chars * FOCUS_FETCH_MULTIPLIER, FOCUS_MIN_FETCH_CHARS),
-               FOCUS_MAX_FETCH_CHARS)
+    if not query: return max_chars
+    return min(max(max_chars * FOCUS_FETCH_MULTIPLIER, FOCUS_MIN_FETCH_CHARS), FOCUS_MAX_FETCH_CHARS)
 
 
-def apply_focus(result: dict, query: str, top_k: int = 5,
-                max_chars: int | None = None,
-                context_terms: list[str] | tuple[str, ...] | set[str] | None = None) -> dict:
+def apply_focus(result: dict, query: str, top_k: int = 5, max_chars: int | None = None, context_terms: list[str] | tuple[str, ...] | set[str] | None = None) -> dict:
     """把 BM25 聚焦提取应用到抓取结果——CLI 与 MCP 共用的单一入口。
 
     背景：`--focus` / `focus` 这个能力同时暴露在 CLI（`argo fetch URL --focus`）
@@ -299,30 +252,21 @@ def apply_focus(result: dict, query: str, top_k: int = 5,
         focus_applied=False，调用方能看出「省 token 没生效」而不是静默当成功
       - 发生裁剪 → content/length 更新，focus_applied=True
     """
-    if not query or not (result.get("content") or "").strip():
-        return result
+    if not query or not (result.get("content") or "").strip(): return result
     original = result["content"]
     # 告知选块阶段的可用额度：留出头部提示行的位置，其余全部给正文，
     # 这样选出并输出的块恰好落在 max_chars 内，不会在最后一步被截掉。
     budget = 0
     if max_chars:
-        header_len = len(
-            f"[Focus: {query!r}; showing 000 of 000 blocks by BM25 relevance. "
-            f"Pass focus='' for the full page.]"
-        ) + 2
+        header_len = len(f"[Focus: {query!r}; showing 000 of 000 blocks by BM25 relevance. " f"Pass focus='' for the full page.]") + 2
         budget = max(max_chars - header_len, 0)
-    focused = focus_extract(original, query, top_k=top_k, budget=budget,
-                            context_terms=context_terms)
+    focused = focus_extract(original, query, top_k=top_k, budget=budget, context_terms=context_terms)
     result["focus_query"] = query
     # 正文为空（只剩头部提示行）时退回全文并如实标注未生效——交出空正文
     # 比不聚焦更糟，且不能让调用方以为省到了 token。
     body = focused.split("\n\n", 1)[1] if "\n\n" in focused else ""
-    if focused == original or not body.strip():
-        result["focus_applied"] = False
-        return result
-    result["content"] = focused
-    result["length"] = len(focused)
-    result["focus_applied"] = True
+    if focused == original or not body.strip(): result["focus_applied"] = False; return result
+    result["content"] = focused; result["length"] = len(focused); result["focus_applied"] = True
     # 聚焦前用的是放大额度，此处裁回用户额度（见 focus_fetch_chars）
     if max_chars and len(result["content"]) > max_chars:
         result["content"] = result["content"][:max_chars]

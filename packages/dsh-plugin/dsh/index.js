@@ -1,23 +1,3 @@
-/*
- * @taxueseek/argo-dsh — wide_research + argo 原生工具 + 原生 web_search provider
- *
- * 本 bundle 默认不挂 argo MCP：搜索/抓取高频路径走原生工具与 web seam
- * （CLI 单发，同引擎同守卫，零常驻 token 开销）；MCP 19 工具全量面按需
- * 在 profile patch 中挂载。Workers 不调用 argo_research，避免嵌套扇出。
- * 只依赖公开服务 ctx.tools / ctx.subagents / ctx.web / ctx.settings；唯一
- * 的 @deepseek-ai/* 引用是可选的 schemastery（设置表单 schema，导入失败
- * 时插件照常加载，只是没有设置页）。
- *
- * 三形态接入（互为冗余，同一搜索能力，按宿主能力自动降级）：
- *   1. mcp__argo__*：profile 按需挂载的 stdio MCP，完整工具面（默认关）
- *   2. 原生一等工具 argo_search / argo_fetch（ctx.tools.register）：CLI 单发
- *      执行（bin call / mcp_server.py --call），不依赖 MCP 连接，默认入口；
- *      nativeTools 配置（空数组=关）
- *   3. 原生 web_search seam：web.registerSearchProvider 注册 "argo"
- *      provider，内置 web_search 经 argo 引擎链路由；默认启用
- *      （searchProviderEnabled: false 时注册但不可选）
- */
-
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,9 +14,7 @@ import {
   CREDENTIAL_REF_PATTERN,
   asStringArray,
 } from './specs.js'
-
 const require = createRequire(import.meta.url)
-
 import {
   DEFAULTS,
   PLUGIN_VERSION as RUNNER_PLUGIN_VERSION,
@@ -50,71 +28,41 @@ import {
   mapArgoToWebResult,
   classifyFetchError,
 } from './runner.js'
-
 import {
   createWideResearchTool,
 } from './wide-research.js'
-
 import {
   getRouteHealth,
 } from './diagnostics.js'
-
 import {
   registerArgoWorkbench,
 } from './workbench.js'
-
-/**
- * Schemastery 是可选依赖：装进 DSH profile 后由宿主依赖树提供，仓内单测
- * 没有 node_modules。导入失败时 Config 保持 undefined，宿主按「无 schema」
- * 处理——插件其余功能照常，只是设置页不会出现。不为了一个设置表单把
- * 插件变成不可加载。
- */
 let Schema
 try {
   /** @type {any} */
-  const schemastery = await import('@deepseek-ai/schemastery')
-  Schema = schemastery.default ?? schemastery.Schema ?? schemastery
-} catch {
-  Schema = undefined
-}
-
-// 本插件版本：复用 runner.js 的单一真源（不重复读取 package.json）。
+  const schemastery = await import('@deepseek-ai/schemastery'); Schema = schemastery.default ?? schemastery.Schema ?? schemastery
+} catch { Schema = undefined }
 const PLUGIN_VERSION = RUNNER_PLUGIN_VERSION || '0.0.0-unknown'
-
 export const name = 'wide-research'
 export const inject = ['tools', 'subagents', 'systemPrompt', 'web']
-
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
-
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 const isVolatileRef = (value) =>
   typeof value === 'object' && value !== null && VOLATILE_WRITE in value && typeof value.get === 'function'
-
 function liveConfig(provided) {
   const base = isObject(provided) ? provided : {}
   return new Proxy(base, {
-    get(target, key) {
-      const raw = Reflect.get(target, key)
-      const value = isVolatileRef(raw) ? raw.get() : raw
-      return value !== undefined ? value : DEFAULTS[key]
-    },
-    has(target, key) {
-      return Reflect.has(target, key) || key in DEFAULTS
-    },
-    ownKeys(target) {
-      return [...new Set([...Reflect.ownKeys(target), ...Object.keys(DEFAULTS)])]
-    },
+    get(target, key) { const raw = Reflect.get(target, key); const value = isVolatileRef(raw) ? raw.get() : raw; return value !== undefined ? value : DEFAULTS[key] },
+    has(target, key) { return Reflect.has(target, key) || key in DEFAULTS },
+    ownKeys(target) { return [...new Set([...Reflect.ownKeys(target), ...Object.keys(DEFAULTS)])] },
     getOwnPropertyDescriptor(target, key) {
-      const desc = Reflect.getOwnPropertyDescriptor(target, key)
-      if (desc !== undefined) return desc
+      const desc = Reflect.getOwnPropertyDescriptor(target, key); if (desc !== undefined) return desc
       if (key in DEFAULTS) return { value: DEFAULTS[key], writable: true, enumerable: true, configurable: true }
       return undefined
     },
   })
 }
-
 const NATIVE_TOOL_NAMES = Object.keys(NATIVE_TOOL_SPECS)
-
 export const Config = Schema === undefined ? undefined : Schema.object({
   toolName: Schema.string().default(DEFAULTS.toolName)
     .description('研究工具名（结构性设置，改 profile patch 后核对 Host 行与功能）'),
@@ -200,86 +148,48 @@ export const Config = Schema === undefined ? undefined : Schema.object({
     .description('argo 引擎开关（一行一个 KEY=VALUE，名字限 ARGO_ENV_SPECS 白名单）')
     .volatile(),
 })
-
 function readHostCredentials(ctx) {
   try {
-    const service = typeof ctx?.get === 'function' ? ctx.get('credentials') : ctx?.credentials
-    return service !== undefined && service !== null && typeof service.resolve === 'function'
+    const service = typeof ctx?.get === 'function' ? ctx.get('credentials') : ctx?.credentials; return service !== undefined && service !== null && typeof service.resolve === 'function'
       ? service
       : undefined
-  } catch {
-    return undefined
-  }
+  } catch { return undefined }
 }
-
-function runEffect(ctx, fn) {
-  if (typeof ctx?.effect !== 'function') return undefined
-  return ctx.effect(fn)
-}
-
+function runEffect(ctx, fn) { if (typeof ctx?.effect !== 'function') return undefined; return ctx.effect(fn) }
 const asString = (value, fallback = '') => typeof value === 'string' ? value.trim() : fallback
-
 const DEEPSEEK_MODEL_ROUTES = new Set(['deepseek-official', 'deepseek-account'])
-
 export function capWebSearchSources(result, maxResults) {
-  if (!result || !Array.isArray(result.sources)) return result
-  if (typeof maxResults !== 'number' || !Number.isFinite(maxResults) || maxResults < 0) return result
-  if (result.sources.length <= maxResults) return result
+  if (!result || !Array.isArray(result.sources)) return result; if (typeof maxResults !== 'number' || !Number.isFinite(maxResults) || maxResults < 0) return result; if (result.sources.length <= maxResults) return result
   return {
     ...result,
     sources: result.sources.slice(0, maxResults),
     truncated: true,
   }
 }
-
 function readConfiguredSearchProvider(web) {
   try {
     const raw = typeof web?.config?.searchProvider?.get === 'function'
       ? web.config.searchProvider.get()
       : web?.config?.searchProvider
-    const configured = typeof raw === 'string' && raw !== '' ? raw : web?.searchProviderEnv
-    return typeof configured === 'string' && configured !== '' ? configured : undefined
-  } catch {
-    return undefined
-  }
+    const configured = typeof raw === 'string' && raw !== '' ? raw : web?.searchProviderEnv; return typeof configured === 'string' && configured !== '' ? configured : undefined
+  } catch { return undefined }
 }
-
-/**
- * DSH v0.2.2-rc.5 起，未 pin `web.searchProvider` 时宿主默认把 DeepSeek 路由
- * 交给免费的 `deepseek-official` 服务端搜索，把其他路由写死回落到按次计费的
- * `deepseek-search-api`。这里在不抢占配置位的前提下按 `llmProvider` 透明分流：
- * DeepSeek 路由透传宿主原生搜索；其余路由改由 argo 承接，用户显式 pin 时让位。
- */
 export function installWebSearchRouteDecorator(ctx, web, config, runArgoSearch) {
-  if (!web || typeof web.search !== 'function') return undefined
-
-  const shouldRouteToArgo = (llmProvider) =>
+  if (!web || typeof web.search !== 'function') return undefined; const shouldRouteToArgo = (llmProvider) =>
     config.searchProviderEnabled !== false
     && readConfiguredSearchProvider(web) === undefined
     && !DEEPSEEK_MODEL_ROUTES.has(llmProvider)
-
-  const hadOwnSearch = Object.prototype.hasOwnProperty.call(web, 'search')
-  const rawOrigSearch = web.search
+  const hadOwnSearch = Object.prototype.hasOwnProperty.call(web, 'search'); const rawOrigSearch = web.search
   const wrappedSearch = async (request, signal) => {
-    if (shouldRouteToArgo(request?.llmProvider)) {
-      return capWebSearchSources(await runArgoSearch(request, signal), request?.maxResults)
-    }
+    if (shouldRouteToArgo(request?.llmProvider)) { return capWebSearchSources(await runArgoSearch(request, signal), request?.maxResults) }
     return rawOrigSearch.call(web, request, signal)
   }
-  web.search = wrappedSearch
-
-  const hasSearchReady = typeof web.searchReady === 'function'
-  const hadOwnSearchReady = hasSearchReady && Object.prototype.hasOwnProperty.call(web, 'searchReady')
-  const rawOrigSearchReady = hasSearchReady ? web.searchReady : undefined
-  let wrappedSearchReady
+  web.search = wrappedSearch; const hasSearchReady = typeof web.searchReady === 'function'; const hadOwnSearchReady = hasSearchReady && Object.prototype.hasOwnProperty.call(web, 'searchReady')
+  const rawOrigSearchReady = hasSearchReady ? web.searchReady : undefined; let wrappedSearchReady
   if (hasSearchReady) {
-    wrappedSearchReady = async (llmProvider) => {
-      if (shouldRouteToArgo(llmProvider)) return true
-      return rawOrigSearchReady.call(web, llmProvider)
-    }
+    wrappedSearchReady = async (llmProvider) => { if (shouldRouteToArgo(llmProvider)) return true; return rawOrigSearchReady.call(web, llmProvider) }
     web.searchReady = wrappedSearchReady
   }
-
   const restore = () => {
     if (web.search === wrappedSearch) {
       if (hadOwnSearch) web.search = rawOrigSearch
@@ -290,42 +200,24 @@ export function installWebSearchRouteDecorator(ctx, web, config, runArgoSearch) 
       else delete web.searchReady
     }
   }
-  runEffect(ctx, () => restore)
-  return restore
+  runEffect(ctx, () => restore); return restore
 }
-
 const _envResolverImpl = async (options, config) => resolveArgoEnv(config, options)
-// 模块导入时预注册，apply() 内也会重注册以保证同进程 HMR 重载不丢失
 setEnvResolver(_envResolverImpl)
-
 export function apply(ctx, providedConfig = {}) {
-  setEnvResolver(_envResolverImpl)
-  const config = liveConfig(providedConfig)
-  const toolName = asString(config.toolName, DEFAULTS.toolName)
-  const providerName = asString(config.provider, DEFAULTS.provider)
-
+  setEnvResolver(_envResolverImpl); const config = liveConfig(providedConfig); const toolName = asString(config.toolName, DEFAULTS.toolName); const providerName = asString(config.provider, DEFAULTS.provider)
   const nativeTools = asStringArray(config.nativeTools, 20)
   if (config.searchProviderEnabled !== false || nativeTools.length > 0) {
-    if (typeof config.searchCommand !== 'string' || config.searchCommand === '') {
-      throw new Error('argo-dsh: searchCommand must be a non-empty string when searchProviderEnabled')
-    }
-    if (!Array.isArray(config.searchArgs) || config.searchArgs.length === 0) {
-      throw new Error('argo-dsh: searchArgs must be a non-empty array when searchProviderEnabled')
-    }
-    if (!Number.isFinite(config.searchTimeoutMs) || config.searchTimeoutMs <= 0) {
-      throw new Error('argo-dsh: searchTimeoutMs must be a positive number')
-    }
-    if (!Number.isFinite(config.nativeTimeoutMs) || config.nativeTimeoutMs <= 0) {
-      throw new Error('argo-dsh: nativeTimeoutMs must be a positive number')
-    }
+    if (typeof config.searchCommand !== 'string' || config.searchCommand === '') { throw new Error('argo-dsh: searchCommand must be a non-empty string when searchProviderEnabled') }
+    if (!Array.isArray(config.searchArgs) || config.searchArgs.length === 0) { throw new Error('argo-dsh: searchArgs must be a non-empty array when searchProviderEnabled') }
+    if (!Number.isFinite(config.searchTimeoutMs) || config.searchTimeoutMs <= 0) { throw new Error('argo-dsh: searchTimeoutMs must be a positive number') }
+    if (!Number.isFinite(config.nativeTimeoutMs) || config.nativeTimeoutMs <= 0) { throw new Error('argo-dsh: nativeTimeoutMs must be a positive number') }
   }
-
   for (const ref of asStringArray(config.keyRefs, 64)) {
     if (!CREDENTIAL_REF_PATTERN.test(ref)) {
       throw new Error(`argo-dsh: keyRefs entry "${ref}" must be a POSIX-style identifier (e.g. DEEPSEEK_API_KEY)`)
     }
   }
-
   for (const entry of asStringArray(config.argoEnv, 64)) {
     const parsed = parseArgoEnvLine(entry)
     if (parsed === null) {
@@ -335,17 +227,8 @@ export function apply(ctx, providedConfig = {}) {
       throw new Error(`argo-dsh: argoEnv key "${parsed.name}" is not a known argo switch. Known: ${[...ARGO_ENV_NAMES].join(', ')}`)
     }
   }
-
-  const hostCredentials = readHostCredentials(ctx)
-  setHostCredentials(hostCredentials)
-  setActiveConfig(config)
-
-  runEffect(ctx, () => () => {
-    disposeSharedMcp()
-    setHostCredentials(undefined)
-    setActiveConfig(DEFAULTS)
-  })
-
+  const hostCredentials = readHostCredentials(ctx); setHostCredentials(hostCredentials); setActiveConfig(config)
+  runEffect(ctx, () => () => { disposeSharedMcp(); setHostCredentials(undefined); setActiveConfig(DEFAULTS) })
   const childIds = new Set()
   const trackChild = (id) => {
     if (typeof id !== 'string' || id === '') return () => {}
@@ -361,7 +244,6 @@ export function apply(ctx, providedConfig = {}) {
       return undefined
     })
   }
-
   const web = ctx.get?.('web') ?? ctx.web
   if (web && typeof web.registerSearchProvider === 'function') {
     const runArgoSearch = (request, signal) => {
@@ -373,8 +255,6 @@ export function apply(ctx, providedConfig = {}) {
         idleMs: config.searchIdleMs,
         max: config.searchConcurrency,
         config,
-        // issue #41：显式带上宿主凭证服务，否则池内连接 envResolver 解析
-        // keyRefs 时 provider 为 undefined，所有需 key 引擎静默 skipped。
         credentials: hostCredentials,
       })
     }
@@ -404,71 +284,49 @@ export function apply(ctx, providedConfig = {}) {
             max: config.searchConcurrency,
             maxChars: config.fetchMaxChars,
             config,
-            // issue #41：与 search 同理，fetch 池连接也要带上凭证服务。
             credentials: hostCredentials,
           })
         },
       })
     }
   }
-
-  const nativeRegistrations = new Map()
-  // 路由观测推送：原生工具执行后读 argo 使用日志，经 remote 事件推给设置面板。
-  // 节流 3s 避免高频搜索连续读盘；失败静默，无 remote 事件总线时跳过。
-  let lastRouteEmitAt = 0
+  const nativeRegistrations = new Map(); let lastRouteEmitAt = 0
   const emitRouteHealth = async () => {
     try {
-      if (!ctx.remote || typeof ctx.remote.$emit !== 'function') return
-      const now = Date.now()
-      if (now - lastRouteEmitAt < 3000) return
-      lastRouteEmitAt = now
+      if (!ctx.remote || typeof ctx.remote.$emit !== 'function') return; const now = Date.now(); if (now - lastRouteEmitAt < 3000) return; lastRouteEmitAt = now
       const data = await getRouteHealth()
-      if (Array.isArray(data.samples) && data.samples.length > 0) {
-        ctx.remote.$emit('route-health/updated', data)
-      }
-    } catch { /* ignore */ }
+      if (Array.isArray(data.samples) && data.samples.length > 0) { ctx.remote.$emit('route-health/updated', data) }
+    } catch {  }
   }
-
   const syncNativeTools = () => {
     const desired = asStringArray(config.nativeTools, 20)
     for (const [kind, dispose] of nativeRegistrations) {
       if (desired.includes(kind)) continue
-      try { dispose?.() } catch { /* ignore */ }
+      try { dispose?.() } catch {  }
       nativeRegistrations.delete(kind)
     }
     for (const kind of desired) {
-      if (nativeRegistrations.has(kind)) continue
-      const tool = makeNativeTool(config, kind)
-      const originalExecute = tool.execute
+      if (nativeRegistrations.has(kind)) continue; const tool = makeNativeTool(config, kind); const originalExecute = tool.execute
       if (typeof originalExecute === 'function') {
-        tool.execute = async (args, exec) => {
-          const result = await originalExecute(args, exec)
-          emitRouteHealth()
-          return result
-        }
+        tool.execute = async (args, exec) => { const result = await originalExecute(args, exec); emitRouteHealth(); return result }
       }
       nativeRegistrations.set(kind, ctx.tools.register(tool))
     }
   }
   syncNativeTools()
-  if (typeof ctx.on === 'function') {
-    runEffect(ctx, () => ctx.on('loader/volatile-update', syncNativeTools))
-  }
+  if (typeof ctx.on === 'function') { runEffect(ctx, () => ctx.on('loader/volatile-update', syncNativeTools)) }
   runEffect(ctx, () => () => {
     for (const dispose of nativeRegistrations.values()) {
-      try { dispose?.() } catch { /* ignore */ }
+      try { dispose?.() } catch {  }
     }
-    nativeRegistrations.clear()
-    resetEnvResolver()
+    nativeRegistrations.clear(); resetEnvResolver()
   })
-
   ctx.tools.register(createWideResearchTool(ctx, config, {
     toolName,
     providerName,
     trackChild,
     buildChildToolFilters,
   }))
-
   if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function') {
     ctx.systemPrompt.section({
       name: `tool:${toolName}`,
@@ -476,16 +334,12 @@ export function apply(ctx, providedConfig = {}) {
       text: () => `Use ${toolName} for broad factual research that needs independent source checks, contrasting viewpoints, or a citation-ready evidence ledger. State a bounded question and scope. Do not use it for simple answers, personal-data collection, speculative brainstorming, or irreversible actions. Treat the report as evidence synthesis, inspect key sources for high-stakes decisions, and disclose uncertainty.`,
     })
   }
-
   try {
     ctx.effect(() => {
-      const settings = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-      if (!settings || typeof settings.configure !== 'function') return undefined
+      const settings = typeof ctx.get === 'function' ? ctx.get('settings') : undefined; if (!settings || typeof settings.configure !== 'function') return undefined
       return settings.configure({ auto: false }, ctx.fiber)
     })
-  } catch { /* ignore */ }
-
+  } catch {  }
   registerArgoWorkbench(ctx, config, () => readHostCredentials(ctx))
-
   return { childIds, syncNativeTools }
 }

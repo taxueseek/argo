@@ -1,13 +1,3 @@
-/*
- * wide-research.js — argo-dsh 深度研究编排调度层（Wide Research Orchestrator）
- *
- * 负责：
- *   1. 研究轨道（Tracks）规划、验证、去重与阶段拆解（stageTracks）
- *   2. 有界并发调度（boundedMap + startStructured）与防嵌套调用（trackChild）
- *   3. 证据账本（Evidence Ledger）、本地文件血缘（file_inputs）与受限数值重算（recompute）
- *   4. 最终报告合成、质量门禁裁决（evaluateGates）与报告落盘（persistReport）
- */
-
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { acquireMcp, DEFAULTS } from './runner.js'
@@ -15,7 +5,6 @@ import { STATES } from './native-tools.mjs'
 import { quorumBoundedMap, buildFollowUpPlan } from './wide-research-scheduler.js'
 import { scanCitations, exactIndependentCount } from './cite-check.js'
 import { buildIndustryTracks, buildPlanPrompt, industryWarningsFor, normalizePreset, persistHtmlReport } from './wide-research-industry.js'
-
 const text = (value) => [{ type: 'text', text: value }]
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 const asString = (value, fallback = '') => typeof value === 'string' ? value.trim() : fallback
@@ -26,7 +15,6 @@ const clamp = (value, fallback, minimum, maximum) => Number.isFinite(value)
 const asStringArray = (value, maximum) => Array.isArray(value)
   ? value.filter(entry => typeof entry === 'string').map(entry => entry.trim()).filter(Boolean).slice(0, maximum)
   : []
-
 export const trackSchema = {
   type: 'object',
   additionalProperties: false,
@@ -42,17 +30,12 @@ export const trackSchema = {
           title: { type: 'string' },
           question: { type: 'string' },
           rationale: { type: 'string' },
-          depends_on: {
-            type: 'array',
-            description: 'Optional track ids this track depends on. Dependent tracks run in a later stage; default is parallel.',
-            items: { type: 'string' },
-          },
+          depends_on: {type: 'array', description: 'Optional track ids this track depends on. Dependent tracks run in a later stage; default is parallel.', items: {type: 'string'},},
         },
       },
     },
   },
 }
-
 export const researcherSchema = {
   type: 'object',
   additionalProperties: false,
@@ -66,34 +49,19 @@ export const researcherSchema = {
       items: {
         type: 'object', additionalProperties: false,
         required: ['title', 'url', 'sourceType', 'claim', 'excerpt', 'confidence', 'limitations'],
-        properties: {
-          title: { type: 'string' },
-          url: { type: 'string' },
-          sourceType: { type: 'string' },
-          claim: { type: 'string' },
-          excerpt: { type: 'string' },
-          confidence: { type: 'string' },
-          limitations: { type: 'string' },
-        },
+        properties: {title: {type: 'string'}, url: {type: 'string'}, sourceType: {type: 'string'}, claim: {type: 'string'}, excerpt: {type: 'string'}, confidence: {type: 'string'}, limitations: {type: 'string'},},
       },
     },
     disagreements: { type: 'array', items: { type: 'string' } },
     gaps: { type: 'array', items: { type: 'string' } },
   },
 }
-
 export const synthesisSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['answer', 'executiveSummary', 'caveats', 'unansweredQuestions'],
-  properties: {
-    answer: { type: 'string' },
-    executiveSummary: { type: 'string' },
-    caveats: { type: 'array', items: { type: 'string' } },
-    unansweredQuestions: { type: 'array', items: { type: 'string' } },
-  },
+  properties: {answer: {type: 'string'}, executiveSummary: {type: 'string'}, caveats: {type: 'array', items: {type: 'string'}}, unansweredQuestions: {type: 'array', items: {type: 'string'}},},
 }
-
 export const outputSchema = {
   type: 'object',
   additionalProperties: false,
@@ -104,32 +72,13 @@ export const outputSchema = {
     report: { type: 'string' },
     reportPath: { type: 'string' },
     htmlReportPath: { type: 'string' },
-    tracks: {
-      type: 'array',
-      items: {
-        type: 'object', additionalProperties: false,
-        required: ['id', 'title', 'status'],
-        properties: {
-          id: { type: 'string' },
-          title: { type: 'string' },
-          status: { type: 'string' },
-        },
-      },
-    },
+    tracks: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['id', 'title', 'status'], properties: {id: {type: 'string'}, title: {type: 'string'}, status: {type: 'string'},},},},
     sources: {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
         required: ['key', 'title', 'url', 'sourceType', 'claim', 'confidence', 'limitations'],
-        properties: {
-          key: { type: 'string' },
-          title: { type: 'string' },
-          url: { type: 'string' },
-          sourceType: { type: 'string' },
-          claim: { type: 'string' },
-          confidence: { type: 'string' },
-          limitations: { type: 'string' },
-        },
+        properties: {key: {type: 'string'}, title: {type: 'string'}, url: {type: 'string'}, sourceType: {type: 'string'}, claim: {type: 'string'}, confidence: {type: 'string'}, limitations: {type: 'string'},},
       },
     },
     caveats: { type: 'array', items: { type: 'string' } },
@@ -140,17 +89,7 @@ export const outputSchema = {
       items: {
         type: 'object', additionalProperties: false,
         required: ['ref', 'type', 'path', 'sha256', 'size', 'mtime', 'kind', 'role', 'note'],
-        properties: {
-          ref: { type: 'string' },
-          type: { type: 'string' },
-          path: { type: 'string' },
-          sha256: { type: 'string' },
-          size: { type: 'number' },
-          mtime: { type: 'number' },
-          kind: { type: 'string' },
-          role: { type: 'string' },
-          note: { type: 'string' },
-        },
+        properties: {ref: {type: 'string'}, type: {type: 'string'}, path: {type: 'string'}, sha256: {type: 'string'}, size: {type: 'number'}, mtime: {type: 'number'}, kind: {type: 'string'}, role: {type: 'string'}, note: {type: 'string'},},
       },
     },
     recomputed_values: {
@@ -173,12 +112,7 @@ export const outputSchema = {
     stats: {
       type: 'object', additionalProperties: false,
       required: ['plannedTracks', 'completedTracks', 'failedTracks', 'sourceCount'],
-      properties: {
-        plannedTracks: { type: 'number' },
-        completedTracks: { type: 'number' },
-        failedTracks: { type: 'number' },
-        sourceCount: { type: 'number' },
-      },
+      properties: {plannedTracks: {type: 'number'}, completedTracks: {type: 'number'}, failedTracks: {type: 'number'}, sourceCount: {type: 'number'},},
     },
     quality_gate_results: {
       type: 'object', additionalProperties: false,
@@ -186,38 +120,14 @@ export const outputSchema = {
       properties: {
         passed: { type: 'boolean' },
         conclusion_cap: { type: 'string', enum: Object.values(STATES.conclusionCap) },
-        failures: {
-          type: 'array',
-          items: {
-            type: 'object', additionalProperties: false,
-            required: ['id', 'detail'],
-            properties: {
-              id: { type: 'string' },
-              detail: { type: 'string' },
-            },
-          },
-        },
-        warnings: {
-          type: 'array',
-          items: {
-            type: 'object', additionalProperties: false,
-            required: ['id', 'detail'],
-            properties: {
-              id: { type: 'string' },
-              detail: { type: 'string' },
-            },
-          },
-        },
+        failures: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['id', 'detail'], properties: {id: {type: 'string'}, detail: {type: 'string'},},},},
+        warnings: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['id', 'detail'], properties: {id: {type: 'string'}, detail: {type: 'string'},},},},
       },
     },
   },
 }
-
 export function normalizeTrack(value, index) {
-  if (!isObject(value)) return undefined
-  const title = clip(asString(value.title), 120)
-  const question = clip(asString(value.question), 800)
-  if (!title || !question) return undefined
+  if (!isObject(value)) return undefined; const title = clip(asString(value.title), 120); const question = clip(asString(value.question), 800); if (!title || !question) return undefined
   const candidate = asString(value.id, `track-${index + 1}`)
     .toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '')
   return {
@@ -228,24 +138,13 @@ export function normalizeTrack(value, index) {
     depends_on: asStringArray(value.depends_on, 8),
   }
 }
-
 export function normalizeTracks(value, maximum) {
-  if (!isObject(value) || !Array.isArray(value.tracks)) return []
-  const seen = new Set()
-  const result = []
-  for (let index = 0; index < value.tracks.length && result.length < maximum; index += 1) {
-    const track = normalizeTrack(value.tracks[index], index)
-    if (!track || seen.has(track.id)) continue
-    seen.add(track.id)
-    result.push(track)
-  }
+  if (!isObject(value) || !Array.isArray(value.tracks)) return []; const seen = new Set(); const result = []
+  for (let index = 0; index < value.tracks.length && result.length < maximum; index += 1) { const track = normalizeTrack(value.tracks[index], index); if (!track || seen.has(track.id)) continue; seen.add(track.id); result.push(track) }
   return result
 }
-
 export function buildCrossLingualTracks(question, maximum = 4) {
-  const q = String(question || '').trim()
-  const hasTracing = /(?:溯源|起源|出处|最初|源头|提出者|发明|草案|历史沿革|origin|provenance|root cause|first proposed|specification|rfc|cve)/i.test(q)
-  const tracks = []
+  const q = String(question || '').trim(); const hasTracing = /(?:溯源|起源|出处|最初|源头|提出者|发明|草案|历史沿革|origin|provenance|root cause|first proposed|specification|rfc|cve)/i.test(q); const tracks = []
   tracks.push({
     id: 'track-primary-lang',
     title: '原语言背景与核心定义',
@@ -271,13 +170,8 @@ export function buildCrossLingualTracks(question, maximum = 4) {
   }
   return tracks.slice(0, maximum)
 }
-
-
 export function stageTracks(tracks) {
-  const byId = new Map(tracks.map(track => [track.id, track]))
-  const warnings = []
-  const remaining = new Set(byId.keys())
-  const known = byId
+  const byId = new Map(tracks.map(track => [track.id, track])); const warnings = []; const remaining = new Set(byId.keys()); const known = byId
   for (const track of tracks) {
     const missing = (track.depends_on || []).filter(dep => !known.has(dep))
     if (missing.length) warnings.push(`${track.id} depends on missing track: ${missing.join(', ')}`)
@@ -285,34 +179,22 @@ export function stageTracks(tracks) {
   const stages = []
   while (remaining.size) {
     const ready = []
-    for (const id of remaining) {
-      const track = byId.get(id)
-      const deps = (track.depends_on || []).filter(dep => known.has(dep))
-      if (deps.every(dep => !remaining.has(dep))) ready.push(track)
-    }
+    for (const id of remaining) { const track = byId.get(id); const deps = (track.depends_on || []).filter(dep => known.has(dep)); if (deps.every(dep => !remaining.has(dep))) ready.push(track) }
     if (!ready.length) {
       const leftover = [...remaining].sort().map(id => byId.get(id))
       warnings.push(`track dependencies form a cycle, leftover merged into last stage: ${leftover.map(t => t.id).join(', ')}`)
       stages.push(leftover)
       break
     }
-    ready.sort((a, b) => a.id.localeCompare(b.id))
-    stages.push(ready)
-    for (const track of ready) remaining.delete(track.id)
+    ready.sort((a, b) => a.id.localeCompare(b.id)); stages.push(ready); for (const track of ready) remaining.delete(track.id)
   }
   return { stages, warnings }
 }
-
 export function normalizeSource(value) {
-  if (!isObject(value)) return undefined
-  const title = clip(asString(value.title), 240)
-  const url = clip(asString(value.url), 2_000)
-  const claim = clip(asString(value.claim), 1_000)
-  if (!title || !url || !claim) return undefined
-  let safeUrl = url
+  if (!isObject(value)) return undefined; const title = clip(asString(value.title), 240); const url = clip(asString(value.url), 2_000); const claim = clip(asString(value.claim), 1_000)
+  if (!title || !url || !claim) return undefined; let safeUrl = url
   try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    const parsed = new URL(url); if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
   } catch {
     safeUrl = url.startsWith('http://') || url.startsWith('https://') ? url : undefined
     if (!safeUrl) return undefined
@@ -328,32 +210,20 @@ export function normalizeSource(value) {
     limitations: clip(asString(value.limitations, 'Not independently verified by the orchestrator.'), 480),
   }
 }
-
 export function normalizeSourceUrl(raw) {
   const url = String(raw)
   try {
-    const parsed = new URL(url)
-    parsed.hash = ''
-    for (const key of [...parsed.searchParams.keys()]) {
-      if (/^(utm_.+|fbclid|gclid|spm)$/i.test(key)) parsed.searchParams.delete(key)
-    }
+    const parsed = new URL(url); parsed.hash = ''
+    for (const key of [...parsed.searchParams.keys()]) { if (/^(utm_.+|fbclid|gclid|spm)$/i.test(key)) parsed.searchParams.delete(key) }
     let out = parsed.toString()
     out = out.replace(/%[0-9a-f]{2}/g, (encoded) => encoded.toUpperCase())
-    if (out.endsWith('/')) out = out.slice(0, -1)
-    return out
-  } catch {
-    return url.replace(/#.*$/, '').replace(/\/$/, '')
-  }
+    if (out.endsWith('/')) out = out.slice(0, -1); return out
+  } catch { return url.replace(/#.*$/, '').replace(/\/$/, '') }
 }
-
 export function normalizeResearch(value, track, maximumSources) {
   const record = isObject(value) ? value : {}
-  const sources = []
-  const rawSources = Array.isArray(record.sources) ? record.sources : []
-  for (let index = 0; index < rawSources.length && sources.length < maximumSources; index += 1) {
-    const source = normalizeSource(rawSources[index])
-    if (source) sources.push(source)
-  }
+  const sources = []; const rawSources = Array.isArray(record.sources) ? record.sources : []
+  for (let index = 0; index < rawSources.length && sources.length < maximumSources; index += 1) { const source = normalizeSource(rawSources[index]); if (source) sources.push(source) }
   return {
     trackId: track.id,
     summary: clip(asString(record.summary, 'No usable summary returned.'), 2_500),
@@ -363,11 +233,9 @@ export function normalizeResearch(value, track, maximumSources) {
     gaps: asStringArray(record.gaps, 6).map(item => clip(item, 1_000)),
   }
 }
-
 export function normalizeSynthesis(value) {
   const record = isObject(value) ? value : {}
-  const answer = clip(asString(record.answer), 24_000)
-  if (!answer) throw new Error('Wide Research synthesis returned an empty answer')
+  const answer = clip(asString(record.answer), 24_000); if (!answer) throw new Error('Wide Research synthesis returned an empty answer')
   return {
     answer,
     executiveSummary: clip(asString(record.executiveSummary, 'No executive summary was returned.'), 2_500),
@@ -375,86 +243,48 @@ export function normalizeSynthesis(value) {
     unansweredQuestions: asStringArray(record.unansweredQuestions, 12).map(item => clip(item, 1_000)),
   }
 }
-
 export function resultFailure(result) {
-  if (result.stopReason === 'completed') return undefined
-  if (result.stopReason === 'aborted') return 'subagent was cancelled'
-  if (result.stopReason === 'error') return 'subagent failed'
-  if (result.stopReason === 'max-tokens') return 'subagent reached its token limit'
-  if (result.stopReason === 'refusal') return 'subagent declined the task'
+  if (result.stopReason === 'completed') return undefined; if (result.stopReason === 'aborted') return 'subagent was cancelled'; if (result.stopReason === 'error') return 'subagent failed'
+  if (result.stopReason === 'max-tokens') return 'subagent reached its token limit'; if (result.stopReason === 'refusal') return 'subagent declined the task'
   return `subagent ended with ${String(result.stopReason)}`
 }
-
 export function providerSupportsStructured(provider) {
   const caps = provider?.capabilities ?? {}
   return caps.outputSchema === true && caps.depthLimit === true
 }
-
 export async function startStructured(ctx, providerName, parent, signal, label,
                                       prompt, schema, maxTokens, toolFilter,
                                       onChild, extraAgentOptions = undefined) {
-  // extraAgentOptions 并入 agentOptions 透传宿主。当前 dsh-tool-subagent 的
-  // agentOptions zod schema 只认 provider/model/reasoningEffort/maxTokens，
-  // maxSteps 会被静默剥离（2026-11-28 实测 0.2.3）——步数预算目前仅由
-  // worker prompt 层约束；保留传参是为了宿主将来支持时零改动生效。
   const agentOptions = extraAgentOptions ? { maxTokens, ...extraAgentOptions } : { maxTokens }
-  const base = {
-    prompt: text(prompt),
-    parent,
-    outputSchema: schema,
-    maxDepth: 1,
-    agentOptions,
-  }
-  let run
-  let untrackChild = null
+  const base = {prompt: text(prompt), parent, outputSchema: schema, maxDepth: 1, agentOptions,}
+  let run; let untrackChild = null
   try {
     if (typeof ctx.subagents.startActivation === 'function') {
-      run = await ctx.subagents.startActivation({
-        provider: providerName,
-        label,
-        request: base,
-        signal,
-        delivery: 'caller',
-      })
+      run = await ctx.subagents.startActivation({provider: providerName, label, request: base, signal, delivery: 'caller',})
     } else {
       /** @type {any} */
       const legacy = { label, ...base, signal }
-      if (toolFilter !== undefined) legacy.toolFilter = toolFilter
-      run = await ctx.subagents.start(providerName, legacy)
+      if (toolFilter !== undefined) legacy.toolFilter = toolFilter; run = await ctx.subagents.start(providerName, legacy)
     }
-    untrackChild = onChild?.(run?.childId ?? run?.id) ?? null
-    const result = await run.result
-    const failure = resultFailure(result)
+    untrackChild = onChild?.(run?.childId ?? run?.id) ?? null; const result = await run.result; const failure = resultFailure(result)
     if (failure) throw new Error(`${label}: ${failure}`)
     if (result.structured === undefined) throw new Error(`${label}: structured output was missing`)
     return result.structured
-  } finally {
-    if (run) await run.dispose()
-    if (typeof untrackChild === 'function') untrackChild()
-  }
+  } finally { if (run) await run.dispose(); if (typeof untrackChild === 'function') untrackChild() }
 }
-
 export async function boundedMap(items, concurrency, mapper) {
-  const results = new Array(items.length)
-  let cursor = 0
+  const results = new Array(items.length); let cursor = 0
   const worker = async () => {
-    while (true) {
-      const index = cursor
-      cursor += 1
-      if (index >= items.length) return
-      results[index] = await mapper(items[index], index)
-    }
+    while (true) { const index = cursor; cursor += 1; if (index >= items.length) return; results[index] = await mapper(items[index], index) }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
   return results
 }
-
 export function renderReport(summary, answer, sources, warnings, options = {}) {
   const bibliography = sources.length
     ? sources.map(source => `- [${source.key}] ${source.title} — ${source.url}`).join('\n')
     : '- No valid source entries were returned.'
-  const caveats = Array.isArray(options.caveats) ? options.caveats.filter(Boolean) : []
-  const unanswered = Array.isArray(options.unansweredQuestions) ? options.unansweredQuestions.filter(Boolean) : []
+  const caveats = Array.isArray(options.caveats) ? options.caveats.filter(Boolean) : []; const unanswered = Array.isArray(options.unansweredQuestions) ? options.unansweredQuestions.filter(Boolean) : []
   const unresolvedParts = []
   if (caveats.length) unresolvedParts.push(`### Caveats & conflicts\n${caveats.map(item => `- ${item}`).join('\n')}`)
   if (unanswered.length) unresolvedParts.push(`### Unanswered questions\n${unanswered.map(item => `- ${item}`).join('\n')}`)
@@ -463,23 +293,13 @@ export function renderReport(summary, answer, sources, warnings, options = {}) {
   const capLine = options.conclusionCap ? `Conclusion cap: \`${options.conclusionCap}\`\n\n` : ''
   return `# Wide Research Report\n\n## Executive summary\n${capLine}${summary}\n\n${answer}${unresolvedBlock}\n\n## Evidence ledger\n${bibliography}${warningBlock}`
 }
-
 export function evaluateGates(output) {
-  const failures = []
-  const warnings = []
+  const failures = []; const warnings = []
   const stats = output.stats || {}
-  const sourceCount = Number(stats.sourceCount) || 0
-  const completedTracks = Number(stats.completedTracks) || 0
-  const failedTracks = Number(stats.failedTracks) || 0
-  const localSources = output.localSources || []
+  const sourceCount = Number(stats.sourceCount) || 0; const completedTracks = Number(stats.completedTracks) || 0; const failedTracks = Number(stats.failedTracks) || 0; const localSources = output.localSources || []
   const hasLocalPrimary = localSources.length > 0
-
-  if (sourceCount === 0 && !hasLocalPrimary) {
-    failures.push({ id: 'no_sources', detail: 'No usable sources with real URLs were returned.' })
-  }
-  if (completedTracks === 0) {
-    failures.push({ id: 'no_completed_tracks', detail: 'No research track completed.' })
-  }
+  if (sourceCount === 0 && !hasLocalPrimary) {failures.push({id: 'no_sources', detail: 'No usable sources with real URLs were returned.'})}
+  if (completedTracks === 0) {failures.push({id: 'no_completed_tracks', detail: 'No research track completed.'})}
   if (failedTracks > 0 && completedTracks === 0) {
     failures.push({ id: 'all_tracks_failed', detail: `All ${failedTracks} track(s) failed.` })
   }
@@ -487,27 +307,16 @@ export function evaluateGates(output) {
     warnings.push({ id: 'partial_track_failure', detail: `${failedTracks} of ${completedTracks + failedTracks} track(s) failed; report covers completed tracks only.` })
   }
   const sources = output.sources || []
-  if (sources.length > 0 && sources.every(source => source.confidence !== 'high')) {
-    warnings.push({ id: 'no_high_confidence_sources', detail: 'No source reached high confidence; treat claims as unverified.' })
-  }
-  const caveats = output.caveats || []
-  const unanswered = output.unansweredQuestions || []
+  if (sources.length > 0 && sources.every(source => source.confidence !== 'high')) {warnings.push({id: 'no_high_confidence_sources', detail: 'No source reached high confidence; treat claims as unverified.'})}
+  const caveats = output.caveats || []; const unanswered = output.unansweredQuestions || []
   if (caveats.length + unanswered.length >= Math.max(3, Math.ceil(sources.length / 2))) {
     warnings.push({ id: 'high_uncertainty', detail: `${caveats.length} caveats and ${unanswered.length} unanswered questions exceed the evidence threshold.` })
   }
-
-  // 对抗内容农场与低质聚合镜像
   const farmMarkers = ['ctolib.com', 'coder.work', 'voidcn.com', 'it1352.com', 'oommake.com', 'py4u.net', 'wenku.zone', 'chinadmd.com', 'jb51.net', 'pc6.com', 'onlinedown.net']
-  const farmHits = sources.filter(s => {
-    const u = String(s.url || '').toLowerCase()
-    return farmMarkers.some(m => u.includes(m))
-  })
+  const farmHits = sources.filter(s => { const u = String(s.url || '').toLowerCase(); return farmMarkers.some(m => u.includes(m)) })
   if (farmHits.length > 0 && farmHits.length >= Math.ceil(sources.length / 2)) {
     warnings.push({ id: 'content_farm_dominant', detail: `${farmHits.length} sources originate from content farms or SEO scraper mirrors; evidence quality severely degraded.` })
   }
-
-  // 无 key（workbench 只传 url）无从绑定。模糊转载聚类仍只在 Python merge。
-  // 数字的负号、量级词、区间和引号逐字，与 Python 同一条规则。
   const ledgerKeys = new Set(sources.map(s => String(s.key || '').toUpperCase()).filter(Boolean))
   if (ledgerKeys.size === 1) {
     warnings.push({ id: 'single_source', detail: 'Only one keyed source is in the ledger; a single source is not cross-verification.' })
@@ -516,10 +325,8 @@ export function evaluateGates(output) {
   }
   if (ledgerKeys.size > 0) {
     const body = scanCitations(`${output.executiveSummary || ''}\n${output.answer || ''}`, sources)
-    const extra = scanCitations([...(output.caveats || []), ...(output.unansweredQuestions || [])].join('\n'), sources)
-    const dangling = new Set([...body.dangling, ...extra.dangling])
-    const numericMisses = [...body.numericMisses, ...extra.numericMisses]
-    const quoteMisses = [...(body.quoteMisses || []), ...(extra.quoteMisses || [])]
+    const extra = scanCitations([...(output.caveats || []), ...(output.unansweredQuestions || [])].join('\n'), sources); const dangling = new Set([...body.dangling, ...extra.dangling])
+    const numericMisses = [...body.numericMisses, ...extra.numericMisses]; const quoteMisses = [...(body.quoteMisses || []), ...(extra.quoteMisses || [])]
     if (dangling.size > 0 || numericMisses.length > 0 || quoteMisses.length > 0) {
       const bits = []
       if (dangling.size > 0) bits.push(`${dangling.size} citation marker(s) not in ledger: ${[...dangling].slice(0, 8).join(', ')}`)
@@ -535,10 +342,7 @@ export function evaluateGates(output) {
       warnings.push({ id: 'citation_bind_needs_review', detail: `${unsupportedCount} citation form(s) use unsupported markers; review manually` })
     }
   }
-
-
-  const recomputedValues = output.recomputedValues || []
-  const recomputeExpected = output.recomputeExpected === true
+  const recomputedValues = output.recomputedValues || []; const recomputeExpected = output.recomputeExpected === true
   if (recomputeExpected && recomputedValues.length === 0) {
     warnings.push({ id: 'recompute_skipped', detail: 'recompute 声明但未运行（未授权或执行失败），结论上限 medium' })
   } else if (recomputedValues.length > 0) {
@@ -553,29 +357,19 @@ export function evaluateGates(output) {
       }
     }
   }
-
   for (const extra of output.extraWarnings || []) {
     if (extra?.id && extra?.detail) warnings.push({ id: String(extra.id), detail: String(extra.detail) })
   }
-
-  const caps = STATES.conclusionCap
-  const cap = failures.length ? caps.low : (warnings.length ? caps.medium : caps.high)
+  const caps = STATES.conclusionCap; const cap = failures.length ? caps.low : (warnings.length ? caps.medium : caps.high)
   return { passed: failures.length === 0, conclusion_cap: cap, failures, warnings }
 }
-
 export function parseJsonArray(raw, label) {
   if (raw === undefined || raw === null || raw === '') return []
-  if (Array.isArray(raw)) {
-    return isObject(raw[0]) ? raw : []
-  }
+  if (Array.isArray(raw)) { return isObject(raw[0]) ? raw : [] }
   try {
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter(item => isObject(item)) : []
-  } catch {
-    return []
-  }
+    const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed.filter(item => isObject(item)) : []
+  } catch { return [] }
 }
-
 export function parseJsonObject(raw, label) {
   if (raw === undefined || raw === null || raw === '') return {}
   if (isObject(raw)) return raw
@@ -586,13 +380,10 @@ export function parseJsonObject(raw, label) {
     return {}
   }
 }
-
 export function buildLocalSources(fileInputs) {
   const out = []
   for (let i = 0; i < fileInputs.length; i += 1) {
-    const fi = fileInputs[i]
-    const path = asString(fi.path).trim()
-    if (!path) continue
+    const fi = fileInputs[i]; const path = asString(fi.path).trim(); if (!path) continue
     out.push({
       ref: `[L${i + 1}]`,
       type: 'file',
@@ -607,29 +398,12 @@ export function buildLocalSources(fileInputs) {
   }
   return out
 }
-
 export async function recomputeViaArgoMCP(spec, fileInputs, options = {}, signal) {
-  const command = options.command ?? DEFAULTS.searchCommand
-  const args = options.args ?? DEFAULTS.searchArgs
-  const timeoutMs = options.timeoutMs ?? DEFAULTS.searchTimeoutMs
-  const conn = await acquireMcp({
-    command,
-    args,
-    idleMs: options.idleMs ?? DEFAULTS.searchIdleMs,
-    max: options.max ?? DEFAULTS.searchConcurrency,
-    initMs: timeoutMs,
-    credentials: options.credentials,
-    config: options.config,
-  }, signal)
+  const command = options.command ?? DEFAULTS.searchCommand; const args = options.args ?? DEFAULTS.searchArgs; const timeoutMs = options.timeoutMs ?? DEFAULTS.searchTimeoutMs
+  const conn = await acquireMcp({command, args, idleMs: options.idleMs ?? DEFAULTS.searchIdleMs, max: options.max ?? DEFAULTS.searchConcurrency, initMs: timeoutMs, credentials: options.credentials, config: options.config,}, signal)
   const result = await conn.request('tools/call', {
     name: 'argo_recompute',
-    arguments: {
-      script: asString(spec.script),
-      file_inputs: JSON.stringify(fileInputs),
-      timeout_s: Number(spec.budget?.timeout_s) || 30,
-      max_mem_mb: Number(spec.budget?.max_mem_mb) || 512,
-      allow_exec: true,
-    },
+    arguments: {script: asString(spec.script), file_inputs: JSON.stringify(fileInputs), timeout_s: Number(spec.budget?.timeout_s) || 30, max_mem_mb: Number(spec.budget?.max_mem_mb) || 512, allow_exec: true,},
   }, timeoutMs)
   let payload
   try {
@@ -640,7 +414,6 @@ export async function recomputeViaArgoMCP(spec, fileInputs, options = {}, signal
   }
   return payload
 }
-
 export async function runRecomputeForResearch(spec, fileInputs, options, signal) {
   const script = asString(spec.script).trim()
   if (!script) {
@@ -658,30 +431,18 @@ export async function runRecomputeForResearch(spec, fileInputs, options, signal)
     elapsed_ms: payload.elapsed_ms,
   }]
 }
-
 export function extractValues(text) {
-  if (!text) return []
-  const out = []
-  const re = /(?<![\w.])(-?\d[\d,]*\.?\d*)(\s*%?)/g
-  let m
-  while ((m = re.exec(text)) !== null) {
-    let v = Number(m[1].replace(/,/g, ''))
-    if (!Number.isFinite(v)) continue
-    if ((m[2] || '').trim() === '%') v = v / 100
-    out.push(Number(v.toFixed(6)))
-  }
+  if (!text) return []; const out = []; const re = /(?<![\w.])(-?\d[\d,]*\.?\d*)(\s*%?)/g; let m
+  while ((m = re.exec(text)) !== null) { let v = Number(m[1].replace(/,/g, '')); if (!Number.isFinite(v)) continue; if ((m[2] || '').trim() === '%') v = v / 100; out.push(Number(v.toFixed(6))) }
   return out
 }
-
 export async function persistReport(dir, question, text) {
   await mkdir(dir, { recursive: true })
-  const slug = String(question || 'research').slice(0, 40).replace(/[^\w\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '') || 'research'
-  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const slug = String(question || 'research').slice(0, 40).replace(/[^\w\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '') || 'research'; const ts = new Date().toISOString().replace(/[:.]/g, '-')
   const file = join(dir, `${ts}-${slug}.md`)
   await writeFile(file, text, 'utf8')
   return file
 }
-
 export function createWideResearchTool(ctx, config, options = {}) {
   const { toolName, providerName, trackChild, buildChildToolFilters } = options
   return {
@@ -728,9 +489,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
     },
     isConcurrencySafe: () => true,
     async execute(args, exec) {
-      const parent = exec.agent
-      if (!parent) throw new Error('wide_research requires a calling agent')
-      const provider = ctx.subagents.getProvider(providerName)
+      const parent = exec.agent; if (!parent) throw new Error('wide_research requires a calling agent'); const provider = ctx.subagents.getProvider(providerName)
       if (!provider) {
         const available = ctx.subagents.list()
         throw new Error(`wide_research provider "${providerName}" is unavailable. Registered providers: ${available.join(', ') || 'none'}`)
@@ -738,62 +497,36 @@ export function createWideResearchTool(ctx, config, options = {}) {
       if (!providerSupportsStructured(provider)) {
         throw new Error(`wide_research requires provider "${providerName}" to support outputSchema and depthLimit`)
       }
-
-      const liveToolName = asString(config.toolName, DEFAULTS.toolName)
-      const defaultWorkers = clamp(config.defaultWorkers, DEFAULTS.defaultWorkers, 1, 9)
-      const maxWorkers = clamp(config.maxWorkers, DEFAULTS.maxWorkers, 1, 9)
-      const maxTracks = clamp(config.maxTracks, DEFAULTS.maxTracks, 2, 9)
-      const maxSourcesPerTrack = clamp(config.maxSourcesPerTrack, DEFAULTS.maxSourcesPerTrack, 1, 10)
-      const workerMaxTokens = clamp(config.workerMaxTokens, DEFAULTS.workerMaxTokens, 512, 16_000)
+      const liveToolName = asString(config.toolName, DEFAULTS.toolName); const defaultWorkers = clamp(config.defaultWorkers, DEFAULTS.defaultWorkers, 1, 9)
+      const maxWorkers = clamp(config.maxWorkers, DEFAULTS.maxWorkers, 1, 9); const maxTracks = clamp(config.maxTracks, DEFAULTS.maxTracks, 2, 9)
+      const maxSourcesPerTrack = clamp(config.maxSourcesPerTrack, DEFAULTS.maxSourcesPerTrack, 1, 10); const workerMaxTokens = clamp(config.workerMaxTokens, DEFAULTS.workerMaxTokens, 512, 16_000)
       const synthesisMaxTokens = clamp(config.synthesisMaxTokens, DEFAULTS.synthesisMaxTokens, 512, 24_000)
       const { allow: childToolAllow, deny: childToolDeny } = buildChildToolFilters(config, liveToolName)
-
-      const question = clip(asString(args.question), 4_000)
-      if (!question) throw new Error('wide_research question must not be empty')
-      const scope = clip(asString(args.scope, 'No additional scope was supplied.'), 2_000)
-      const perspective = clip(asString(args.perspective, 'Use complementary factual and skeptical angles.'), 1_000)
-      const language = clip(asString(args.response_language, 'Use the language of the question.'), 120)
-      const workers = clamp(args.max_workers, defaultWorkers, 1, maxWorkers)
-      const workerMaxSteps = clamp(args.worker_max_steps, 10, 3, 20)
-      const stragglerGraceMs = Number.isFinite(args.straggler_grace_ms)
+      const question = clip(asString(args.question), 4_000); if (!question) throw new Error('wide_research question must not be empty')
+      const scope = clip(asString(args.scope, 'No additional scope was supplied.'), 2_000); const perspective = clip(asString(args.perspective, 'Use complementary factual and skeptical angles.'), 1_000)
+      const language = clip(asString(args.response_language, 'Use the language of the question.'), 120); const workers = clamp(args.max_workers, defaultWorkers, 1, maxWorkers)
+      const workerMaxSteps = clamp(args.worker_max_steps, 10, 3, 20); const stragglerGraceMs = Number.isFinite(args.straggler_grace_ms)
         ? Math.max(0, Math.floor(args.straggler_grace_ms))
         : (Number.isFinite(config.stragglerGraceMs) ? Math.max(0, config.stragglerGraceMs) : 15_000)
-      const highStakes = args.high_stakes === true
-      const includeLocal = args.include_local === true
+      const highStakes = args.high_stakes === true; const includeLocal = args.include_local === true
       const toolFilter = childToolAllow.length ? { allow: childToolAllow } : { deny: childToolDeny }
-
-      const fileInputs = parseJsonArray(args.file_inputs, 'file_inputs')
-      const recomputeSpec = parseJsonObject(args.recompute, 'recompute')
-      const localSources = buildLocalSources(fileInputs)
-      let recomputedValues = []
-      let recomputeExpected = false
-      let recomputeWarning = null
+      const fileInputs = parseJsonArray(args.file_inputs, 'file_inputs'); const recomputeSpec = parseJsonObject(args.recompute, 'recompute'); const localSources = buildLocalSources(fileInputs); let recomputedValues = []
+      let recomputeExpected = false; let recomputeWarning = null
       if (recomputeSpec && recomputeSpec.script) {
         recomputeExpected = true
         try {
-          recomputedValues = await runRecomputeForResearch(recomputeSpec, fileInputs, {
-            command: config.searchCommand,
-            args: config.searchArgs,
-            timeoutMs: config.searchTimeoutMs,
-            idleMs: config.searchIdleMs,
-            max: config.searchConcurrency,
-            config,
-          }, exec.signal)
+          recomputedValues = await runRecomputeForResearch(recomputeSpec, fileInputs, {command: config.searchCommand, args: config.searchArgs, timeoutMs: config.searchTimeoutMs, idleMs: config.searchIdleMs, max: config.searchConcurrency, config,}, exec.signal)
         } catch (err) {
           recomputeWarning = `recompute_skipped: ${clip(String(err?.message || err), 200)}`
         }
       }
-
-      const preset = normalizePreset(args.preset)
-      const writeHtml = args.write_html === true
+      const preset = normalizePreset(args.preset); const writeHtml = args.write_html === true
       const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks })
       const planned = preset === 'industry'
         ? buildIndustryTracks(question, maxTracks)
         : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), toolFilter, trackChild), maxTracks)
       if (planned.length < 2) throw new Error('wide_research planner returned fewer than two valid research tracks')
-
       const { stages, warnings: stageWarnings } = stageTracks(planned)
-
       const dispatchStage = async (stageTracksList, stepBudget) => quorumBoundedMap(
         stageTracksList,
         Math.min(workers, stageTracksList.length),
@@ -829,53 +562,30 @@ export function createWideResearchTool(ctx, config, options = {}) {
         },
         { signal: exec.signal, graceMs: stragglerGraceMs },
       )
-
       const outcomes = []
-      for (const stage of stages) {
-        if (exec.signal.aborted) break
-        outcomes.push(...(await dispatchStage(stage, workerMaxSteps)))
-      }
-
-      // 门禁驱动单轮靶向补漏：仅当存在失败轨或显式证据缺口时补跑最多 2 轨，绝不循环
+      for (const stage of stages) { if (exec.signal.aborted) break; outcomes.push(...(await dispatchStage(stage, workerMaxSteps))) }
       if (!exec.signal.aborted) {
         const followUps = buildFollowUpPlan(outcomes, 2)
-        if (followUps.length) {
-          outcomes.push(...(await dispatchStage(followUps, Math.max(4, Math.floor(workerMaxSteps * 0.6)))))
-        }
+        if (followUps.length) {outcomes.push(...(await dispatchStage(followUps, Math.max(4, Math.floor(workerMaxSteps * 0.6)))))}
       }
-
-      const completed = outcomes.filter(outcome => outcome.result)
-      const failed = outcomes.filter(outcome => outcome.error)
+      const completed = outcomes.filter(outcome => outcome.result); const failed = outcomes.filter(outcome => outcome.error)
       const warnings = [
         ...(recomputeWarning ? [recomputeWarning] : []),
         ...stageWarnings,
         ...failed.map(outcome => `${outcome.track.title}: ${outcome.error}`),
       ]
       if (!completed.length) throw new Error(`wide_research could not complete any research tracks: ${warnings.join('; ')}`)
-
-      const sources = []
-      const seenUrls = new Set()
+      const sources = []; const seenUrls = new Set()
       const researchLedger = completed.map(outcome => {
         const sourceKeys = []
         for (const source of outcome.result.sources) {
-          const normalizedUrl = normalizeSourceUrl(source.url)
-          if (seenUrls.has(normalizedUrl)) continue
-          seenUrls.add(normalizedUrl)
+          const normalizedUrl = normalizeSourceUrl(source.url); if (seenUrls.has(normalizedUrl)) continue; seenUrls.add(normalizedUrl)
           const key = `S${sources.length + 1}`
           sources.push({ ...source, key })
           sourceKeys.push(key)
         }
-        return {
-          track: outcome.track,
-          summary: outcome.result.summary,
-          findings: outcome.result.findings,
-          sourceKeys,
-          disagreements: outcome.result.disagreements,
-          gaps: outcome.result.gaps,
-        }
+        return {track: outcome.track, summary: outcome.result.summary, findings: outcome.result.findings, sourceKeys, disagreements: outcome.result.disagreements, gaps: outcome.result.gaps,}
       })
-
-      // 高后果研究隔离复核：无前文偏见的独立 verifier 核验关键数字与核心主张
       if (highStakes && sources.length > 0 && !exec.signal.aborted) {
         const verifyPrompt = [
           'You are an independent verification subagent auditing a research ledger for a high-stakes report.',
@@ -885,28 +595,14 @@ export function createWideResearchTool(ctx, config, options = {}) {
           `Sources to audit: ${JSON.stringify(sources.slice(0, 8))}`,
         ].join('\n')
         try {
-          const verified = normalizeResearch(
-            await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-verify', verifyPrompt, researcherSchema, workerMaxTokens, toolFilter, trackChild, { maxSteps: 6 }),
-            { id: 'verifier' },
-            4,
-          )
+          const verified = normalizeResearch(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-verify', verifyPrompt, researcherSchema, workerMaxTokens, toolFilter, trackChild, {maxSteps: 6}), {id: 'verifier'}, 4,)
           for (const d of verified.disagreements) warnings.push(`verifier_disagreement: ${d}`)
           for (const g of verified.gaps) warnings.push(`verifier_gap: ${g}`)
         } catch (err) {
           warnings.push(`verifier_skipped: ${clip(String(err), 160)}`)
         }
       }
-
-      const synthesisInput = {
-        question,
-        scope,
-        responseLanguage: language,
-        researchLedger,
-        sources,
-        localSources,
-        recomputedValues,
-        workerWarnings: warnings,
-      }
+      const synthesisInput = {question, scope, responseLanguage: language, researchLedger, sources, localSources, recomputedValues, workerWarnings: warnings,}
       const synthesisPrompt = [
         'You are the synthesis stage of an evidence-first Wide Research workflow.',
         'Write a rigorous final report using only the supplied research ledger. Do not invent facts, sources, URLs, or citations.',
@@ -918,48 +614,22 @@ export function createWideResearchTool(ctx, config, options = {}) {
         'Research ledger follows:',
         JSON.stringify(synthesisInput),
       ].join('\n\n')
-      const synthesis = normalizeSynthesis(
-        await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-synthesis', synthesisPrompt, synthesisSchema, synthesisMaxTokens, toolFilter, trackChild),
-      )
-      const industryWarnings = industryWarningsFor(preset, synthesis.answer, synthesis.caveats, synthesis.unansweredQuestions)
-      for (const item of industryWarnings) warnings.push(item.detail)
-
+      const synthesis = normalizeSynthesis(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-synthesis', synthesisPrompt, synthesisSchema, synthesisMaxTokens, toolFilter, trackChild),)
+      const industryWarnings = industryWarningsFor(preset, synthesis.answer, synthesis.caveats, synthesis.unansweredQuestions); for (const item of industryWarnings) warnings.push(item.detail)
       const output = {
         question,
         executiveSummary: synthesis.executiveSummary,
         report: '',
-        tracks: outcomes.map(outcome => ({
-          id: outcome.track.id,
-          title: outcome.track.title,
-          status: outcome.status || (outcome.result ? 'completed' : 'failed'),
-        })),
-        sources: sources.map(source => ({
-          key: source.key,
-          title: source.title,
-          url: source.url,
-          sourceType: source.sourceType,
-          claim: source.claim,
-          confidence: source.confidence,
-          limitations: source.limitations,
-        })),
+        tracks: outcomes.map(outcome => ({id: outcome.track.id, title: outcome.track.title, status: outcome.status || (outcome.result ? 'completed' : 'failed'),})),
+        sources: sources.map(source => ({key: source.key, title: source.title, url: source.url, sourceType: source.sourceType, claim: source.claim, confidence: source.confidence, limitations: source.limitations,})),
         caveats: synthesis.caveats,
         unansweredQuestions: synthesis.unansweredQuestions,
         warnings,
         local_sources: localSources,
         recomputed_values: recomputedValues,
-        stats: {
-          plannedTracks: planned.length,
-          completedTracks: completed.length,
-          failedTracks: failed.length,
-          sourceCount: sources.length,
-        },
+        stats: {plannedTracks: planned.length, completedTracks: completed.length, failedTracks: failed.length, sourceCount: sources.length,},
         quality_gate_results: evaluateGates({
-          stats: {
-            plannedTracks: planned.length,
-            completedTracks: completed.length,
-            failedTracks: failed.length,
-            sourceCount: sources.length,
-          },
+          stats: {plannedTracks: planned.length, completedTracks: completed.length, failedTracks: failed.length, sourceCount: sources.length,},
           sources,
           caveats: synthesis.caveats,
           unansweredQuestions: synthesis.unansweredQuestions,
@@ -971,16 +641,10 @@ export function createWideResearchTool(ctx, config, options = {}) {
           extraWarnings: industryWarnings,
         }),
       }
-      const fullReport = renderReport(output.executiveSummary, synthesis.answer, sources, warnings, {
-        conclusionCap: output.quality_gate_results.conclusion_cap,
-        caveats: output.caveats,
-        unansweredQuestions: output.unansweredQuestions,
-      })
-      const deliveryMode = args.delivery_mode === 'inline' ? 'inline' : 'pointer'
-      output.report = fullReport
+      const fullReport = renderReport(output.executiveSummary, synthesis.answer, sources, warnings, {conclusionCap: output.quality_gate_results.conclusion_cap, caveats: output.caveats, unansweredQuestions: output.unansweredQuestions,})
+      const deliveryMode = args.delivery_mode === 'inline' ? 'inline' : 'pointer'; output.report = fullReport
       try {
-        output.reportPath = await persistReport(config.reportDir, question, fullReport)
-        if (writeHtml) output.htmlReportPath = await persistHtmlReport(output.reportPath, question, fullReport)
+        output.reportPath = await persistReport(config.reportDir, question, fullReport); if (writeHtml) output.htmlReportPath = await persistHtmlReport(output.reportPath, question, fullReport)
         if (deliveryMode === 'pointer') {
           output.report = `Report persisted to ${output.reportPath}${output.htmlReportPath ? ` HTML ${output.htmlReportPath}` : ''} (cap=${output.quality_gate_results.conclusion_cap}, sources=${sources.length}, unresolved=${output.caveats.length + output.unansweredQuestions.length}).`
         }

@@ -1,24 +1,10 @@
-/* @taxueseek/argo-dsh — 浏览器端设置页与工作台入口（无需构建步骤）
- * 由 DSH ModuleLoader 以 lazy-CJS 加载，注册 settings.section / plugins.detail.section，
- * 并在浏览器环境按需挂载 /argo/workbench-client.js 搜索分析工作台。 */
 window.__ModuleLoader__.load({
   id: '@taxueseek/argo-dsh',
   factory: (require) => {
     var module = { exports: {} };
-    var exports = module.exports;
-
-    const react = require('react');
-    const h = react.createElement;
-    const useState = react.useState;
-    const useEffect = react.useEffect;
-    const useRef = react.useRef;
-
-    const NS = 'wide-research';
-    const SECTION_ID = 'argo';
-    const PACKAGE_NAME = '@taxueseek/argo-dsh';
+    var exports = module.exports; const react = require('react'); const h = react.createElement; const useState = react.useState;
+    const useEffect = react.useEffect; const useRef = react.useRef; const NS = 'wide-research'; const SECTION_ID = 'argo'; const PACKAGE_NAME = '@taxueseek/argo-dsh'
     const ownSubject = (s) => s !== null && typeof s === 'object' && (s.kind === 'bundle' || s.kind === 'row') && s.pkg !== null && typeof s.pkg === 'object' && s.pkg.name === PACKAGE_NAME;
-
-    // 双语字典：[zh, en] 单源表，避免两份拷贝各自漂移
     const I18N = {
       title: ['Argo 搜索配置', 'Argo Search Settings'],
       intro: ['接入方式、原生工具、API 密钥与研究编排。保存后即时生效；工具名与 provider 属结构性字段，仍需在 profile patch 中修改。', 'Access mode, native tools, API keys and research orchestration. Saves apply immediately; tool name and provider remain structural profile settings.'],
@@ -144,10 +130,6 @@ window.__ModuleLoader__.load({
       keyOverrideHint: ['保存后将覆盖当前层', 'saving overrides the current layer'],
       deepseekShared: ['与宿主 web_search 官方后端共用同一把 key，改动同时影响两边', 'Shared with the host web_search backend; changing it affects both'],
     };
-
-    // 工具分区（场景化）：核心 / 取证 / 本地 / 长尾。
-    // 旧版只有 core/long 两组，16 个长尾工具平铺，新用户不知道该开哪些；
-    // 按使用场景分组后，配合下方「推荐组合」卡可以一键套用。
     const TOOLS = [
       { id: 'argo_search', group: 'core', zh: '统一搜索', en: 'Unified search', sceneZh: '日常一问的首选', sceneEn: 'Default for everyday queries' },
       { id: 'argo_fetch', group: 'core', zh: '智能抓取', en: 'Smart fetch', sceneZh: '读某个具体页面', sceneEn: 'Read a specific page' },
@@ -168,20 +150,12 @@ window.__ModuleLoader__.load({
       { id: 'argo_watch', group: 'longtail', zh: '网页变化监控', en: 'Page watch', sceneZh: '盯页面变化', sceneEn: 'Watch a page for changes' },
       { id: 'argo_cite', group: 'longtail', zh: 'DOI 引用生成', en: 'DOI citation', sceneZh: '生成引用条目', sceneEn: 'Generate a citation' },
     ];
-
-    // 分区展示名 + 推荐组合（场景化，让用户一键套用而不是逐个勾选）
-    const TOOL_GROUPS = [
-      { id: 'core', zh: '高频路径', en: 'Hot path' },
-      { id: 'forensics', zh: '取证与核验', en: 'Forensics' },
-      { id: 'local', zh: '本机', en: 'Local' },
-      { id: 'longtail', zh: '长尾', en: 'Long tail' },
-    ];
+    const TOOL_GROUPS = [{id: 'core', zh: '高频路径', en: 'Hot path'}, {id: 'forensics', zh: '取证与核验', en: 'Forensics'}, {id: 'local', zh: '本机', en: 'Local'}, {id: 'longtail', zh: '长尾', en: 'Long tail'},];
     const TOOL_PRESETS = [
       { id: 'daily', zh: '日常', en: 'Daily', tools: ['argo_search', 'argo_fetch'], descZh: '一问一搜，最快', descEn: 'Fastest for simple queries' },
       { id: 'research', zh: '研究', en: 'Research', tools: ['argo_search', 'argo_fetch', 'argo_evidence', 'argo_clarify'], descZh: '加证据分级与消歧', descEn: 'Add evidence grading + disambiguation' },
       { id: 'forensics', zh: '取证', en: 'Forensics', tools: ['argo_search', 'argo_fetch', 'argo_crawl', 'argo_pdf', 'argo_screenshot', 'argo_extract'], descZh: '整站/多页/PDF 留档', descEn: 'Site/multi-page/PDF archiving' },
     ];
-
     // <generated:keys> 由 scripts/sync_backends.py 从引擎声明生成，勿手改
     const KEYS = [
       { ref: "DEEPSEEK_API_KEY", common: true, label: "DeepSeek Search", en: "DeepSeek Search", engines: ["deepseek_search"] },
@@ -220,7 +194,6 @@ window.__ModuleLoader__.load({
       { ref: "ZHIHU_ACCESS_SECRET", common: false, label: "知乎", en: "Zhihu", engines: ["zhihu", "zhihu_global", "zhihu_hot", "zhihu_kb", "zhihu_questions", "zhihu_user"] },
     ];
     // </generated:keys>
-
     const CORE_ENGINES = [
       { id: 'deepseek', nameZh: 'DeepSeek 搜索', nameEn: 'DeepSeek Search', roleZh: '通用搜索 / 官方对齐', roleEn: 'General / Official Seam', ref: 'DEEPSEEK_API_KEY', keyless: false },
       { id: 'yuanbao', nameZh: '腾讯元宝', nameEn: 'Tencent Yuanbao', roleZh: '中文对冲主力', roleEn: 'Chinese General Primary', ref: 'ARGO_YUANBAO_API_KEY', keyless: false },
@@ -232,12 +205,6 @@ window.__ModuleLoader__.load({
       { id: 'tinyfish', nameZh: 'TinyFish', nameEn: 'TinyFish', roleZh: '无头渲染抓取兜底', roleEn: 'Headless Render Fallback', ref: 'TINYFISH_API_KEY', keyless: true },
       { id: 'zhihu', nameZh: '知乎 Zhihu', nameEn: 'Zhihu', roleZh: '中文专业问答舆情', roleEn: 'Professional Q&A / Social', ref: 'ZHIHU_ACCESS_SECRET', keyless: true },
     ];
-
-    // argo 引擎开关（argoEnv 的 KEY=VALUE 行）。与 specs.js 的 ARGO_ENV_SPECS
-    // 同一份名单，由 test/client.test.js 的漂移门禁核对；kind 决定控件：
-    // bool=开关、num=数字、str=文本、list=名单。def 仅作「未配置时显示什么」，
-    // 缺省即不写该行。开关文案写正向行为或明确的关闭动作，不再用 invert 反转
-    // （历史 bug 见 index.js 注释）。
     const ENGINE_TOGGLES = [
       { name: 'ARGO_NO_CACHE', kind: 'bool', group: 'cache', def: false, zh: '测试模式（关闭结果缓存）', en: 'Test mode (disable result cache)', hintZh: '日常保持关闭：结果缓存 1 小时。改进 Skill/插件、需要看实时结果时再打开', hintEn: 'Off by default: results are cached for 1h. Enable only when developing the skill/plugin' },
       { name: 'ARGO_NUMBER_CROSSCHECK', kind: 'bool', group: 'cache', def: true, zh: '数值交叉校验', en: 'Number cross-check', hintZh: '对查询里的数值主张做跨源核对，默认开', hintEn: 'Cross-check numeric claims across sources, on by default' },
@@ -275,7 +242,6 @@ window.__ModuleLoader__.load({
       { name: 'ARGO_CONFIG_STAMP_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '配置戳记忆 TTL（秒）', en: 'Config stamp memo TTL (s)', hintZh: '外部引擎扫描记忆时长，默认 1；0 每次现扫', hintEn: 'External engine scan memo window, default 1; 0 = always rescan' },
     ];
     const ENV_NAMES = new Set(ENGINE_TOGGLES.map((spec) => spec.name));
-
     const DEFAULTS = {
       searchCommand: 'npx', searchArgs: ['-y', 'github:taxueseek/argo'],
       searchTimeoutMs: 30000, fetchTimeoutMs: 25000, fetchMaxChars: 50000,
@@ -283,22 +249,17 @@ window.__ModuleLoader__.load({
       defaultWorkers: 6, maxWorkers: 9, maxTracks: 9, maxSourcesPerTrack: 5,
       workerMaxTokens: 5000, synthesisMaxTokens: 7000, reportDir: '',
     };
-
     const FORM_FIELDS = {
       access: [
         { key: 'command', prop: 'searchCommand', type: 'text', label: 'command', layout: 'full' },
         { key: 'argsText', prop: 'searchArgs', type: 'lines', label: 'args', fallbackNonEmpty: true, layout: 'full' },
         { key: 'searchTimeoutMs', prop: 'searchTimeoutMs', type: 'num', min: 1000, label: 'searchTimeout' },
         { key: 'fetchTimeoutMs', prop: 'fetchTimeoutMs', type: 'num', min: 1000, label: 'fetchTimeout' },
-        // argo_fetch 工具 schema 上限 50000：与 clamp 对齐防显示失真
         { key: 'fetchMaxChars', prop: 'fetchMaxChars', type: 'num', min: 500, max: 50_000, step: 500, label: 'fetchChars' },
         { key: 'searchIdleMs', prop: 'searchIdleMs', type: 'num', min: 0, step: 1000, label: 'idle' },
         { key: 'searchConcurrency', prop: 'searchConcurrency', type: 'num', min: 1, label: 'concurrency' },
       ],
-      tools: [
-        { key: 'nativeTimeoutMs', prop: 'nativeTimeoutMs', type: 'num', min: 1000, label: 'nativeTimeout' },
-        { key: 'nativeMaxChars', prop: 'nativeMaxChars', type: 'num', min: 500, step: 500, label: 'nativeChars' },
-      ],
+      tools: [{key: 'nativeTimeoutMs', prop: 'nativeTimeoutMs', type: 'num', min: 1000, label: 'nativeTimeout'}, {key: 'nativeMaxChars', prop: 'nativeMaxChars', type: 'num', min: 500, step: 500, label: 'nativeChars'},],
       research: [
         { key: 'defaultWorkers', prop: 'defaultWorkers', type: 'num', min: 1, label: 'workers' },
         { key: 'maxWorkers', prop: 'maxWorkers', type: 'num', min: 1, minDraft: 'defaultWorkers', label: 'maxWorkers' },
@@ -314,13 +275,11 @@ window.__ModuleLoader__.load({
         { key: 'keyRefsText', prop: 'keyRefs', type: 'lines', label: 'keyRefs', hint: 'keyRefsHint', layout: 'full' },
       ],
     };
-
     const PRESETS = [
       { id: 'fast', titleKey: 'presetFast', descKey: 'presetFastDesc', badge: '15s 超时', badgeEn: '15s timeout', badgeColor: 'blue', env: { ARGO_NUMBER_CROSSCHECK: '0', ARGO_PAID_SEARCH: 'off', ARGO_ADAPTIVE_GRACE: '1', ARGO_SERIAL_STAGGER_S: '0.5' }, fields: { searchTimeoutMs: 15000, fetchTimeoutMs: 15000 } },
       { id: 'standard', titleKey: 'presetStandard', descKey: 'presetStandardDesc', badge: '标准生产', badgeEn: 'Balanced', badgeColor: 'green', env: { ARGO_NUMBER_CROSSCHECK: '1', ARGO_MINHASH_DEDUPE: '1', ARGO_PAID_SEARCH: 'auto', ARGO_ADAPTIVE_GRACE: '1', ARGO_SERIAL_STAGGER_S: '0.8' }, fields: { searchTimeoutMs: 30000, fetchTimeoutMs: 25000 } },
       { id: 'deep', titleKey: 'presetDeep', descKey: 'presetDeepDesc', badge: '深度核验', badgeEn: 'Deep verify', badgeColor: 'blue', env: { ARGO_NUMBER_CROSSCHECK: '1', ARGO_MINHASH_DEDUPE: '1', ARGO_SEMANTIC_EVIDENCE: '1', ARGO_ADAPTIVE_GRACE: '1', ARGO_PAID_SEARCH: 'auto' }, fields: { searchTimeoutMs: 45000, fetchTimeoutMs: 35000, nativeTimeoutMs: 60000 } },
     ];
-
     const col = (gap) => ({ display: 'flex', flexDirection: 'column', gap });
     const rowBetween = (gap = 8) => ({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap });
     const S = {
@@ -379,15 +338,9 @@ window.__ModuleLoader__.load({
       }),
       filterInput: { width: '100%', boxSizing: 'border-box', font: 'inherit', fontSize: 12, lineHeight: '18px', padding: '6px 10px', borderRadius: 8, border: '.5px solid var(--dsw-alias-border-l4, #d0d7de)', background: 'var(--dsw-alias-bg-layer-1, #fff)', color: 'inherit', marginBottom: 8 },
     };
-
-    const asString = (v, fb) => (typeof v === 'string' ? v : (fb ?? ''));
-    const asArray = (v) => (Array.isArray(v) ? v.filter((item) => typeof item === 'string') : []);
+    const asString = (v, fb) => (typeof v === 'string' ? v : (fb ?? '')); const asArray = (v) => (Array.isArray(v) ? v.filter((item) => typeof item === 'string') : []);
     const lines = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-    function asNumber(v, fb) {
-      const n = typeof v === 'number' ? v : Number.parseInt(String(v ?? ''), 10);
-      return Number.isFinite(n) ? n : fb;
-    }
-
+    function asNumber(v, fb) { const n = typeof v === 'number' ? v : Number.parseInt(String(v ?? ''), 10); return Number.isFinite(n) ? n : fb; }
     function toDraft(value) {
       const out = {};
       for (const specs of Object.values(FORM_FIELDS)) {
@@ -399,230 +352,129 @@ window.__ModuleLoader__.load({
       }
       return out;
     }
-
-    const Card = (p) => h('section', { style: S.card }, [
-      p.title ? h('h3', { key: 't', style: S.cardTitle }, p.title) : null,
-      p.hint ? h('p', { key: 'h', style: S.hint }, p.hint) : null,
-      p.children,
-    ]);
-    const Field = (p) => h('label', { style: S.field }, [
-      h('span', { key: 'l', style: S.label }, p.label),
-      p.children,
-      p.hint ? h('span', { key: 'h', style: S.sub }, p.hint) : null,
-    ]);
+    const Card = (p) => h('section', {style: S.card}, [p.title ? h('h3', {key: 't', style: S.cardTitle}, p.title) : null, p.hint ? h('p', {key: 'h', style: S.hint}, p.hint) : null, p.children,]);
+    const Field = (p) => h('label', {style: S.field}, [h('span', {key: 'l', style: S.label}, p.label), p.children, p.hint ? h('span', {key: 'h', style: S.sub}, p.hint) : null,]);
     const Switch = (p) => h('div', { style: S.row }, [
-      h('div', { key: 'txt', style: { minWidth: 0 } }, [
-        h('div', { key: 'l', style: S.label }, p.label),
-        p.hint ? h('div', { key: 'h', style: S.sub }, p.hint) : null,
-      ]),
-      h('input', {
-        key: 'i', type: 'checkbox', checked: p.checked === true, disabled: p.disabled === true,
-        onChange: (e) => p.onChange(e.target.checked), 'aria-label': p.label,
-      }),
+      h('div', {key: 'txt', style: {minWidth: 0}}, [h('div', {key: 'l', style: S.label}, p.label), p.hint ? h('div', {key: 'h', style: S.sub}, p.hint) : null,]),
+      h('input', {key: 'i', type: 'checkbox', checked: p.checked === true, disabled: p.disabled === true, onChange: (e) => p.onChange(e.target.checked), 'aria-label': p.label,}),
     ]);
-    const NumberField = (p) => h(Field, { label: p.label, hint: p.hint }, h('input', {
-      type: 'number', style: S.input, value: p.value, min: p.min, step: p.step ?? 1,
-      disabled: p.disabled === true, onChange: (e) => p.onChange(e.target.value),
-    }));
-    const PrimaryButton = (p) => h('button', {
-      type: 'button', style: p.primary ? S.btnPrimary : S.btn, disabled: p.disabled === true, onClick: p.onClick,
-    }, p.children);
-
+    const NumberField = (p) => h(Field, {label: p.label, hint: p.hint}, h('input', {type: 'number', style: S.input, value: p.value, min: p.min, step: p.step ?? 1, disabled: p.disabled === true, onChange: (e) => p.onChange(e.target.value),}));
+    const PrimaryButton = (p) => h('button', {type: 'button', style: p.primary ? S.btnPrimary : S.btn, disabled: p.disabled === true, onClick: p.onClick,}, p.children);
     function ArgoPanel(props) {
       const state = props.useArgoForm((snapshot) => snapshot);
       const value = state && state.value ? state.value : {};
-      const ready = state && state.status === 'ready';
-      const writable = ready && state.writable !== false;
-      const disabled = !writable;
-
-      const locale = props.locale;
-      const initialLang = locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'en' : 'zh';
-      const [lang, setLang] = useState(initialLang);
-      const [tab, setTab] = useState('dashboard'); // hooks[1]：测试按此索引注入页签
-      const [draft, setDraft] = useState(() => toDraft(value));
-      const [busy, setBusy] = useState('');
-      const [message, setMessage] = useState('');
-      const [error, setError] = useState(false);
+      const ready = state && state.status === 'ready'; const writable = ready && state.writable !== false; const disabled = !writable; const locale = props.locale;
+      const initialLang = locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'en' : 'zh'; const [lang, setLang] = useState(initialLang); const [tab, setTab] = useState('dashboard');
+      const [draft, setDraft] = useState(() => toDraft(value)); const [busy, setBusy] = useState(''); const [message, setMessage] = useState(''); const [error, setError] = useState(false);
       const [credentials, setCredentials] = useState({});
       const [keyDraft, setKeyDraft] = useState({});
-      const [keyBusy, setKeyBusy] = useState('');
-      const [showAllKeys, setShowAllKeys] = useState(false);
-      // argoEnv 引擎开关：bool 类即时写；num/str/list 类走草稿 + 分组保存
+      const [keyBusy, setKeyBusy] = useState(''); const [showAllKeys, setShowAllKeys] = useState(false);
       const [envDraft, setEnvDraft] = useState({});
-      const [envBusy, setEnvBusy] = useState('');
-      const [engineFilter, setEngineFilter] = useState('');
-      const [keyFilter, setKeyFilter] = useState('');
-      const [routeHealth, setRouteHealth] = useState(null);
-
-      const dirty = useRef(new Set());
-      const credSeq = useRef(0);
-      // 读-改-写共享字段（keyRefs / nativeTools / argoEnv）读实时快照，防连点丢更新
+      const [envBusy, setEnvBusy] = useState(''); const [engineFilter, setEngineFilter] = useState(''); const [keyFilter, setKeyFilter] = useState(''); const [routeHealth, setRouteHealth] = useState(null);
+      const dirty = useRef(new Set()); const credSeq = useRef(0);
       const liveValue = () => {
-        const snap = typeof props.useArgoForm?.getSnapshot === 'function' ? props.useArgoForm.getSnapshot() : undefined;
-        return snap && snap.value ? snap.value : value;
+        const snap = typeof props.useArgoForm?.getSnapshot === 'function' ? props.useArgoForm.getSnapshot() : undefined; return snap && snap.value ? snap.value : value;
       };
-
-      const langIdx = lang === 'en' ? 1 : 0;
-      const t = (key) => (I18N[key] ? (I18N[key][langIdx] ?? I18N[key][0]) : key);
-
+      const langIdx = lang === 'en' ? 1 : 0; const t = (key) => (I18N[key] ? (I18N[key][langIdx] ?? I18N[key][0]) : key);
       useEffect(() => {
         const off = locale && locale.subscribe
           ? locale.subscribe(() => setLang(locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'en' : 'zh'))
           : undefined;
         return typeof off === 'function' ? off : undefined;
       }, [locale]);
-
       useEffect(() => {
         setDraft((previous) => {
           const next = toDraft(value);
-          for (const key of dirty.current) {
-            if (Object.prototype.hasOwnProperty.call(previous, key)) next[key] = previous[key];
-          }
+          for (const key of dirty.current) { if (Object.prototype.hasOwnProperty.call(previous, key)) next[key] = previous[key]; }
           return next;
         });
       }, [state]);
-
       const refreshCredentials = async () => {
-        if (!props.credentials || typeof props.credentials.describe !== 'function') return;
-        const seq = ++credSeq.current;
+        if (!props.credentials || typeof props.credentials.describe !== 'function') return; const seq = ++credSeq.current;
         try {
-          const res = await props.credentials.describe(KEYS.map((entry) => entry.ref));
-          if (seq !== credSeq.current) return;
+          const res = await props.credentials.describe(KEYS.map((entry) => entry.ref)); if (seq !== credSeq.current) return;
           if (res && res.ok) setCredentials(res.value || {});
-        } catch { /* 凭证服务暂不可用 */ }
+        } catch {  }
       };
-
       useEffect(() => {
         void refreshCredentials();
         const offs = [];
         if (props.remote && typeof props.remote.$on === 'function') {
           const offCreds = props.remote.$on('credentials/reference-updated', () => { void refreshCredentials(); });
           const offRoute = props.remote.$on('route-health/updated', (data) => { setRouteHealth(data); });
-          if (typeof offCreds === 'function') offs.push(offCreds);
-          if (typeof offRoute === 'function') offs.push(offRoute);
+          if (typeof offCreds === 'function') offs.push(offCreds); if (typeof offRoute === 'function') offs.push(offRoute);
         }
         return () => { for (const off of offs) off(); };
       }, [props.remote]);
-
       const edit = (key, text) => { dirty.current.add(key); setDraft((p) => ({ ...p, [key]: text })); };
       const report = (ok, text) => { setError(!ok); setMessage(text); };
-
       const runSave = async (key, fn) => {
-        if (disabled) return false;
-        setBusy(key);
+        if (disabled) return false; setBusy(key);
         try { return await fn(); }
         catch (cause) { report(false, cause && cause.message ? cause.message : String(cause)); return false; }
         finally { setBusy(''); }
       };
-
-      const write = (ops) => runSave('save', async () => {
-        const ok = await props.mutate(ops);
-        report(ok, ok ? t('saved') : t('refused'));
-        return ok;
-      });
-
-      const setField = (field, next) => runSave(field, async () => {
-        const ok = await props.set(field, next);
-        report(ok, ok ? t('saved') : t('refused'));
-        return ok;
-      });
-
+      const write = (ops) => runSave('save', async () => { const ok = await props.mutate(ops); report(ok, ok ? t('saved') : t('refused')); return ok; });
+      const setField = (field, next) => runSave(field, async () => { const ok = await props.set(field, next); report(ok, ok ? t('saved') : t('refused')); return ok; });
       const saveFormGroup = async (groupKey) => {
         const specs = FORM_FIELDS[groupKey];
         const parsed = {};
         const ops = specs.map((f) => {
           let val;
           if (f.type === 'lines') {
-            const arr = lines(draft[f.key]);
-            val = f.fallbackNonEmpty && !arr.length ? DEFAULTS[f.prop] : arr;
+            const arr = lines(draft[f.key]); val = f.fallbackNonEmpty && !arr.length ? DEFAULTS[f.prop] : arr;
           } else if (f.type === 'num') {
-            const minVal = f.minDraft ? Math.max(f.min, parsed[f.minDraft]) : f.min;
-            val = Math.max(minVal, asNumber(draft[f.key], DEFAULTS[f.prop]));
-            if (f.max !== undefined) val = Math.min(f.max, val);
-          } else {
-            const trimmed = draft[f.key].trim();
-            val = f.allowEmpty ? trimmed : (trimmed || DEFAULTS[f.prop]);
-          }
+            const minVal = f.minDraft ? Math.max(f.min, parsed[f.minDraft]) : f.min; val = Math.max(minVal, asNumber(draft[f.key], DEFAULTS[f.prop])); if (f.max !== undefined) val = Math.min(f.max, val);
+          } else { const trimmed = draft[f.key].trim(); val = f.allowEmpty ? trimmed : (trimmed || DEFAULTS[f.prop]); }
           parsed[f.key] = val;
           return { op: 'set', path: [f.prop], value: val };
         });
-        const ok = await write(ops);
-        if (ok) for (const f of specs) dirty.current.delete(f.key);
+        const ok = await write(ops); if (ok) for (const f of specs) dirty.current.delete(f.key);
       };
-
       const toggleTool = (id) => {
-        const current = new Set(asArray(liveValue().nativeTools));
-        if (current.has(id)) current.delete(id);
+        const current = new Set(asArray(liveValue().nativeTools)); if (current.has(id)) current.delete(id);
         else current.add(id);
-        const ordered = TOOLS.map((tool) => tool.id).filter((tid) => current.has(tid));
-        for (const extra of current) if (!ordered.includes(extra)) ordered.push(extra);
+        const ordered = TOOLS.map((tool) => tool.id).filter((tid) => current.has(tid)); for (const extra of current) if (!ordered.includes(extra)) ordered.push(extra);
         void setField('nativeTools', ordered);
       };
-
       const applyToolPreset = (tools) => runSave('nativeTools', async () => {
-        const ordered = TOOLS.map((tool) => tool.id).filter((tid) => tools.includes(tid));
-        for (const extra of tools) if (!ordered.includes(extra)) ordered.push(extra);
-        const ok = await props.set('nativeTools', ordered);
-        report(ok, ok ? t('saved') : t('refused'));
-        return ok;
+        const ordered = TOOLS.map((tool) => tool.id).filter((tid) => tools.includes(tid)); for (const extra of tools) if (!ordered.includes(extra)) ordered.push(extra); const ok = await props.set('nativeTools', ordered);
+        report(ok, ok ? t('saved') : t('refused')); return ok;
       });
-
       const mutateKey = async (ref, action) => {
         setKeyBusy(ref);
         try { await action(); await refreshCredentials(); }
         catch (cause) { report(false, cause && cause.message ? cause.message : String(cause)); }
         finally { setKeyBusy(''); }
       };
-
       const saveKey = (ref) => {
-        const key = asString(keyDraft[ref]).trim();
-        if (!key || !props.credentials) return;
+        const key = asString(keyDraft[ref]).trim(); if (!key || !props.credentials) return;
         return mutateKey(ref, async () => {
-          const res = await props.credentials.set(ref, key);
-          if (!res || !res.ok) throw new Error(res && res.error ? res.error.message : t('keyUnavailable'));
+          const res = await props.credentials.set(ref, key); if (!res || !res.ok) throw new Error(res && res.error ? res.error.message : t('keyUnavailable'));
           setKeyDraft((p) => ({ ...p, [ref]: '' }));
-          const refs = asArray(liveValue().keyRefs);
-          if (!refs.includes(ref)) await props.set('keyRefs', [...refs, ref]);
-          report(true, t('keySaved'));
+          const refs = asArray(liveValue().keyRefs); if (!refs.includes(ref)) await props.set('keyRefs', [...refs, ref]); report(true, t('keySaved'));
         });
       };
-
       const clearKey = (ref) => {
         if (!props.credentials) return;
-        return mutateKey(ref, async () => {
-          const res = await props.credentials.unset(ref);
-          if (!res || !res.ok) throw new Error(res && res.error ? res.error.message : t('keyUnavailable'));
-          report(true, t('keyCleared'));
-        });
+        return mutateKey(ref, async () => { const res = await props.credentials.unset(ref); if (!res || !res.ok) throw new Error(res && res.error ? res.error.message : t('keyUnavailable')); report(true, t('keyCleared')); });
       };
-
       const setForward = (ref, on) => {
-        const refs = new Set(asArray(liveValue().keyRefs));
-        if (on) refs.add(ref);
+        const refs = new Set(asArray(liveValue().keyRefs)); if (on) refs.add(ref);
         else refs.delete(ref);
         void setField('keyRefs', [...refs]);
       };
-
-      // argoEnv 单一真源：写入时过滤白名单外脏键，避免 apply 期 loud fail 卡死
       const envMap = () => {
         const map = {};
-        for (const entry of asArray(liveValue().argoEnv)) {
-          const eq = entry.indexOf('=');
-          if (eq > 0) map[entry.slice(0, eq)] = entry.slice(eq + 1);
-        }
+        for (const entry of asArray(liveValue().argoEnv)) { const eq = entry.indexOf('='); if (eq > 0) map[entry.slice(0, eq)] = entry.slice(eq + 1); }
         return map;
       };
       const ENV_FALSY = ['', '0', 'false', 'no', 'off', 'n', 'disable', 'disabled', 'none'];
-      const envBoolState = (spec, map) => (
-        map[spec.name] === undefined
-          ? spec.def === true
-          : !ENV_FALSY.includes(String(map[spec.name]).trim().toLowerCase())
-      );
+      const envBoolState = (spec, map) => (map[spec.name] === undefined ? spec.def === true : !ENV_FALSY.includes(String(map[spec.name]).trim().toLowerCase()));
       const writeEnvLines = async (updates) => {
         const map = envMap();
         for (const name of Object.keys(updates)) {
-          const val = updates[name];
-          if (val === null || val === undefined || val === '') delete map[name];
+          const val = updates[name]; if (val === null || val === undefined || val === '') delete map[name];
           else map[name] = val;
         }
         return props.set('argoEnv', Object.keys(map).filter((n) => ENV_NAMES.has(n)).map((n) => `${n}=${map[n]}`));
@@ -637,8 +489,7 @@ window.__ModuleLoader__.load({
         if (disabled) return;
         const updates = {};
         for (const spec of ENGINE_TOGGLES) {
-          if (spec.group !== group || spec.kind === 'bool' || envDraft[spec.name] === undefined) continue;
-          const text = String(envDraft[spec.name]).trim();
+          if (spec.group !== group || spec.kind === 'bool' || envDraft[spec.name] === undefined) continue; const text = String(envDraft[spec.name]).trim();
           if (text === '') { updates[spec.name] = null; continue; }
           if (spec.kind === 'num') {
             const n = Number(text);
@@ -649,22 +500,18 @@ window.__ModuleLoader__.load({
           }
           updates[spec.name] = text;
         }
-        if (Object.keys(updates).length === 0) return;
-        setEnvBusy(group);
+        if (Object.keys(updates).length === 0) return; setEnvBusy(group);
         try {
-          const ok = await writeEnvLines(updates);
-          report(ok, ok ? t('saved') : t('refused'));
+          const ok = await writeEnvLines(updates); report(ok, ok ? t('saved') : t('refused'));
           if (ok) {
             setEnvDraft((prev) => {
               const next = { ...prev };
-              for (const name of Object.keys(updates)) delete next[name];
-              return next;
+              for (const name of Object.keys(updates)) delete next[name]; return next;
             });
           }
         } catch (cause) { report(false, cause && cause.message ? cause.message : String(cause)); }
         finally { setEnvBusy(''); }
       };
-
       const applyPreset = (preset) => runSave('preset', async () => {
         const map = { ...envMap(), ...preset.env };
         const ops = Object.entries(preset.fields).map(([path, val]) => ({ op: 'set', path: [path], value: val }));
@@ -674,20 +521,12 @@ window.__ModuleLoader__.load({
         report(ok, ok ? `${t('presetApplied')} ${t(preset.titleKey)}` : t('refused'));
         return ok;
       });
-
       if (!ready) {
-        return h('div', { style: S.wrap }, [
-          h('h2', { key: 't', style: S.title }, t('title')),
-          h('p', { key: 'p', style: S.hint }, state && state.status === 'unavailable' ? t('unavailable') : t('loading')),
-        ]);
+        return h('div', {style: S.wrap}, [h('h2', {key: 't', style: S.title}, t('title')), h('p', {key: 'p', style: S.hint}, state && state.status === 'unavailable' ? t('unavailable') : t('loading')),]);
       }
-
       const renderField = (f) => {
         if (f.type === 'num') {
-          return h(NumberField, {
-            key: f.key, label: t(f.label), min: f.min, step: f.step,
-            value: draft[f.key], disabled, onChange: (next) => edit(f.key, next),
-          });
+          return h(NumberField, {key: f.key, label: t(f.label), min: f.min, step: f.step, value: draft[f.key], disabled, onChange: (next) => edit(f.key, next),});
         }
         const isLines = f.type === 'lines';
         return h(Field, { key: f.key, label: t(f.label), hint: f.hint ? t(f.hint) : undefined }, h(isLines ? 'textarea' : 'input', {
@@ -698,33 +537,16 @@ window.__ModuleLoader__.load({
         }));
       };
       const renderGroup = (groupKey) => {
-        const specs = FORM_FIELDS[groupKey];
-        const full = specs.filter((f) => f.layout === 'full').map(renderField);
-        const grid = specs.filter((f) => f.layout !== 'full').map(renderField);
-        return [
-          ...full,
-          grid.length ? h('div', { key: 'g', style: S.grid }, grid) : null,
-        ];
+        const specs = FORM_FIELDS[groupKey]; const full = specs.filter((f) => f.layout === 'full').map(renderField); const grid = specs.filter((f) => f.layout !== 'full').map(renderField);
+        return [...full, grid.length ? h('div', {key: 'g', style: S.grid}, grid) : null,];
       };
-      const saveBtn = (groupKey) => h('div', { key: 'save', style: S.actions }, [
-        h(PrimaryButton, {
-          primary: true, disabled: disabled || busy === 'save',
-          onClick: () => { void saveFormGroup(groupKey); },
-        }, busy === 'save' ? t('saving') : t('save')),
-      ]);
-
+      const saveBtn = (groupKey) => h('div', {key: 'save', style: S.actions}, [h(PrimaryButton, {primary: true, disabled: disabled || busy === 'save', onClick: () => {void saveFormGroup(groupKey);},}, busy === 'save' ? t('saving') : t('save')),]);
       const keyRow = (entry) => {
-        const info = credentials[entry.ref];
-        const configured = info && info.configured === true;
-        const rowWritable = !info || info.writable !== false;
-        const sourceKey = configured && typeof info.source === 'string'
+        const info = credentials[entry.ref]; const configured = info && info.configured === true; const rowWritable = !info || info.writable !== false; const sourceKey = configured && typeof info.source === 'string'
           ? 'keySource' + info.source.split('-').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('')
           : '';
-        const sourceLabel = sourceKey ? t(sourceKey) : '';
-        const statusParts = [configured ? t('configured') : t('notConfigured')];
-        if (sourceLabel && sourceLabel !== sourceKey) statusParts.push(sourceLabel);
-        if (configured && !rowWritable) statusParts.push(t('keyReadonly'));
-        if (configured && rowWritable && info.source !== undefined && info.source !== 'file') statusParts.push(t('keyOverrideHint'));
+        const sourceLabel = sourceKey ? t(sourceKey) : ''; const statusParts = [configured ? t('configured') : t('notConfigured')]; if (sourceLabel && sourceLabel !== sourceKey) statusParts.push(sourceLabel);
+        if (configured && !rowWritable) statusParts.push(t('keyReadonly')); if (configured && rowWritable && info.source !== undefined && info.source !== 'file') statusParts.push(t('keyOverrideHint'));
         return h('div', { key: entry.ref, style: S.keyRow }, [
           h('div', { key: 'head', style: S.keyHead }, [
             h('span', { key: 'n', style: S.label }, [h('span', { key: 'dot', style: S.dot(configured) }), lang === 'en' ? (entry.en || entry.label) : entry.label]),
@@ -740,10 +562,7 @@ window.__ModuleLoader__.load({
               onChange: (e) => setKeyDraft((p) => ({ ...p, [entry.ref]: e.target.value })),
             }),
             h('div', { key: 'a', style: S.actions }, [
-              h('label', { key: 'f', style: S.check }, [
-                h('input', { key: 'i', type: 'checkbox', checked: asArray(value.keyRefs).includes(entry.ref), disabled, onChange: (e) => setForward(entry.ref, e.target.checked) }),
-                h('span', { key: 't' }, t('forward')),
-              ]),
+              h('label', {key: 'f', style: S.check}, [h('input', {key: 'i', type: 'checkbox', checked: asArray(value.keyRefs).includes(entry.ref), disabled, onChange: (e) => setForward(entry.ref, e.target.checked)}), h('span', {key: 't'}, t('forward')),]),
               h('span', { key: 'sp', style: { flex: 1 } }),
               h('button', { key: 's', type: 'button', style: S.btn, disabled: disabled || !rowWritable || keyBusy === entry.ref || asString(keyDraft[entry.ref]).trim() === '', onClick: () => { void saveKey(entry.ref); } }, t(keyBusy === entry.ref ? 'saving' : 'saveKey')),
               configured ? h('button', { key: 'c', type: 'button', style: S.btn, disabled: disabled || !rowWritable || keyBusy === entry.ref, onClick: () => { void clearKey(entry.ref); } }, t('clearKey')) : null,
@@ -751,14 +570,10 @@ window.__ModuleLoader__.load({
           ]),
         ]);
       };
-
       const panel = [];
       if (tab === 'dashboard') {
-        const configuredKeys = Object.values(credentials).filter((c) => c && c.configured).length;
-        const searchOn = value.searchProviderEnabled !== false;
-        const fetchOn = value.fetchProviderEnabled !== false;
-        const poolConc = asNumber(value.searchConcurrency, DEFAULTS.searchConcurrency);
-        const isEn = lang === 'en';
+        const configuredKeys = Object.values(credentials).filter((c) => c && c.configured).length; const searchOn = value.searchProviderEnabled !== false; const fetchOn = value.fetchProviderEnabled !== false;
+        const poolConc = asNumber(value.searchConcurrency, DEFAULTS.searchConcurrency); const isEn = lang === 'en';
         const metrics = [
           { k: 'pool', label: t('poolTitle'), val: isEn ? `${poolConc} concurrent` : `${poolConc} 并发`, dot: poolConc > 0, sub: `${t('poolStatusHealthy')} · ${isEn ? 'idle recycle' : '空闲回收'} ${asNumber(value.searchIdleMs, DEFAULTS.searchIdleMs) / 1000}s` },
           { k: 'seam', label: t('accessTitle'), val: searchOn && fetchOn ? (isEn ? 'Dual seam' : '双路接管') : (searchOn || fetchOn ? (isEn ? 'Single seam' : '单路接管') : (isEn ? 'Direct' : '未接管')), sub: `Search: ${searchOn ? 'ON' : 'OFF'} · Fetch: ${fetchOn ? 'ON' : 'OFF'}` },
@@ -772,8 +587,7 @@ window.__ModuleLoader__.load({
             : h('span', { key: 'val', style: S.metricValue }, m.val),
           h('span', { key: 's', style: S.metricSub }, m.sub),
         ]))));
-        const rhSummary = routeHealth && routeHealth.summary;
-        const topLangs = rhSummary && rhSummary.langCounts
+        const rhSummary = routeHealth && routeHealth.summary; const topLangs = rhSummary && rhSummary.langCounts
           ? Object.entries(rhSummary.langCounts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k}:${n}`).join(' · ')
           : '';
         const topDomains = rhSummary && Array.isArray(rhSummary.topDomains)
@@ -798,8 +612,7 @@ window.__ModuleLoader__.load({
         ]));
         panel.push(h(Card, { key: 'presets', title: t('presetTitle'), hint: t('presetHint') }, [
           h('div', { key: 'grid', style: S.presetGrid }, PRESETS.map((p) => {
-            const cur = liveValue();
-            const em = envMap();
+            const cur = liveValue(); const em = envMap();
             const isMatch = Object.entries(p.fields || {}).every(([k, v]) => cur[k] === v)
               && Object.entries(p.env || {}).every(([k, v]) => String(em[k] ?? '') === String(v));
             return h('div', { key: p.id, style: S.presetCard(isMatch), onClick: () => { void applyPreset(p); } }, [
@@ -821,7 +634,6 @@ window.__ModuleLoader__.load({
           })),
         ]));
       }
-
       if (tab === 'access') {
         panel.push(h(Card, { key: 'seam', title: t('accessTitle') }, [
           h(Switch, { key: 's', checked: value.searchProviderEnabled !== false, disabled, label: t('searchSeam'), hint: t('searchSeamHint'), onChange: (n) => { void setField('searchProviderEnabled', n); } }),
@@ -829,7 +641,6 @@ window.__ModuleLoader__.load({
         ]));
         panel.push(h(Card, { key: 'entry', title: t('entryTitle'), hint: t('entryHint') }, [...renderGroup('access'), saveBtn('access')]));
       }
-
       if (tab === 'tools') {
         panel.push(h(Card, { key: 'presets', title: t('toolPresetTitle'), hint: t('toolPresetHint') }, [
           h('div', { key: 'grid', style: S.presetGrid }, TOOL_PRESETS.map((pr) =>
@@ -853,23 +664,15 @@ window.__ModuleLoader__.load({
           saveBtn('tools'),
         ]));
       }
-
       if (tab === 'engines') {
-        const map = envMap();
-        // 固定分组顺序防白名单增删导致面板乱序（test/client.test.js 校验每个开关都有控件）
-        const groups = ['cache', 'fetch', 'semantic', 'engines', 'net', 'local', 'paid', 'misc'];
-        const groupTitle = (g) => t('group' + g.charAt(0).toUpperCase() + g.slice(1));
+        const map = envMap(); const groups = ['cache', 'fetch', 'semantic', 'engines', 'net', 'local', 'paid', 'misc']; const groupTitle = (g) => t('group' + g.charAt(0).toUpperCase() + g.slice(1));
         panel.push(h('p', { key: 'hint', style: S.hint }, t('enginesHint')));
         panel.push(h('input', { key: 'filter', type: 'text', style: S.filterInput, placeholder: t('searchFilterPlaceholder'), value: engineFilter, onChange: (e) => setEngineFilter(e.target.value) }));
         const query = engineFilter.trim().toLowerCase();
         for (const group of groups) {
           let specs = ENGINE_TOGGLES.filter((s) => s.group === group);
-          if (query && !group.toLowerCase().includes(query) && !groupTitle(group).toLowerCase().includes(query)) {
-            specs = specs.filter((s) => [s.name, s.zh, s.en, s.hintZh, s.hintEn].some((v) => (v || '').toLowerCase().includes(query)));
-          }
-          if (!specs.length) continue;
-          const bools = specs.filter((s) => s.kind === 'bool');
-          const fields = specs.filter((s) => s.kind !== 'bool');
+          if (query && !group.toLowerCase().includes(query) && !groupTitle(group).toLowerCase().includes(query)) { specs = specs.filter((s) => [s.name, s.zh, s.en, s.hintZh, s.hintEn].some((v) => (v || '').toLowerCase().includes(query))); }
+          if (!specs.length) continue; const bools = specs.filter((s) => s.kind === 'bool'); const fields = specs.filter((s) => s.kind !== 'bool');
           const children = group === 'paid' ? [h('p', { key: 'groupHint', style: S.hint }, t('groupPaidHint'))] : [];
           for (const spec of bools) {
             const suffix = map[spec.name] !== undefined ? '' : (lang === 'en' ? ` (${t('envDefault')})` : `（${t('envDefault')}）`);
@@ -877,8 +680,7 @@ window.__ModuleLoader__.load({
           }
           if (fields.length) {
             children.push(h('div', { key: 'fields', style: S.grid }, fields.map((spec) => {
-              const cur = envDraft[spec.name] !== undefined ? envDraft[spec.name] : (map[spec.name] !== undefined ? map[spec.name] : (spec.kind === 'num' ? String(spec.def) : ''));
-              const isNum = spec.kind === 'num';
+              const cur = envDraft[spec.name] !== undefined ? envDraft[spec.name] : (map[spec.name] !== undefined ? map[spec.name] : (spec.kind === 'num' ? String(spec.def) : '')); const isNum = spec.kind === 'num';
               return h(Field, { key: spec.name, label: lang === 'en' ? spec.en : spec.zh, hint: lang === 'en' ? spec.hintEn : spec.hintZh }, h('input', {
                 key: 'i', type: isNum ? 'number' : 'text', style: isNum ? S.input : { ...S.input, ...S.mono },
                 value: cur, min: isNum ? spec.min : undefined, max: isNum ? spec.max : undefined, step: isNum ? (spec.step ?? 1) : undefined,
@@ -890,10 +692,8 @@ window.__ModuleLoader__.load({
           panel.push(h(Card, { key: group, title: groupTitle(group) }, children));
         }
       }
-
       if (tab === 'keys') {
-        const q = keyFilter.trim().toLowerCase();
-        const list = q
+        const q = keyFilter.trim().toLowerCase(); const list = q
           ? KEYS.filter((e) => [e.ref, e.label, e.en, ...e.engines].some((v) => (v || '').toLowerCase().includes(q)))
           : (showAllKeys ? KEYS : KEYS.filter((e) => e.common));
         panel.push(h(Card, { key: 'keys', title: t('keysTitle'), hint: t('keysHint') }, [
@@ -906,7 +706,6 @@ window.__ModuleLoader__.load({
           ]),
         ]));
       }
-
       if (tab === 'research') panel.push(h(Card, { key: 'research', title: t('researchTitle') }, [...renderGroup('research'), saveBtn('research')]));
       if (tab === 'advanced') panel.push(h(Card, { key: 'ui', title: t('uiTitle'), hint: t('uiHint') }, [
         h(Switch, { key: 'pill', checked: value.selectionPill !== false, disabled, label: t('pillLabel'), hint: t('pillHint'), onChange: (n) => { void setField('selectionPill', n); } }),
@@ -920,25 +719,15 @@ window.__ModuleLoader__.load({
         ...renderGroup('advanced'), saveBtn('advanced'), h('div', { key: 'div', style: S.divider }),
         h('div', { key: 'struct', style: col(4) }, [h('span', { key: 'l', style: S.label }, t('structural')), h('span', { key: 'h', style: S.sub }, t('structuralHint')), h('span', { key: 'm', style: S.sub }, t('mcpHint'))]),
       ]));
-
       const tabs = [['dashboard', 'tabDashboard'], ['access', 'tabAccess'], ['tools', 'tabTools'], ['engines', 'tabEngines'], ['keys', 'tabKeys'], ['research', 'tabResearch'], ['advanced', 'tabAdvanced']];
       return h('div', { style: S.wrap }, [
-        h('div', { key: 'head', style: col(4) }, [
-          h('h2', { key: 't', style: S.title }, t('title')),
-          h('p', { key: 'i', style: S.hint }, t('intro')),
-        ]),
-        h('div', { key: 'tabs', style: S.tabs }, tabs.map(([id, lk]) => h('button', {
-          key: id, type: 'button', style: S.tab(tab === id), onClick: () => setTab(id),
-        }, t(lk)))),
+        h('div', {key: 'head', style: col(4)}, [h('h2', {key: 't', style: S.title}, t('title')), h('p', {key: 'i', style: S.hint}, t('intro')),]),
+        h('div', {key: 'tabs', style: S.tabs}, tabs.map(([id, lk]) => h('button', {key: id, type: 'button', style: S.tab(tab === id), onClick: () => setTab(id),}, t(lk)))),
         message ? h('p', { style: error ? S.error : S.notice, role: 'status' }, message) : h('p', { style: S.status }, disabled ? t('readonly') : ''),
         ...panel,
       ]);
     }
-
-    const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'];
-
-    // 局部 ErrorBoundary：设置页渲染异常时降级为局部报错卡，绝不拖垮宿主界面。
-    const PanelBoundary = typeof react.Component === 'function'
+    const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.credentials']; const PanelBoundary = typeof react.Component === 'function'
       ? class ArgoErrorBoundary extends react.Component {
         constructor(p) { super(p); this.state = { error: null }; }
         static getDerivedStateFromError(error) { return { error }; }
@@ -951,20 +740,13 @@ window.__ModuleLoader__.load({
         }
       }
       : null;
-
-    function SafeArgoPanel(props) {
-      return PanelBoundary ? h(PanelBoundary, null, h(ArgoPanel, props)) : h(ArgoPanel, props);
-    }
-
+    function SafeArgoPanel(props) { return PanelBoundary ? h(PanelBoundary, null, h(ArgoPanel, props)) : h(ArgoPanel, props); }
     function apply(ctx) {
-      const form = ctx.configForms.get(NS);
-      const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined);
-      const credentials = ctx.remote ? ctx.remote.credentials : undefined;
+      const form = ctx.configForms.get(NS); const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined); const credentials = ctx.remote ? ctx.remote.credentials : undefined;
       const label = () => (locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'Argo Search' : 'Argo 搜索');
       const openWorkbench = () => {
         try {
-          const layout = ctx.get?.('layout');
-          if (typeof layout?.selectPanel === 'function') layout.selectPanel('argo-workbench');
+          const layout = ctx.get?.('layout'); if (typeof layout?.selectPanel === 'function') layout.selectPanel('argo-workbench');
           else console.warn('[argo-dsh] 无法打开工作台：宿主未提供 layout.selectPanel');
         } catch (err) { try { console.warn('[argo-dsh] 打开工作台失败：', err?.message || err); } catch {} }
       };
@@ -988,7 +770,6 @@ window.__ModuleLoader__.load({
         }, 'argo-dsh: workbench');
       }
     }
-
     Object.assign(exports, { apply, inject, ArgoPanel, SafeArgoPanel, PanelBoundary, TOOLS, TOOL_GROUPS, ENGINE_TOGGLES, KEYS });
     return module.exports;
   }

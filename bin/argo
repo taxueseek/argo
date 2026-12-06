@@ -38,8 +38,7 @@ SCRIPTS = os.path.join(ARGO_HOME, "scripts")
 # scripts/ 里的模块以保持零依赖）：Windows 走 LOCALAPPDATA，POSIX 走 XDG。
 def _default_cache_root():
     if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        return os.path.join(base, "unified-search")
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"); return os.path.join(base, "unified-search")
     xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
     if xdg:
         return os.path.join(xdg, "unified-search")
@@ -156,8 +155,7 @@ def _probe_python_profile(py):
         if not s.startswith("{"):
             continue
         try:
-            data = json.loads(s)
-            v = data.get("v")
+            data = json.loads(s); v = data.get("v")
             if isinstance(v, list) and len(v) >= 2:
                 return (True, (int(v[0]), int(v[1])), list(data.get("fast") or []))
         except Exception:
@@ -174,13 +172,11 @@ def _probe_python(py, strict: bool) -> bool:
     py 既可以是可执行文件路径，也可以是**参数列表**（Windows 官方启动器
     `py -3` 的形式——它本身不是解释器，要带参数才会选版本）。
     """
-    code = _PY_STRICT_CHECK if strict else _PY_CHEAP_CHECK
-    argv = [py] if isinstance(py, str) else list(py)
+    code = _PY_STRICT_CHECK if strict else _PY_CHEAP_CHECK; argv = [py] if isinstance(py, str) else list(py)
     if not argv:
         return False
     try:
-        r = subprocess.run(argv + ["-c", code], capture_output=True, timeout=10)
-        return r.returncode == 0
+        r = subprocess.run(argv + ["-c", code], capture_output=True, timeout=10); return r.returncode == 0
     except Exception:
         return False
 
@@ -203,9 +199,7 @@ def _resolve_launcher(argv: list[str]) -> str:
         return ""
     if r.returncode != 0:
         return ""
-    lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
-    p = lines[-1] if lines else ""
-    return p if p and os.path.isabs(p) else ""
+    lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]; p = lines[-1] if lines else ""; return p if p and os.path.isabs(p) else ""
 
 
 def _cached_python() -> str:
@@ -280,16 +274,12 @@ def _venv_python() -> str:
     回落（--user → 全局 → 清华镜像）在这类机器上三连败，装完没有 PyYAML，
     第一次 `argo search` 就倒在 ModuleNotFoundError。
     """
-    sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
-    cand = os.path.join(ARGO_HOME, ".venv", *sub)
-    return cand if os.path.isfile(cand) else ""
+    sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python"); cand = os.path.join(ARGO_HOME, ".venv", *sub); return cand if os.path.isfile(cand) else ""
 
 
 def _managed_uv_venv_python() -> str:
     """bin/argo.js 通过 uv 创建的持久化托管虚拟环境；不存在返回空串。"""
-    sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
-    base = os.environ.get("ARGO_STATE_DIR", "").strip() or _default_cache_root()
-    cand = os.path.join(base, "uv-venv", *sub)
+    sub = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python"); base = os.environ.get("ARGO_STATE_DIR", "").strip() or _default_cache_root(); cand = os.path.join(base, "uv-venv", *sub)
     return cand if os.path.isfile(cand) else ""
 
 
@@ -337,9 +327,7 @@ def _pick_python() -> str:
         ("python3.exe", 0),
         ("python.exe", 0),
     ]
-    seen = set()
-    best_py = ""
-    best_score = -1
+    seen = set(); best_py = ""; best_score = -1
 
     for cand, bonus in raw_cands:
         if isinstance(cand, str):
@@ -356,14 +344,12 @@ def _pick_python() -> str:
         abs_py = os.path.abspath(py)
         if abs_py in seen:
             continue
-        seen.add(abs_py)
-        ok, ver, fast = _probe_python_profile(py)
+        seen.add(abs_py); ok, ver, fast = _probe_python_profile(py)
         if not ok:
             continue
         score = _score_python_profile(ver, fast, bonus=bonus)
         if score > best_score:
-            best_score = score
-            best_py = py
+            best_score = score; best_py = py
         if best_score >= _OPTIMAL_PY_SCORE:
             break
 
@@ -421,8 +407,7 @@ def _daemon_env():
     在快路径会被静默忽略——同一条命令冷路径生效、热路径不生效。daemon
     侧请求结束即还原，不会污染后续请求。
     """
-    env = {}
-    size = 0
+    env = {}; size = 0
     for k, v in os.environ.items():
         if not (k.startswith("ARGO_") or k.endswith(
                 ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_APIKEY"))):
@@ -487,52 +472,30 @@ def _daemon_autostart(root, py):
     return 0
 
 
-def _daemon_run(rest, py="") -> bool:
-    """UDS 快路径：daemon 在位时零 import 直达常驻进程执行 search。
-
-    收益来源是消「解释器启动 + engines 全家 import」约 85–100ms/次的固定成本
-    （详见 scripts/daemon.py 模块注释），不是快在语言。任何失败——无指针文件、
-    连不上、响应异常、非 ok、daemon 正忙/源码已变更（busy/stale）——都静默
-    返回 False 走常态路径：daemon 是加速器不是依赖，坏了 CLI 照常能跑，这里
-    绝不打印错误（会污染 agent 的 stdout 契约）。
-
-    ARGO_NO_DAEMON=1 显式关掉；ARGO_DAEMON_TIMEOUT 覆盖客户端等待上限（秒）。
-    指针文件 .daemon_sock-<树指纹> 由 daemon 写在 _default_cache_root() 下（bin 不读
-    yaml、不 import scripts 就能算出的位置），内容是真实 socket 路径——两端
-    状态根解析不一致时退化为快路径永不命中，不会错。
-    """
+def _daemon_run(rest, py="", script="search") -> bool:
+    """UDS 快路径：daemon 在位时零 import 直达常驻进程执行。"""
     if os.environ.get("ARGO_NO_DAEMON", "").strip().lower() in ("1", "true", "yes"):
         return False
-    root = os.environ.get("ARGO_STATE_DIR", "").strip() or _default_cache_root()
-    pointer = os.path.join(root, ".daemon_sock-" + _tree_tag())
-    sock = ""
+    root = os.environ.get("ARGO_STATE_DIR", "").strip() or _default_cache_root(); pointer = os.path.join(root, ".daemon_sock-" + _tree_tag()); sock = ""
     try:
         with open(pointer, encoding="utf-8") as f:
             sock = f.read().strip()
     except OSError:
-        _daemon_autostart(root, py)  # 首次调用：本次冷跑，后台把 daemon 拉起来
-        return False
+        _daemon_autostart(root, py); return False
     if not sock or not os.path.exists(sock):
-        _daemon_autostart(root, py)
-        return False
+        _daemon_autostart(root, py); return False
     try:
         tmo = float(os.environ.get("ARGO_DAEMON_TIMEOUT", "").strip() or 120)
     except ValueError:
         tmo = 120.0
     try:
         import socket
-        req = {"op": "run", "script": "search", "args": rest,
+        req = {"op": "run", "script": script, "args": rest,
                "cwd": os.getcwd(), "env": _daemon_env(),
-               # 客户端自己的等待预算随请求下达：daemon 的发送超时以它为准
-               # （服务端的固定值不可能知道用户把 ARGO_DAEMON_TIMEOUT 调到
-               # 多大——硬编码 300s 会在 deep 长查询上复发「响应被丢 → 双跑」）。
                "send_timeout": tmo + 5}
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            s.settimeout(tmo + 5)
-            s.connect(sock)
-            s.sendall((json.dumps(req) + "\n").encode("utf-8"))
-            buf = b""
+            s.settimeout(tmo + 5); s.connect(sock); s.sendall((json.dumps(req) + "\n").encode("utf-8")); buf = b""
             while not buf.endswith(b"\n"):
                 chunk = s.recv(65536)
                 if not chunk:
@@ -559,8 +522,7 @@ def _daemon_run(rest, py="") -> bool:
         # （daemon 退出时连 marker 一起清，scripts/daemon.py 退役清理段）。
         if isinstance(e, ConnectionRefusedError):
             _clear_autostart_marker(root)
-        _daemon_autostart(root, py)
-        return False
+        _daemon_autostart(root, py); return False
     if not buf:
         return False
     try:
@@ -571,14 +533,11 @@ def _daemon_run(rest, py="") -> bool:
         if not resp.get("busy"):  # busy=daemon 在跑别的，等它自然空出即可
             _daemon_autostart(root, py)  # stale/异常：daemon 已退役或不在位，拉新的
         return False
-    out = resp.get("stdout") or ""
-    err = resp.get("stderr") or ""
+    out = resp.get("stdout") or ""; err = resp.get("stderr") or ""
     if out:
-        sys.stdout.write(out)
-        sys.stdout.flush()
+        sys.stdout.write(out); sys.stdout.flush()
     if err:
-        sys.stderr.write(err)
-        sys.stderr.flush()
+        sys.stderr.write(err); sys.stderr.flush()
     sys.exit(int(resp.get("exit_code") or 0))
 
 
@@ -605,22 +564,16 @@ def _engine_count():
     try:
         state_root = (os.environ.get("ARGO_STATE_DIR", "").strip()
                       or _default_cache_root())
-        cfg_path = os.path.join(ARGO_HOME, "config.yaml")
-        cache_file = os.path.join(state_root, ".engine_count")
+        cfg_path = os.path.join(ARGO_HOME, "config.yaml"); cache_file = os.path.join(state_root, ".engine_count")
         try:
             # 纯标准库指纹：不 import config（避免入口引入 PyYAML 依赖与 ~8ms 额外启动开销）
-            cfg_mtime_ns = os.stat(cfg_path).st_mtime_ns
-            eng_dir = os.path.join(ARGO_HOME, "engines")
-            spec_count = 0
-            spec_max_mtime = 0
-            spec_total_size = 0
+            cfg_mtime_ns = os.stat(cfg_path).st_mtime_ns; eng_dir = os.path.join(ARGO_HOME, "engines"); spec_count = 0; spec_max_mtime = 0; spec_total_size = 0
             if os.path.isdir(eng_dir):
                 for _root, _dirs, _files in os.walk(eng_dir):
                     for _fn in _files:
                         if _fn.endswith((".yaml", ".yml")):
                             try:
-                                _st = os.stat(os.path.join(_root, _fn))
-                                spec_count += 1
+                                _st = os.stat(os.path.join(_root, _fn)); spec_count += 1
                                 if _st.st_mtime_ns > spec_max_mtime:
                                     spec_max_mtime = _st.st_mtime_ns
                                 spec_total_size += _st.st_size
@@ -642,12 +595,10 @@ def _engine_count():
                 pass  # 冷启动 / 缓存损坏 → 走完整解析并回填
         sys.path.insert(0, SCRIPTS)
         from config import load_config
-        engines = load_config().get("engines") or {}
-        n = len([k for k, v in engines.items() if isinstance(v, dict)]) or None
+        engines = load_config().get("engines") or {}; n = len([k for k, v in engines.items() if isinstance(v, dict)]) or None
         if n and cfg_mtime:
             try:
-                os.makedirs(state_root, exist_ok=True)
-                tmp = f"{cache_file}.tmp.{os.getpid()}"
+                os.makedirs(state_root, exist_ok=True); tmp = f"{cache_file}.tmp.{os.getpid()}"
                 with open(tmp, "w", encoding="utf-8") as f:
                     f.write(f"{n}\n{cfg_mtime}")
                 os.replace(tmp, cache_file)  # 原子写：与 argo_paths.atomic_write_* 同构
@@ -674,8 +625,7 @@ def _version():
 
 
 def _usage() -> str:
-    n = _engine_count()
-    head = f"{n} 个源" if n else "多源"
+    n = _engine_count(); head = f"{n} 个源" if n else "多源"
     # 花括号在 f-string 里是替换字段语法：字面量花括号必须写成 {{ }}，
     # 漏写会抛 NameError（{status|inject|undo} 曾让 --help 直接崩溃）。
     return f"""argo — 统一搜索与证据核验 CLI（收录 {head}）
@@ -710,8 +660,7 @@ Common flags: --agent --intent <name> --json --mode {{fast|auto|deep|budget}} --
 
 
 def _usage_all() -> str:
-    n = _engine_count()
-    head = f"{n} 个源" if n else "多源"
+    n = _engine_count(); head = f"{n} 个源" if n else "多源"
     return f"""argo — 统一搜索与证据核验 CLI（收录 {head}）
 
 Usage:
@@ -791,8 +740,7 @@ def main():
         sys.exit(0 if len(sys.argv) >= 2 else 1)
 
     if sys.argv[1] in ("--version", "-v", "version"):
-        print(_version())
-        sys.exit(0)
+        print(_version()); sys.exit(0)
 
     sub = sys.argv[1]
     rest = sys.argv[2:]
@@ -800,8 +748,7 @@ def main():
     # 顶层别名：--list-engines / list-engines 转发至 search.py 的清单处理
     # 消除 Agent 与用户调用 argo --list-engines 触发 Unknown subcommand 的历史断点
     if sub in ("--list-engines", "list-engines"):
-        sub = "search"
-        rest = ["--list-engines"] + rest
+        sub = "search"; rest = ["--list-engines"] + rest
 
     # env 文件 → os.environ 同步（只填缺失，不覆盖已有值）：子进程按标准
     # os.environ 直读密钥（读取方零改动，含其他 AGT 既有集成），未经
@@ -899,8 +846,7 @@ def main():
 
     if sub not in scripts:
         print(f"Unknown subcommand: {sub}", file=sys.stderr)
-        print(_usage(), file=sys.stderr)
-        sys.exit(1)
+        print(_usage(), file=sys.stderr); sys.exit(1)
 
     try:
         sys.path.insert(0, SCRIPTS)
@@ -916,9 +862,7 @@ def main():
         if _self_profile_score() < 30:
             better = _pick_python()
             if better and os.path.realpath(better) != os.path.realpath(sys.executable):
-                os.environ["_ARGO_REEXEC_GUARD"] = "1"
-                inplace = False
-                py = better
+                os.environ["_ARGO_REEXEC_GUARD"] = "1"; inplace = False; py = better
             else:
                 py = sys.executable
         else:
@@ -926,8 +870,7 @@ def main():
     else:
         py = sys.executable if inplace else _pick_python()
 
-    script, defaults = scripts[sub]
-    path = os.path.normpath(os.path.join(SCRIPTS, script))
+    script, defaults = scripts[sub]; path = os.path.normpath(os.path.join(SCRIPTS, script))
 
     # evidence: auto search → evidence pipeline (when no stdin data)
     # 用法查询（-h/--help）不走这条管道判定：它既没有查询词也没有 stdin，
@@ -943,8 +886,7 @@ def main():
             from cli_io import read_stdin_if_piped
         except ImportError:  # 脚本目录不可导入时按「无管道数据」处理，不猜
             read_stdin_if_piped = lambda: ""  # type: ignore[assignment]
-        stdin_text = read_stdin_if_piped()
-        query = rest[0] if rest and not rest[0].startswith("-") else ""
+        stdin_text = read_stdin_if_piped(); query = rest[0] if rest and not rest[0].startswith("-") else ""
 
         if not stdin_text.strip() and query:
             # 自动搜索 → 管道 → evidence
@@ -954,8 +896,7 @@ def main():
             result = subprocess.run(search_cmd, capture_output=True, text=True, timeout=30,
                                     encoding="utf-8", errors="replace")
             if result.returncode != 0:
-                print(result.stderr, file=sys.stderr)
-                sys.exit(result.returncode)
+                print(result.stderr, file=sys.stderr); sys.exit(result.returncode)
             stdin_text = result.stdout
 
         if stdin_text.strip():
@@ -969,8 +910,7 @@ def main():
                 print(proc.stderr, file=sys.stderr)
             sys.exit(proc.returncode)
 
-        print("evidence 需要查询词。用法：argo evidence \"query\"", file=sys.stderr)
-        sys.exit(1)
+        print("evidence 需要查询词。用法：argo evidence \"query\"", file=sys.stderr); sys.exit(1)
 
     # --explain / --yaml 与默认注入的 --json 冲突，自动去 --json
     _wants_yaml = (
@@ -984,13 +924,9 @@ def main():
 
     args = defaults + rest
 
-    # daemon 快路径：search 是被 agent 循环调用最密的子命令，「解释器启动 +
-    # engines 全家 import」~85ms 固定成本放大最狠。命中常驻进程时把拼好的
-    # args 原样发过去（daemon 侧 runpy 语义与这里的原地路径一字不差），本地
-    # 只付 stdio/env 同步/_self_capable 约 20ms。--help/--schema 不走快路径（argparse
-    # 本地直接答）。任何失败在 _daemon_run 内部静默退回常态，绝不污染输出。
-    if sub == "search" and not any(a in ("-h", "--help", "--schema") for a in rest):
-        if _daemon_run(args, py):
+    _DAEMON_SUBS = ("search", "clarify", "paths", "doctor", "stats", "budget", "cite")
+    if sub in _DAEMON_SUBS and not any(a in ("-h", "--help", "--schema") for a in rest):
+        if _daemon_run(args, py, script=sub):
             return
 
     if inplace:
@@ -1002,15 +938,13 @@ def main():
         # 重新编译（实测 search.py 113KB ≈ 13ms），`__pycache__` 永不命中；
         # run_module 走 importlib 的缓存校验，同一份源码只在首次或改动后编译。
         # SCRIPTS 已在 sys.path 首位，模块名即去掉 .py 的文件名。
-        sys.argv = [path] + args
-        script_dir = os.path.dirname(path)
+        sys.argv = [path] + args; script_dir = os.path.dirname(path)
         if script_dir != SCRIPTS:
             sys.path.insert(0, script_dir)
         sys.path.insert(0, SCRIPTS)
         import runpy
         mod_name = os.path.basename(path)[:-3] if script_dir != SCRIPTS else script[:-3]
-        runpy.run_module(mod_name, run_name="__main__")
-        return
+        runpy.run_module(mod_name, run_name="__main__"); return
     os.execv(py, [py, path] + args)
 
 if __name__ == "__main__":

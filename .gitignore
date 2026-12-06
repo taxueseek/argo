@@ -29,6 +29,8 @@ docs/research/
 # Vision 辅助的编译产物（首次使用时由 local_image.ensure_probe() 自动编译；
 # 二进制与 CPU 架构/系统版本绑定，入库只会带来跨机不兼容的假象）
 scripts/image_vision/vision_probe
+# 原生 UDS 快路径客户端编译产物（源码为 bin/argo-fast.c，与本机架构绑定）
+bin/argo-fast
 # 本地个性化引擎插件（如 OSV / CISA KEV，不随公开仓提交）
 scripts/local_engines.py
 # 临时产物目录（一次性日志/探针脚本，严禁入库——d93eba6 曾夹带 pc.log）

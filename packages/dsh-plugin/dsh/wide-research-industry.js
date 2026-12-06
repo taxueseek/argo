@@ -1,21 +1,10 @@
-/*
- * wide-research-industry.js — 行业研究预设，与 scripts/wide_research_presets.py 同一契约。
- * MECE 四轨、证伪/定量口径门禁、零依赖离线 HTML。字符 3-gram 转载聚类仍只在 Python merge。
- */
-
 import { writeFile } from 'node:fs/promises'
 import { dirname, basename, join } from 'node:path'
-
 const FALSIFICATION_RE = /(?:证伪|不成立|失效条件|falsif|disconfirm|前提条件|敏感性|悲观|基准|乐观|情景)/i
 const QUANT_RE = /\d+(?:\.\d+)?\s*(?:%|亿|万|美元|元|bn|mn|billion|million)/i
 const QUANT_BASIS_RE = /(?:口径|时间窗|假设|推算|估算|年报|统计局|出厂价|终端价|GMV|CAGR|营收|出货量|scope|assumption|estimate)/i
-
 export const INDUSTRY_PROTOCOL_REF = 'references/domain-industry.md'
-
-export function normalizePreset(value) {
-  return String(value || '').trim().toLowerCase() === 'industry' ? 'industry' : ''
-}
-
+export function normalizePreset(value) { return String(value || '').trim().toLowerCase() === 'industry' ? 'industry' : '' }
 export function buildPlanPrompt({ question, scope, perspective, maxTracks }) {
   return [
     'You are the planning stage of an evidence-first wide research workflow.',
@@ -29,10 +18,8 @@ export function buildPlanPrompt({ question, scope, perspective, maxTracks }) {
     'Return only JSON conforming to the output schema.',
   ].join('\n')
 }
-
 export function buildIndustryTracks(question, maximum = 4) {
-  const q = String(question || '').trim()
-  if (!q) throw new Error('buildIndustryTracks requires a non-empty question/topic.')
+  const q = String(question || '').trim(); if (!q) throw new Error('buildIndustryTracks requires a non-empty question/topic.')
   const tracks = [
     {
       id: 'track-market-sizing',
@@ -63,23 +50,17 @@ export function buildIndustryTracks(question, maximum = 4) {
       depends_on: ['track-market-sizing', 'track-value-chain', 'track-competition-model'],
     },
   ]
-  const requested = Number.isFinite(maximum) ? maximum : tracks.length
-  const cap = Math.max(1, Math.min(requested, tracks.length))
-  return tracks.slice(0, cap)
+  const requested = Number.isFinite(maximum) ? maximum : tracks.length; const cap = Math.max(1, Math.min(requested, tracks.length)); return tracks.slice(0, cap)
 }
-
 export function auditIndustryReport(answer, caveats, unanswered) {
-  const warnings = []
-  const combined = [answer || '', ...(caveats || []), ...(unanswered || [])].join('\n')
-  if (!combined.trim()) return warnings
+  const warnings = []; const combined = [answer || '', ...(caveats || []), ...(unanswered || [])].join('\n'); if (!combined.trim()) return warnings
   if (!FALSIFICATION_RE.test(combined)) {
     warnings.push({
       id: 'industry_missing_falsification',
       detail: 'Industry report lacks explicit falsification signals, scenario bounds, or invalidation conditions; cap conclusion strength at medium.',
     })
   }
-  const hasQuant = QUANT_RE.test(answer || '')
-  const hasQuantBasis = QUANT_BASIS_RE.test(combined)
+  const hasQuant = QUANT_RE.test(answer || ''); const hasQuantBasis = QUANT_BASIS_RE.test(combined)
   if (hasQuant && !hasQuantBasis) {
     warnings.push({
       id: 'industry_missing_quant_basis',
@@ -88,12 +69,7 @@ export function auditIndustryReport(answer, caveats, unanswered) {
   }
   return warnings
 }
-
-export function industryWarningsFor(preset, answer, caveats, unanswered) {
-  if (normalizePreset(preset) !== 'industry') return []
-  return auditIndustryReport(answer, caveats, unanswered)
-}
-
+export function industryWarningsFor(preset, answer, caveats, unanswered) { if (normalizePreset(preset) !== 'industry') return []; return auditIndustryReport(answer, caveats, unanswered) }
 function escapeHtml(text) {
   return String(text)
     .replace(/&/g, '&amp;')
@@ -102,35 +78,19 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#x27;')
 }
-
 function inlineMdToHtml(text) {
   let escaped = escapeHtml(text)
   escaped = escaped.replace(/`([^`]+)`/g, '<code>$1</code>')
-  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  escaped = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-  escaped = escaped.replace(/\[(S\d+(?:\s*[,，-]\s*S?\d+)*)\]/g, '<span class="cite">[$1]</span>')
-  return escaped
+  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>'); escaped = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+  escaped = escaped.replace(/\[(S\d+(?:\s*[,，-]\s*S?\d+)*)\]/g, '<span class="cite">[$1]</span>'); return escaped
 }
-
 export function renderHtmlReport(question, markdownText) {
-  const lines = String(markdownText || '').split(/\r?\n/)
-  const bodyParts = []
-  const tocItems = []
-  let inList = false
-  let inTable = false
-  let hIdx = 0
-
+  const lines = String(markdownText || '').split(/\r?\n/); const bodyParts = []; const tocItems = []; let inList = false
+  let inTable = false; let hIdx = 0
   const closeBlocks = () => {
-    if (inList) {
-      bodyParts.push('</ul>')
-      inList = false
-    }
-    if (inTable) {
-      bodyParts.push('</tbody></table></div>')
-      inTable = false
-    }
+    if (inList) { bodyParts.push('</ul>'); inList = false }
+    if (inTable) { bodyParts.push('</tbody></table></div>'); inTable = false }
   }
-
   for (const raw of lines) {
     const stripped = raw.replace(/\s+$/g, '').trim()
     if (!stripped) {
@@ -139,25 +99,18 @@ export function renderHtmlReport(question, markdownText) {
     }
     const heading = /^(#{1,4})\s+(.*)$/.exec(stripped)
     if (heading) {
-      closeBlocks()
-      const level = heading[1].length
-      const title = heading[2].trim()
-      hIdx += 1
+      closeBlocks(); const level = heading[1].length; const title = heading[2].trim(); hIdx += 1
       const anchor = `sec-${hIdx}`
       if (level === 2 || level === 3) tocItems.push([level, anchor, title])
       bodyParts.push(`<h${level} id="${anchor}">${inlineMdToHtml(title)}</h${level}>`)
       continue
     }
     if (stripped.startsWith('|') && stripped.endsWith('|')) {
-      if (inList) {
-        bodyParts.push('</ul>')
-        inList = false
-      }
+      if (inList) { bodyParts.push('</ul>'); inList = false }
       const cells = stripped.replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim())
       if (cells.every(cell => /^:?-{2,}:?$/.test(cell))) continue
       if (!inTable) {
-        inTable = true
-        bodyParts.push('<div class="table-wrap"><table><thead><tr>')
+        inTable = true; bodyParts.push('<div class="table-wrap"><table><thead><tr>')
         for (const cell of cells) bodyParts.push(`<th>${inlineMdToHtml(cell)}</th>`)
         bodyParts.push('</tr></thead><tbody>')
       } else {
@@ -165,20 +118,13 @@ export function renderHtmlReport(question, markdownText) {
       }
       continue
     }
-    if (inTable) closeBlocks()
-    const item = /^[-*]\s+(.*)$/.exec(stripped)
+    if (inTable) closeBlocks(); const item = /^[-*]\s+(.*)$/.exec(stripped)
     if (item) {
-      if (!inList) {
-        bodyParts.push('<ul>')
-        inList = true
-      }
+      if (!inList) { bodyParts.push('<ul>'); inList = true }
       bodyParts.push(`<li>${inlineMdToHtml(item[1])}</li>`)
       continue
     }
-    if (inList) {
-      bodyParts.push('</ul>')
-      inList = false
-    }
+    if (inList) { bodyParts.push('</ul>'); inList = false }
     if (stripped.startsWith('>')) {
       bodyParts.push(`<blockquote>${inlineMdToHtml(stripped.replace(/^>+/, '').trim())}</blockquote>`)
     } else {
@@ -186,10 +132,8 @@ export function renderHtmlReport(question, markdownText) {
     }
   }
   closeBlocks()
-
   const tocHtml = tocItems.map(([level, anchor, title]) => `<a class="toc-l${level}" href="#${anchor}">${escapeHtml(title)}</a>`).join('')
-  const tocBlock = tocHtml || '<span style="font-size:12px;color:#9ca3af">无章节目录</span>'
-  const docTitle = escapeHtml(question || 'Wide Research Report')
+  const tocBlock = tocHtml || '<span style="font-size:12px;color:#9ca3af">无章节目录</span>'; const docTitle = escapeHtml(question || 'Wide Research Report')
   return [
     '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -220,11 +164,8 @@ export function renderHtmlReport(question, markdownText) {
     `<main>${bodyParts.join('')}</main></div></body></html>`,
   ].join('')
 }
-
 export async function persistHtmlReport(mdPath, question, markdownText) {
-  const file = basename(mdPath)
-  const dot = file.lastIndexOf('.')
-  const stem = dot > 0 ? file.slice(0, dot) : file
+  const file = basename(mdPath); const dot = file.lastIndexOf('.'); const stem = dot > 0 ? file.slice(0, dot) : file
   const target = join(dirname(mdPath), `${stem}.html`)
   await writeFile(target, renderHtmlReport(question, markdownText), 'utf8')
   return target

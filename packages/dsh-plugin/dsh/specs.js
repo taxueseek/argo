@@ -1,58 +1,21 @@
 import { NATIVE_TOOLS as NATIVE_TOOL_SPECS } from "./native-tools.mjs"
 import { DEFAULTS } from "./runner.js"
-
 export const asStringArray = (value, maximum) => Array.isArray(value)
   ? value.filter(entry => typeof entry === "string").map(entry => entry.trim()).filter(Boolean).slice(0, maximum)
   : []
-
 export const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
-
 let hostCredentials = undefined
 let activeConfig = DEFAULTS
-
-export function setHostCredentials(creds) {
-  hostCredentials = creds
-}
-
-export function setActiveConfig(config) {
-  activeConfig = config
-}
-
+export function setHostCredentials(creds) {hostCredentials = creds}
+export function setActiveConfig(config) {activeConfig = config}
 const MCP_CHILD_TOOLS = Object.keys(NATIVE_TOOL_SPECS).map(name => `mcp__argo__${name}`)
-export const DEFAULT_CHILD_TOOLS = Object.freeze([
-  ...MCP_CHILD_TOOLS,
-  'argo_search',
-  'argo_fetch',
-  'web_search',
-  'web_fetch',
-])
-
+export const DEFAULT_CHILD_TOOLS = Object.freeze([...MCP_CHILD_TOOLS, 'argo_search', 'argo_fetch', 'web_search', 'web_fetch',])
 export function buildChildToolFilters(config, toolName) {
-  const base = Array.isArray(config?.childToolAllow) ? config.childToolAllow : DEFAULT_CHILD_TOOLS
-  const blocked = new Set([toolName, 'mcp__argo__argo_research'])
-  const deny = [...new Set([toolName, ...asStringArray(config?.childToolDeny, 100)])]
-  const denySet = new Set(deny)
+  const base = Array.isArray(config?.childToolAllow) ? config.childToolAllow : DEFAULT_CHILD_TOOLS; const blocked = new Set([toolName, 'mcp__argo__argo_research'])
+  const deny = [...new Set([toolName, ...asStringArray(config?.childToolDeny, 100)])]; const denySet = new Set(deny)
   const allow = [...new Set(asStringArray(base, 100).filter(tool => !blocked.has(tool) && !denySet.has(tool)))]
   return { allow, deny }
 }
-
-/**
- * 面板可露出的 argo 环境变量开关（curated 白名单）。
- *
- * 选录标准：日常会开合的行为开关，语义单一、默认值在 argo 侧稳定；授权位
- * （ARGO_ALLOW_RECOMPUTE / ARGO_ALLOW_PRIVATE_URLS，argo 要求 expand=False
- * + strict=True）与路径/状态类内部变量（ARGO_STATE_DIR / ARGO_HOME /
- * ARGO_DAEMON 等）刻意不收——前者不该一键放行，后者改了会动摇凭证 seam 的
- * 解析前提。每个名字都在 argo 仓 scripts/ 有读取点，由
- * tests/test_dsh_plugin_env_gate.py 对拍，防白名单漂移成 Fiction。
- *
- * kind：bool=开关（值 0/1）、num=数字，str=字符串，list=名单（逗号或路径分隔符分隔，照 argo 原语义）。
- * def=argo 侧默认值（仅面板展示用，缺省即不写该行、由 argo 自己决定）。
- *
- * 开关文案一律写「正向行为」或「明确的关闭动作」，**不要再用 invert 反转**：
- * 历史 bug（2026-10-22）——`关闭搜索结果缓存` 配 invert 后，未配置时面板显示
- * 为「开」，点一下反而把 ARGO_NO_CACHE 写成 0，缓存始终没关掉。
- */
 export const ARGO_ENV_SPECS = Object.freeze([
   { name: 'ARGO_NO_CACHE', kind: 'bool', group: 'cache', def: false, zh: '测试模式（关闭结果缓存）', en: 'Test mode (disable result cache)', hintZh: '日常保持关闭：结果缓存 1 小时。改进 Skill/插件、需要看实时结果时再打开', hintEn: 'Off by default: results are cached for 1h. Enable only when developing the skill/plugin' },
   { name: 'ARGO_NUMBER_CROSSCHECK', kind: 'bool', group: 'cache', def: true, zh: '数值交叉校验', en: 'Number cross-check', hintZh: '对查询里的数值主张做跨源核对，默认开', hintEn: 'Cross-check numeric claims across sources, on by default' },
@@ -89,44 +52,27 @@ export const ARGO_ENV_SPECS = Object.freeze([
   { name: 'ARGO_ADMISSION_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '准入记忆 TTL（秒）', en: 'Admission memo TTL (s)', hintZh: '引擎准入状态记忆时长，默认 1；0 每次现查', hintEn: 'Admission memo window, default 1; 0 = always fresh' },
   { name: 'ARGO_CONFIG_STAMP_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '配置戳记忆 TTL（秒）', en: 'Config stamp memo TTL (s)', hintZh: '外部引擎扫描记忆时长，默认 1；0 每次现扫', hintEn: 'External engine scan memo window, default 1; 0 = always rescan' },
 ])
-
 export const ARGO_ENV_NAMES = new Set(ARGO_ENV_SPECS.map(spec => spec.name))
-
 export function parseArgoEnvLine(line) {
-  const eq = line.indexOf('=')
-  if (eq <= 0) return null
-  const name = line.slice(0, eq).trim()
-  const value = line.slice(eq + 1)
+  const eq = line.indexOf('='); if (eq <= 0) return null; const name = line.slice(0, eq).trim(); const value = line.slice(eq + 1)
   if (!CREDENTIAL_REF_PATTERN.test(name)) return null
   return { name, value }
 }
-
 export function argoEnvOverlay(config = activeConfig) {
   const overlay = {}
-  for (const entry of asStringArray(config?.argoEnv, 64)) {
-    const parsed = parseArgoEnvLine(entry)
-    if (parsed === null || !ARGO_ENV_NAMES.has(parsed.name)) continue
-    overlay[parsed.name] = parsed.value
-  }
+  for (const entry of asStringArray(config?.argoEnv, 64)) { const parsed = parseArgoEnvLine(entry); if (parsed === null || !ARGO_ENV_NAMES.has(parsed.name)) continue; overlay[parsed.name] = parsed.value }
   return overlay
 }
-
 export async function resolveArgoEnv(config, options = {}) {
-  const cfg = config ?? activeConfig
-  const overlay = argoEnvOverlay(cfg)
-  // 上限 64：默认名单由 sync_backends.py 派生全量 ref（2026-11-10 实测 26 个），
-  // 旧上限 20 会静默截断派生名单，靠后的引擎凭证又被挡在子进程外（issue #41 回归面）。
-  const refs = asStringArray(cfg?.keyRefs, 64)
+  const cfg = config ?? activeConfig; const overlay = argoEnvOverlay(cfg); const refs = asStringArray(cfg?.keyRefs, 64)
   if (refs.length > 0) {
     const provider = options.credentials ?? cfg?.credentials ?? hostCredentials
     if (provider !== undefined) {
       for (const ref of refs) {
         try {
           const resolved = await provider.resolve(ref)
-          if (typeof resolved?.value === "string" && resolved.value !== "") {
-            overlay[ref] = resolved.value
-          }
-        } catch { /* ignore */ }
+          if (typeof resolved?.value === "string" && resolved.value !== "") {overlay[ref] = resolved.value}
+        } catch {  }
       }
     }
   }

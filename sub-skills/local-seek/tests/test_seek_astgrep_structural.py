@@ -64,9 +64,7 @@ export class Derived extends Base {}
 
 class _FakeProc:
     def __init__(self, rc=0, stdout="", stderr=""):
-        self.returncode = rc
-        self.stdout = stdout
-        self.stderr = stderr
+        self.returncode = rc; self.stdout = stdout; self.stderr = stderr
 
 
 def _sg_json(path: str, line0: int, text: str) -> str:
@@ -85,24 +83,16 @@ class TestRuleTableContract(unittest.TestCase):
     def test_every_rule_has_required_fields(self):
         for key, rule in ss.STRUCTURAL_RULES.items():
             with self.subTest(rule=key):
-                self.assertIn("aliases", rule)
-                self.assertIn("patterns", rule)
-                self.assertIn("ast_scope", rule)
-                self.assertIn("ast_patterns", rule)
-                self.assertIn(rule["ast_scope"], ("none", "full", "partial"))
+                self.assertIn("aliases", rule); self.assertIn("patterns", rule); self.assertIn("ast_scope", rule); self.assertIn("ast_patterns", rule); self.assertIn(rule["ast_scope"], ("none", "full", "partial"))
                 if rule["ast_scope"] == "partial":
                     self.assertTrue(rule.get("why_rg"),
                                     f"{key} 是 partial 但没说 rg 兜什么缺口")
 
     def test_alias_lookup_is_idempotent(self):
-        self.assertEqual(ss.resolve_rule("裸except"), "bare-except")
-        self.assertEqual(ss.resolve_rule("空catch"), "empty-catch")
-        self.assertEqual(ss.resolve_rule("不存在语义"), None)
+        self.assertEqual(ss.resolve_rule("裸except"), "bare-except"); self.assertEqual(ss.resolve_rule("空catch"), "empty-catch"); self.assertEqual(ss.resolve_rule("不存在语义"), None)
 
     def test_unknown_rule_message_lists_available(self):
-        results, err = ss.structural_search("不存在语义", "/tmp", [], 5, False, 1.0)
-        self.assertEqual(results, [])
-        self.assertIn("可用：", err or "")
+        results, err = ss.structural_search("不存在语义", "/tmp", [], 5, False, 1.0); self.assertEqual(results, []); self.assertIn("可用：", err or "")
 
 
 class TestNormSignature(unittest.TestCase):
@@ -138,9 +128,7 @@ class TestParseStream(unittest.TestCase):
         self.assertEqual(rows, [("/tmp/a.py", 3, "def f():")])
 
     def test_multiline_snippet_is_truncated_to_first_line(self):
-        rows = ss._parse_stream(_sg_json("/tmp/b.js", 0, "try {\nx();\n}\n"))
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][2], "try {")
+        rows = ss._parse_stream(_sg_json("/tmp/b.js", 0, "try {\nx();\n}\n")); self.assertEqual(len(rows), 1); self.assertEqual(rows[0][2], "try {")
 
     def test_malformed_lines_are_skipped(self):
         out = "\n".join([
@@ -224,32 +212,24 @@ class TestFallbackChain(unittest.TestCase):
 
     def test_rg_fallback_when_no_astgrep(self):
         with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "a.py"
-            p.write_text(PY_SAMPLE, encoding="utf-8")
-            rule = ss.STRUCTURAL_RULES["bare-except"]
-            hits = ss.structural_search_rg(rule, d, [], 30, False, 1.0)
-            self.assertIsInstance(hits, list)
+            p = Path(d) / "a.py"; p.write_text(PY_SAMPLE, encoding="utf-8"); rule = ss.STRUCTURAL_RULES["bare-except"]; hits = ss.structural_search_rg(rule, d, [], 30, False, 1.0); self.assertIsInstance(hits, list)
 
     def test_unknown_rule_short_circuits_before_any_subprocess(self):
         seen = []
 
         def runner(cmd, timeout=None, **kw):
-            seen.append(cmd)
-            return _FakeProc()
+            seen.append(cmd); return _FakeProc()
 
-        ss.structural_search("不存在语义", "/tmp", [], 5, False, 1.0, runner=runner)
-        self.assertEqual(seen, [], "未知语义必须先报错，不该拉起子进程")
+        ss.structural_search("不存在语义", "/tmp", [], 5, False, 1.0, runner=runner); self.assertEqual(seen, [], "未知语义必须先报错，不该拉起子进程")
 
     def test_timeout_is_downpassed_to_runner(self):
         """超时预算必须下传——H2 后 MCP 进程内调用靠它防挂死单线程 executor。"""
         captured = {}
 
         def runner(cmd, timeout=None, **kw):
-            captured["timeout"] = timeout
-            return _FakeProc(rc=1, stdout="")
+            captured["timeout"] = timeout; return _FakeProc(rc=1, stdout="")
 
-        ss.structural_search("裸except", "/tmp", [], 5, False, 5.5, runner=runner)
-        self.assertEqual(captured.get("timeout"), 5.5)
+        ss.structural_search("裸except", "/tmp", [], 5, False, 5.5, runner=runner); self.assertEqual(captured.get("timeout"), 5.5)
 
     def test_none_returncode_from_runner_is_tolerated(self):
         """runner 返回 None（超时/不可执行）时不得抛异常。"""
@@ -275,16 +255,11 @@ class TestEndToEndIfToolPresent(unittest.TestCase):
                 "try:\n    pass\nexcept:\n    pass\n"
                 "try:\n    pass\nexcept ValueError:\n    pass\n",
                 encoding="utf-8")
-            hits, err = ss.structural_search("裸except", d, [], 10, False, 10.0)
-            self.assertIsNone(err)
-            self.assertEqual(len(hits), 1, hits)
+            hits, err = ss.structural_search("裸except", d, [], 10, False, 10.0); self.assertIsNone(err); self.assertEqual(len(hits), 1, hits)
 
     def test_function_def_finds_py_and_js(self):
         with tempfile.TemporaryDirectory() as d:
-            Path(d, "a.py").write_text(PY_SAMPLE, encoding="utf-8")
-            Path(d, "b.js").write_text(JS_SAMPLE, encoding="utf-8")
-            hits, err = ss.structural_search("function-def", d, [], 20, False, 10.0)
-            self.assertIsNone(err)
+            Path(d, "a.py").write_text(PY_SAMPLE, encoding="utf-8"); Path(d, "b.js").write_text(JS_SAMPLE, encoding="utf-8"); hits, err = ss.structural_search("function-def", d, [], 20, False, 10.0); self.assertIsNone(err)
             self.assertGreaterEqual(len(hits), 5, hits)
 
     def test_engine_label_reflects_backend(self):
@@ -295,9 +270,7 @@ class TestEndToEndIfToolPresent(unittest.TestCase):
             [sys.executable, str(proc_path), "裸except", "--structural",
              "--path", str(Path(__file__).resolve().parent)],
             capture_output=True, text=True, timeout=60)
-        first_line = out.stdout.splitlines()[0] if out.stdout else ""
-        backend = "astgrep-structural" if ss.sg_available() else "rg-structural"
-        self.assertIn(backend, first_line, first_line)
+        first_line = out.stdout.splitlines()[0] if out.stdout else ""; backend = "astgrep-structural" if ss.sg_available() else "rg-structural"; self.assertIn(backend, first_line, first_line)
 
     def test_full_scope_does_not_drop_non_keyword_ast_hits(self):
         """ast_scope=full 时，首行不含 _DEF_KEYWORDS 的合法命中不得被静默丢弃。"""
@@ -309,8 +282,7 @@ class TestEndToEndIfToolPresent(unittest.TestCase):
         }) + "\n"
 
         class _Proc:
-            returncode = 0
-            stdout = fake_stream
+            returncode = 0; stdout = fake_stream
 
         orig_resolve = ss._resolve_sg
         ss._resolve_sg = lambda: "/usr/bin/ast-grep"
@@ -322,9 +294,7 @@ class TestEndToEndIfToolPresent(unittest.TestCase):
         finally:
             ss._resolve_sg = orig_resolve
 
-        self.assertEqual(scope, "full")
-        self.assertEqual(len(hits), 1)
-        self.assertIn("eval(user_input)", hits[0][2])
+        self.assertEqual(scope, "full"); self.assertEqual(len(hits), 1); self.assertIn("eval(user_input)", hits[0][2])
 
     def test_structural_json_empty_and_error_return_valid_json(self):
         """--structural --json 在无匹配或未知规则时必须返回合法 JSON，不能吐纯文本。"""
@@ -336,19 +306,13 @@ class TestEndToEndIfToolPresent(unittest.TestCase):
                 [sys.executable, str(proc_path), "裸except", "--structural", "--path", d, "--json"],
                 capture_output=True, text=True, timeout=60,
             )
-            self.assertEqual(empty_res.returncode, 1)
-            empty_obj = _json.loads(empty_res.stdout)
-            self.assertEqual(empty_obj["count"], 0)
-            self.assertEqual(empty_obj["results"], [])
+            self.assertEqual(empty_res.returncode, 1); empty_obj = _json.loads(empty_res.stdout); self.assertEqual(empty_obj["count"], 0); self.assertEqual(empty_obj["results"], [])
 
             err_res = __import__("subprocess").run(
                 [sys.executable, str(proc_path), "不存在的规则", "--structural", "--path", d, "--json"],
                 capture_output=True, text=True, timeout=60,
             )
-            self.assertEqual(err_res.returncode, 1)
-            err_obj = _json.loads(err_res.stdout)
-            self.assertFalse(err_obj["ok"])
-            self.assertIn("error", err_obj)
+            self.assertEqual(err_res.returncode, 1); err_obj = _json.loads(err_res.stdout); self.assertFalse(err_obj["ok"]); self.assertIn("error", err_obj)
 
 
 def _write_foreign_sg(directory: Path) -> Path:
@@ -373,21 +337,15 @@ class TestForeignSgOnPath(unittest.TestCase):
     """PATH 上的 `sg` 若是别的程序，不得被当成 ast-grep 用。"""
 
     def setUp(self):
-        self.rg = shutil.which("rg")
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
-        _write_foreign_sg(self.dir)
+        self.rg = shutil.which("rg"); tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup); self.dir = Path(tmp.name); _write_foreign_sg(self.dir)
         parts = [str(self.dir)]
         if self.rg:
             parts.append(str(Path(self.rg).parent))
         patcher = unittest.mock.patch.dict(os.environ, {"PATH": os.pathsep.join(parts)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        patcher.start(); self.addCleanup(patcher.stop)
 
     def test_foreign_sg_is_not_ast_grep(self):
-        self.assertIsNone(ss._resolve_sg())
-        self.assertFalse(ss.sg_available())
+        self.assertIsNone(ss._resolve_sg()); self.assertFalse(ss.sg_available())
 
     def test_structural_search_falls_back_to_rg(self):
         if not self.rg:
@@ -396,25 +354,18 @@ class TestForeignSgOnPath(unittest.TestCase):
             "def ok():\n    pass\n\ntry:\n    pass\nexcept:\n    pass\n",
             encoding="utf-8",
         )
-        hits, err = ss.structural_search("裸except", str(self.dir), [], 10)
-        self.assertIsNone(err)
-        self.assertEqual(len(hits), 1, hits)
-        self.assertEqual(ss.describe_backend()["backend"], "rg-fallback")
+        hits, err = ss.structural_search("裸except", str(self.dir), [], 10); self.assertIsNone(err); self.assertEqual(len(hits), 1, hits); self.assertEqual(ss.describe_backend()["backend"], "rg-fallback")
 
     def test_valid_ast_grep_is_selected_even_with_foreign_sg_and_reverified_on_change(self):
         if os.name == "nt":
             self.skipTest("POSIX sh stub test")
         ast_bin = self.dir / "ast-grep"
         ast_bin.write_text("#!/bin/sh\necho 'ast-grep 0.51.3'\n", encoding="utf-8")
-        ast_bin.chmod(0o755)
-        self.assertEqual(ss._resolve_sg(), str(ast_bin))
-        self.assertTrue(ss.sg_available())
+        ast_bin.chmod(0o755); self.assertEqual(ss._resolve_sg(), str(ast_bin)); self.assertTrue(ss.sg_available())
 
         # 同路径替换为非 ast-grep 内容（size 变化），不得命中陈旧缓存
         ast_bin.write_text("#!/bin/sh\necho 'something else entirely' >&2\nexit 1\n", encoding="utf-8")
-        ast_bin.chmod(0o755)
-        self.assertIsNone(ss._resolve_sg())
-        self.assertFalse(ss.sg_available())
+        ast_bin.chmod(0o755); self.assertIsNone(ss._resolve_sg()); self.assertFalse(ss.sg_available())
 
 
 if __name__ == "__main__":

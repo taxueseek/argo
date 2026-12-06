@@ -47,15 +47,8 @@ HARD_LIMIT = 1000
 # `git log -p -- tests/test_module_size_gate.py` 查，不再堆在这里
 #（2026-11-08 前说明文字两周从 10.6k 字涨到 14.3k 字，清单本身成了流水账）。
 GRANDFATHERED: dict[str, tuple[int, str]] = {
-    "scripts/engines_builders_cn.py": (2089, "中文源构建器，itotii/toutiao_hot/bilibili_hot/weibo_hot/douyin_hot 转声明式 YAML 净瘦身 194 行"),
-    "scripts/engines_builders_batch9.py": (1263, "批次九源构建器，方案 A 归一 + 共用 engines_http 净瘦身 94 行"),
-    "scripts/engines_builders_tech.py": (1168, "技术社区源构建器，方案 A 归一 + 共用 lazy_logger 净瘦身 112 行"),
-    "scripts/fetch_v3.py": (1792, "抓取降级链集中编排各级顺序与超时预算；专用 URL 分发见 fetch_dispatch，CLI 输出格式见 fetch_cli_output；2026-12-05 收紧 -6：删全仓零引用的 _is_wechat_article_url（微信分流判定的活实现是函数内的行内判定）"),
-    "scripts/engines_base.py": (1470, "引擎基类、HTTP 出口与声明式输出映射共用此模块；1f8ac52 逐条解链预算闸 +11 行；2026-12-01 +9：HTTP 失败响应体进归因寄存器前过内容安全门禁，检测判定复用 content_security.body_is_hostile（fail-closed）"),
-    "scripts/cache.py": (1389, "存储实现与门面；2026-11-20 收紧 -1：提取 _copy_hit 并给 _read_many 补浅拷贝、60s 节流 accessed_at、复用 set 连接；2026-11-30 +14：combo 缓存键接策略指纹（维度实现外置 cache_key_vdom.combo_policy_stamp），cache.py 只留键拼装与软命中校验"),
-    "scripts/job.py": (1150, "招聘多平台聚合，各平台解析各成一段（数据表性质）"),
-    "sub-skills/local-seek/scripts/seek.py": (1931, "本机检索 CLI 入口与多引擎后端；2026-11-28 纳入体积棘轮（补齐 sub-skills 盲区）"),
-    "sub-skills/local-search/search_v3.py": (1118, "本地零成本聚合检索管线；2026-11-28 纳入体积棘轮（补齐 sub-skills 盲区）"),
+    "scripts/engines_builders_cn.py": (1010, "中文源构建器（瘦身收紧）"),
+    "scripts/fetch_v3.py": (1137, "抓取降级链集中编排（瘦身收紧）"),
 }
 
 
