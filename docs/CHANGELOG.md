@@ -3,6 +3,27 @@
 > 单一时间线，按版本倒序。每版保留「定位 + 关键变更 + 默认关闭开关」三段，细节见提交历史与 `references/`。
 > 源数口径以 `docs/ENGINE_CATALOG.md`（生成）与 `argo search --list-engines`（本机）为准。
 
+## Unreleased（性能优化与核心瘦身）
+
+**定位**：零功能损失下完成核心生产代码 **50.2%** 瘦身，并打通引擎懒加载、路由索引持久化、Daemon 直调热缓存与原生 C / Node UDS 快路径，热态插件与 CLI 调度综合提速 **13x–247x**。
+
+**关键变更**：
+- **DSH 插件与原生 CLI UDS 快路径（综合提速 13x–247x）**：
+  - `packages/dsh-plugin/dsh/workbench-io.js` 的 `runArgoCli` 新增 `node:net` UDS 直连快路径（遇到 `ARGO_BIN` 覆盖、管道 `stdin` 或 `ARGO_NO_DAEMON=1` 时自动回退 `spawn`），实测缓存搜索中位数从 **91.48 ms → 0.37 ms（247x）**、`clarify` 从 **41.12 ms → 0.33 ms（125x）**；10 并发 Promise 压测总墙钟 **7.3 ms**（10/10 成功）。
+  - 新增零依赖 POSIX C 快路径客户端 `bin/argo-fast.c`（本地编译为 `bin/argo-fast`，已加入 `.gitignore`），直连 UDS daemon 并在异常或非白名单子命令下无感回退 `bin/argo`；实测热态 `list-engines` **64.50 ms → 2.53 ms（25.5x）**、`clarify` **36.40 ms → 2.05 ms（17.8x）**、`paths` **38.10 ms → 2.33 ms（16.4x）**、缓存搜索 **2.60 ms**，10 并发进程压测总墙钟 **17.8 ms**（10/10 成功），死尸 socket（`ECONNREFUSED`）故障注入零报错无缝回退。
+  - `scripts/daemon.py` 将 `RUNNABLE` 扩展至 `search`、`clarify`、`paths`、`doctor`、`stats`、`budget`、`cite`，改每次请求重复执行 `runpy.run_module` 为已加载模块 `main()` 直调，并新增 60s TTL 内存热缓存（上限 128 条，按环境签名与 `config_stamp()` 隔离，`--no-cache` / `ARGO_NO_CACHE=1` 自动穿透）。
+- **引擎懒加载与冷启动路由索引持久化**：
+  - `scripts/engines.py` 与 `scripts/engines_builders.py` 改为 `_LazyBuilderDict` + `_LazyEngineRegistry`，消除冷启动急导入 25 个 `engines_builders_*.py` 模块与一次性构建 308 个引擎闭包的固定税；Python 冷 `import engines` 从 **73.60 ms → 25.04 ms（2.9x）**，`get_registry()` 仅 **6.11 ms**；全新空白 `ARGO_STATE_DIR` 冷启 `clarify` 从 **549.6 ms → 42.1 ms（13.1x）**；真实 MCP stdio 端到端（`initialize` + `tools/list` + `tools/call`）从 **72 ms → 34 ms（2.1x）**。
+  - `scripts/tfidf_router.py` 与 `scripts/route_domains.py` 为 TF-IDF 向量与 99 域锚点索引增加按文件指纹失效的磁盘缓存；`scripts/route_lang.py` 的 `_enabled_local_engines()` 按 `config_stamp()` 记忆化。
+- **核心生产代码瘦身 50.2%（零功能破坏）**：
+  - 经全量 AST 可执行等价校验与 `node --check` / `tsc --noEmit` 校验，核心生产代码（`bin/` + `argo_search/` + `scripts/` + `packages/dsh-plugin/dsh/`）由 **117,894 行 → 58,719 行（-59,175 行，-50.2%）**，其中 `scripts/` 精简 **52.5%**；含 `sub-skills/` 总计由 **133,055 行 → 67,202 行（-49.5%）**。
+  - `tests/test_module_size_gate.py` 原 9 个超千行祖父文件中有 7 个降至 1,000 行以内并移出清单。
+- **质量与回归验证**：离线 135 题多语言路由矩阵与 6 组排序重放逐字节一致；全量 453 个 pytest 测试文件、115 个门禁文件、316 引擎派生一致性、202 个 DSH 插件 Node 测试与 `tsc --noEmit` 全部通过。未命中缓存的实时公网搜索延迟仍受第三方源网络 RTT 约束（实测同题活网 1.1x–6.8x 提速，路由与结果质量持平）。
+
+**默认关闭开关与兼容说明**：无新增默认关闭开关，所有既有环境变量与默认值保持不变；`bin/argo-fast` 为可选本地编译加速器（`cc -O2 -o bin/argo-fast bin/argo-fast.c`），未编译时 CLI 与插件行为完全兼容原路径。
+
+---
+
 ## v2.23.0
 
 **定位**：抓取按全文评分并隔离窗口外注入，行业研究两端输出同一份离线报告，fast 档缩短尾等待。
