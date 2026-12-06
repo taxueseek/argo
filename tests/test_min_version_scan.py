@@ -204,7 +204,7 @@ class TestSelfConsistency(unittest.TestCase):
     def test_repo_source_is_scannable_as_text(self):
         """元用例：扫描器本身必须能被目标版本解析，否则它守护别人时自己先崩。"""
         self.assertEqual(mvs.scan_text(
-            (ROOT / "scripts" / "min_version_scan.py").read_text(encoding="utf-8"),
+            (ROOT / "tools" / "lint" / "min_version_scan.py").read_text(encoding="utf-8"),
             (3, 9)), [])
 
 
