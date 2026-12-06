@@ -114,6 +114,7 @@ tests/test_smart_inference.py
 tests/test_source_discovery.py
 tests/test_source_independence_gate.py
 tests/test_source_lifecycle.py
+tests/test_source_selection_1026.py
 tests/test_spec_contracts.py
 tests/test_state_literal_drift.py
 tests/test_state_machines_plan_b.py

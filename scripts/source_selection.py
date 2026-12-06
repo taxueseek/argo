@@ -179,8 +179,23 @@ _INTENT_PRIOR_BOOST: dict[str, dict[str, float]] = {
     "social": {"anysearch": 0.05},
 }
 
-# 有 ≥3 条自适应样本时，先验与自适应分各占一半；否则先验做主。
-_ADAPTIVE_BLEND_SAMPLES = 3
+# 先验伪计数强度 K：样本数 n 等于 K 时，先验与实测各占一半权重。
+# 取代原「samples >= 3 才混合 + 固定 0.4/0.6」两段式（2026-12-06）：
+#   - 原式在 n=2→3 处不连续：纯先验 1.0 突变成 0.4×先验 + 0.6×实测，
+#     一个源刚攒到第 3 条样本，权重就跳 0.6；
+#   - 原式对 10 条与 1000 条样本给同样的 0.6 权重，样本再多也不向实测收敛。
+_PRIOR_STRENGTH = 3.0
+
+
+def _shrunk_weight(prior: float, score: float, samples: int) -> float:
+    """先验伪计数收缩：weight = (先验×K + 实测×n) / (K + n)。
+
+    n=0 退化为纯先验（冷启动由实测先验表做主，不被自适应默认分 0.5 稀释）；
+    n=K 时两者等权；n 增大时单调收敛到实测分。无分支、无阈值、无魔法权重。
+    """
+    n = max(0, int(samples or 0))
+    s = min(1.0, max(0.0, float(score)))
+    return (float(prior) * _PRIOR_STRENGTH + s * n) / (_PRIOR_STRENGTH + n)
 
 
 def _prior_for(engine: str, lang: str,
@@ -314,7 +329,11 @@ def rank_general_candidates(
     intents: list[str] | tuple[str, ...] | None = None,
     score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None,
 ) -> list[str]:
-    """按「先验 × 自适应 × 用途 × (语言/意图分化)」排序通用候选源。
+    """按「先验收缩 × 用途 × (语言/意图分化)」排序通用候选源。
+
+    先验与自适应分用伪计数收缩合成一个权重（见 `_shrunk_weight`），不是相乘：
+    相乘会让「高先验但已证实失败」的源永远压住健康源（实测反例：先验 1.0、
+    自适应 0 的源乘出来 0.5，仍高于先验 0.5、自适应 0.5 的健康源）。
 
     `score_fn(engine, domain, lang, purpose) -> (score, samples)` 可注入，
     测试用假学习器即可确定性断言，不依赖本机 adaptive.db 的时点数据。
@@ -340,13 +359,7 @@ def rank_general_candidates(
                 engine, "general_search", lang, purpose)
         except Exception:
             adaptive_score, samples = 0.5, 0
-        if samples >= _ADAPTIVE_BLEND_SAMPLES:
-            # 有样本时自适应占 6 成：先验是冷启动种子，不能让「高先验但已
-            # 证实失败」的源靠乘法永远压住健康源（实测反例：先验 1.0、
-            # 自适应 0 的源乘出来 0.5，仍高于先验 0.5、自适应 0.5 的健康源）。
-            weight = 0.4 * prior + 0.6 * min(1.0, float(adaptive_score))
-        else:
-            weight = prior
+        weight = _shrunk_weight(prior, adaptive_score, samples)
         # 层级先于分数：覆盖太薄 / 语言错配的源，即便更快更高分也排到
         # 合格源之后（分数在层内仍然说了算）。idx 取负：同分保持候选池
         # 原顺序（稳定排序，便于 A/B 复现）。

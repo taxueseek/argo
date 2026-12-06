@@ -234,3 +234,56 @@ class TestCoverageFloorAndLanguageGate(unittest.TestCase):
         )
         self.assertEqual(base[0], "firecrawl", base)
         self.assertEqual(news[0], "anysearch", news)
+
+
+class TestShrunkWeightContract(unittest.TestCase):
+    """先验伪计数收缩取代「samples>=3 才混合 + 固定 0.4/0.6」两段式。
+
+    回退测试：把 0.4/0.6 两段式放回 `_shrunk_weight` 的位置，本类必须挂。
+    旧式在 n=2→3 处一步跳 0.6（纯先验 1.0 → 0.4×1.0 + 0.6×0 = 0.4），
+    且对 10 条与 1000 条样本给同样的 0.6 权重，样本再多也不向实测收敛。
+    """
+
+    def test_no_samples_is_pure_prior(self):
+        self.assertEqual(source_selection._shrunk_weight(0.9, 0.5, 0), 0.9)
+
+    def test_weight_is_continuous_in_sample_count(self):
+        steps = [
+            abs(source_selection._shrunk_weight(1.0, 0.0, n + 1)
+                - source_selection._shrunk_weight(1.0, 0.0, n))
+            for n in range(0, 6)
+        ]
+        self.assertLessEqual(max(steps), 0.3,
+                             f"权重随样本数出现跳变（旧两段式在 n=2→3 跳 0.6）：{steps}")
+
+    def test_weight_converges_to_measured_score(self):
+        self.assertAlmostEqual(
+            source_selection._shrunk_weight(1.0, 0.0, 3000), 0.0, places=2)
+        self.assertAlmostEqual(
+            source_selection._shrunk_weight(0.0, 1.0, 3000), 1.0, places=2)
+
+    def test_weight_monotonic_in_score_and_samples(self):
+        self.assertLess(source_selection._shrunk_weight(0.5, 0.2, 10),
+                        source_selection._shrunk_weight(0.5, 0.8, 10))
+        self.assertLess(source_selection._shrunk_weight(0.9, 0.1, 50),
+                        source_selection._shrunk_weight(0.9, 0.1, 5))
+
+    def test_equal_weight_at_prior_strength(self):
+        self.assertAlmostEqual(
+            source_selection._shrunk_weight(1.0, 0.0, 3), 0.5, places=6)
+
+    def test_ranking_keeps_cold_start_and_flips_with_data(self):
+        cold = rank_general_candidates(
+            _POOL, enabled=set(_POOL), mode="auto", depth="fast",
+            context="search", score_fn=lambda *a: (0.5, 0))
+        self.assertEqual(cold[0], "yuanbao")
+
+        def score_fn(engine, _d, _l, _p):
+            return {"yuanbao": (0.0, 40), "parallel_free": (1.0, 40)}.get(
+                engine, (0.5, 0))
+
+        warm = rank_general_candidates(
+            _POOL, enabled=set(_POOL), mode="auto", depth="fast",
+            context="search", score_fn=score_fn)
+        self.assertLess(warm.index("parallel_free"), warm.index("yuanbao"),
+                        "40 条样本证实失败的高先验源必须让位")
