@@ -121,7 +121,14 @@ class TestRunLocalSeekGuard(unittest.TestCase):
         与扫全盘有本质区别；若 home 混进候选，22.6 s 事故原样复发。
         """
         home = os.path.realpath(os.path.expanduser("~"))
-        roots = ls._candidate_targeted_roots()
+        notes = os.path.join(home, "notes")
+        env = {key: "" for key in (
+            "ARGO_LOCAL_SEEK_ROOTS", "WORKSPACE", "PROJECT_DIR", "CI_PROJECT_DIR")}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(ls, "_CACHED_TARGETED_ROOTS", None), \
+             mock.patch("os.path.isdir", side_effect=lambda path: path in (home, notes)):
+            roots = ls._candidate_targeted_roots()
+        self.assertEqual(roots, [notes])
         self.assertNotIn(home, roots,
                          "home 本身不得出现在候选根（扫全盘 = 22.6s 事故）")
         for r in roots:

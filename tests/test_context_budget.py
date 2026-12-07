@@ -112,8 +112,8 @@ class TestSerializedSizeBudget(unittest.TestCase):
                              f"5 条结果的 candidates 视图 {n} B，超预算 {BUDGET_CANDIDATES_BYTES} B")
 
     def test_skill_md_within_budget(self):
-        """常驻文档预算：SKILL.md 是技能触发即注入的部分，按字节守。"""
-        n = (ROOT / "SKILL.md").stat().st_size
+        """常驻文档预算：按 UTF-8 字节守，换行统一为 LF。"""
+        n = len((ROOT / "SKILL.md").read_bytes().replace(b"\r\n", b"\n"))
         self.assertLessEqual(n, BUDGET_SKILL_MD_BYTES,
                              f"SKILL.md {n} B 超预算 {BUDGET_SKILL_MD_BYTES} B——"
                              "常驻内容请挪到 references/（按需读取）")
@@ -123,7 +123,7 @@ class TestSerializedSizeBudget(unittest.TestCase):
         for rel, budget in BUDGET_SUBSKILL_MD_BYTES.items():
             p = ROOT / rel
             self.assertTrue(p.exists(), f"{rel} 不存在——预算表过期了")
-            n = p.stat().st_size
+            n = len(p.read_bytes().replace(b"\r\n", b"\n"))
             if n > budget:
                 over.append(f"{rel}: {n} B > {budget} B")
         self.assertFalse(over, (

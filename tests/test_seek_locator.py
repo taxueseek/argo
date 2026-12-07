@@ -45,7 +45,7 @@ class TestSeekLocator(unittest.TestCase):
     def test_default_resolves_bundled(self):
         # 打包子技能存在（仓库标准装法），默认命中该路径。
         r = seek_locator.resolve_seek_py()
-        self.assertTrue(r.endswith("sub-skills/local-seek/scripts/seek.py"))
+        self.assertTrue(Path(r).as_posix().endswith("sub-skills/local-seek/scripts/seek.py"))
         self.assertTrue(Path(r).is_file())
 
     def test_env_override_takes_priority(self):

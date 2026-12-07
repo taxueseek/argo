@@ -103,5 +103,5 @@ def test_direct_credential_env_reads_stay_in_allowlist():
             for match in re.finditer(r"os\.(?:environ\.get|getenv)\(['\"]([A-Z][A-Z0-9_]+)", text):
                 name = match.group(1)
                 if any(token in name for token in ("KEY", "TOKEN", "SECRET", "PASSWORD", "COOKIE")):
-                    hits.append((str(path.relative_to(ROOT)), name))
+                    hits.append((path.relative_to(ROOT).as_posix(), name))
     assert {path for path, _ in hits} <= allowed, hits

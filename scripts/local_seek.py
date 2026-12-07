@@ -136,7 +136,7 @@ def _candidate_targeted_roots() -> list[str]:
     if (_CACHED_TARGETED_ROOTS is not None and _CACHED_TARGETED_ROOTS[0] == env_key and time.time() - _CACHED_TARGETED_ROOTS[1] < _TARGETED_ROOTS_CACHE_TTL_S): return list(_CACHED_TARGETED_ROOTS[2])
     raw = env_key[0].strip()
     if raw:
-        cands = [p for p in re.split(r"[:;]", raw) if p.strip()]
+        cands = [p for p in raw.split(os.pathsep) if p.strip()]
         valid_roots = [c for c in cands if os.path.isdir(c) and not _is_own_install_root(c) and not _is_broad_local_root(c)]; _CACHED_TARGETED_ROOTS = (env_key, time.time(), list(valid_roots)); return valid_roots
     cands: list[str] = []
     for env_var in ("WORKSPACE", "PROJECT_DIR", "CI_PROJECT_DIR"):

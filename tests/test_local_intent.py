@@ -135,6 +135,34 @@ def test_public_queries_with_brackets_and_warning_do_not_trigger_local():
             None, "fast", query, "weather_query") is False, query
 
 
+@pytest.mark.parametrize("separator,roots", [
+    (";", [r"C:\projects\alpha", r"D:\notes\beta"]),
+    (":", ["/projects/alpha;archive", "/notes/beta"]),
+])
+def test_candidate_roots_platform_separator_and_cache(monkeypatch, separator, roots):
+    """路径列表按平台分隔，缓存返回副本并在显式根变动时刷新。"""
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(local_seek.os, "pathsep", separator)
+    monkeypatch.setattr(local_seek, "_CACHED_TARGETED_ROOTS", None)
+    isdir = Mock(side_effect=lambda path: path in roots)
+    monkeypatch.setattr(local_seek.os.path, "isdir", isdir)
+    monkeypatch.setattr(local_seek, "_is_own_install_root", lambda path: False)
+    monkeypatch.setattr(local_seek, "_is_broad_local_root", lambda path: False)
+    monkeypatch.setenv("ARGO_LOCAL_SEEK_ROOTS", separator.join(roots))
+
+    first = local_seek._candidate_targeted_roots()
+    assert first == roots
+    assert isdir.call_count == len(roots)
+    first.clear()
+    assert local_seek._candidate_targeted_roots() == roots
+    assert isdir.call_count == len(roots), "缓存命中时不应重新探测目录"
+
+    monkeypatch.setenv("ARGO_LOCAL_SEEK_ROOTS", roots[1])
+    assert local_seek._candidate_targeted_roots() == roots[1:]
+    assert isdir.call_count == len(roots) + 1
+
+
 def test_candidate_roots_cache_and_env_invalidation(monkeypatch, tmp_path):
     """候选目录缓存生效且在 ARGO_LOCAL_SEEK_ROOTS 变动时自动失效重新计算。"""
     d1, d2 = tmp_path / "c1", tmp_path / "c2"
@@ -160,10 +188,12 @@ def test_candidate_roots_cache_expires_after_ttl(monkeypatch, tmp_path):
     """
     fake_home = tmp_path / "home"
     fake_home.mkdir()
-    monkeypatch.setenv("HOME", str(fake_home))
+    expanduser = local_seek.os.path.expanduser
+    monkeypatch.setattr(local_seek.os.path, "expanduser",
+                        lambda path: str(fake_home) if path == "~" else expanduser(path))
     for v in ("ARGO_LOCAL_SEEK_ROOTS", "WORKSPACE", "PROJECT_DIR", "CI_PROJECT_DIR"):
         monkeypatch.delenv(v, raising=False)
-    local_seek._CACHED_TARGETED_ROOTS = None
+    monkeypatch.setattr(local_seek, "_CACHED_TARGETED_ROOTS", None)
 
     notes = fake_home / "notes"
     notes.mkdir()
