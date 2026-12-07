@@ -382,6 +382,7 @@ def test_mcp_stdio_exchange_shares_remaining_budget(monkeypatch):
         "stdin": io.StringIO(),
         "stdout": os.fdopen(r_fd, "rb", buffering=0),
     })()
+    ch._start_reader()
     try:
         t0 = time.monotonic()
         with eb.bind_budget(0.12), pytest.raises(TimeoutError):
@@ -389,8 +390,10 @@ def test_mcp_stdio_exchange_shares_remaining_budget(monkeypatch):
         # 修复前每次 _exchange 都拿满 self._timeout=5s，这里会等满 5s
         assert time.monotonic() - t0 < 0.4
     finally:
-        ch._proc.stdout.close()
         os.close(w_fd)
+        ch._reader.join(timeout=1.0)
+        ch._proc.stdout.close()
+        assert not ch._reader.is_alive()
 
 
 # ── 9. 解链与反搜图直连纳入预算（2026-11-30 复核）────────────────────────────

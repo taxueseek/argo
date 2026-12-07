@@ -148,6 +148,7 @@ function findUvCommand(options) {
 function ensureManagedUvVenv(uvCmd, options = {}) {
   const env = options.env || process.env; const platform = options.platform || process.platform; const repoRoot = options.repoRoot || REPO_ROOT; const existsSync = options.existsSync || fs.existsSync;
   const readFileSync = options.readFileSync || fs.readFileSync;
+  const mkdirSync = options.mkdirSync || fs.mkdirSync;
   const rmSync = options.rmSync || ((p) => fs.rmSync(p, { recursive: true, force: true }));
   const runSync = options.runSync || ((cmd, args, timeout) => spawnSync(cmd, args, {env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout, windowsHide: true,}));
   if (env.ARGO_NO_MANAGED_VENV === '1') return null; const venvDir = path.join(getDefaultCacheRoot(env, platform), 'uv-venv'); const venvPy = getManagedVenvPythonPath(env, platform);
@@ -155,7 +156,7 @@ function ensureManagedUvVenv(uvCmd, options = {}) {
     return { command: venvPy, tier: 'fast', created: false };
   }
   const profile = (env.ARGO_PROFILE || 'fast').toLowerCase(); const venvTimeout = Number(env.ARGO_UV_BOOTSTRAP_TIMEOUT_MS) || 45000; const fastTimeout = Number(env.ARGO_UV_FAST_TIMEOUT_MS) || 25000;
-  try {fs.mkdirSync(path.dirname(venvDir), {recursive: true});} catch (_) {return null;}
+  try {mkdirSync(path.dirname(venvDir), {recursive: true});} catch (_) {return null;}
   const preferred = options.preferredPython || getPreferredPythonVersion(repoRoot, readFileSync); const pyChain = [];
   for (const v of [preferred, '3.12', '>=3.9']) { if (v && !pyChain.includes(v)) pyChain.push(v); }
   const tryCreateVenv = (pySpec) => {

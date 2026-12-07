@@ -185,6 +185,7 @@ export function createMcpConnection(options) {
           ...(winShell ? { shell: true } : {}),
         })
         proc.on('error', () => close()); proc.on('exit', () => close())
+        proc.stdin.on('error', () => close())
         proc.stderr.on('data', () => {  })
         proc.stdout.setEncoding('utf8')
         proc.stdout.on('data', (chunk) => {

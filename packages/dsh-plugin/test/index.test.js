@@ -915,7 +915,9 @@ test('resolveArgoEnv: resolves host credential refs into the child env', async (
   }
   const env = await resolveArgoEnv({ keyRefs: ['DEEPSEEK_API_KEY'] }, { credentials: fake })
   assert.equal(env.DEEPSEEK_API_KEY, 'sk-host')
-  assert.equal(env.PATH, process.env.PATH, '整份 env 继承，不是只带密钥的裸对象')
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key !== 'DEEPSEEK_API_KEY') assert.equal(env[key], value, `inherited environment: ${key}`)
+  }
 })
 
 test('resolveArgoEnv: the credential service wins over the process env (file layer)', async () => {
@@ -1929,5 +1931,41 @@ test('buildFollowUpPlan: prioritizes failed tracks then reported gaps, empty whe
     { track: { id: 'b', title: 'B', question: 'qb' }, error: 'cancelled_straggler' },
   ], 2)
   assert.deepEqual(plan.map(t => t.id), ['b-followup', 'a-gap'])
+})
+
+test('pool: asynchronous stdin EPIPE rejects pending requests and evicts the connection', async (t) => {
+  const { default: childProcess } = await import('node:child_process')
+  const { syncBuiltinESMExports } = await import('node:module')
+  const { acquireMcp, mcpPool } = await import('../dsh/runner.js')
+  for (const operation of ['request', 'notify']) {
+    await t.test(operation, async () => {
+      stubEnv({ ARGO_STUB_DELAY_MS: '2000' })
+      const originalSpawn = childProcess.spawn
+      let child
+      let conn
+      childProcess.spawn = (...args) => { child = originalSpawn(...args); return child }
+      syncBuiltinESMExports()
+      try {
+        conn = await acquireMcp({ command: process.execPath, args: [STUB_SERVER], idleMs: 0, initMs: 5000 })
+        await new Promise(resolve => setImmediate(resolve))
+        const pending = conn.request('tools/call', { name: 'argo_search', arguments: {} }, 1000)
+        const rejected = assert.rejects(pending, /argo MCP connection closed/)
+        if (operation === 'notify') await new Promise(resolve => setImmediate(resolve))
+        child.stdin._write = (_chunk, _encoding, callback) => {
+          setImmediate(() => callback(Object.assign(new Error('test broken pipe'), { code: 'EPIPE' })))
+        }
+        if (operation === 'notify') conn.notify('notifications/test', {})
+        await rejected
+        assert.equal(conn.load(), 0)
+        assert.equal(mcpPool.includes(conn), false)
+        assert.equal(child.killed, true)
+        assert.doesNotThrow(() => child.stdin.emit('error', Object.assign(new Error('late pipe error'), { code: 'EPIPE' })))
+      } finally {
+        conn?.close()
+        childProcess.spawn = originalSpawn
+        syncBuiltinESMExports()
+      }
+    })
+  }
 })
 

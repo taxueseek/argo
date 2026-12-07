@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -88,6 +89,115 @@ class StdioTransportTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         # 服务端回显：q="测试查询"，perPage=7（int 而非字符串 "7"）
         self.assertEqual(rows[0]["title"], "Stdio 命中")
+
+    def test_stdio_frames_filter_and_preserve_utf8(self):
+        """真实 pipe 的分片、多帧、通知和错 id 共用请求截止期。"""
+        from engines_mcp import _StdioChannel
+
+        server = r'''
+import json, os, sys, time
+for line in sys.stdin:
+    req = json.loads(line)
+    data = ('\nnot-json\n[]\n'
+            + json.dumps({'method': 'notifications/progress'}) + '\n'
+            + json.dumps({'id': -1, 'result': 'wrong'}) + '\n'
+            + json.dumps({'id': req['id'], 'result': '中文'}, ensure_ascii=False)
+            + '\n').encode('utf-8')
+    split = data.index('中'.encode('utf-8')) + 1
+    os.write(sys.stdout.fileno(), data[:split])
+    time.sleep(0.02)
+    os.write(sys.stdout.fileno(), data[split:])
+'''
+        ch = _StdioChannel([sys.executable, '-X', 'utf8', '-c', server], {}, 2.0)
+        self.addCleanup(ch.close)
+        for request_id in (1, 2):
+            obj = ch._exchange({'id': request_id, 'method': 'tools/call'}, notify=False)
+            self.assertEqual(obj, {'id': request_id, 'result': '中文'})
+
+    def test_stdio_unrelated_frames_do_not_extend_deadline(self):
+        from engines_mcp import _StdioChannel
+
+        server = r'''
+import sys, time
+sys.stdin.readline()
+for _ in range(100):
+    print('{"method":"notifications/progress"}\n{"id":-1,"result":{}}', flush=True)
+    time.sleep(0.01)
+'''
+        ch = _StdioChannel([sys.executable, '-c', server], {}, 0.15)
+        self.addCleanup(ch.close)
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            ch._exchange({'id': 1, 'method': 'tools/call'}, notify=False)
+        self.assertLess(time.monotonic() - started, 0.6)
+
+    def test_stdio_close_releases_pipe_inherited_by_descendant(self):
+        from engines_mcp import _StdioChannel
+
+        server = r'''
+import json, subprocess, sys, time
+req = json.loads(sys.stdin.readline())
+subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)'],
+                 stdout=sys.stdout, stderr=sys.stderr)
+print(json.dumps({'id': req['id'], 'result': {}}), flush=True)
+time.sleep(10)
+'''
+        ch = _StdioChannel([sys.executable, '-c', server], {}, 2.0)
+        self.addCleanup(ch.close)
+        self.assertEqual(ch._exchange({'id': 1, 'method': 'tools/list'}, notify=False),
+                         {'id': 1, 'result': {}})
+        started = time.monotonic()
+        ch.close()
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertFalse(ch._reader.is_alive())
+        self.assertTrue(ch._proc.stdin.closed and ch._proc.stdout.closed)
+
+    def test_stdio_close_cancels_reader_with_full_queue(self):
+        from engines_mcp import _StdioChannel
+
+        server = "import os, sys; data = b'x' * 65536\nwhile True: os.write(sys.stdout.fileno(), data)"
+        ch = _StdioChannel([sys.executable, '-c', server], {}, 2.0)
+        self.addCleanup(ch.close)
+        deadline = time.monotonic() + 2.0
+        while not ch._read_queue.full() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(ch._read_queue.full())
+        started = time.monotonic()
+        ch.close()
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertFalse(ch._reader.is_alive())
+        self.assertTrue(ch._proc.stdin.closed and ch._proc.stdout.closed)
+
+    def test_stdio_reader_error_reaches_caller(self):
+        from unittest.mock import patch
+        from engines_mcp import _StdioChannel
+
+        import io
+        import os
+
+        ch = _StdioChannel.__new__(_StdioChannel)
+        ch._timeout = 2.0
+        ch._read_buffer = bytearray()
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, b'x')
+        os.close(write_fd)
+        with os.fdopen(read_fd, 'rb', buffering=0) as stdout, \
+                patch('engines_mcp.os.read', side_effect=OSError('pipe read failed')):
+            ch._proc = type('P', (), {'stdin': io.StringIO(), 'stdout': stdout})()
+            ch._start_reader()
+            ch._reader.join(timeout=1.0)
+        self.assertFalse(ch._reader.is_alive())
+        with self.assertRaisesRegex(OSError, 'pipe read failed'):
+            ch._exchange({'id': 1, 'method': 'tools/call'}, notify=False)
+
+    def test_stdio_eof_accepts_final_frame_without_newline(self):
+        from engines_mcp import _StdioChannel
+
+        server = "import sys; sys.stdin.readline(); sys.stdout.write('{\"id\":1,\"result\":{}}')"
+        ch = _StdioChannel([sys.executable, '-c', server], {}, 2.0)
+        self.addCleanup(ch.close)
+        self.assertEqual(ch._exchange({'id': 1, 'method': 'tools/list'}, notify=False),
+                         {'id': 1, 'result': {}})
 
     def test_builder_requires_command(self):
         bad = dict(self.spec)

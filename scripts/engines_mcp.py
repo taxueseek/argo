@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """engines_mcp.py — MCP 通用连接器适配器（spec type: mcp）。"""
 from __future__ import annotations
-import json, os, re, select, subprocess, time, urllib.error, urllib.request
+import json, os, queue, re, select, subprocess, threading, time, urllib.error, urllib.request
 from typing import Any
 from engine_env import allowed_placeholders_for, build_child_env
 from engine_budget import (BudgetExhausted, clamp_timeout as _clamp_timeout, remaining as _budget_remaining)
@@ -73,10 +73,62 @@ class _HttpChannel:
             raise RuntimeError(f"MCP tools/call error: {err.get('code')} {err.get('message', '')[:200]}")
         return obj.get("result")
 class _StdioChannel:
-    """stdio 子进程 JSON-RPC 通道：换行分隔帧 + select 截止期读。"""
+    """stdio 子进程 JSON-RPC 通道：换行分隔帧 + 跨平台队列截止期读。"""
     def __init__(self, command: list[str], env: dict[str, str], timeout: float) -> None:
         self._timeout = timeout; self._read_buffer = bytearray(); self._proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, shell=False, text=True, encoding="utf-8", bufsize=1)
         self._next_id = 1
+        self._start_reader()
+    def _start_reader(self) -> None:
+        self._read_queue: queue.Queue[bytes | OSError] = queue.Queue(maxsize=16)
+        self._read_eof = False
+        self._read_stop = threading.Event()
+        self._reader = threading.Thread(target=self._read_stdout, name="argo-mcp-stdio", daemon=True)
+        self._reader.start()
+    def _queue_read(self, chunk: bytes | OSError) -> None:
+        while not self._read_stop.is_set():
+            try:
+                self._read_queue.put(chunk, timeout=0.05)
+                return
+            except queue.Full:
+                continue
+    def _read_stdout(self) -> None:
+        assert self._proc.stdout is not None
+        stream = getattr(self._proc.stdout, "buffer", self._proc.stdout)
+        try:
+            fd = stream.fileno()
+            if os.name == "nt":
+                import ctypes
+                import msvcrt
+                from ctypes import wintypes
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                peek = kernel32.PeekNamedPipe
+                peek.argtypes = (wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                                 ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+                                 ctypes.POINTER(wintypes.DWORD))
+                peek.restype = wintypes.BOOL
+                handle = msvcrt.get_osfhandle(fd)
+            while not self._read_stop.is_set():
+                size = 65536
+                if os.name == "nt":
+                    available = wintypes.DWORD()
+                    if not peek(handle, None, 0, None, ctypes.byref(available), None):
+                        error = ctypes.get_last_error()
+                        if error == 109:  # ERROR_BROKEN_PIPE：所有写端已关闭。
+                            self._queue_read(b"")
+                            return
+                        raise ctypes.WinError(error)
+                    if not available.value:
+                        self._read_stop.wait(0.05)
+                        continue
+                    size = min(size, available.value)
+                elif not select.select([stream], [], [], 0.05)[0]:
+                    continue
+                # 单 reader 只读取已就绪字节，持有写端的后代不阻塞 close。
+                chunk = os.read(fd, size)
+                self._queue_read(chunk)
+                if not chunk: return
+        except OSError as exc:
+            self._queue_read(exc)
     def _exchange(self, payload: dict[str, Any], *, notify: bool) -> dict[str, Any] | None:
         assert self._proc.stdin is not None and self._proc.stdout is not None
         left_budget = _budget_remaining()
@@ -85,8 +137,7 @@ class _StdioChannel:
         if notify: return None
         deadline = time.monotonic() + max(0.0, float(self._timeout)); left_budget = _budget_remaining()
         if left_budget is not None: deadline = min(deadline, time.monotonic() + max(0.0, float(left_budget)))
-        stream = getattr(self._proc.stdout, "buffer", self._proc.stdout)
-        while True:
+        while time.monotonic() < deadline:
             newline = self._read_buffer.find(b"\n")
             if newline >= 0:
                 line = bytes(self._read_buffer[:newline])
@@ -100,11 +151,14 @@ class _StdioChannel:
                 if isinstance(obj, dict) and obj.get("id") == payload.get("id"): return obj
                 continue
             remaining = deadline - time.monotonic()
-            if remaining <= 0: break
-            ready, _, _ = select.select([stream], [], [], min(remaining, 1.0))
-            if not ready: continue
-            chunk = os.read(stream.fileno(), 65536)
+            if remaining <= 0 or self._read_eof: break
+            try:
+                chunk = self._read_queue.get(timeout=remaining)
+            except queue.Empty:
+                break
+            if isinstance(chunk, OSError): raise chunk
             if not chunk:
+                self._read_eof = True
                 if self._read_buffer: self._read_buffer.extend(b"\n"); continue
                 break
             self._read_buffer.extend(chunk)
@@ -130,6 +184,7 @@ class _StdioChannel:
             raise RuntimeError(f"MCP tools/call error: {err.get('code')} {err.get('message', '')[:200]}")
         return obj.get("result")
     def close(self) -> None:
+        self._read_stop.set()
         try:
             self._proc.kill()
         except OSError:
@@ -138,6 +193,7 @@ class _StdioChannel:
             self._proc.wait(timeout=1.0)
         except (OSError, subprocess.TimeoutExpired):
             pass
+        self._reader.join(timeout=1.0)
         for stream in (getattr(self._proc, "stdin", None), getattr(self._proc, "stdout", None)):
             if stream is not None:
                 try:

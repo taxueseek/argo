@@ -16,7 +16,7 @@ import engine_budget as eb  # noqa: E402
 
 
 def test_mcp_stdio_partial_line_cannot_block_past_budget():
-    """select 可读不等于整行可读：半行写入不得让 readline 阻塞到截止期之后。"""
+    """半行写入不得让响应读取阻塞到截止期之后。"""
     from engines_mcp import _StdioChannel
 
     ch = _StdioChannel.__new__(_StdioChannel)
@@ -35,6 +35,7 @@ def test_mcp_stdio_partial_line_cannot_block_past_budget():
         "stdin": _Stdin(),
         "stdout": os.fdopen(r_fd, "rb", buffering=0),
     })()
+    ch._start_reader()
     acquired = threading.Event()
     errors: list[BaseException] = []
 
@@ -47,7 +48,7 @@ def test_mcp_stdio_partial_line_cannot_block_past_budget():
         finally:
             acquired.set()
 
-    # 只写半行：select 会立即就绪，但 readline 必须等换行或 EOF。
+    # 只写半行，管道在请求截止期内保持打开。
     os.write(w_fd, b'{"jsonrpc":"2.0"')
     worker = threading.Thread(target=_exchange, daemon=True)
     worker.start()
@@ -57,7 +58,9 @@ def test_mcp_stdio_partial_line_cannot_block_past_budget():
     finally:
         os.close(w_fd)
         worker.join(timeout=1.0)
+        ch._reader.join(timeout=1.0)
         ch._proc.stdout.close()
+        assert not ch._reader.is_alive()
 
 
 def test_host_throttle_semaphore_wait_respects_budget():
@@ -162,6 +165,8 @@ def test_mcp_stdio_close_reaps_process_and_closes_pipes():
     ch.close()
     assert ch._proc.poll() is not None, "子进程未被 wait() 回收"
     assert ch._proc.stdin.closed and ch._proc.stdout.closed
+    assert not ch._reader.is_alive(), "stdout 读取线程未被回收"
+    ch.close()
 
 
 def test_mcp_stdio_skips_spawn_when_budget_exhausted(monkeypatch):
