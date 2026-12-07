@@ -3,24 +3,20 @@
 > 单一时间线，按版本倒序。每版保留「定位 + 关键变更 + 默认关闭开关」三段，细节见提交历史与 `references/`。
 > 源数口径以 `docs/ENGINE_CATALOG.md`（生成）与 `argo search --list-engines`（本机）为准。
 
-## Unreleased（性能优化与核心瘦身）
+## v2.24.0
 
-**定位**：零功能损失下完成核心生产代码 **50.2%** 瘦身，并打通引擎懒加载、路由索引持久化、Daemon 直调热缓存与原生 C / Node UDS 快路径，热态插件与 CLI 调度综合提速 **13x–247x**。
+**定位**：缓存与冷启动更快，隔离源退出自动组合，可在仓库外接入自己的源。
 
 **关键变更**：
-- **DSH 插件与原生 CLI UDS 快路径（综合提速 13x–247x）**：
-  - `packages/dsh-plugin/dsh/workbench-io.js` 的 `runArgoCli` 新增 `node:net` UDS 直连快路径（遇到 `ARGO_BIN` 覆盖、管道 `stdin` 或 `ARGO_NO_DAEMON=1` 时自动回退 `spawn`），实测缓存搜索中位数从 **91.48 ms → 0.37 ms（247x）**、`clarify` 从 **41.12 ms → 0.33 ms（125x）**；10 并发 Promise 压测总墙钟 **7.3 ms**（10/10 成功）。
-  - 新增零依赖 POSIX C 快路径客户端 `bin/argo-fast.c`（本地编译为 `bin/argo-fast`，已加入 `.gitignore`），直连 UDS daemon 并在异常或非白名单子命令下无感回退 `bin/argo`；实测热态 `list-engines` **64.50 ms → 2.53 ms（25.5x）**、`clarify` **36.40 ms → 2.05 ms（17.8x）**、`paths` **38.10 ms → 2.33 ms（16.4x）**、缓存搜索 **2.60 ms**，10 并发进程压测总墙钟 **17.8 ms**（10/10 成功），死尸 socket（`ECONNREFUSED`）故障注入零报错无缝回退。
-  - `scripts/daemon.py` 将 `RUNNABLE` 扩展至 `search`、`clarify`、`paths`、`doctor`、`stats`、`budget`、`cite`，改每次请求重复执行 `runpy.run_module` 为已加载模块 `main()` 直调，并新增 60s TTL 内存热缓存（上限 128 条，按环境签名与 `config_stamp()` 隔离，`--no-cache` / `ARGO_NO_CACHE=1` 自动穿透）。
-- **引擎懒加载与冷启动路由索引持久化**：
-  - `scripts/engines.py` 与 `scripts/engines_builders.py` 改为 `_LazyBuilderDict` + `_LazyEngineRegistry`，消除冷启动急导入 25 个 `engines_builders_*.py` 模块与一次性构建 308 个引擎闭包的固定税；Python 冷 `import engines` 从 **73.60 ms → 25.04 ms（2.9x）**，`get_registry()` 仅 **6.11 ms**；全新空白 `ARGO_STATE_DIR` 冷启 `clarify` 从 **549.6 ms → 42.1 ms（13.1x）**；真实 MCP stdio 端到端（`initialize` + `tools/list` + `tools/call`）从 **72 ms → 34 ms（2.1x）**。
-  - `scripts/tfidf_router.py` 与 `scripts/route_domains.py` 为 TF-IDF 向量与 99 域锚点索引增加按文件指纹失效的磁盘缓存；`scripts/route_lang.py` 的 `_enabled_local_engines()` 按 `config_stamp()` 记忆化。
-- **核心生产代码瘦身 50.2%（零功能破坏）**：
-  - 经全量 AST 可执行等价校验与 `node --check` / `tsc --noEmit` 校验，核心生产代码（`bin/` + `argo_search/` + `scripts/` + `packages/dsh-plugin/dsh/`）由 **117,894 行 → 58,719 行（-59,175 行，-50.2%）**，其中 `scripts/` 精简 **52.5%**；含 `sub-skills/` 总计由 **133,055 行 → 67,202 行（-49.5%）**。
-  - `tests/test_module_size_gate.py` 原 9 个超千行祖父文件中有 7 个降至 1,000 行以内并移出清单。
-- **质量与回归验证**：离线 135 题多语言路由矩阵与 6 组排序重放逐字节一致；全量 453 个 pytest 测试文件、115 个门禁文件、316 引擎派生一致性、202 个 DSH 插件 Node 测试与 `tsc --noEmit` 全部通过。未命中缓存的实时公网搜索延迟仍受第三方源网络 RTT 约束（实测同题活网 1.1x–6.8x 提速，路由与结果质量持平）。
+- **缓存调用与冷启动**：守护进程已在跑时，DSH 插件缓存搜索中位数从 91.48 ms 降到 0.37 ms，clarify 从 41.12 ms 降到 0.33 ms。空白状态目录上的 clarify 从 549.6 ms 降到 42.1 ms。MCP 一次往返从 72 ms 降到 34 ms。冷启动装载引擎从 73.60 ms 降到 25.04 ms。`ARGO_BIN`、管道标准输入或 `ARGO_NO_DAEMON=1` 时退回普通进程。可选客户端用 `cc -O2 -o bin/argo-fast bin/argo-fast.c` 编译；热态 `list-engines` 从 64.50 ms 降到 2.53 ms。不编译则命令行行为不变。
+- **隔离源退出自动组合**：连续契约失败后被隔离的源不再占自动组合的位置，也不从补位或空结果回退里回来。路由缓存指纹包含隔离集合。实测隔离一个源后组合长度不变，空位由其他可用源补上。
+- **仓库外的自有源**：用户引擎目录（`ARGO_USER_ENGINES_DIR`）优先于随包规格，并进入配置指纹。`argo engine add --from-mcp` 与 `--from-curl` 可起草源，认证头换成占位符。合成源默认只接受 `--engine`。DSH 插件可增删试跑，并列出宿主上的其他 MCP 服务且不打印密钥。Antigravity 识别为 MCP 客户端。
+- **锁版运行环境**：命令行与 MCP 启动优先随包锁版环境，其次 uv 托管环境，再是兼容 Python。隔离目录实测从模拟的 Python 3.9 升到带加速包的 Python 3.14（首次 5.66 秒，之后 26.39 ms，缓存命中 0.11 ms）。`ARGO_NO_MANAGED_VENV=1` 关闭自动建环境。`ARGO_PYTHON` 仍优先。npm 包带上 `.python-version`。`argo runtime --json` 打印选中的解释器。
+- **路由与本机搜索**：「在哪方面」「在哪买」「在哪查」不再进入地点组合；写明地理单位的问法仍走地点。提前结束把结果清空时，先补跑被跳过的同域源。概念向量扩展删除，实测有效的领域词对并入中英对照表：工程词命中仍为 16、MRR 从 0.4704 升到 0.6014，领域词仍为 10 条命中、MRR 0.5667。
+- **排序更快且顺序不变**：120 条结果上相关性计分 3.041 ms 降到 1.211 ms，通用五维精排 6.663 ms 降到 4.294 ms，学术域 8.166 ms 降到 5.810 ms。堆砌分逐位相同。到不了交付顺序的抛光步骤已去掉，`rank_method` 不再追加 `+tfidf`。没有观测时选源仍看先验；观测变多后实测权重升高，不再在第 3 条处跳变。
+- **安全与默认**：`http://[::1]:端口` 视为本机回环，`.localhost` 视为本地。macOS 同时具备 `swiftc` 与 numpy 时本地图片检索自动打开（`ARGO_LOCAL_IMAGE=0` 关闭）。语义证据在已有通道密钥时运行，没有密钥则安静。已运行的守护进程空闲后最多每 24 小时探活一批公开源。随包核心从 117,894 行减到 58,719 行（−50.2%）。离线评测与静态检查脚本迁到 `tools/eval/` 与 `tools/lint/`，日常 `argo` 命令不变。
 
-**默认关闭开关与兼容说明**：无新增默认关闭开关，所有既有环境变量与默认值保持不变；`bin/argo-fast` 为可选本地编译加速器（`cc -O2 -o bin/argo-fast bin/argo-fast.c`），未编译时 CLI 与插件行为完全兼容原路径。
+**默认关闭开关与兼容说明**：不再读取 `ARGO_CONCEPT_ROUTER`、`ARGO_TFIDF_RERANK`、`ARGO_RELEVANCE_V2`、`ARGO_COMPLETENESS_V2`。配置里的 `execution.budget` 与顶层 `output` 自 v2.0.0 起无读点，本版删除。`ARGO_NO_MANAGED_VENV=1` 与 `ARGO_NO_DAEMON=1` 可关回对应快路径。
 
 ---
 

@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.23.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.24.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 | Versión | Novedades |
 | :--- | :--- |
+| **v2.24.0** | Faster cached calls, quarantined sources stay out of auto-routing. |
 | **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
 | **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
 | **v2.21.0** | **Budget-bounded execution, domain-aware BM25 relevance, staged deep |
@@ -100,9 +101,11 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 | **v2.13.0** | Consolidación documental, máquina de 22 estados SSOT, gracia de despacho |
 
 <details>
-<summary>Resumen de la versión v2.23.0</summary>
+<summary>Resumen de la versión v2.24.0</summary>
 
-### Capacidades actuales (v2.23.0)
+### Capacidades actuales (v2.24.0)
+
+v2.24.0 acelera las llamadas en caché del complemento y el arranque en frío: una búsqueda en caché bajó de una mediana de 91.48 ms a 0.37 ms, clarify de 41.12 ms a 0.33 ms, clarify en un directorio de estado vacío de 549.6 ms a 42.1 ms, y un viaje MCP de 72 ms a 34 ms. Una fuente aislada tras fallos de contrato repetidos ya no entra en el enrutado automático. Las fuentes propias viven en el directorio de motores del usuario (`ARGO_USER_ENGINES_DIR` cambia la ruta) o se bosquejan con `argo engine add --from-mcp` / `--from-curl`; las fuentes sintetizadas solo responden a `--engine`. La línea de comandos prefiere un entorno gestionado bloqueado; `ARGO_NO_MANAGED_VENV=1` omite crearlo. El acelerador opcional es `cc -O2 -o bin/argo-fast bin/argo-fast.c`; sin ese binario, el comportamiento no cambia.
 
 v2.23.0 puntúa una captura larga con el texto completo de esa misma captura. Una ventana de 80 caracteres ya no baja una página válida de 0.91 a 0.28. Lo que queda fuera de la ventana no entra en el archivo de texto, y un fallo del detector deja la página en cuarentena. Un `argo fetch --max-chars` positivo entrega al menos 500 caracteres; `0` sigue sin tope. La investigación de industria usa `argo-wide-research --preset industry`, con las mismas cuatro vías en la línea de comandos y en el plugin DSH: si falta una refutación o una base cuantitativa, el tope de la conclusión es medium; si el informe está completo, se mantiene high. `--write-html` escribe una página sin conexión y escapa las etiquetas de script. En modo fast, si no se define `ARGO_STRAGGLER_GRACE_S`, la espera tras un resultado entregable pasa de 1.5 segundos a 0.5 segundos; auto y deep siguen en 1.5 segundos. `argo search --yaml` bajó de 3604 bytes a 2713 bytes de media en 8 consultas reales. La evidencia semántica puede usar SubQ Snap con `ARGO_SUBQ_API_KEY` (el valor por defecto sigue siendo gemini). El esquema local activa la herramienta de sintaxis solo cuando una llamada real devuelve una línea analizable. El seguimiento de DSH adjunta el origen que el anfitrión exige (Issue #63).
 
@@ -115,6 +118,10 @@ v2.20.0 no añade nuevas fuentes: el foco pasa de la expansión de capacidades a
 v2.19.0 añade salida YAML compacta para agentes (`argo search --yaml`, con reducción del 39.8%–46.7% en tamaño sin pérdida de evidencia) y `--schema` sin conexión; mejora la búsqueda local de código con expansión de identificadores (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1), priorización de definiciones principales, bloques en un paso con `--block` (-47.5% de latencia) y búsqueda estructural sintáctica (`ast-grep` opcional); incorpora analítica SQL de solo lectura `argo table`, indexación local de imágenes (`ARGO_LOCAL_IMAGE=1`), correcciones en tendencias y mejoras continuas del plugin DSH mediante `plugin-fast-adapt`.
 
 v2.18.0 unifica la entrada orientada a agentes, el despacho especializado de URL y las mejoras comunitarias de búsqueda social: añade `--agent` y enrutamiento `--intent` (`intent_router.py`), despacho unificado (`fetch_dispatch.py` para WeChat, X, arXiv y PDF), `local-seek` modular (`--outline` con rangos y `--symbol-body`) conectado directamente a Argo Workbench (`local-inspect` y `note-study`), selección incremental de pruebas L2 (`affected_tests.py`) y 4 PRs de `@OMSociety` (#52/#53/#54/#55: lectura exacta de respuestas de Zhihu con `--answer-offset`, búsqueda verificada en X con fallback FxTwitter (313→314), retención de metadatos de imagen en `--fields agent` e inicialización del directorio de bloqueo en DSH) conservando la autoría original.
+
+### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
+
+See [docs/RELEASE_NOTES_v2.24.0.md](docs/RELEASE_NOTES_v2.24.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
 
