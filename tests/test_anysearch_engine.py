@@ -92,6 +92,64 @@ class TestAnysearchBuilder(unittest.TestCase):
         results = _engine_with("anything", status=429)
         self.assertEqual(results, [])
 
+    def test_parse_drift_on_changed_markdown_format_reports_error_and_lifecycle(self):
+        """上游 Markdown 模板改版（非空且含 URL 但无法按 ### N. 解析）必须显式报 parse_drift 并计入 source_lifecycle。"""
+        import tempfile
+        import source_lifecycle
+
+        drifted = (
+            "## Search Results\n"
+            "1. [OpenAI 发布 GPT-5](https://openai.com/gpt-5)\n"
+            "2. [GPT-5 评测汇总](https://example.com/review)\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "source_lifecycle.json"
+            with patch.object(source_lifecycle, "_state_path", return_value=state_file):
+                source_lifecycle.reset_state()
+                res1 = _engine_with(drifted)
+                self.assertEqual(len(res1), 1)
+                self.assertIn("parse_drift", res1[0].get("error", ""))
+                self.assertEqual(res1[0].get("source"), "anysearch")
+                st1 = source_lifecycle.lifecycle_status("anysearch")
+                self.assertEqual(st1["failures"], 1)
+                self.assertEqual(st1["state"], "active")
+
+                # 连续 2 次漂移自动触发隔离
+                res2 = _engine_with(drifted)
+                self.assertIn("parse_drift", res2[0].get("error", ""))
+                st2 = source_lifecycle.lifecycle_status("anysearch")
+                self.assertEqual(st2["failures"], 2)
+                self.assertEqual(st2["state"], "quarantined")
+
+    def test_parse_drift_long_unrecognized_text_without_url(self):
+        """无 URL 但超过 80 字符的未识别结构化正文也应报 parse_drift，避免静默返回空列表。"""
+        import tempfile
+        import source_lifecycle
+
+        long_body = "## 结果列表\n" + ("这是一段改版后的搜索结果正文内容，没有按旧的标题格式输出。" * 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "source_lifecycle.json"
+            with patch.object(source_lifecycle, "_state_path", return_value=state_file):
+                source_lifecycle.reset_state()
+                res = _engine_with(long_body)
+                self.assertEqual(len(res), 1)
+                self.assertIn("parse_drift", res[0].get("error", ""))
+                self.assertEqual(source_lifecycle.lifecycle_status("anysearch")["failures"], 1)
+
+    def test_legitimate_empty_result_does_not_trigger_parse_drift(self):
+        """正常空结果（空字符串、短提示、明确无结果文案）返回 [] 且不计入契约失败。"""
+        import tempfile
+        import source_lifecycle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "source_lifecycle.json"
+            with patch.object(source_lifecycle, "_state_path", return_value=state_file):
+                source_lifecycle.reset_state()
+                for empty_msg in ("", "   ", "No results found.", "未找到相关结果"):
+                    res = _engine_with(empty_msg)
+                    self.assertEqual(res, [], f"空结果 {empty_msg!r} 不应误报漂移")
+                self.assertEqual(source_lifecycle.lifecycle_status("anysearch")["failures"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

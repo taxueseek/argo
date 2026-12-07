@@ -151,6 +151,18 @@ def _build_anysearch_engine(spec: dict[str, Any]) -> Any:
                         snippet_lines.append(line)
                 snippet = "\n".join(snippet_lines).strip()[:500]
                 if title: results.append({"title": title[:200], "url": item_url, "snippet": snippet, "source": "anysearch", "score": rank_score(0.7, len(results))})
+        if not results:
+            raw_joined = "".join(records).strip()
+            has_url = ("http://" in joined) or ("https://" in joined)
+            is_empty_hint = any(k in joined for k in ("no results", "0 results", "未找到", "没有找到", "无相关结果"))
+            if raw_joined and (has_url or (len(raw_joined) > 80 and not is_empty_hint)):
+                logger.warning("anysearch 响应格式漂移（parse_drift）: 非空正文未解析出结果块，snippet=%r", raw_joined[:160])
+                try:
+                    import source_lifecycle
+                    source_lifecycle.record_result("anysearch", False, "parse_drift: markdown format mismatch")
+                except ImportError:
+                    pass
+                return [{"error": "parse_drift: anysearch markdown format mismatch", "source": "anysearch"}]
         return results
     return _engine
 _SOGOU_RESOLVE_TIMEOUT_CAP = 3.5    # 单条解析请求超时封顶（秒）

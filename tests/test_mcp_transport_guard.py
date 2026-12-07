@@ -70,6 +70,51 @@ class TestToolsCallArgumentsGuard:
         assert _error_code(resp) == -32601, resp
 
 
+class TestToolsCallAllowlistGuard:
+    """tools/call 必须与 tools/list 双阶段闭合：未暴露的工具直接短路拒绝。"""
+
+    def test_hidden_tool_blocked_under_default_core(self, monkeypatch):
+        from unittest.mock import MagicMock
+
+        monkeypatch.delenv("ARGO_MCP_TOOLS", raising=False)
+        mock_exec = MagicMock(return_value={"content": [{"type": "text", "text": "{}"}]})
+        monkeypatch.setattr(mcp_transport, "execute_tool", mock_exec)
+
+        for hidden in ("argo_local_read", "argo_recompute", "argo_crawl"):
+            resp = mcp_transport.handle_rpc(
+                "tools/call", {"name": hidden, "arguments": {"path": "/tmp/x"}}
+            )
+            assert _error_code(resp) == -32601, f"{hidden} 应被门禁拦截: {resp!r}"
+            assert "disabled" in resp["error"]["message"].lower() or "unknown" in resp["error"]["message"].lower()
+        mock_exec.assert_not_called()
+
+    def test_hidden_tool_allowed_when_enabled_by_env(self, monkeypatch):
+        from unittest.mock import MagicMock
+
+        monkeypatch.setenv("ARGO_MCP_TOOLS", "search,local_read")
+        mock_exec = MagicMock(return_value={"content": [{"type": "text", "text": '{"ok": true}'}]})
+        monkeypatch.setattr(mcp_transport, "execute_tool", mock_exec)
+
+        resp = mcp_transport.handle_rpc(
+            "tools/call", {"name": "argo_local_read", "arguments": {"path": "/tmp/x"}}
+        )
+        assert resp == {"content": [{"type": "text", "text": '{"ok": true}'}]}
+        mock_exec.assert_called_once_with("argo_local_read", {"path": "/tmp/x"})
+
+    def test_core_tool_allowed_under_default(self, monkeypatch):
+        from unittest.mock import MagicMock
+
+        monkeypatch.delenv("ARGO_MCP_TOOLS", raising=False)
+        mock_exec = MagicMock(return_value={"content": [{"type": "text", "text": '{"ok": true}'}]})
+        monkeypatch.setattr(mcp_transport, "execute_tool", mock_exec)
+
+        resp = mcp_transport.handle_rpc(
+            "tools/call", {"name": "argo_search", "arguments": {"query": "test"}}
+        )
+        assert resp == {"content": [{"type": "text", "text": '{"ok": true}'}]}
+        mock_exec.assert_called_once_with("argo_search", {"query": "test"})
+
+
 class TestEofHardExit:
     """EOF 后必须硬退：在途引擎线程（社会搜并行池，非 daemon）会让解释器
     退出时的 atexit join 拖到引擎内部超时（实测最长 ~15s），宿主侧表现为

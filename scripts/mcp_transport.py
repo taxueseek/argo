@@ -32,6 +32,9 @@ def handle_rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
     elif method == "tools/call":
         tool_name = params.get("name", ""); arguments = params.get("arguments")
         if not isinstance(arguments, dict): arguments = {}
+        allowed = {t["name"] for t in listed_tools()}
+        if tool_name not in allowed:
+            return {"error": {"code": -32601, "message": f"Unknown or disabled tool: {tool_name}"}}
         return _redact_response(execute_tool(tool_name, arguments))
     elif method == "ping": return {}
     elif method.startswith("notifications/"): return None
