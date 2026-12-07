@@ -106,7 +106,11 @@ def pace_site(site: str, *, min_interval: float | None = None, root: Path | None
         starts[norm] = time.time(); _atomic_write_json(path, data); return waited
 def check_cooldown(site: str, *, root: Path | None = None) -> dict[str, Any] | None:
     """检查站点是否处于终态冷却期；未冷却返回 None。"""
-    norm = normalize_site(site); data = _load_json(_pacing_path(root)); entry = (data.get("cooldowns") or {}).get(norm)
+    norm = normalize_site(site)
+    # Windows readers and atomic replacements must share the state lock.
+    with _acquire_any(["pacing:state"], wait=15.0, root=root):
+        data = _load_json(_pacing_path(root))
+    entry = (data.get("cooldowns") or {}).get(norm)
     if not isinstance(entry, dict): return None
     until = float(entry.get("until") or 0); remain = int(until - time.time())
     if remain <= 0: return None
@@ -132,7 +136,9 @@ def clear_cooldown(site: str | None = None, *, root: Path | None = None) -> list
     return cleared
 def active_cooldowns(*, root: Path | None = None) -> dict[str, dict[str, Any]]:
     """列出当前所有仍在生效的站点冷却记录（只读，供 status 展示）。"""
-    now = time.time(); data = _load_json(_pacing_path(root))
+    with _acquire_any(["pacing:state"], wait=15.0, root=root):
+        data = _load_json(_pacing_path(root))
+    now = time.time()
     out: dict[str, dict[str, Any]] = {}
     for site, entry in (data.get("cooldowns") or {}).items():
         if not isinstance(entry, dict): continue
