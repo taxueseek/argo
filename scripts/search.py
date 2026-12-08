@@ -385,7 +385,12 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     except Exception:
         pass
     return result
-if __name__ == "__main__":
-    from search_cli import main  # 反向导入放这里：CLI 依赖本模块，模块级会成环
+def main():
+    """CLI 入口：供 daemon 直接调用，避免每次 search 触发 runpy.run_module 重执行。"""
+    from search_cli import main as _cli_main  # 反向导入放这里：CLI 依赖本模块，模块级会成环
     import search_cli as _cli_mod  # noqa: E402
-    _cli_mod._TRUE_IMPORT_T0 = _MODULE_T0; _cli_mod._TRUE_IMPORTS_DONE = _IMPORTS_DONE; main()
+    _cli_mod._TRUE_IMPORT_T0 = _MODULE_T0; _cli_mod._TRUE_IMPORTS_DONE = _IMPORTS_DONE
+    return _cli_main()
+
+if __name__ == "__main__":
+    main()

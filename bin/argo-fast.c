@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 static void fallback_exec(const char *self_path, int argc, char **argv) {
+    (void)argc;
     char resolved[PATH_MAX];
     char target[PATH_MAX];
     const char *base = realpath(self_path, resolved) ? resolved : self_path;
@@ -143,10 +144,17 @@ int main(int argc, char **argv) {
 
     const char *sub = argv[1];
     int default_json = 0;
-    if (strcmp(sub, "search") == 0 || strcmp(sub, "clarify") == 0 || strcmp(sub, "stats") == 0)
+    const char *prepend_arg = NULL;
+    if (strcmp(sub, "list-engines") == 0 || strcmp(sub, "--list-engines") == 0) {
+        sub = "search";
+        prepend_arg = "--list-engines";
+        default_json = 1;
+    } else if (strcmp(sub, "search") == 0 || strcmp(sub, "clarify") == 0 || strcmp(sub, "stats") == 0)
         default_json = 1;
     else if (strcmp(sub, "paths") != 0 && strcmp(sub, "doctor") != 0 &&
-             strcmp(sub, "budget") != 0 && strcmp(sub, "cite") != 0)
+             strcmp(sub, "budget") != 0 && strcmp(sub, "cite") != 0 &&
+             strcmp(sub, "fetch") != 0 && strcmp(sub, "extract") != 0 &&
+             strcmp(sub, "preflight") != 0)
         fallback_exec(argv[0], argc, argv);
 
     int wants_yaml = 0;
@@ -204,6 +212,11 @@ int main(int argc, char **argv) {
     int first = 1;
     if (default_json && !wants_yaml) {
         str_adds(&req, "\"--json\"");
+        first = 0;
+    }
+    if (prepend_arg) {
+        if (!first) str_add(&req, ",", 1);
+        str_json(&req, prepend_arg);
         first = 0;
     }
     for (int i = 2; i < argc; i++) {

@@ -14,7 +14,7 @@ POINTER_NAME = ".daemon_sock"  # 指针文件：落 bin/argo 可预测的缓存�
 MARKER_NAME = ".daemon_autostart"  # 自启节流文件：落 _cache_root()
 MAX_REQ_BYTES = 1 << 20  # 单请求上限 1MB（args 很小，此值纯防失控）
 _SEND_TIMEOUT_S = 300.0
-RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli"}
+RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe"}
 _fp_memo: tuple[float, str] | None = None
 _FP_TTL_S = 1.0  # 与 config_stamp() 同口径：1s 内突发请求免扫 220 个文件
 def _code_fingerprint(force: bool = False) -> str:
@@ -169,9 +169,10 @@ def _restore_env(saved: dict) -> None:
         else:
             os.environ[k] = prev
 _RESP_CACHE: dict[tuple, tuple[float, dict]] = {}
-_RESP_CACHE_MAX = 128
+_CACHE_LOCK = threading.Lock()
+_RESP_CACHE_MAX = 256
 _RESP_CACHE_TTL_S = 60.0
-_CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths"})
+_CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget"})
 def _resp_cache_key(script: str, args: list[str], env: dict | None) -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
@@ -189,7 +190,8 @@ def _run_request(req: dict) -> dict:
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args): return {"ok": False, "error": "args 必须是字符串列表"}
     ckey = _resp_cache_key(script, args, req.get("env"))
     if ckey is not None:
-        hit = _RESP_CACHE.get(ckey)
+        with _CACHE_LOCK:
+            hit = _RESP_CACHE.get(ckey)
         if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return dict(hit[1], took_ms=0.05)
     script_path = os.path.join(SCRIPTS_DIR, f"{script}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd = sys.argv, os.getcwd(); saved_env = _apply_env_overrides(req.get("env"))
     try:
@@ -215,8 +217,9 @@ def _run_request(req: dict) -> dict:
         with contextlib.suppress(OSError): os.chdir(old_cwd)
     resp = {"ok": True, "exit_code": code, "stdout": out.getvalue(), "stderr": err.getvalue(), "took_ms": round((time.perf_counter() - t0) * 1000, 1)}
     if ckey is not None and code == 0 and resp["stdout"]:
-        if len(_RESP_CACHE) >= _RESP_CACHE_MAX: _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
-        _RESP_CACHE[ckey] = (time.monotonic(), resp)
+        with _CACHE_LOCK:
+            if len(_RESP_CACHE) >= _RESP_CACHE_MAX: _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
+            _RESP_CACHE[ckey] = (time.monotonic(), resp)
     return resp
 def _peer_closed(conn: socket.socket) -> bool:
     import select
@@ -236,52 +239,70 @@ class _Server:
         with self.active_lock: self.active += 1
         try:
             conn.settimeout(60)  # 兼容旧值 300s：哑连接不应把空闲退出推迟五分钟
-            buf = b""
-            while not buf.endswith(b"\n") and len(buf) < MAX_REQ_BYTES:
-                chunk = conn.recv(65536)
-                if not chunk: break
-                buf += chunk
-            resp: dict = {"ok": False, "error": "空请求"}
-            req: dict = {}
-            if len(buf) > MAX_REQ_BYTES:
-                resp = {"ok": False, "error": "请求超长"}
-                buf = b""
-            if buf.strip():
-                op = None
+            pending = b""
+            while not self.stop_evt.is_set():
+                while b"\n" not in pending and len(pending) < MAX_REQ_BYTES:
+                    chunk = conn.recv(65536)
+                    if not chunk: break
+                    pending += chunk
+                if not pending: break
+                if b"\n" in pending:
+                    buf, pending = pending.split(b"\n", 1)
+                else:
+                    buf, pending = pending, b""
+                resp: dict = {"ok": False, "error": "空请求"}
+                req: dict = {}
+                if len(buf) > MAX_REQ_BYTES:
+                    resp = {"ok": False, "error": "请求超长"}
+                    buf = b""
+                if buf.strip():
+                    op = None
+                    try:
+                        parsed = json.loads(buf.decode("utf-8", "replace"))
+                        if isinstance(parsed, dict): req = parsed
+                        op = req.get("op")
+                        if op == "ping":
+                            now = time.monotonic()
+                            resp = {"ok": True, "pid": os.getpid(), "state": (engine_states.DAEMON_BUSY if self.in_run else engine_states.DAEMON_RUNNING), "in_run": self.in_run, "uptime_s": round(now - self.started_at, 1), "idle_s": round(now - self.last_activity, 1), "fp": self.fp}
+                        elif op == "stop":
+                            resp = {"ok": True, "stopping": True}
+                            self.stop_evt.set()
+                        elif op == "run": resp = self._handle_run(conn, req)
+                        else:
+                            resp = {"ok": False, "error": f"未知 op: {op!r}"}
+                    except Exception as e:
+                        print(f"[ERROR] op={op!r} handler {type(e).__name__}: {e}", file=sys.stderr)
+                        resp = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                 try:
-                    parsed = json.loads(buf.decode("utf-8", "replace"))
-                    if isinstance(parsed, dict): req = parsed
-                    op = req.get("op")
-                    if op == "ping":
-                        now = time.monotonic()
-                        resp = {"ok": True, "pid": os.getpid(), "state": (engine_states.DAEMON_BUSY if self.in_run else engine_states.DAEMON_RUNNING), "in_run": self.in_run, "uptime_s": round(now - self.started_at, 1), "idle_s": round(now - self.last_activity, 1), "fp": self.fp}
-                    elif op == "stop":
-                        resp = {"ok": True, "stopping": True}
-                        self.stop_evt.set()
-                    elif op == "run": resp = self._handle_run(conn, req)
-                    else:
-                        resp = {"ok": False, "error": f"未知 op: {op!r}"}
-                except Exception as e:
-                    print(f"[ERROR] op={op!r} handler {type(e).__name__}: {e}", file=sys.stderr)
-                    resp = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-            try:
-                _send_tmo = float(req.get("send_timeout"))
-            except (TypeError, ValueError):
-                _send_tmo = _SEND_TIMEOUT_S
-            conn.settimeout(_send_tmo if _send_tmo > 0 else None); conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                    _send_tmo = float(req.get("send_timeout"))
+                except (TypeError, ValueError):
+                    _send_tmo = _SEND_TIMEOUT_S
+                conn.settimeout(_send_tmo if _send_tmo > 0 else None); conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                if not req.get("keep_alive"): break
+                conn.settimeout(60)
         except OSError:
             pass  # 客户端超时先走：响应丢弃即可，引擎侧照常完成
         finally:
             with contextlib.suppress(OSError): conn.close()
             with self.active_lock: self.active -= 1
     def _handle_run(self, conn: socket.socket, req: dict) -> dict:
+        if self.stop_evt.is_set(): return {"ok": False, "error": "daemon 退役中（客户端应回退冷路径）"}
+        fp = _code_fingerprint()
+        if self.fp and fp and fp != self.fp:
+            self.stop_evt.set()  # 旧代码 daemon 退役，下次冷调用按需起新
+            return {"ok": False, "stale": True, "error": "仓库源码已变更：daemon 退出，客户端回退冷路径"}
+        script = req.get("script"); args = req.get("args") or []
+        if isinstance(args, list) and all(isinstance(a, str) for a in args):
+            ckey = _resp_cache_key(script or "", args, req.get("env"))
+            if ckey is not None:
+                with _CACHE_LOCK:
+                    hit = _RESP_CACHE.get(ckey)
+                if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S:
+                    self.last_activity = time.monotonic()
+                    return dict(hit[1], took_ms=0.05)
         if not _EXEC_LOCK.acquire(timeout=_EXEC_WAIT_S): return {"ok": False, "busy": True, "error": "daemon 正忙（客户端应回退冷路径）"}
         try:
             if self.stop_evt.is_set(): return {"ok": False, "error": "daemon 退役中（客户端应回退冷路径）"}
-            fp = _code_fingerprint()
-            if self.fp and fp and fp != self.fp:
-                self.stop_evt.set()  # 旧代码 daemon 退役，下次冷调用按需起新
-                return {"ok": False, "stale": True, "error": "仓库源码已变更：daemon 退出，客户端回退冷路径"}
             if _peer_closed(conn): return {"ok": False, "error": "客户端已断开，跳过执行"}
             self.last_activity = time.monotonic(); self.in_run += 1
             try:

@@ -575,6 +575,14 @@ class SearchCache:
         self._l2 = SQLiteCache(db_path=self._db_path, ttl=self._ttl,
                                max_size_mb=self._max_size_mb)
         self._miss_memo: tuple[float, frozenset[str]] = (0.0, frozenset())
+        self._neg_l1: dict[str, tuple[float, int, int]] = {}
+    def _db_sig(self) -> tuple[int, int]:
+        if self._db_path in (":memory:", "") or self._db_path.startswith("file:"):
+            return (0, 0)
+        try:
+            st = os.stat(self._db_path); return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return (-1, -1)
     @staticmethod
     def _key(query: str, engine: str, max_results: int = 0, domain: str = "general",
              mode: str = "auto", depth: str = "fast", kind: str = "combo",
@@ -670,6 +678,7 @@ class SearchCache:
         if self._disabled():
             return
         self._miss_memo = (0.0, frozenset())
+        self._neg_l1.clear()
         payload = {**value, "_domain": domain, "_ttl": ttl, "_ts": time.time(),
                    "_max_results": max_results, "_policy": policy}
         self._l1.set(key, payload)
@@ -693,7 +702,11 @@ class SearchCache:
         """先查 L1，未命中再查 L2。支持 depth 隔离 + max_results 柔性命中。"""
         if self._disabled():
             return None
-        key = self._key(query, engine, max_results, domain, mode, depth, kind="combo"); hit = self._read(key)
+        key = self._key(query, engine, max_results, domain, mode, depth, kind="combo")
+        neg = self._neg_l1.get(key)
+        if neg is not None and (time.monotonic() - neg[0]) < 1.0 and (neg[1], neg[2]) == self._db_sig():
+            return None
+        hit = self._read(key)
         if hit is None:
             if domain != "general" or mode == "auto":
                 try:
@@ -715,6 +728,8 @@ class SearchCache:
                             self._l1.set(key, out); return out
                 except IO_BENIGN:
                     pass
+            if len(self._neg_l1) >= 256: self._neg_l1.clear()
+            _m, _s = self._db_sig(); self._neg_l1[key] = (time.monotonic(), _m, _s)
             return None
         sliced = self._soft_slice(hit, max_results); return sliced
     def set(self, query: str, engine: str, max_results: int, results: dict,
@@ -909,6 +924,7 @@ class SearchCache:
     def clear(self, older_than_hours: int = 24):
         if self._disabled():
             return
+        self._neg_l1.clear()
         self._l2.clear(older_than_hours=older_than_hours)
     @property
     def stats(self) -> dict:

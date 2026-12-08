@@ -9,29 +9,89 @@ import { resolveStateDir } from './diagnostics.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MONOREPO_ROOT = join(HERE, '..', '..', '..')
 const MONOREPO_ARGO_BIN = join(MONOREPO_ROOT, 'bin', 'argo')
-const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite'])
+const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight'])
+const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines'])
+const CLI_CACHE_TTL_MS = 60_000
+const CLI_CACHE_MAX = 256
+const cliResultCache = new Map()
+const cliInflight = new Map()
+export function clearCliCache() { cliResultCache.clear(); cliInflight.clear(); _basePassEnv = null; _baseEnvTs = 0 }
 let _cachedSockPointer = null
+let _cachedSockPath = null
+let _cachedSockTs = 0
 function resolveDaemonSockPath(env = {}) {
   if (process.platform === 'win32') return null; if (env.ARGO_BIN || process.env.ARGO_BIN) return null; const noD = String(env.ARGO_NO_DAEMON || process.env.ARGO_NO_DAEMON || '').trim().toLowerCase()
   if (noD === '1' || noD === 'true' || noD === 'yes') return null; if (!existsSync(MONOREPO_ARGO_BIN)) return null
-  if (!_cachedSockPointer) {
+  const now = Date.now()
+  if (_cachedSockPath && (now - _cachedSockTs) < 2000 && !env.ARGO_STATE_DIR) return _cachedSockPath
+  if (!_cachedSockPointer || env.ARGO_STATE_DIR) {
     try {
       const realRoot = realpathSync(MONOREPO_ROOT); const tag = createHash('sha1').update(realRoot).digest('hex').slice(0, 12); const root = (env.ARGO_STATE_DIR || process.env.ARGO_STATE_DIR || '').trim()
         || join((process.env.XDG_CACHE_HOME || '').trim() || join(homedir(), '.cache'), 'unified-search')
-      _cachedSockPointer = join(root, `.daemon_sock-${tag}`)
+      const ptr = join(root, `.daemon_sock-${tag}`)
+      if (!env.ARGO_STATE_DIR) _cachedSockPointer = ptr
+      const sp = readFileSync(ptr, 'utf8').trim()
+      if (sp && existsSync(sp)) { if (!env.ARGO_STATE_DIR) { _cachedSockPath = sp; _cachedSockTs = now }; return sp }
+      return null
     } catch { return null }
   }
   try {
-    const sp = readFileSync(_cachedSockPointer, 'utf8').trim(); return sp && existsSync(sp) ? sp : null
-  } catch { return null }
+    const sp = readFileSync(_cachedSockPointer, 'utf8').trim()
+    if (sp && existsSync(sp)) { _cachedSockPath = sp; _cachedSockTs = now; return sp }
+    _cachedSockPath = null; return null
+  } catch { _cachedSockPath = null; return null }
+}
+const ENV_KEY_RE = /^(?:ARGO_|UNIFIED_SEARCH_|(?:HTTP|HTTPS|NO|ALL)_PROXY$)/i
+let _baseEnvTs = 0
+let _basePassEnv = null
+let _baseEnvSig = ''
+function getBasePassEnv() {
+  const now = Date.now()
+  if (_basePassEnv !== null && (now - _baseEnvTs) < 1000) return { env: _basePassEnv, sig: _baseEnvSig }
+  const out = {}
+  const keys = []
+  for (const k of Object.keys(process.env)) {
+    const v = process.env[k]
+    if (v != null && ENV_KEY_RE.test(k)) { out[k] = String(v); keys.push(k) }
+  }
+  keys.sort()
+  _basePassEnv = out
+  _baseEnvSig = keys.map(k => `${k}=${out[k]}`).join('\0')
+  _baseEnvTs = now
+  return { env: out, sig: _baseEnvSig }
+}
+function extractPassEnv(env = {}) {
+  const { env: base } = getBasePassEnv()
+  const extraKeys = Object.keys(env)
+  if (extraKeys.length === 0) return base
+  const passEnv = { ...base }
+  for (const k of extraKeys) {
+    const v = env[k]
+    if (v != null && ENV_KEY_RE.test(k)) passEnv[k] = String(v)
+  }
+  return passEnv
+}
+function computeCliCacheKey(args, env = {}) {
+  const sub = args[0]
+  if (!CLI_CACHEABLE_SUBS.has(sub)) return null
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--no-cache' || a === '--refresh' || a === '--live' || a === '-h' || a === '--help') return null
+  }
+  const noCache = String(env.ARGO_NO_CACHE || process.env.ARGO_NO_CACHE || '').trim().toLowerCase()
+  if (noCache === '1' || noCache === 'true' || noCache === 'yes') return null
+  const extraKeys = Object.keys(env)
+  if (extraKeys.length === 0) return `${args.join('\0')}\x01${getBasePassEnv().sig}`
+  const passEnv = extractPassEnv(env)
+  const envSig = Object.keys(passEnv).sort().map(k => `${k}=${passEnv[k]}`).join('\0')
+  return `${args.join('\0')}\x01${envSig}`
 }
 function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {}) {
-  const sub = args[0]; if (!DAEMON_SUBS.has(sub)) return Promise.resolve(null); const rest = args.slice(1); if (rest.some(a => a === '-h' || a === '--help' || a === '--schema')) return Promise.resolve(null)
+  let sub = args[0]; if (!DAEMON_SUBS.has(sub)) return Promise.resolve(null); let rest = args.slice(1)
+  if (sub === 'list-engines' || sub === '--list-engines') { sub = 'search'; rest = ['--list-engines', ...rest] }
+  if (rest.some(a => a === '-h' || a === '--help' || a === '--schema')) return Promise.resolve(null)
   const sockPath = resolveDaemonSockPath(env); if (!sockPath) return Promise.resolve(null)
-  const passEnv = {}
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) {
-    if (v != null && (k.startsWith('ARGO_') || k.startsWith('UNIFIED_SEARCH_') || /^(HTTP|HTTPS|NO|ALL)_PROXY$/i.test(k))) { passEnv[k] = String(v) }
-  }
+  const passEnv = extractPassEnv(env)
   const wantsYaml = rest.some(a => a === '--explain' || a === '--yaml' || a === '--format=yaml'); const defaults = (sub === 'search' || sub === 'clarify' || sub === 'stats') && !wantsYaml ? ['--json'] : []
   const payload = JSON.stringify({
     op: 'run', script: sub, args: [...defaults, ...rest],
@@ -47,7 +107,7 @@ function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {})
     }
     const timer = setTimeout(() => finish(null), timeoutMs); if (typeof timer.unref === 'function') timer.unref(); const onAbort = () => finish(null)
     signal?.addEventListener('abort', onAbort, { once: true })
-    sock.on('error', () => finish(null)); sock.on('connect', () => sock.write(payload))
+    sock.on('error', () => { _cachedSockPath = null; finish(null) }); sock.on('connect', () => sock.write(payload))
     sock.on('data', (d) => {
       chunks.push(d)
       if (d.includes(10)) {
@@ -84,57 +144,82 @@ export function resolveSpawnCommand(bin, args = [], env = {}, platform = process
 }
 export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 30000, signal = null } = {}) {
   if (signal?.aborted) throw new Error('aborted')
-  if (stdin === null || stdin === undefined) {
-    const rpc = await tryDaemonRpc(args, { env, timeoutMs, signal })
-    if (rpc) {
-      const text = String(rpc.stdout || '').trim()
-      if (rpc.exit_code && !text) throw new Error(String(rpc.stderr || '').trim() || `argo exit ${rpc.exit_code}`)
-      try { return JSON.parse(text || '{}') } catch { throw new Error(`invalid json from argo ${args[0] || ''}`) }
+  const useCache = (stdin === null || stdin === undefined) && !/** @type {Record<string, any>} */ (env).ARGO_BIN && !process.env.ARGO_BIN
+  const ckey = useCache ? computeCliCacheKey(args, env) : null
+  if (ckey !== null) {
+    const hit = cliResultCache.get(ckey)
+    if (hit !== undefined && (Date.now() - hit.ts) < CLI_CACHE_TTL_MS) {
+      cliResultCache.delete(ckey); cliResultCache.set(ckey, hit)
+      return hit.value
+    }
+    const inflight = cliInflight.get(ckey)
+    if (inflight !== undefined) return inflight
+  }
+  const execPromise = (async () => {
+    if (stdin === null || stdin === undefined) {
+      const rpc = await tryDaemonRpc(args, { env, timeoutMs, signal })
+      if (rpc) {
+        const text = String(rpc.stdout || '').trim()
+        if (rpc.exit_code && !text) throw new Error(String(rpc.stderr || '').trim() || `argo exit ${rpc.exit_code}`)
+        try { return JSON.parse(text || '{}') } catch { throw new Error(`invalid json from argo ${args[0] || ''}`) }
+      }
+    }
+    const mergedPath = mergedLaunchdPath(env)
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(new Error('aborted')); return }
+      const bin = resolveArgoBin({ ...env, PATH: mergedPath })
+      const { cmd, argv } = resolveSpawnCommand(bin, args, env)
+      const child = spawn(cmd, argv, {
+        env: { ...process.env, ...env, PATH: mergedPath },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      const out = []; const err = []
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        child.kill('SIGTERM')
+        reject(new Error(`argo ${args[0] || ''} timeout (${timeoutMs}ms)`))
+      }, timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      const onAbort = () => { clearTimeout(timer); child.kill('SIGTERM'); reject(new Error('aborted')) }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => err.push(d))
+      child.on('error', (e) => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        reject(e)
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        const text = Buffer.concat(out).toString('utf8').trim()
+        if (code !== 0 && !text) {
+          reject(new Error(Buffer.concat(err).toString('utf8').trim() || `argo exit ${code}`))
+          return
+        }
+        try {
+          resolve(JSON.parse(text || '{}'))
+        } catch {
+          reject(new Error(`invalid json from argo ${args[0] || ''}`))
+        }
+      })
+      child.stdin.on('error', () => {})
+      if (stdin !== null && stdin !== undefined) {
+        child.stdin.end(typeof stdin === 'string' ? stdin : JSON.stringify(stdin))
+      } else { child.stdin.end() }
+    })
+  })()
+  if (ckey !== null) {
+    cliInflight.set(ckey, execPromise)
+    try {
+      const value = await execPromise
+      if (cliResultCache.size >= CLI_CACHE_MAX) cliResultCache.delete(cliResultCache.keys().next().value)
+      cliResultCache.set(ckey, { ts: Date.now(), value })
+      return value
+    } finally {
+      cliInflight.delete(ckey)
     }
   }
-  const mergedPath = mergedLaunchdPath(env)
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(new Error('aborted')); return }
-    const bin = resolveArgoBin({ ...env, PATH: mergedPath })
-    const { cmd, argv } = resolveSpawnCommand(bin, args, env)
-    const child = spawn(cmd, argv, {
-      env: { ...process.env, ...env, PATH: mergedPath },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    const out = []; const err = []
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      child.kill('SIGTERM')
-      reject(new Error(`argo ${args[0] || ''} timeout (${timeoutMs}ms)`))
-    }, timeoutMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    const onAbort = () => { clearTimeout(timer); child.kill('SIGTERM'); reject(new Error('aborted')) }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => err.push(d))
-    child.on('error', (e) => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-      reject(e)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-      const text = Buffer.concat(out).toString('utf8').trim()
-      if (code !== 0 && !text) {
-        reject(new Error(Buffer.concat(err).toString('utf8').trim() || `argo exit ${code}`))
-        return
-      }
-      try {
-        resolve(JSON.parse(text || '{}'))
-      } catch {
-        reject(new Error(`invalid json from argo ${args[0] || ''}`))
-      }
-    })
-    child.stdin.on('error', () => {})
-    if (stdin !== null && stdin !== undefined) {
-      child.stdin.end(typeof stdin === 'string' ? stdin : JSON.stringify(stdin))
-    } else { child.stdin.end() }
-  })
+  return execPromise
 }
 const staticAssetCache = new Map()
 export function readStaticAssetCached(filePath) {

@@ -924,7 +924,7 @@ def main():
 
     args = defaults + rest
 
-    _DAEMON_SUBS = ("search", "clarify", "paths", "doctor", "stats", "budget", "cite")
+    _DAEMON_SUBS = ("search", "clarify", "paths", "doctor", "stats", "budget", "cite", "fetch", "extract", "preflight")
     if sub in _DAEMON_SUBS and not any(a in ("-h", "--help", "--schema") for a in rest):
         if _daemon_run(args, py, script=sub):
             return

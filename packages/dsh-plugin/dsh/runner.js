@@ -127,7 +127,7 @@ function computeConfigKey(options = {}) {
 export function createMcpConnection(options) {
   const { command, args, idleMs, env, envResolver } = options
   const configKey = options.configKey ?? computeConfigKey(options); let proc = null; let initPromise = null; let buffer = ''
-  let nextId = 1; let chain = Promise.resolve(); let idleTimer = null; let disposed = false
+  let nextId = 1; let idleTimer = null; let disposed = false
   let claims = 0; const pending = new Map()
   const touchIdle = () => {
     if (idleTimer !== null) clearTimeout(idleTimer)
@@ -146,7 +146,7 @@ export function createMcpConnection(options) {
   }
   const send = (method, params, timeoutMs = 0) => {
     touchIdle()
-    const run = () => new Promise((res, rej) => {
+    return Promise.resolve().then(() => new Promise((res, rej) => {
       if (proc === null || proc.stdin.destroyed) {
         rej(new Error('argo MCP process not running'))
         return
@@ -167,10 +167,7 @@ export function createMcpConnection(options) {
       try {
         proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
       } catch (err) { pending.delete(id); entry.rej(err) }
-    })
-    const result = chain.then(run)
-    chain = result.catch(() => {  })
-    return result
+    }))
   }
   const conn = {
     configKey,
