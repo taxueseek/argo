@@ -42,7 +42,7 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --group dev
       - name: 整条管线重放（不联网）
-        run: python scripts/replay_eval.py --data tests/golden/pipeline_golden.json --check
+        run: python tools/eval/replay_eval.py --data tests/golden/pipeline_golden.json --check
 
   drift:
     name: 联网漂移（固定查询集）
@@ -58,14 +58,14 @@ jobs:
 
       - name: 重录固定查询集
         run: |
-          python scripts/replay_eval.py --record \
+          python tools/eval/replay_eval.py --record \
             --queries-file tests/golden/drift_queries.txt \
             --out "$RUNNER_TEMP/drift-$(date -u +%F).json"
 
       - name: 生成报告并与基线对比
         run: |
-          python scripts/replay_eval.py --data "$RUNNER_TEMP"/drift-*.json --json > drift_report.json
-          python scripts/replay_eval.py --data "$RUNNER_TEMP"/drift-*.json --json \
+          python tools/eval/replay_eval.py --data "$RUNNER_TEMP"/drift-*.json --json > drift_report.json
+          python tools/eval/replay_eval.py --data "$RUNNER_TEMP"/drift-*.json --json \
             --compare tests/golden/drift_baseline_report.json > drift_diff.json
 
       - name: 结构回归门（条数地板 / 零结果 / 整条消失；体积只记不判）

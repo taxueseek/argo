@@ -205,3 +205,17 @@ def test_release_uses_versioned_notes_when_present():
     assert "docs/RELEASE_NOTES_${tag}.md" in raw
     assert "body_path: ${{ steps.notes.outputs.path }}" in raw
     assert "generate_release_notes: false" in raw
+
+
+def test_workflows_referenced_python_scripts_exist():
+    """workflow 中引用的仓库 Python 脚本必须存在，防脚本迁移至 tools/ 后漏改 CI（Issue #72）。"""
+    import re
+    missing = []
+    for wf in sorted(WORKFLOWS.glob("*.yml")):
+        text = wf.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in re.finditer(r'(?:scripts|tools)/[A-Za-z0-9_./-]+\.py', line):
+                rel = match.group(0)
+                if not (ROOT / rel).is_file():
+                    missing.append(f"{wf.name}:{lineno}: {rel}")
+    assert not missing, f"workflow 引用了不存在的脚本: {missing}"
