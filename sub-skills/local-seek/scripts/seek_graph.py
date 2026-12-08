@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """seek_graph.py — 零依赖 AST 符号引用图与 PageRank 核心定义排序（P1）。"""
 from __future__ import annotations
-import ast
 import os
 import re
 from pathlib import Path
@@ -23,35 +22,23 @@ _GO_DEF_RE = re.compile(r"^\s*(?:func|type)\s+([A-Za-z_]\w{2,})", re.M)
 _RS_DEF_RE = re.compile(
     r"^\s*(?:pub\s+)?(?:fn|struct|enum|trait|type)\s+([A-Za-z_]\w{2,})", re.M
 )
+_PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w{2,})", re.M)
+_PY_IMP_RE = re.compile(r"^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import\s+([^\n#]+)|import\s+([^\n#]+))", re.M)
 _IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
 
 def _extract_py(text: str) -> tuple[frozenset[str], frozenset[str]]:
-    defs: set[str] = set()
+    defs = {m.group(1).lower() for m in _PY_DEF_RE.finditer(text)} - _GENERIC_SYMS
     refs: set[str] = set()
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return frozenset(), frozenset()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if len(node.name) >= 3 and node.name not in _GENERIC_SYMS:
-                defs.add(node.name.lower())
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                for part in alias.name.split("."):
-                    if len(part) >= 3:
-                        refs.add(part.lower())
-        elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                for part in node.module.split("."):
-                    if len(part) >= 3:
-                        refs.add(part.lower())
-            for alias in node.names:
-                if alias.name != "*" and len(alias.name) >= 3:
-                    refs.add(alias.name.lower())
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            if len(node.id) >= 3 and node.id not in _GENERIC_SYMS:
-                refs.add(node.id.lower())
+    for m in _PY_IMP_RE.finditer(text):
+        mod, names1, names2 = m.group(1), m.group(2), m.group(3)
+        if mod:
+            for part in mod.split("."):
+                if len(part) >= 3: refs.add(part.lower())
+        raw = names1 or names2 or ""
+        for tok in _IDENT_RE.findall(raw):
+            tl = tok.lower()
+            if tl not in _GENERIC_SYMS and tl != "as": refs.add(tl)
+    refs |= ({m.group(0).lower() for m in _IDENT_RE.finditer(text)} - _GENERIC_SYMS - defs)
     return frozenset(defs), frozenset(refs)
 
 def _extract_other(text: str, ext: str) -> tuple[frozenset[str], frozenset[str]]:

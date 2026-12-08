@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """mcp_local.py — MCP 本地文件检索、受限预览与可复算沙箱。"""
 from __future__ import annotations
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 from typing import Any
 from mcp_compact import _trim_snippet
+_MCP_LOCAL_CACHE: dict[tuple, tuple[float, int, int, dict[str, Any]]] = {}
+_MCP_LOCAL_CACHE_TTL_S = 60.0
+_MCP_LOCAL_CACHE_MAX = 128
+def _dir_stamp(root: str) -> tuple[int, int]:
+    m1 = m2 = 0
+    try: m1 = os.stat(root).st_mtime_ns
+    except OSError: pass
+    for rel in (".git/index", ".git/HEAD"):
+        try: m2 = max(m2, os.stat(os.path.join(root, rel)).st_mtime_ns)
+        except OSError: pass
+    return m1, m2
 _LOCAL_READ_ALLOWED_EXTS = {".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".xml", ".rst", ".ipynb"}
 def _local_read_whitelist() -> list[str]:
     raw = (os.environ.get("ARGO_LOCAL_READ_DIRS") or "").strip()
@@ -42,6 +53,12 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
         if lazy_cached_fn("local_seek")._is_broad_local_root(os.path.expanduser(path)): return _local_err("路径过宽（home / 根目录），扫全盘既慢又失准，已拒绝；请传具体目录")
     except Exception as e:
         sys.stderr.write(f"[argo-mcp] local_search 宽泛根守卫不可用（{type(e).__name__}），fail-open\n")
+    exp_path = os.path.realpath(os.path.expanduser(path))
+    m1, m2 = _dir_stamp(exp_path)
+    ckey = (query, exp_path, max_results, exact)
+    hit = _MCP_LOCAL_CACHE.get(ckey)
+    if hit is not None and (time.monotonic() - hit[0]) < _MCP_LOCAL_CACHE_TTL_S and hit[1] == m1 and hit[2] == m2:
+        return ok_fn(dict(hit[3], cached=True), pretty=pretty)
     payload = None
     try:
         from local_seek import seek_query_payload
@@ -75,7 +92,10 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
             "snippet": _trim_snippet(r.get("snippet"), 120),
             "source": "local_files", "score": score,
         })
-    return ok_fn({"query": query, "engine": "local_files", "engines_used": ["local_files"], "count": len(results), "elapsed_ms": payload.get("elapsed_ms"), "cached": False, "mode": mode, "depth": None, "results": results, "errors": []}, pretty=pretty)
+    resp_obj = {"query": query, "engine": "local_files", "engines_used": ["local_files"], "count": len(results), "elapsed_ms": payload.get("elapsed_ms"), "cached": False, "mode": mode, "depth": None, "results": results, "errors": []}
+    if len(_MCP_LOCAL_CACHE) >= _MCP_LOCAL_CACHE_MAX: _MCP_LOCAL_CACHE.pop(next(iter(_MCP_LOCAL_CACHE)), None)
+    _MCP_LOCAL_CACHE[ckey] = (time.monotonic(), m1, m2, resp_obj)
+    return ok_fn(resp_obj, pretty=pretty)
 def handle_local_read(arguments: dict[str, Any], pretty: bool = False, ok_fn=None, int_param_fn=None) -> dict[str, Any]:
     """argo_local_read 实现：白名单本地文本预览。"""
     raw_path = str(arguments.get("path", "")).strip(); max_chars = max(200, min(int_param_fn(arguments, "max_chars", 4000), 20000)); line_start = arguments.get("line_start"); line_end = arguments.get("line_end")

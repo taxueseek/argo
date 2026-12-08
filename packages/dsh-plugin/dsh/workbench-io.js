@@ -9,8 +9,8 @@ import { resolveStateDir } from './diagnostics.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MONOREPO_ROOT = join(HERE, '..', '..', '..')
 const MONOREPO_ARGO_BIN = join(MONOREPO_ROOT, 'bin', 'argo')
-const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight'])
-const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines'])
+const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight', 'seek'])
+const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines', 'seek'])
 const CLI_CACHE_TTL_MS = 60_000
 const CLI_CACHE_MAX = 256
 const cliResultCache = new Map()
@@ -71,6 +71,18 @@ function extractPassEnv(env = {}) {
   }
   return passEnv
 }
+function computeSeekStamp(args) {
+  let dir = '.'
+  for (let i = 1; i < args.length; i++) {
+    if ((args[i] === '--path' || args[i] === '-p') && i + 1 < args.length) { dir = args[i + 1]; break }
+    if (args[i].startsWith('--path=')) { dir = args[i].slice(7); break }
+  }
+  let m1 = 0; let m2 = 0
+  try { m1 = statSync(dir).mtimeMs } catch {}
+  try { m2 = Math.max(m2, statSync(join(dir, '.git', 'index')).mtimeMs) } catch {}
+  try { m2 = Math.max(m2, statSync(join(dir, '.git', 'HEAD')).mtimeMs) } catch {}
+  return `${m1}:${m2}`
+}
 function computeCliCacheKey(args, env = {}) {
   const sub = args[0]
   if (!CLI_CACHEABLE_SUBS.has(sub)) return null
@@ -81,10 +93,11 @@ function computeCliCacheKey(args, env = {}) {
   const noCache = String(env.ARGO_NO_CACHE || process.env.ARGO_NO_CACHE || '').trim().toLowerCase()
   if (noCache === '1' || noCache === 'true' || noCache === 'yes') return null
   const extraKeys = Object.keys(env)
-  if (extraKeys.length === 0) return `${args.join('\0')}\x01${getBasePassEnv().sig}`
+  const stamp = sub === 'seek' ? `\x02${computeSeekStamp(args)}` : ''
+  if (extraKeys.length === 0) return `${args.join('\0')}\x01${getBasePassEnv().sig}${stamp}`
   const passEnv = extractPassEnv(env)
   const envSig = Object.keys(passEnv).sort().map(k => `${k}=${passEnv[k]}`).join('\0')
-  return `${args.join('\0')}\x01${envSig}`
+  return `${args.join('\0')}\x01${envSig}${stamp}`
 }
 function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {}) {
   let sub = args[0]; if (!DAEMON_SUBS.has(sub)) return Promise.resolve(null); let rest = args.slice(1)

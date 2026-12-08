@@ -252,8 +252,15 @@ def rg_search(patterns, path, excludes, exts, context, count, max_results, fixed
         if seek_fts is not None and seek_fts.query_suitable(patterns[0]):
             rows = seek_fts.content_candidates(patterns[0], path, dots=dots, since_ts=since_ts, until_ts=until_ts)
             if rows is not None: return _finish_content(iter(rows), raw_query, context, count, fixed, path, max_results, drop_noise), None
+        try:
+            import seek_trigram
+        except ImportError:
+            seek_trigram = None
+        if seek_trigram is not None and seek_trigram.query_suitable(patterns[0], fixed=fixed, dots=dots):
+            trows = seek_trigram.content_candidates(patterns[0], path, exts=exts, excludes=excludes, dots=dots, fixed=fixed, symbol=symbol, since_ts=since_ts, until_ts=until_ts, truncate_fn=truncate)
+            if trows is not None: return _finish_content(iter(trows), raw_query, context, count, fixed, path, max_results, drop_noise), None
     def build(fixed, drop_noise=True):
-        cmd = ["rg", "--line-number", "--no-heading", "-i", "--color", "never"]
+        cmd = ["rg", "--line-number", "--no-heading", "-i", "--color", "never", "--max-filesize", "4M"]
         if dots: cmd += ["--hidden", "--follow"]
         if fixed: cmd.append("-F")
         elif needs_pcre2(raw_query):

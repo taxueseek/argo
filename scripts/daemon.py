@@ -14,7 +14,7 @@ POINTER_NAME = ".daemon_sock"  # 指针文件：落 bin/argo 可预测的缓存�
 MARKER_NAME = ".daemon_autostart"  # 自启节流文件：落 _cache_root()
 MAX_REQ_BYTES = 1 << 20  # 单请求上限 1MB（args 很小，此值纯防失控）
 _SEND_TIMEOUT_S = 300.0
-RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe"}
+RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe", "seek": "seek"}
 _fp_memo: tuple[float, str] | None = None
 _FP_TTL_S = 1.0  # 与 config_stamp() 同口径：1s 内突发请求免扫 220 个文件
 def _code_fingerprint(force: bool = False) -> str:
@@ -172,12 +172,30 @@ _RESP_CACHE: dict[tuple, tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
 _RESP_CACHE_MAX = 256
 _RESP_CACHE_TTL_S = 60.0
-_CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget"})
-def _resp_cache_key(script: str, args: list[str], env: dict | None) -> tuple | None:
+_CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget", "seek"})
+def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
+    target = cwd or "."
+    for i, a in enumerate(args):
+        if a in ("--path", "-p") and i + 1 < len(args):
+            target = args[i + 1]; break
+        if a.startswith("--path="):
+            target = a.split("=", 1)[1]; break
+    p = os.path.realpath(os.path.expanduser(target))
+    m1 = m2 = 0
+    try: m1 = os.stat(p).st_mtime_ns
+    except OSError: pass
+    for rel in (".git/index", ".git/HEAD"):
+        try: m2 = max(m2, os.stat(os.path.join(p, rel)).st_mtime_ns)
+        except OSError: pass
+    return m1, m2
+def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "") -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
     e = env or {}
     if str(e.get("ARGO_NO_CACHE") or os.environ.get("ARGO_NO_CACHE", "")).strip().lower() in ("1", "true", "yes"): return None
+    if script == "seek":
+        env_sig = tuple(sorted((k, str(v)) for k, v in e.items()))
+        return (script, tuple(args), env_sig, cwd, _seek_dir_stamp(args, cwd))
     try:
         from config import config_stamp
         stamp = config_stamp()
@@ -188,11 +206,14 @@ def _run_request(req: dict) -> dict:
     script = req.get("script"); module = RUNNABLE.get(script or ""); args = req.get("args") or []
     if module is None: return {"ok": False, "error": f"script 不在白名单: {script!r}"}
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args): return {"ok": False, "error": "args 必须是字符串列表"}
-    ckey = _resp_cache_key(script, args, req.get("env"))
+    ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "")
     if ckey is not None:
         with _CACHE_LOCK:
             hit = _RESP_CACHE.get(ckey)
         if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return dict(hit[1], took_ms=0.05)
+    if script == "seek":
+        seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
+        if seek_dir not in sys.path: sys.path.insert(0, seek_dir)
     script_path = os.path.join(SCRIPTS_DIR, f"{script}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd = sys.argv, os.getcwd(); saved_env = _apply_env_overrides(req.get("env"))
     try:
         cwd = req.get("cwd")
@@ -293,7 +314,7 @@ class _Server:
             return {"ok": False, "stale": True, "error": "仓库源码已变更：daemon 退出，客户端回退冷路径"}
         script = req.get("script"); args = req.get("args") or []
         if isinstance(args, list) and all(isinstance(a, str) for a in args):
-            ckey = _resp_cache_key(script or "", args, req.get("env"))
+            ckey = _resp_cache_key(script or "", args, req.get("env"), req.get("cwd") or "")
             if ckey is not None:
                 with _CACHE_LOCK:
                     hit = _RESP_CACHE.get(ckey)
