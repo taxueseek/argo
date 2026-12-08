@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { evaluateGates, stageTracks, createWideResearchTool } from '../dsh/wide-research.js'
+import { resolvePythonBin } from '../dsh/custom-sources.js'
 import {
   INDUSTRY_PROTOCOL_REF,
   auditIndustryReport,
@@ -16,10 +17,10 @@ import {
 } from '../dsh/wide-research-industry.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-const PYTHON = existsSync(join(ROOT, '.venv/bin/python')) ? join(ROOT, '.venv/bin/python') : 'python3'
+const PYTHON = resolvePythonBin()
 
 function pythonPreset(payload) {
-  const proc = spawnSync(PYTHON, ['-c', `
+  const proc = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
 import json, sys
 sys.path.insert(0, "scripts")
 from wide_research_presets import audit_industry_report, build_industry_tracks, render_html_report

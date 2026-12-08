@@ -6,7 +6,12 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '..', '..', '..')
 const DEFAULT_PROBE_SCRIPT = join(REPO_ROOT, 'scripts', 'engine_probe_adapt.py')
-export function resolvePythonBin(env = process.env) { if (env.ARGO_PYTHON && existsSync(env.ARGO_PYTHON)) return env.ARGO_PYTHON; const venvPy = join(REPO_ROOT, '.venv', 'bin', 'python'); if (existsSync(venvPy)) return venvPy; return 'python3' }
+export function resolvePythonBin(env = process.env, { platform = process.platform, repoRoot = REPO_ROOT, exists = existsSync } = {}) {
+  if (env.ARGO_PYTHON && exists(env.ARGO_PYTHON)) return env.ARGO_PYTHON
+  const venvPy = platform === 'win32' ? join(repoRoot, '.venv', 'Scripts', 'python.exe') : join(repoRoot, '.venv', 'bin', 'python')
+  if (exists(venvPy)) return venvPy
+  return platform === 'win32' ? 'python' : 'python3'
+}
 export function resolveProbeScript(env = process.env) {
   if (env.ARGO_PROBE_SCRIPT && existsSync(env.ARGO_PROBE_SCRIPT)) { return env.ARGO_PROBE_SCRIPT }
   if (existsSync(DEFAULT_PROBE_SCRIPT)) return DEFAULT_PROBE_SCRIPT
@@ -18,7 +23,7 @@ export function runProbeAdapt(args, { timeoutMs = 25000, env = process.env } = {
   return new Promise((resolvePromise, reject) => {
     execFile(
       pythonBin,
-      [scriptPath, ...args],
+      ['-X', 'utf8', scriptPath, ...args],
       { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env },
       (err, stdout, stderr) => {
         const text = String(stdout || '').trim()

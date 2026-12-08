@@ -33,14 +33,15 @@ test('resolveRuntime: ARGO_PYTHON / PYTHON env override wins with zero probes', 
 test('resolveRuntime: prefers local .venv over system PATH (POSIX and win32)', () => {
   const { resolveRuntime } = require(LAUNCHER_PATH)
   let probes = 0
+  const posixPython = join('/repo', '.venv', 'bin', 'python')
   const posix = resolveRuntime({
     env: {},
     platform: 'darwin',
     repoRoot: '/repo',
-    existsSync: (p) => p === '/repo/.venv/bin/python',
+    existsSync: (p) => p === posixPython,
     probe: () => { probes += 1; return { ok: true } },
   })
-  assert.equal(posix.command, '/repo/.venv/bin/python')
+  assert.equal(posix.command, posixPython)
   assert.equal(posix.source, 'venv')
   assert.equal(probes, 0)
 
@@ -177,7 +178,7 @@ test('resolveRuntime: scores candidates and picks Python 3.12 fast over system P
 
 test('resolveRuntime: discovers known Homebrew prefix when PATH lacks high-version Python', () => {
   const { resolveRuntime } = require(LAUNCHER_PATH)
-  const brewPy = '/opt/homebrew/bin/python3.13'
+  const brewPy = join('/opt/homebrew/bin', 'python3.13')
   const res = resolveRuntime({
     env: { HOME: '/Users/tester' },
     platform: 'darwin',
@@ -259,7 +260,7 @@ test('resolveRuntime: uses persistent cache with zero probes and invalidates on 
 
 test('resolveRuntime: discovers bundled platform uv and respects ARGO_PROFILE=fast', () => {
   const { resolveRuntime, UV_FAST_PREFIX_ARGS } = require(LAUNCHER_PATH)
-  const bundledUv = '/repo/node_modules/@taxueseek/uv-darwin-arm64/bin/uv'
+  const bundledUv = join('/repo', 'node_modules', '@taxueseek', 'uv-darwin-arm64', 'bin', 'uv')
   const res = resolveRuntime({
     env: { ARGO_PROFILE: 'fast' },
     platform: 'darwin',
@@ -287,7 +288,8 @@ test('ensureManagedUvVenv: falls back from preferred 3.14 fast to 3.12 fast, and
     env: { ARGO_STATE_DIR: '/tmp/argo-test-managed-venv-1', ARGO_PROFILE: 'fast' },
     platform: 'darwin',
     preferredPython: '3.14',
-    existsSync: (p) => Boolean(currentPy) && p.endsWith('/uv-venv/bin/python'),
+    existsSync: (p) => Boolean(currentPy) && p.endsWith(join('uv-venv', 'bin', 'python')),
+    mkdirSync: () => {},
     rmSync: () => { currentPy = null },
     runSync: (_cmd, args) => {
       if (args[0] === 'venv') {
@@ -312,7 +314,8 @@ test('ensureManagedUvVenv: falls back from preferred 3.14 fast to 3.12 fast, and
     env: { ARGO_STATE_DIR: '/tmp/argo-test-managed-venv-2', ARGO_PROFILE: 'fast' },
     platform: 'darwin',
     preferredPython: '3.14',
-    existsSync: (p) => Boolean(currentPy) && p.endsWith('/uv-venv/bin/python'),
+    existsSync: (p) => Boolean(currentPy) && p.endsWith(join('uv-venv', 'bin', 'python')),
+    mkdirSync: () => {},
     rmSync: () => { currentPy = null },
     runSync: (_cmd, args) => {
       if (args[0] === 'venv') {
@@ -327,7 +330,33 @@ test('ensureManagedUvVenv: falls back from preferred 3.14 fast to 3.12 fast, and
   assert.ok(r2)
   assert.equal(r2.tier, 'core')
   assert.equal(r2.created, true)
-  assert.match(r2.command, /uv-venv\/bin\/python$/)
+  assert.equal(r2.command, join('/tmp/argo-test-managed-venv-2', 'uv-venv', 'bin', 'python'))
+})
+
+test('ensureManagedUvVenv: injected mkdir failure stops before cleanup or subprocesses', (t) => {
+  const { ensureManagedUvVenv } = require(LAUNCHER_PATH)
+  t.mock.method(require('node:fs'), 'mkdirSync', () => {
+    assert.fail('bootstrap must use the injected filesystem')
+  })
+  const stateDir = join('/tmp', 'argo-test-managed-readonly')
+  const directories = []
+  let removals = 0
+  let runs = 0
+  const result = ensureManagedUvVenv('uv', {
+    env: { ARGO_STATE_DIR: stateDir },
+    existsSync: () => false,
+    preferredPython: '3.14',
+    mkdirSync: (p, options) => {
+      directories.push([p, options])
+      throw Object.assign(new Error('read-only test filesystem'), { code: 'EACCES' })
+    },
+    rmSync: () => { removals += 1 },
+    runSync: () => { runs += 1; return { status: 1 } },
+  })
+  assert.equal(result, null)
+  assert.deepEqual(directories, [[stateDir, { recursive: true }]])
+  assert.equal(removals, 0)
+  assert.equal(runs, 0)
 })
 
 test('upgradeToManagedIfBetter: upgrades bare system Python to managed fast uv-venv and cools down on offline failure', () => {

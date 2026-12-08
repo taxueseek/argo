@@ -15,6 +15,16 @@ import {
   resolvePythonBin,
 } from '../dsh/custom-sources.js'
 
+test('resolvePythonBin uses the platform venv and platform command', () => {
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    const repoRoot = join(tmpdir(), 'argo-python-fixture')
+    const expected = platform === 'win32' ? join(repoRoot, '.venv', 'Scripts', 'python.exe') : join(repoRoot, '.venv', 'bin', 'python')
+    assert.equal(resolvePythonBin({}, { platform, repoRoot, exists: (p) => p === expected }), expected)
+    assert.equal(resolvePythonBin({}, { platform, repoRoot, exists: () => false }), platform === 'win32' ? 'python' : 'python3')
+    assert.equal(resolvePythonBin({ ARGO_PYTHON: '/explicit/python' }, { platform, repoRoot, exists: () => true }), '/explicit/python')
+  }
+})
+
 const SAMPLE_CORDIS_YAML = `
 - id: mcp-argo
   name: '@deepseek-ai/dsh-mcp-client'
@@ -117,14 +127,15 @@ for line in sys.stdin:
         transport: 'stdio',
         command: [pyBin, fakeSrv],
         engineId: 'dsh_imported_mcp',
-        canary: 'hello',
+        canary: '中文检索',
         save: true,
       },
       { env: testEnv },
     )
-    assert.equal(probed.ok, true)
+    assert.equal(probed.ok, true, JSON.stringify(probed))
     assert.equal(probed.tool, 'web_search')
     assert.equal(probed.sample_count, 1)
+    assert.equal(probed.sample_items[0].title, 'Hit 中文检索')
     assert.ok(probed.saved_path.endsWith('dsh_imported_mcp.yaml'))
 
     const listed = await listCustomSources({ env: testEnv })
