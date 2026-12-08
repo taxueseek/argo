@@ -841,6 +841,21 @@ domains:
   parallel: false
   patterns:
   - (?i)(metar|taf|aviation\s*weather|airport\s*weather|aviationweather\.gov|航空气象|机场天气|机场气象|飞行气象|通航气象)
+- desc: 空气质量（Open-Meteo：PM2.5、PM10、美国 AQI、欧洲 AQI）
+  # 优先级低于 weather_query（560）。「北京天气 空气质量」仍归天气；
+  # 「北京空气质量」不含天气触发词，才进本域。天气引擎不回答颗粒物。
+  engines_combo:
+  - open_meteo_aq
+  fallback: open_meteo_aq
+  name: air_quality
+  priority: 555
+  pure_combo: true
+  parallel: false
+  early_stop_min_results: 1
+  patterns:
+  - match: '(?i)(空气质量|空气污染|PM\s*2\s*\.?\s*5|PM\s*10|\bAQI\b|air\s+quality)'
+    unless: '(?i)(论文|paper|综述|空气净化器|空气炸锅|空气币|空气开关|空气能)'
+  primary: open_meteo_aq
 - desc: 天气查询（和风天气 + 免 Key 天气引擎 + 中国天气网）
   # weather_cn 前置于 weather：国内城市实况实测 0.46s（两步直连）vs weather
   # 子进程双源 1.5-4.3s；串行阶梯下位次即墙钟，快而权威的源先交付，early-stop
@@ -1580,6 +1595,23 @@ domains:
   # （21 条样本里至少 9 条）。泛意图交给通用保底，覆盖更宽。
   - (?i)(知乎|怎么看待|如何评价|知友)
   primary: zhihu
+- desc: DOI 施引与参考文献
+  # 高于 academic（240）。裸 DOI 或「这篇论文」仍归学术；
+  # 同时出现 DOI 和施引/参考文献词才进本域。
+  engines_combo:
+  - opencitations
+  fallback: opencitations
+  name: citation_graph
+  priority: 245
+  pure_combo: true
+  parallel: false
+  no_early_stop: true
+  patterns:
+  - match: '(?i)(10\.\d{4,9}/[0-9A-Za-z._()/:;-]+).{0,80}(被引|施引|谁引用|引用了|参考文献|cited\s+by|citing|references)'
+    unless: '(?i)(怎么写|引用格式|参考文献格式|查重)'
+  - match: '(?i)(被引|施引|谁引用|引用了|参考文献|cited\s+by|citing).{0,80}(10\.\d{4,9}/[0-9A-Za-z._()/:;-]+)'
+    unless: '(?i)(怎么写|引用格式|参考文献格式|查重)'
+  primary: opencitations
 - desc: 学术论文搜索
   # openreview/biorxiv 曾长期是「已实现但无域引用」的孤儿源：只能靠
   # `--engine` 显式调用，自动路由永远选不中。AI/ML 顶会评审（OpenReview）

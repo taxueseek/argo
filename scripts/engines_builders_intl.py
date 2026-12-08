@@ -12,6 +12,7 @@ from engines_builders_weather import (  # noqa: E402
     forecast_span as _forecast_span,
     geo_core as _geo_core,
     build_open_meteo_engine as _build_open_meteo_engine,
+    build_open_meteo_aq_engine as _build_open_meteo_aq_engine,
 )
 def _http_text(url: str, timeout: float, engine: str = "") -> str: return _shared_http_text(url, timeout, engine=engine, opener=http_open)
 def _build_ndl_engine(spec: dict[str, Any]) -> Any:

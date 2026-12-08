@@ -26,6 +26,62 @@ _OM_WMO = {0: "晴", 1: "基本晴", 2: "多云", 3: "阴", 45: "雾", 48: "雾�
 def _row_url(base_url: str, day: str = "") -> str:
     if not day: return base_url
     sep = "&" if "?" in base_url else "?"; return f"{base_url}{sep}day={day}"
+_AQ_WORD_RE = re.compile(
+    r"(?i)(空气质量|空气污染|污染指数|pm\s*2\s*\.?\s*5|pm\s*10|"
+    r"\baqi\b|air\s*quality|"
+    r"怎么样|如何|现在|今天|实时|当前|查询|的|了|呢|吗|[?？，,。])"
+)
+def aq_place(query: str) -> str:
+    """剥掉空气质量问句，留地名。坐标原样返回。"""
+    raw = (query or "").strip()
+    if _GEO_COORD_RE.fullmatch(raw): return raw
+    cleaned = re.sub(r"\s+", " ", _AQ_WORD_RE.sub(" ", raw)).strip()
+    return geo_core(cleaned or raw)
+def _fmt_measure(value: Any, digits: int) -> str | None:
+    if value is None: return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if digits == 0: return str(int(round(number)))
+    return f"{number:.{digits}f}"
+def build_open_meteo_aq_engine(spec: dict[str, Any]) -> Any:
+    """Open-Meteo 空气质量（地理编码 + 当前 PM2.5 / PM10 / 美欧 AQI）。"""
+    timeout = spec.get("timeout", 12); name = spec.get("_name", "open_meteo_aq")
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        to = _timeout or timeout; place_q = aq_place(query)
+        if not place_q: return []
+        if _GEO_COORD_RE.fullmatch(place_q):
+            lat_s, lon_s = [part.strip() for part in place_q.split(",", 1)]
+            label, country, lat, lon = place_q, "", lat_s, lon_s
+        else:
+            lang = "zh" if any("\u4e00" <= c <= "\u9fff" for c in place_q) else "en"
+            try:
+                geo = _http_json(f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(place_q)}&count=1&language={lang}", to, engine=name)
+            except Exception as exc:
+                logger.warning(f"Open-Meteo 空气质量地理编码失败: {exc}")
+                return []
+            places = [p for p in (geo.get("results") or [])[:1] if p.get("latitude") is not None and p.get("longitude") is not None]
+            if not places: return []
+            place = places[0]; lat, lon = place["latitude"], place["longitude"]
+            label, country = place.get("name") or place_q, place.get("country") or ""
+        try:
+            data = _http_json(f"https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat}&longitude={lon}&current=pm2_5,pm10,us_aqi,european_aqi&timezone=auto", to, engine=name)
+        except Exception as exc:
+            logger.warning(f"Open-Meteo 空气质量失败: {exc}")
+            return []
+        cur = data.get("current") or {}; parts = []
+        pm25, pm10 = _fmt_measure(cur.get("pm2_5"), 1), _fmt_measure(cur.get("pm10"), 1)
+        us_aqi, eu_aqi = _fmt_measure(cur.get("us_aqi"), 0), _fmt_measure(cur.get("european_aqi"), 0)
+        if pm25: parts.append(f"PM2.5 {pm25} µg/m³")
+        if pm10: parts.append(f"PM10 {pm10} µg/m³")
+        if us_aqi: parts.append(f"美国 AQI {us_aqi}")
+        if eu_aqi: parts.append(f"欧洲 AQI {eu_aqi}")
+        if not parts: return []
+        where = f"{label} · {country}".strip(" ·")
+        return [{"title": f"{where} 空气质量", "url": f"https://open-meteo.com/en/docs/air-quality-api?latitude={lat}&longitude={lon}", "snippet": " · ".join(parts)[:300], "published_at": str(cur.get("time") or "")[:10], "source": "open_meteo_aq", "score": rank_score(0.7, 0)}][:max(1, int(n or 1))]
+    return _engine
 def build_open_meteo_engine(spec: dict[str, Any]) -> Any:
     """Open-Meteo 全球天气（geocoding + current + daily forecast，免认证）。"""
     timeout = spec.get("timeout", 12)

@@ -1,24 +1,19 @@
-# OpenCitations — 引用图谱（免 key、免注册、无限次）
+# OpenCitations — 引用图谱（免 key、免注册）
 #
-# 补的盲区：论文的**引用关系与溯源**。Crossref/OpenAlex 给的是出版物元数据，
-# 而「这篇被谁引用 / 引了谁」是另一类问题——用于判断一篇工作的影响力与谱系，
-# 也是证据链里「这个说法有没有后续验证」的入口。
-#
-# 端点语义（实测 2026-09-16）：
-#   /index/api/v1/citation-count/{doi}   → [{"count": "1806"}]  被引数
-#   /index/api/v1/citations/{doi}        → 引用它的 DOI 列表
-#   /index/api/v1/references/{doi}       → 它引用的 DOI 列表
-# 本引擎走 citation-count（单值、稳定、体积小），查询词传**裸 DOI**。
+# 端点（实测 2026-09-16，2026-12-09 复测）：
+#   /index/v1/citation-count/{doi}  → [{"count": "1806"}]
+#   /index/v1/citations/{doi}       → 施引 DOI 列表（本例 1806 条，约 466KB）
+#   /index/v1/references/{doi}      → 参考文献 DOI 列表（本例 30 条）
+# 题名：先 OpenAlex 批量，礼貌池额度用尽时改 Crossref。两边都失败则标题退回 DOI。
+# 查询里要有 DOI。只取最新 5 条施引和 5 条参考文献，避免把整表当搜索结果。
 #
 # 验证:
 #   python3 scripts/engine_validate.py --engine opencitations --stage health --admit
-#   python3 scripts/search.py "10.1038/nature12373" --engine opencitations --json
+#   python3 scripts/search.py "10.1038/nature12373 被谁引用" --json
 
 engine_id: opencitations
-type: http
+type: opencitations
 enabled: true
-# 按 DOI 精查而非关键词检索：传裸 DOI，不参与自动路由
-explicit_only: true
 cost_tier: free
 label: OpenCitations 引用图谱
 family: academic
@@ -27,29 +22,17 @@ qps: 2
 period: second
 cost_per_call: 0.0
 cost_unit: free
-method: GET
-url: https://api.opencitations.net/index/v1/citation-count/{query}
-query_param: ""
 timeout: 12
-format: json
 canary_query: "10.1038/nature12373"
-# 词面门豁免：计数型源（输入 DOI → 输出引用计数），输出不含输入词元，
-# title 只可能是数字（实测 count=1806）——对词面判据结构性不可见
+# 施引题名不含查询原词。计数行的标题是「DOI 被引 N 次」，名单行靠摘要带 DOI。
 relevance_check: false
 coverage:
 - academic
 - citation
-desc: "OpenCitations 引用计数（DOI → 被引次数，免 key 无限次；查询词传裸 DOI）"
-# 响应是单元素数组 [{"count": "N"}]，没有标题/URL 字段。url_template 的 {..}
-# 占位符取自 **item** 而非 query，写 {query} 会渲染成空串，故用静态入口页
-# （与 carbon_intensity 同做法）。
-output_map:
-  items: "."
-  item_title: "count"
-  item_summary: "count"
-  url_template: "https://opencitations.net/"
+desc: "OpenCitations 引用图谱（DOI → 被引次数 + 施引/参考文献样本，题名由 OpenAlex 或 Crossref 补齐，免 key）"
 recommended: false
-latency_ms: 800
+latency_ms: 3000
 
 quality_queries:
   - query: "10.1038/nature12373"
+  - query: "10.1038/nature12373 被谁引用"

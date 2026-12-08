@@ -1,0 +1,31 @@
+# Open-Meteo Air Quality — 城市空气质量（免认证）
+#
+# 补的盲区：open_meteo 只回答气温和降雨。问「北京空气质量」此前落到通用网页，
+# 返回的是天气预报，没有 PM2.5 / AQI。本源只在空气质量域被路由到，
+# 天气查询仍走 weather_query。
+#
+# 验证:
+#   python3 scripts/search.py "北京空气质量" --engine open_meteo_aq --json
+
+engine_id: open_meteo_aq
+enabled: true
+label: Open-Meteo 空气质量
+cost_tier: free
+family: structured_card
+qps: 2
+priority: 54
+period: second
+cost_per_call: 0.0
+cost_unit: free
+coverage:
+- air_quality
+- weather
+desc: 全球空气质量（城市/地名 → 坐标 → PM2.5、PM10、美国 AQI、欧洲 AQI，免认证）
+timeout: 12
+type: open_meteo_aq
+canary_query: "北京空气质量"
+recommended: true
+latency_ms: 2000
+quality_queries:
+  - query: "北京空气质量"
+  - query: "air quality Beijing"

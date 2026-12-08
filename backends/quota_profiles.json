@@ -1950,6 +1950,16 @@
     "cost_tier": "free",
     "priority": 54
   },
+  "open_meteo_aq": {
+    "label": "Open-Meteo 空气质量",
+    "qps": 2,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 54
+  },
   "openaire": {
     "label": "openaire",
     "qps": 2,

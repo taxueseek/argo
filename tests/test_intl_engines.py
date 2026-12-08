@@ -729,8 +729,97 @@ class TestNewEnginesRegistered(unittest.TestCase):
         import engines
         reg = engines.get_registry()
         for name in ("searchmysite", "lieu", "opensky", "electricity_maps",
-                     "usda", "tatoeba", "figshare", "tencent_kline", "qq_music"):
+                     "usda", "tatoeba", "figshare", "tencent_kline", "qq_music",
+                     "open_meteo_aq", "opencitations"):
             self.assertIn(name, reg, f"{name} 未注册")
+
+
+class TestAirQuality(_BuilderCase):
+    def test_place_and_measures(self):
+        def fake_json(url, timeout, engine=""):
+            if "geocoding" in url:
+                self.assertIn("%E5%8C%97%E4%BA%AC", url)
+                self.assertNotIn("%E7%A9%BA%E6%B0%94", url)
+                return {"results": [{"name": "北京", "country": "中国",
+                                     "latitude": 39.9, "longitude": 116.4}]}
+            return {"current": {"time": "2026-12-09T08:00", "pm2_5": 35.2,
+                                "pm10": 50, "us_aqi": 100, "european_aqi": 80}}
+        engine = intl._build_open_meteo_aq_engine({"timeout": 8, "_name": "open_meteo_aq"})
+        with patch.object(weather, "_http_json", side_effect=fake_json):
+            res = engine("北京空气质量", 3)
+        self.assertEqual(len(res), 1)
+        self.assertIn("空气质量", res[0]["title"])
+        self.assertIn("PM2.5 35.2", res[0]["snippet"])
+        self.assertIn("美国 AQI 100", res[0]["snippet"])
+        self.assertEqual(res[0]["source"], "open_meteo_aq")
+
+
+class TestCitationGraph(unittest.TestCase):
+    def test_lists_titles_when_openalex_is_down(self):
+        import engines_builders_science as science
+
+        def fake_json(url, timeout, engine=""):
+            if "citation-count" in url:
+                return [{"count": "12"}]
+            if "/references/" in url:
+                return [{"cited": "10.1000/ref.1", "creation": "2020-01-01", "citing": "10.1038/nature12373"}]
+            if "/citations/" in url:
+                return [{"citing": "10.1000/cite.1", "cited": "10.1038/nature12373", "creation": "2024-05-01"}]
+            if "openalex" in url:
+                raise RuntimeError("429")
+            if "crossref" in url:
+                return {"message": {"items": [
+                    {"DOI": "10.1000/cite.1", "title": ["Citing Paper"]},
+                    {"DOI": "10.1000/ref.1", "title": ["Referenced Paper"]},
+                ]}}
+            raise AssertionError(url)
+        engine = science._build_opencitations_engine({"timeout": 8, "_name": "opencitations"})
+        with patch.object(science, "_http_json", side_effect=fake_json):
+            res = engine("10.1038/nature12373 被谁引用", 5)
+        titles = [row["title"] for row in res]
+        self.assertEqual(titles[0], "10.1038/nature12373 被引 12 次")
+        self.assertTrue(any("施引 · Citing Paper" in title for title in titles))
+        self.assertTrue(any("参考文献 · Referenced Paper" in title for title in titles))
+        self.assertTrue(all(row["url"].startswith("https://doi.org/") for row in res))
+
+    def test_default_five_keeps_both_sides(self):
+        import engines_builders_science as science
+
+        def fake_json(url, timeout, engine=""):
+            if "citation-count" in url:
+                return [{"count": "20"}]
+            if "/references/" in url:
+                return [{"cited": f"10.1000/ref.{i}", "creation": f"2020-01-0{i}"} for i in range(1, 7)]
+            if "/citations/" in url:
+                return [{"citing": f"10.1000/cite.{i}", "creation": f"2024-01-0{i}"} for i in range(1, 7)]
+            return {}
+        engine = science._build_opencitations_engine({"timeout": 8, "_name": "opencitations"})
+        with patch.object(science, "_http_json", side_effect=fake_json):
+            res = engine("10.1038/nature12373 被谁引用", 5)
+        titles = [row["title"] for row in res]
+        self.assertLessEqual(len(res), 5)
+        self.assertTrue(any(title.startswith("施引 ·") for title in titles))
+        self.assertTrue(any(title.startswith("参考文献 ·") for title in titles))
+        with patch.object(science, "_http_json", side_effect=fake_json):
+            wide = engine("10.1038/nature12373 被谁引用", 10)
+        wide_titles = [row["title"] for row in wide]
+        self.assertLessEqual(len(wide), 5)
+        self.assertIn("被引 20 次", wide_titles[0])
+        self.assertTrue(any(title.startswith("参考文献 ·") for title in wide_titles))
+
+    def test_routes(self):
+        from route import route_query
+        air = route_query("北京空气质量", mode="fast", depth="fast")
+        self.assertEqual(air["domain"], "air_quality")
+        self.assertEqual(air["engines"][0], "open_meteo_aq")
+        weather = route_query("北京天气", mode="fast", depth="fast")
+        self.assertEqual(weather["domain"], "weather_query")
+        self.assertNotEqual(weather["engines"][0], "open_meteo_aq")
+        cite = route_query("10.1038/nature12373 被谁引用", mode="fast", depth="fast")
+        self.assertEqual(cite["domain"], "citation_graph")
+        self.assertEqual(cite["engines"][0], "opencitations")
+        paper = route_query("空气质量 论文", mode="fast", depth="fast")
+        self.assertNotEqual(paper["domain"], "air_quality")
 
 
 if __name__ == "__main__":

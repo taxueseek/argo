@@ -55,6 +55,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 _SINGLE_SOURCE_BY_DESIGN = {
     "aviation_weather": "航空天气只有一个权威源，无同类可加",
     "zhihu_user_data": "知乎个人数据只有 zhihu_user 一个入口",
+    "air_quality": "空气质量只有 Open-Meteo 这一份实测卡，再加天气或网页源会把 PM2.5 挤回天气预报",
+    "citation_graph": "施引名单只有 OpenCitations，再加学术源会回到论文本身并挤掉计数和参考文献",
 }
 
 # 债务清单：前 2 位既无 web_general 也无 local_* 的域。

@@ -158,6 +158,8 @@ _ENGINE_FAMILY_OVERRIDES: dict[str, str] = {
     "hal": "academic",
     "eu_opendata": "misc_vertical",
     "open_meteo": "structured_card",
+    "open_meteo_aq": "structured_card",
+    "opencitations": "academic",
     "gov_policy": "legal",
     "qiita": "social",
     "fr_opendata": "misc_vertical",

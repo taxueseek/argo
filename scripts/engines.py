@@ -206,6 +206,8 @@ _BUILDER_SPECS: dict[str, tuple[str, str]] = {
     'hatena_bookmark': ('engines_builders_intl', '_build_hatena_bookmark_engine'),
     'dnb': ('engines_builders_intl', '_build_dnb_engine'),
     'open_meteo': ('engines_builders_intl', '_build_open_meteo_engine'),
+    'open_meteo_aq': ('engines_builders_intl', '_build_open_meteo_aq_engine'),
+    'opencitations': ('engines_builders_science', '_build_opencitations_engine'),
     'searchmysite': ('engines_builders_intl', '_build_searchmysite_engine'),
     'lieu': ('engines_builders_intl', '_build_lieu_engine'),
     'opensky': ('engines_builders_intl', '_build_opensky_engine'),
@@ -314,7 +316,7 @@ _engine_specs: dict[str, dict[str, Any]] = {}
 _engine_registry_loaded = False
 _registry_stamp: float | None = None
 class _LazyEngineRegistry(dict):
-    """按需实例化单个引擎闭包，避免冷启动一次构建全部 316 个引擎。"""
+    """按需实例化单个引擎闭包，避免冷启动一次构建全部引擎。"""
     def __init__(self, specs: dict[str, dict[str, Any]]):
         super().__init__(); self._specs = specs
     def _build(self, name: str):

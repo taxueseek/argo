@@ -4,7 +4,8 @@ from __future__ import annotations
 import json, logging, re, time, urllib.error, urllib.parse, urllib.request
 from typing import Any
 from cjk_tokens import cjk_term_grams
-from engines_http import UA
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from engines_http import UA, http_json as _http_json
 from engines_base import (rank_score, safe_search, http_open)
 logger = logging.getLogger("unified_search.engines")
 def _build_openfda_engine(spec: dict[str, Any]) -> Any:
@@ -344,4 +345,145 @@ def _build_biorxiv_engine(spec: dict[str, Any]) -> Any:
             doi = str(c.get("doi") or "")
             results.append({"title": str(c.get("title") or "")[:120], "url": f"https://doi.org/{doi}" if doi else "https://www.biorxiv.org/", "snippet": f"{str(c.get('authors') or '')[:80]} | {str(c.get('abstract') or '')[:220]}", "source": "biorxiv", "score": 0.9 if m else 0.75, "published_at": str(c.get("date") or "")[:10]})
         return results
+    return _engine
+_DOI_RE = re.compile(r"10\.\d{4,9}/[0-9A-Za-z._()/:;-]+")
+_LIST_CAP = 5
+def _doi_of(query: str) -> str:
+    match = _DOI_RE.search(query or "")
+    return match.group(0).rstrip(".,;)）]") if match else ""
+def _doi_key(doi: str) -> str:
+    text = (doi or "").strip().lower()
+    for prefix in ("https://doi.org/", "http://doi.org/"):
+        if text.startswith(prefix): return text[len(prefix):]
+    return text
+def _count_of(payload: Any) -> str:
+    row = payload[0] if isinstance(payload, list) and payload else payload
+    if isinstance(row, dict) and row.get("count") is not None: return str(row.get("count"))
+    return ""
+def _fetch_json(url: str, timeout: float, engine: str) -> Any:
+    try:
+        return _http_json(url, timeout, engine=engine)
+    except Exception as exc:
+        logger.warning(f"{engine} 取数失败: {exc}")
+        return None
+def _titles_openalex(dois: list[str], timeout: float, engine: str) -> dict[str, str]:
+    filt = "|".join(urllib.parse.quote(doi, safe="/") for doi in dois)
+    payload = _fetch_json(f"https://api.openalex.org/works?filter=doi:{filt}&per-page={len(dois)}&select=display_name,doi", timeout, engine)
+    if not isinstance(payload, dict): return {}
+    found: dict[str, str] = {}
+    for item in (payload or {}).get("results") or []:
+        title = str(item.get("display_name") or "").strip()
+        key = _doi_key(str(item.get("doi") or ""))
+        if key and title: found[key] = title
+    return found
+def _titles_crossref(dois: list[str], timeout: float, engine: str) -> dict[str, str]:
+    filt = ",".join("doi:" + urllib.parse.quote(doi, safe="/") for doi in dois)
+    payload = _fetch_json(f"https://api.crossref.org/works?filter={filt}&select=DOI,title&rows={len(dois)}", timeout, engine)
+    if not isinstance(payload, dict): return {}
+    found: dict[str, str] = {}
+    items = ((payload or {}).get("message") or {}).get("items") or []
+    for item in items:
+        titles = item.get("title") or []
+        title = str(titles[0]).strip() if titles else ""
+        key = _doi_key(str(item.get("DOI") or ""))
+        if key and title: found[key] = title
+    return found
+def _paper_title(doi: str, titles: dict[str, str]) -> str:
+    return titles.get(_doi_key(doi)) or doi
+def _fit_lists(citations: list[dict[str, Any]], references: list[dict[str, Any]], n: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """计数行占 1 条。剩下的名额两边都分，避免默认 5 条时参考文献整段被挤掉。"""
+    slots = max(0, int(n or 1) - 1)
+    cite_n = min(len(citations), _LIST_CAP, (slots + 1) // 2)
+    ref_n = min(len(references), _LIST_CAP, max(0, slots - cite_n))
+    spare = slots - cite_n - ref_n
+    if spare > 0:
+        extra = min(spare, min(len(citations), _LIST_CAP) - cite_n)
+        cite_n += extra
+        spare -= extra
+    if spare > 0: ref_n = min(len(references), _LIST_CAP, ref_n + spare)
+    return citations[:cite_n], references[:ref_n]
+def _titles_raced(dois: list[str], timeout: float, engine: str) -> dict[str, str]:
+    """OpenAlex 与 Crossref 并行补题名。OpenAlex 优先，缺的用 Crossref。"""
+    if not dois or timeout < 0.8: return {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = (pool.submit(_titles_openalex, dois, timeout, engine), pool.submit(_titles_crossref, dois, timeout, engine))
+        done, pending = wait(jobs, timeout=timeout + 0.4)
+        for job in pending: job.cancel()
+        found: list[dict[str, str]] = []
+        for job in jobs:
+            if job not in done: found.append({}); continue
+            try: found.append(job.result() or {})
+            except Exception: found.append({})
+    titles = dict(found[0])
+    for key, title in found[1].items(): titles.setdefault(key, title)
+    return titles
+def _build_opencitations_engine(spec: dict[str, Any]) -> Any:
+    """DOI → 被引次数，加施引与参考文献样本。题名优先 OpenAlex，失败用 Crossref。"""
+    timeout = spec.get("timeout", 12); name = spec.get("_name", "opencitations")
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        doi = _doi_of(query)
+        if not doi: return []
+        started = time.monotonic()
+        to = float(_timeout or timeout); encoded = urllib.parse.quote(doi, safe="/")
+        base = "https://api.opencitations.net/index/v1"
+        urls = {"count": f"{base}/citation-count/{encoded}", "refs": f"{base}/references/{encoded}", "cites": f"{base}/citations/{encoded}"}
+        # 免费源把 n=5 抬到缓存桶 10。多返回的新施引会被新鲜度精排占满默认 5 条，
+        # 计数行和参考文献就看不见。卡片固定 5 条：计数 + 两侧样本。
+        card_n = 5
+        count, references, citations, titles = "", [], [], {}
+        pool = ThreadPoolExecutor(max_workers=5)
+        try:
+            fetched = {key: pool.submit(_fetch_json, url, to, name) for key, url in urls.items()}
+            subject_job = pool.submit(_titles_crossref, [doi], min(to, 6.0), name)
+            ref_title_job = None
+            pending = set(fetched.values())
+            payload: dict[str, Any] = {}
+            while pending:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for job in done:
+                    key = next(k for k, item in fetched.items() if item is job)
+                    payload[key] = job.result()
+                if ref_title_job is None and "refs" in payload:
+                    early = [row for row in (payload.get("refs") or []) if isinstance(row, dict) and row.get("cited")]
+                    early.sort(key=lambda row: str(row.get("creation") or ""), reverse=True)
+                    seed = [str(row.get("cited")) for row in early[:4]]
+                    if seed: ref_title_job = pool.submit(_titles_raced, seed, min(to, 4.0), name)
+            count = _count_of(payload.get("count"))
+            references = [row for row in (payload.get("refs") or []) if isinstance(row, dict) and row.get("cited")]
+            citations = [row for row in (payload.get("cites") or []) if isinstance(row, dict) and row.get("citing")]
+            references.sort(key=lambda row: str(row.get("creation") or ""), reverse=True)
+            citations.sort(key=lambda row: str(row.get("creation") or ""), reverse=True)
+            citations, references = _fit_lists(citations, references, card_n)
+            title_jobs = [subject_job] if ref_title_job is None else [subject_job, ref_title_job]
+            slack = max(0.0, to - (time.monotonic() - started) - 0.4)
+            if slack >= 0.8 and any(not job.done() for job in title_jobs):
+                wait(title_jobs, timeout=min(3.0, slack))
+            if subject_job.done():
+                try:
+                    subject_title = (subject_job.result() or {}).get(_doi_key(doi)) or ""
+                    if subject_title: titles[_doi_key(doi)] = subject_title
+                except Exception: pass
+            if ref_title_job is not None and ref_title_job.done():
+                try: titles.update(ref_title_job.result() or {})
+                except Exception: pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        if not count and not citations and not references: return []
+        wanted = [item for item in [str(row.get("citing")) for row in citations] + [str(row.get("cited")) for row in references] if _doi_key(item) not in titles]
+        remain = max(0.0, to - (time.monotonic() - started) - 0.4)
+        if wanted and remain >= 1.2:
+            for key, title in _titles_raced(wanted, min(remain, 6.0), name).items(): titles.setdefault(key, title)
+        paper = titles.pop(_doi_key(doi), "")
+        rows: list[dict[str, Any]] = []
+        summary = f"{paper} · OpenCitations 被引 {count or '未知'} 次" if paper else f"OpenCitations 被引 {count or '未知'} 次"
+        summary += f" · 施引样本 {len(citations)} 篇 · 参考文献样本 {len(references)} 篇"
+        rows.append({"title": f"{doi} 被引 {count or '未知'} 次", "url": f"https://doi.org/{doi}", "snippet": summary, "source": name, "score": rank_score(0.85, 0)})
+        for rank, row in enumerate(citations, start=1):
+            cited_by = str(row.get("citing")); created = str(row.get("creation") or "")[:10]
+            rows.append({"title": f"施引 · {_paper_title(cited_by, titles)}"[:200], "url": f"https://doi.org/{cited_by}", "snippet": f"{doi} 的施引 · {created}".strip(), "published_at": created, "source": name, "score": rank_score(0.75, rank)})
+        for rank, row in enumerate(references, start=len(citations) + 1):
+            cited = str(row.get("cited")); created = str(row.get("creation") or "")[:10]
+            rows.append({"title": f"参考文献 · {_paper_title(cited, titles)}"[:200], "url": f"https://doi.org/{cited}", "snippet": f"{doi} 的参考文献 · {created}".strip(), "published_at": created, "source": name, "score": rank_score(0.7, rank)})
+        return rows
     return _engine

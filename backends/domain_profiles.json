@@ -2381,8 +2381,17 @@
   },
   "opencitations": {
     "label": "OpenCitations 引用图谱",
-    "documents": [],
-    "boost_keywords": {},
+    "documents": [
+      "DOI 被引次数 施引文献 参考文献 OpenCitations",
+      "cited by references citation count DOI",
+      "谁引用了这篇论文 施引 被引"
+    ],
+    "boost_keywords": {
+      "被引": 2.0,
+      "施引": 2.2,
+      "参考文献": 1.6,
+      "cited by": 2.0
+    },
     "boost_combos": {}
   },
   "unpaywall": {
@@ -3078,6 +3087,21 @@
       "review unboxing hands-on keynote techtalk conference talk"
     ],
     "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "open_meteo_aq": {
+    "label": "Open-Meteo 空气质量",
+    "documents": [
+      "空气质量 PM2.5 PM10 AQI 污染",
+      "air quality pm2.5 aqi pollution",
+      "城市空气质量 细颗粒物"
+    ],
+    "boost_keywords": {
+      "空气质量": 2.4,
+      "pm2.5": 2.2,
+      "aqi": 2.0,
+      "air quality": 2.2
+    },
     "boost_combos": {}
   }
 }
