@@ -40,6 +40,9 @@ _UNICODE_MINUS_RE = re.compile(_RULES["unicode_minus_re"])
 _THOUSANDS_RE = re.compile(_RULES["thousands_re"])
 _PERCENT_WORD_RE = re.compile(_RULES["percent_word_re"], re.I)
 _LABEL_CONTEXT_RE = re.compile(_RULES["label_context_re"], re.I)
+_SINGLE_DIGIT_RE = re.compile(r"\d")
+_LABEL_TAIL_RE = re.compile(r"[\s个项条份页章节]")
+_RANGE_DIGIT_RE = re.compile(r"\d[-–—]\d")
 
 def _normalize_numeric_layout(text: str) -> str:
     """折叠数字与单位间的排版空白，并把粘连的正负号收成 ASCII。"""
@@ -77,9 +80,9 @@ def _is_label_like(sentence: str, start: int, end: int) -> bool:
     token = sentence[start:end].strip()
     if _LABEL_CONTEXT_RE.search(before):
         return True
-    if re.fullmatch(r"\d", token) and end < len(sentence):
+    if _SINGLE_DIGIT_RE.fullmatch(token) and end < len(sentence):
         tail = sentence[end:end + 2]
-        if re.match(r"[\s个项条份页章节]", tail):
+        if _LABEL_TAIL_RE.match(tail):
             return True
     return False
 
@@ -146,7 +149,7 @@ def _magnitude_extension(body: str, probe: str, after: str, after_at: int) -> bo
                 return True
     if _COMPACT_SUFFIX_RE.match(body, after_at) and not _COMPACT_SUFFIX_RE.search(probe[-3:]):
         return True
-    return after in "-–—" and after_at + 1 < len(body) and body[after_at + 1].isdigit() and not re.search(r"\d[-–—]\d", probe)
+    return after in "-–—" and after_at + 1 < len(body) and body[after_at + 1].isdigit() and not _RANGE_DIGIT_RE.search(probe)
 
 def _contains_number(body: str, token: str) -> bool:
     """完整数字串命中。"""
@@ -170,9 +173,10 @@ def _contains_number(body: str, token: str) -> bool:
             return True
         start = index + 1
 
-def _anchor_issue(body: str, numeric: list[str], quoted: list[str]) -> tuple[str | None, str]:
+def _anchor_issue(body: str, numeric: list[str], quoted: list[str], *, normalized: bool = False) -> tuple[str | None, str]:
     """锚点对照已解析来源的并集。正文为空时不把缺数字说成伪造。"""
-    body = _normalize_numeric_layout(body)
+    if not normalized:
+        body = _normalize_numeric_layout(body)
     if not body.strip():
         return "needs_review", "来源无 claim/excerpt，无法机器核验"
     for token in numeric:
@@ -205,20 +209,33 @@ def check_report(
     counts = {"auto_pass": 0, "needs_review": 0, VERDICT_UNSUPPORTED: 0,
               "dangling": 0, "quote_mismatch": 0}
     total = 0; truncated = False
+    source_by_key: dict[str, dict[str, Any]] = {}
+    for source in sources:
+        k = str(source.get("key") or "").upper()
+        if k and k not in source_by_key:
+            source_by_key[k] = source
+    norm_source_text: dict[str, str] = {}
     for raw_sentence in _sentences(_CODE_RE.sub(" ", text)):
         markers = _unique_markers(raw_sentence); unparsed = _unparsed_citations(raw_sentence)
         if not markers and not unparsed:
             continue
         stripped = _UNPARSED_CITE_RE.sub("", _MARKER_RE.sub("", raw_sentence)); sentence = _normalize_numeric_layout(_clip(stripped))
         resolved: list[dict[str, Any]] = []
+        resolved_texts: list[str] = []
         dangling: list[str] = []
         for marker in markers:
-            source = _resolve(sources, marker)
+            uk = marker.upper()
+            source = source_by_key.get(uk)
             if source is None:
                 dangling.append(marker)
             else:
                 resolved.append(source)
-        body = "\n".join(_source_text(source) for source in resolved); numeric = _numeric_claims(sentence); quoted = _quoted_claims(sentence)
+                nt = norm_source_text.get(uk)
+                if nt is None:
+                    nt = _normalize_numeric_layout(_source_text(source))
+                    norm_source_text[uk] = nt
+                resolved_texts.append(nt)
+        body = "\n".join(resolved_texts); numeric = _numeric_claims(sentence); quoted = _quoted_claims(sentence)
         if not review_narrative and not dangling and not numeric and not quoted and not unparsed:
             continue
         total += 1
@@ -227,7 +244,7 @@ def check_report(
         if dangling:
             hit.append("dangling"); reasons.append("引用标记 " + "、".join(dangling) + " 在来源账本中无对应条目")
         if resolved:
-            issue, why = _anchor_issue(body, numeric, quoted)
+            issue, why = _anchor_issue(body, numeric, quoted, normalized=True)
             if issue:
                 hit.append(issue); reasons.append(why)
         if unparsed:

@@ -9,8 +9,9 @@ import { resolveStateDir } from './diagnostics.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MONOREPO_ROOT = join(HERE, '..', '..', '..')
 const MONOREPO_ARGO_BIN = join(MONOREPO_ROOT, 'bin', 'argo')
-const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight', 'seek'])
-const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines', 'seek'])
+const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight', 'seek', 'research', 'wide-research'])
+const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines', 'seek', 'research', 'wide-research'])
+const STATEFUL_RESEARCH_FLAGS = new Set(['--write-report', '--write-html', '--pointer-only', '--auto-note', '--allow-recompute', '--run-dir', 'merge', 'followup'])
 const CLI_CACHE_TTL_MS = 60_000
 const CLI_CACHE_MAX = 256
 const cliResultCache = new Map()
@@ -89,6 +90,7 @@ function computeCliCacheKey(args, env = {}) {
   for (let i = 1; i < args.length; i++) {
     const a = args[i]
     if (a === '--no-cache' || a === '--refresh' || a === '--live' || a === '-h' || a === '--help') return null
+    if ((sub === 'research' || sub === 'wide-research') && (STATEFUL_RESEARCH_FLAGS.has(a) || a.startsWith('--run-dir='))) return null
   }
   const noCache = String(env.ARGO_NO_CACHE || process.env.ARGO_NO_CACHE || '').trim().toLowerCase()
   if (noCache === '1' || noCache === 'true' || noCache === 'yes') return null
@@ -105,7 +107,7 @@ function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {})
   if (rest.some(a => a === '-h' || a === '--help' || a === '--schema')) return Promise.resolve(null)
   const sockPath = resolveDaemonSockPath(env); if (!sockPath) return Promise.resolve(null)
   const passEnv = extractPassEnv(env)
-  const wantsYaml = rest.some(a => a === '--explain' || a === '--yaml' || a === '--format=yaml'); const defaults = (sub === 'search' || sub === 'clarify' || sub === 'stats') && !wantsYaml ? ['--json'] : []
+  const wantsYaml = rest.some(a => a === '--explain' || a === '--yaml' || a === '--format=yaml'); const defaults = (sub === 'search' || sub === 'clarify' || sub === 'stats' || sub === 'research') && !wantsYaml ? ['--json'] : []
   const payload = JSON.stringify({
     op: 'run', script: sub, args: [...defaults, ...rest],
     cwd: process.cwd(), env: passEnv, send_timeout: Math.ceil(timeoutMs / 1000) + 5,

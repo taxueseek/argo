@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """research.py — 深度研究取证机（含社交舆情模式）"""
 from __future__ import annotations
+import copy
+import hashlib
+import json
 import os
 import re
 import sys
+import threading
 import time
 from bounded_run import run_bounded, TaskError
 from typing import Any
@@ -34,6 +38,42 @@ _RESEARCH_ACADEMIC_BOOSTS: tuple[str, ...] = (
     "semantic_scholar", "arxiv", "openalex", "crossref", "google_scholar",
     "openreview", "biorxiv", "openaire",
 )
+_DOSSIER_CACHE_LOCK = threading.Lock()
+_DOSSIER_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_DOSSIER_INFLIGHT: dict[str, threading.Event] = {}
+_DOSSIER_CACHE_TTL_S = 180.0
+_DOSSIER_CACHE_MAX = 64
+
+def clear_dossier_cache() -> None:
+    """清空进程内深度研究 L1 缓存（测试或强制刷新用）。"""
+    with _DOSSIER_CACHE_LOCK:
+        _DOSSIER_CACHE.clear()
+
+def _dossier_cache_key(
+    query: str, num_sub_queries: int, max_results: int, depth: str, mode: str,
+    profile: dict[str, Any] | None, budget: int | None, route_strategy: str | None,
+    work_packages: Any, broaden: bool, cross_lingual_trace: bool, adaptive_hop: bool,
+    use_cache: bool | None = None,
+) -> str | None:
+    if use_cache is False or os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return None
+    if use_cache is None and os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    prof_key = (profile or {}).get("key") or (profile or {}).get("name") or ""
+    wp_sig = ""
+    if work_packages:
+        try:
+            wp_sig = hashlib.sha1(
+                json.dumps(work_packages, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+            ).hexdigest()[:16]
+        except Exception:
+            return None
+    raw = json.dumps([
+        (query or "").strip().lower(), num_sub_queries, max_results, depth, mode,
+        prof_key, budget, route_strategy or "", wp_sig,
+        bool(broaden), bool(cross_lingual_trace), bool(adaptive_hop),
+    ], ensure_ascii=False)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 _ACADEMIC_QUERY_RE = re.compile(
     r"(?i)(论文|文献|综述|引用网络|预印本|学术|期刊|会议论文|研究现状"
     r"|arxiv|semantic\s*scholar|literature( review)?|survey\b|preprint|"
@@ -187,7 +227,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
     items = list(enumerate(active_queries)); bound = float(bound_s) if bound_s is not None else float(timeout * 2 + 5); grace = max(0.0, float(straggler_grace_s or 0.0))
     finished, unfinished = run_bounded(
         items, lambda pair: _search_one(pair[1], pair[0]),
-        bound, max_workers=min(len(items), 4),
+        bound, max_workers=min(len(items), 8),
         quorum_ratio=0.75 if grace > 0 else None,
         straggler_grace_s=grace if grace > 0 else None,
     )
@@ -531,8 +571,63 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
                   broaden: bool = False,
                   cross_lingual_trace: bool = False,
                   straggler_grace_s: float = 5.0,
-                  adaptive_hop: bool = False) -> dict[str, Any]:
+                  adaptive_hop: bool = False,
+                  use_cache: bool | None = None) -> dict[str, Any]:
     """执行取证。有工作包则按依赖分阶段；否则扩词检索。产出 dossier。"""
+    ckey = None if allow_recompute else _dossier_cache_key(
+        query, num_sub_queries, max_results, depth, mode,
+        profile, budget, route_strategy, work_packages,
+        broaden, cross_lingual_trace, adaptive_hop, use_cache=use_cache,
+    )
+    inflight_ev: threading.Event | None = None
+    if ckey is not None:
+        while True:
+            with _DOSSIER_CACHE_LOCK:
+                hit = _DOSSIER_CACHE.get(ckey)
+                if hit is not None and (time.monotonic() - hit[0]) < _DOSSIER_CACHE_TTL_S:
+                    out = copy.deepcopy(hit[1])
+                    out["dossier_cached"] = True
+                    return out
+                wait_ev = _DOSSIER_INFLIGHT.get(ckey)
+                if wait_ev is None:
+                    inflight_ev = threading.Event()
+                    _DOSSIER_INFLIGHT[ckey] = inflight_ev
+                    break
+            wait_ev.wait(timeout=max(5.0, float(timeout)))
+    try:
+        report = _deep_research_impl(
+            query, num_sub_queries=num_sub_queries, max_results=max_results,
+            timeout=timeout, depth=depth, mode=mode, profile=profile,
+            budget=budget, route_strategy=route_strategy,
+            work_packages=work_packages, allow_recompute=allow_recompute,
+            broaden=broaden, cross_lingual_trace=cross_lingual_trace,
+            straggler_grace_s=straggler_grace_s, adaptive_hop=adaptive_hop,
+        )
+        if ckey is not None and not report.get("recompute_expected"):
+            with _DOSSIER_CACHE_LOCK:
+                if len(_DOSSIER_CACHE) >= _DOSSIER_CACHE_MAX:
+                    _DOSSIER_CACHE.pop(next(iter(_DOSSIER_CACHE)), None)
+                _DOSSIER_CACHE[ckey] = (time.monotonic(), copy.deepcopy(report))
+        return report
+    finally:
+        if ckey is not None and inflight_ev is not None:
+            with _DOSSIER_CACHE_LOCK:
+                _DOSSIER_INFLIGHT.pop(ckey, None)
+            inflight_ev.set()
+
+def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int = 5,
+                        timeout: int = 15, depth: str = "balanced",
+                        mode: str = "auto",
+                        profile: dict[str, Any] | None = None,
+                        budget: int | None = None,
+                        route_strategy: str | None = None,
+                        work_packages: Any = None,
+                        allow_recompute: bool = False,
+                        broaden: bool = False,
+                        cross_lingual_trace: bool = False,
+                        straggler_grace_s: float = 5.0,
+                        adaptive_hop: bool = False) -> dict[str, Any]:
+    """deep_research 内部实现（由 L1 缓存与单飞去重包裹）。"""
     import time as _time
     _deadline = _time.time() + timeout * 3; original_query = query; engines_priority = list((profile or {}).get("engines_priority") or []); vertical_engines = list((profile or {}).get("vertical_engines") or [])
     plan_info: dict[str, Any] | None = None

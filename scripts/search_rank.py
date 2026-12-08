@@ -266,7 +266,9 @@ def _tokens(text: str) -> list[str]:
 def _bigrams(tokens: list[str]) -> set[str]: return {f"{tokens[i]}_{tokens[i+1]}" for i in range(len(tokens) - 1)}
 def _jaccard(a: set[str], b: set[str]) -> float:
     if not a or not b: return 0.0
-    inter = len(a & b); union = len(a | b); return inter / union if union else 0.0
+    inter = len(a & b)
+    if inter == 0: return 0.0
+    return inter / (len(a) + len(b) - inter)
 def _consensus_prior(results: list[dict[str, Any]]) -> list[float]:
     priors: list[float] = []
     raw = [float(r.get("_rrf_score", 0.0) or 0.0) for r in results]; peak = max(raw) if raw else 0.0
@@ -329,11 +331,26 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]], domain: str
         if len(kept) < len(pool): pool = kept
     ranked: list[dict[str, Any]] = []
     selected_bigrams: set[str] = set()
-    while pool:
+    w_nov = w["novelty"]
+    target_n = top_n if top_n > 0 else len(pool)
+    while pool and len(ranked) < target_n:
         best_idx, best_score, best_novelty = 0, -1.0, 1.0
-        for i, e in enumerate(pool):
-            novelty = 1.0 - _jaccard(e["bg"], selected_bigrams); score = e["_static4"] + w["novelty"] * novelty + W_PRIOR * e["prior"]
-            if score > best_score: best_idx, best_score, best_novelty = i, score, novelty
+        sel_len = len(selected_bigrams)
+        if sel_len == 0:
+            for i, e in enumerate(pool):
+                score = e["_ub"]
+                if score > best_score: best_idx, best_score, best_novelty = i, score, 1.0
+        else:
+            for i, e in enumerate(pool):
+                if e["_ub"] <= best_score: continue
+                bg = e["bg"]
+                if not bg:
+                    novelty = 1.0
+                else:
+                    inter = len(bg & selected_bigrams)
+                    novelty = 1.0 - (inter / (len(bg) + sel_len - inter)) if inter else 1.0
+                score = e["_static4"] + w_nov * novelty + W_PRIOR * e["prior"]
+                if score > best_score: best_idx, best_score, best_novelty = i, score, novelty
         chosen = pool.pop(best_idx); r = chosen["r"]; r["score"] = round(best_score, 4)
         r["rerank_dims"] = {"relevance": chosen["relevance"], "authority": round(chosen["authority"], 4), "freshness": round(chosen["freshness"], 4), "completeness": chosen["completeness"], "novelty": round(best_novelty, 4), "prior": round(chosen["prior"], 4)}
         _df = chosen.get("_domain_factor")

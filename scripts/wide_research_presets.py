@@ -4,6 +4,8 @@ from __future__ import annotations
 import html, re
 from pathlib import Path
 from typing import Any
+VALID_PRESETS: tuple[str, ...] = ("industry", "tech", "academic", "general")
+
 def build_industry_tracks(question: str, maximum: int = 4) -> list[dict[str, Any]]:
     """为行业研究构建标准 MECE 4 轨（规模/产业链/竞争商业模式/驱动痛点与证伪）。"""
     q = (question or "").strip()
@@ -15,6 +17,51 @@ def build_industry_tracks(question: str, maximum: int = 4) -> list[dict[str, Any
         {"id": "track-drivers-trends", "title": "政策环境、行业痛点、趋势阶段与证伪条件", "question": f"{q} 政策监管 驱动因素 行业痛点 技术路线 风险 证伪", "rationale": "Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals.", "depends_on": ["track-market-sizing", "track-value-chain", "track-competition-model"]},
     ]
     return tracks[: max(1, min(maximum, len(tracks)))]
+
+def build_tech_tracks(question: str, maximum: int = 4) -> list[dict[str, Any]]:
+    """为技术/架构调研构建 MECE 4 轨（架构原理/性能基准/生产案例与局限/演进与替代方案）。"""
+    q = (question or "").strip()
+    if not q: raise ValueError("build_tech_tracks requires a non-empty question/topic.")
+    tracks = [
+        {"id": "track-architecture", "title": "核心架构、实现原理与官方文档", "question": f"{q} architecture design implementation official documentation", "rationale": "Verify canonical design, mechanisms, and primary engineering documentation.", "depends_on": []},
+        {"id": "track-benchmarks", "title": "性能基准、量化指标与横向对比", "question": f"{q} benchmark latency throughput performance comparison", "rationale": "Collect reproducible quantitative metrics and head-to-head comparisons.", "depends_on": []},
+        {"id": "track-production", "title": "生产实践、缺陷反例与边界限制", "question": f"{q} production issues limitations pitfalls postmortem", "rationale": "Surface real-world failure modes, operational limits, and skeptical evidence.", "depends_on": []},
+        {"id": "track-alternatives", "title": "生态演进、替代路线与选型建议", "question": f"{q} alternatives vs migration roadmap 2026", "rationale": "Compare competing approaches and synthesize decision boundaries.", "depends_on": ["track-architecture", "track-benchmarks", "track-production"]},
+    ]
+    return tracks[: max(1, min(maximum, len(tracks)))]
+
+def build_academic_tracks(question: str, maximum: int = 4) -> list[dict[str, Any]]:
+    """为学术文献调研构建 MECE 4 轨（综述与奠基/方法与实验/反例与复现争议/前沿开放问题）。"""
+    q = (question or "").strip()
+    if not q: raise ValueError("build_academic_tracks requires a non-empty question/topic.")
+    tracks = [
+        {"id": "track-survey", "title": "综述文献与奠基工作", "question": f"{q} survey review paper arxiv seminal", "rationale": "Anchor core definitions, taxonomy, and foundational peer-reviewed work.", "depends_on": []},
+        {"id": "track-methods", "title": "核心方法、数据集与实验基准", "question": f"{q} method benchmark dataset evaluation ablation", "rationale": "Extract methodological advances, baselines, and reported metrics.", "depends_on": []},
+        {"id": "track-critique", "title": "复现争议、消融失效与局限批评", "question": f"{q} limitations critique reproducibility failure analysis", "rationale": "Actively search for disconfirming studies, negative results, and methodological caveats.", "depends_on": []},
+        {"id": "track-frontier", "title": "最新进展与开放问题", "question": f"{q} state of the art 2025 2026 open problems future work", "rationale": "Map recent breakthroughs and unresolved research gaps.", "depends_on": ["track-survey", "track-methods", "track-critique"]},
+    ]
+    return tracks[: max(1, min(maximum, len(tracks)))]
+
+def build_general_tracks(question: str, maximum: int = 4) -> list[dict[str, Any]]:
+    """通用多视角取证 4 轨（一手事实/定量与案例/反方争议/跨语言补充）。"""
+    q = (question or "").strip()
+    if not q: raise ValueError("build_general_tracks requires a non-empty question/topic.")
+    tracks = [
+        {"id": "track-primary-facts", "title": "一手事实、官方出处与核心定义", "question": f"{q}", "rationale": "Gather primary sources, official statements, and baseline facts.", "depends_on": []},
+        {"id": "track-data-cases", "title": "关键数据、案例与最新动态", "question": f"{q} 数据 报告 案例 最新", "rationale": "Collect quantitative evidence, concrete examples, and recent updates.", "depends_on": []},
+        {"id": "track-counter-risks", "title": "质疑反例、局限与争议观点", "question": f"{q} 争议 风险 局限 问题 反例", "rationale": "Surface counter-evidence, failure cases, and unresolved disagreements.", "depends_on": []},
+        {"id": "track-global-angle", "title": "英文/国际一手视角对照", "question": f"{q} analysis report official", "rationale": "Cross-check against international primary sources and English-language coverage.", "depends_on": []},
+    ]
+    return tracks[: max(1, min(maximum, len(tracks)))]
+
+def build_preset_tracks(preset: str, question: str, maximum: int = 4) -> list[dict[str, Any]]:
+    """按预设名分发 MECE 多轨构建。"""
+    key = (preset or "").strip().lower()
+    if key == "industry": return build_industry_tracks(question, maximum)
+    if key == "tech": return build_tech_tracks(question, maximum)
+    if key == "academic": return build_academic_tracks(question, maximum)
+    if key == "general": return build_general_tracks(question, maximum)
+    raise ValueError(f"未知预设 {preset!r}，可选: {', '.join(VALID_PRESETS)}")
 def audit_industry_report(answer: str, caveats: list[str], unanswered: list[str]) -> list[dict[str, str]]:
     """行研专项核查：检查证伪条件与定量口径/假设分离纪律。"""
     warnings: list[dict[str, str]] = []

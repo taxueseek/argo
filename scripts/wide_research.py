@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """wide_research.py — 广泛研究的机器侧原语（skill 形态）。"""
 from __future__ import annotations
-import argparse, hashlib, json, re, sys, time
+import argparse, copy, hashlib, json, os, re, sys, tempfile, threading, time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -10,8 +10,10 @@ from cli_io import dumps  # noqa: E402
 import engine_states  # noqa: E402
 from cite_bind import check_report, combine_reports  # noqa: E402
 from wide_research_presets import (  # noqa: E402
+    VALID_PRESETS,
     audit_industry_report,
     build_industry_tracks,
+    build_preset_tracks,
     persist_html_report,
 )
 from source_independence import cluster_sources  # noqa: E402
@@ -211,15 +213,15 @@ def persist_report(run_dir: Path, question: str, text: str) -> str:
     ts = time.strftime("%Y%m%d-%H%M%S"); path = run_dir / f"{ts}-{slug}.md"; path.write_text(text, encoding="utf-8"); return str(path)
 def cmd_stage(args: argparse.Namespace) -> int:
     preset = (getattr(args, "preset", "") or "").strip().lower()
-    if preset == "industry":
+    if preset in VALID_PRESETS:
         question = (getattr(args, "question", "") or "").strip()
         if not question:
-            print("wide_research: --preset industry 需要提供 --question <目标行业>", file=sys.stderr)
+            print(f"wide_research: --preset {preset} 需要提供 --question <目标主题>", file=sys.stderr)
             return 2
-        tracks = build_industry_tracks(question, args.max_tracks)
+        tracks = build_preset_tracks(preset, question, args.max_tracks)
     else:
         if not getattr(args, "tracks", ""):
-            print("wide_research: 需要提供 --tracks 或 --preset industry --question <目标行业>", file=sys.stderr)
+            print("wide_research: 需要提供 --tracks 或 --preset <industry|tech|academic|general> --question <目标主题>", file=sys.stderr)
             return 2
         tracks = normalize_tracks(args.tracks, args.max_tracks)
     if len(tracks) < 2:
@@ -227,7 +229,9 @@ def cmd_stage(args: argparse.Namespace) -> int:
         return 2
     stages, warnings = stage_tracks(tracks)
     payload: dict[str, Any] = {"stages": [[t["id"] for t in stage] for stage in stages], "tracks": tracks, "warnings": warnings, "hint": "每个阶段内的轨道并行取证；下一阶段等上一阶段完成。worker 产出写 <run-dir>/tracks/<track-id>.json。"}
-    if preset: payload["preset"] = preset; payload["protocol_ref"] = "references/domain-industry.md"
+    if preset:
+        payload["preset"] = preset
+        if preset == "industry": payload["protocol_ref"] = "references/domain-industry.md"
     print(dumps(payload)); return 0
 def _parse_lines(raw: str) -> list[str]:
     raw = (raw or "").strip()
@@ -340,6 +344,204 @@ def cmd_merge(args: argparse.Namespace) -> int:
         return 1 if cite_bind and cite_bind["hard_failure"] else 0
     print(dumps({"question": args.question or "", "delivery_mode": "inline", "stats": stats, "sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "warnings": warnings, "quality_gate_results": gates, "stall_state": stall_state, "report": report, "report_path": report_path, "html_report_path": html_report_path, "cite_bind": cite_bind, "cite_bind_path": cite_bind_path, "source_independence": independence, "source_independence_path": independence_path}))
     return 1 if cite_bind and cite_bind["hard_failure"] else 0
+_WIDE_RUN_CACHE_LOCK = threading.Lock()
+_WIDE_RUN_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_WIDE_RUN_INFLIGHT: dict[str, threading.Event] = {}
+_WIDE_RUN_CACHE_TTL_S = 180.0
+_WIDE_RUN_CACHE_MAX = 32
+
+def clear_wide_run_cache() -> None:
+    """清空进程内 wide_research run L1 缓存。"""
+    with _WIDE_RUN_CACHE_LOCK:
+        _WIDE_RUN_CACHE.clear()
+
+def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: int, depth: str, mode: str, shared_cache: Any) -> dict[str, Any]:
+    """确定性单轨检索执行器：直接调用 Argo super_search，返回标准化 track 结果。"""
+    from search import super_search
+    res = super_search(
+        query=track["question"], n=max_results, timeout=timeout,
+        depth=depth, mode=mode, skip_cache=False, cache=shared_cache,
+        context="research", envelope=False,
+    )
+    hits = res.get("results") or []
+    sources: list[dict[str, Any]] = []
+    findings: list[str] = []
+    for h in hits[:MAX_SOURCES_PER_TRACK]:
+        url = str(h.get("url") or "").strip()
+        title = str(h.get("title") or "").strip()
+        snippet = str(h.get("snippet") or "").strip()
+        if not (url and title): continue
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https"): continue
+        score = float(h.get("score") or 0.0)
+        conf = "high" if (score >= 0.72 or len(h.get("consensus_engines") or []) >= 2) else ("medium" if score >= 0.45 else "low")
+        claim = _clip(snippet or title, CLIP["claim"])
+        sources.append({
+            "title": _clip(title, CLIP["title"]),
+            "url": _clip(url, CLIP["url"]),
+            "source_type": _clip(h.get("source") or "web", CLIP["source_type"]),
+            "claim": claim,
+            "excerpt": _clip(snippet or title, CLIP["excerpt"]),
+            "confidence": conf,
+            "limitations": "Deterministic retrieval snippet; verify primary document for high-stakes claims.",
+        })
+        if snippet: findings.append(_clip(f"{title}：{snippet[:240]}", CLIP["finding"]))
+    gaps: list[str] = []
+    if not sources: gaps.append(f"轨道「{track['title']}」未检索到可用一手链接，建议更换关键词或人工复核。")
+    elif len(sources) < 2: gaps.append(f"轨道「{track['title']}」仅命中 1 条来源，缺少交叉印证。")
+    summary = _clip(f"{track['title']}：命中 {len(sources)} 条信源。" + (f" 首要发现：{findings[0][:200]}" if findings else ""), CLIP["summary"])
+    raw_err = None
+    if not sources and res.get("errors"):
+        errs = res["errors"]
+        raw_err = "; ".join(f"{k}: {v}" for k, v in errs.items()) if isinstance(errs, dict) else str(errs)
+    return normalize_track_result({
+        "track_id": track["id"], "summary": summary, "findings": findings[:MAX_FINDINGS_PER_TRACK],
+        "sources": sources, "disagreements": [], "gaps": gaps, "error": raw_err,
+    }, track["id"])
+
+def run_wide_research(
+    question: str,
+    *,
+    tracks: list[dict[str, Any]] | None = None,
+    preset: str = "",
+    run_dir: str | Path | None = None,
+    max_tracks: int = 6,
+    max_results: int = 5,
+    timeout: int = 15,
+    depth: str = "balanced",
+    mode: str = "auto",
+    max_workers: int = 6,
+    straggler_grace_s: float = 5.0,
+    followup: bool = True,
+    cite_bind: bool = False,
+    write_report: bool = False,
+    write_html: bool = False,
+    pointer_only: bool = False,
+    use_cache: bool | None = None,
+) -> dict[str, Any]:
+    """端到端确定性多轨并行广泛研究（零 LLM 往返延迟，支持法定人数剪枝与自动补漏）。"""
+    q = (question or "").strip()
+    if not q: raise ValueError("wide_research run requires a non-empty question")
+    preset_key = (preset or "").strip().lower()
+    planned = normalize_tracks(tracks, max_tracks) if tracks else build_preset_tracks(preset_key or "general", q, min(max_tracks, 4))
+    if len(planned) < 2: raise ValueError("wide_research run 至少需要 2 条有效轨道")
+    no_cache = use_cache is False or os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes")
+    in_pytest = use_cache is None and bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    ckey = None
+    if not no_cache and not in_pytest and not run_dir and not write_report and not write_html and not pointer_only:
+        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(cite_bind)], ensure_ascii=False).encode("utf-8")).hexdigest()
+    inflight_ev: threading.Event | None = None
+    if ckey is not None:
+        while True:
+            with _WIDE_RUN_CACHE_LOCK:
+                hit = _WIDE_RUN_CACHE.get(ckey)
+                if hit is not None and (time.monotonic() - hit[0]) < _WIDE_RUN_CACHE_TTL_S:
+                    out = copy.deepcopy(hit[1]); out["wide_cached"] = True; return out
+                wait_ev = _WIDE_RUN_INFLIGHT.get(ckey)
+                if wait_ev is None:
+                    inflight_ev = threading.Event(); _WIDE_RUN_INFLIGHT[ckey] = inflight_ev; break
+            wait_ev.wait(timeout=max(5.0, float(timeout)))
+    try:
+        t0 = time.perf_counter()
+        from bounded_run import run_bounded, TaskError
+        try:
+            from cache import SearchCache
+            shared_cache = SearchCache()
+        except Exception:
+            shared_cache = None
+        stages, stage_warnings = stage_tracks(planned)
+        target_dir = Path(run_dir).expanduser() if run_dir else Path(tempfile.mkdtemp(prefix="argo-wide-"))
+        tracks_dir = target_dir / "tracks"; tracks_dir.mkdir(parents=True, exist_ok=True)
+        all_results: list[dict[str, Any]] = []
+        grace = max(0.0, float(straggler_grace_s or 0.0))
+        def _dispatch(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            bound = float(timeout * 2 + 5)
+            finished, unfinished = run_bounded(
+                batch,
+                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache),
+                bound,
+                max_workers=min(len(batch), max(1, int(max_workers))),
+                quorum_ratio=0.75 if grace > 0 else None,
+                straggler_grace_s=grace if grace > 0 else None,
+            )
+            out_rows: list[dict[str, Any]] = []
+            for tr, val in finished:
+                row = normalize_track_result({"error": str(val.exc)}, tr["id"]) if isinstance(val, TaskError) else val
+                out_rows.append(row); _write_json_atomic(tracks_dir / f"{tr['id']}.json", row, indent=2)
+            for tr in unfinished:
+                row = normalize_track_result({"status": "cancelled_straggler" if grace > 0 else "failed", "error": f"cancelled_straggler (grace {grace:.1f}s)" if grace > 0 else f"timeout (>{bound:.0f}s)"}, tr["id"])
+                out_rows.append(row); _write_json_atomic(tracks_dir / f"{tr['id']}.json", row, indent=2)
+            return out_rows
+        for st in stages:
+            all_results.extend(_dispatch(st))
+        followup_tracks: list[dict[str, Any]] = []
+        if followup:
+            _, tmp_ledger = build_ledger(all_results)
+            followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2)
+            if followup_tracks: all_results.extend(_dispatch(followup_tracks))
+        sources, ledger = build_ledger(all_results)
+        independence = cluster_sources(sources); annotate_source_independence(ledger, independence)
+        caveats = [d for row in ledger for d in row.get("disagreements") or []][:12]
+        unanswered = [g for row in ledger for g in row.get("gaps") or []][:12]
+        completed_cnt = sum(1 for r in ledger if not r["error"])
+        summary = f"围绕「{q}」完成 {completed_cnt}/{len(ledger)} 条并行轨道取证，归集 {len(sources)} 条信源（{independence['independent_cluster_count']} 个独立出处）。"
+        answer_blocks: list[str] = []
+        for row in ledger:
+            if row["error"]: continue
+            cite_tags = " ".join(f"[{k}]" for k in (row.get("source_keys") or [])[:3])
+            block = [f"### {row['track_id']} {cite_tags}".strip(), row["summary"]]
+            for idx_f, f in enumerate(row.get("findings") or []):
+                sk = row["source_keys"][idx_f] if idx_f < len(row.get("source_keys") or []) else (row["source_keys"][0] if row.get("source_keys") else "")
+                block.append(f"- {f}" + (f" [{sk}]" if sk else ""))
+            answer_blocks.append("\n".join(block))
+        answer = "\n\n".join(answer_blocks)
+        cb = check_report("\n".join(p for p in (summary, answer) if p), sources) if cite_bind else None
+        extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset_key == "industry" else None
+        gates = evaluate_gates(sources, ledger, caveats, unanswered, cb, independence, extra_warnings=extra_warnings)
+        warnings = [*stage_warnings, *(w["detail"] for w in gates["warnings"])]
+        do_write = bool(write_report or write_html or pointer_only)
+        report_text = render_report(q, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence) if do_write else ""
+        report_path = persist_report(target_dir, q, report_text) if do_write else None
+        html_report_path = persist_html_report(report_path, q, report_text) if (write_html and report_path) else None
+        stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        payload: dict[str, Any] = {
+            "question": q, "preset": preset_key or "custom", "run_dir": str(target_dir),
+            "delivery_mode": "pointer" if (pointer_only and report_path) else "inline",
+            "executive_summary": summary, "conclusion_cap": gates["conclusion_cap"], "passed": gates["passed"],
+            "stats": stats, "warnings": warnings, "quality_gate_results": gates,
+            "report_path": report_path, "html_report_path": html_report_path,
+        }
+        if not (pointer_only and report_path):
+            payload.update({"sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "source_independence": independence, "cite_bind": cb, "report": report_text})
+        else:
+            payload["unresolved_count"] = len(caveats) + len(unanswered)
+        if ckey is not None:
+            with _WIDE_RUN_CACHE_LOCK:
+                if len(_WIDE_RUN_CACHE) >= _WIDE_RUN_CACHE_MAX: _WIDE_RUN_CACHE.pop(next(iter(_WIDE_RUN_CACHE)), None)
+                _WIDE_RUN_CACHE[ckey] = (time.monotonic(), copy.deepcopy(payload))
+        return payload
+    finally:
+        if ckey is not None and inflight_ev is not None:
+            with _WIDE_RUN_CACHE_LOCK: _WIDE_RUN_INFLIGHT.pop(ckey, None)
+            inflight_ev.set()
+
+def cmd_run(args: argparse.Namespace) -> int:
+    try:
+        tracks = normalize_tracks(args.tracks, args.max_tracks) if args.tracks else None
+        payload = run_wide_research(
+            args.question, tracks=tracks, preset=args.preset, run_dir=args.run_dir or None,
+            max_tracks=args.max_tracks, max_results=args.max_results, timeout=args.timeout,
+            depth=args.depth, mode=args.mode, max_workers=args.max_workers,
+            straggler_grace_s=args.straggler_grace, followup=not args.no_followup,
+            cite_bind=args.cite_bind, write_report=args.write_report,
+            write_html=args.write_html, pointer_only=args.pointer_only,
+        )
+    except (ValueError, OSError) as exc:
+        print(f"wide_research run: {exc}", file=sys.stderr); return 2
+    print(dumps(payload))
+    cb = payload.get("cite_bind")
+    return 1 if (isinstance(cb, dict) and cb.get("hard_failure")) else 0
+
 def cmd_followup(args: argparse.Namespace) -> int:
     tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)
     sources, ledger = build_ledger(results); gates = evaluate_gates(sources, ledger, [], []); follow_ups = plan_followup(ledger, tracks, args.max_tracks)
@@ -347,16 +549,28 @@ def cmd_followup(args: argparse.Namespace) -> int:
     return 0
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wide_research", description=__doc__.splitlines()[0]); sub = parser.add_subparsers(dest="command", required=True); p_stage = sub.add_parser("stage", help="轨道按 depends_on 分阶段")
-    p_stage.add_argument("--tracks", default="", help="轨道 JSON 数组（内联或文件路径）；使用 --preset 时可省略"); p_stage.add_argument("--preset", choices=("industry",), default="", help="内置领域 MECE 拆轨预设（industry）")
+    p_stage.add_argument("--tracks", default="", help="轨道 JSON 数组（内联或文件路径）；使用 --preset 时可省略"); p_stage.add_argument("--preset", choices=VALID_PRESETS, default="", help="内置领域 MECE 拆轨预设（industry/tech/academic/general）")
     p_stage.add_argument("--question", default="", help="配合 --preset 使用的目标研究主题"); p_stage.add_argument("--max-tracks", type=int, default=9); p_stage.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     p_stage.set_defaults(func=cmd_stage); p_merge = sub.add_parser("merge", help="轨道产出 → 账本 + 门禁 + 报告"); p_merge.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）")
     p_merge.add_argument("--tracks", default="", help="轨道 JSON（与 stage 同输入），用于交叉校验缺失产出"); p_merge.add_argument("--question", default="")
-    p_merge.add_argument("--preset", choices=("industry",), default="", help="启用对应领域门禁（industry：证伪条件与量化口径检查）"); p_merge.add_argument("--summary", default="", help="执行摘要（模型写）")
+    p_merge.add_argument("--preset", choices=VALID_PRESETS, default="", help="启用对应领域门禁（industry：证伪条件与量化口径检查）"); p_merge.add_argument("--summary", default="", help="执行摘要（模型写）")
     p_merge.add_argument("--answer", default="", help="综合正文 Markdown（模型写）"); p_merge.add_argument("--synthesis", default="", help="综合 JSON 文件（answer/executive_summary/caveats/unanswered_questions）")
     p_merge.add_argument("--cite-bind", action="store_true", help="启用引用句绑定门禁（标记解析、数字完整匹配、引号逐字匹配）；硬失败非零退出并降 cap 到 low"); p_merge.add_argument("--caveats", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）")
     p_merge.add_argument("--unanswered", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）"); p_merge.add_argument("--write-report", action="store_true", help="报告落盘 <run-dir>/<ts>-<slug>.md")
     p_merge.add_argument("--write-html", action="store_true", help="同时生成离线单文件 HTML 研报（自动开启 --write-report）"); p_merge.add_argument("--pointer-only", action="store_true", help="落盘报告并仅向 stdout 返回极简指针（省主会话上下文）")
     p_merge.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON"); p_merge.set_defaults(func=cmd_merge); p_fu = sub.add_parser("followup", help="基于已落盘轨道产出与门禁，生成最多 1 轮靶向补漏轨道")
     p_fu.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）"); p_fu.add_argument("--tracks", default="", help="原轨道 JSON，用于恢复标题与问题"); p_fu.add_argument("--max-tracks", type=int, default=2, help="最多补漏轨道数（默认 2）")
-    p_fu.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON"); p_fu.set_defaults(func=cmd_followup); args = parser.parse_args(argv); return int(args.func(args))
+    p_fu.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON"); p_fu.set_defaults(func=cmd_followup)
+    p_run = sub.add_parser("run", help="端到端并行多轨广泛研究（零 LLM 延迟，含法定人数剪枝/自动补漏/门禁/HTML）")
+    p_run.add_argument("--question", required=True, help="研究主题或核心问题")
+    p_run.add_argument("--preset", choices=VALID_PRESETS, default="", help="内置 MECE 预设（industry/tech/academic/general；无 --tracks 时默认 general）")
+    p_run.add_argument("--tracks", default="", help="自定义轨道 JSON 数组（内联或路径）")
+    p_run.add_argument("--run-dir", default="", help="运行目录（省略则自动创建临时目录）")
+    p_run.add_argument("--max-tracks", type=int, default=6); p_run.add_argument("-n", "--max-results", type=int, default=5)
+    p_run.add_argument("--timeout", type=int, default=15); p_run.add_argument("--depth", choices=("fast", "balanced", "deep"), default="balanced")
+    p_run.add_argument("--mode", choices=("fast", "auto", "deep", "budget"), default="auto"); p_run.add_argument("--max-workers", type=int, default=6)
+    p_run.add_argument("--straggler-grace", type=float, default=5.0); p_run.add_argument("--no-followup", action="store_true", help="关闭自动 1 轮靶向补漏")
+    p_run.add_argument("--cite-bind", action="store_true"); p_run.add_argument("--write-report", action="store_true"); p_run.add_argument("--write-html", action="store_true"); p_run.add_argument("--pointer-only", action="store_true")
+    p_run.add_argument("--json", action="store_true"); p_run.set_defaults(func=cmd_run)
+    args = parser.parse_args(argv); return int(args.func(args))
 if __name__ == "__main__": raise SystemExit(main())

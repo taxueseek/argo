@@ -5,7 +5,7 @@ import argparse, json, re, sys, unicodedata
 from pathlib import Path
 from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cache_similarity import query_similarity  # noqa: E402
+from cache_similarity import _MINHASH_PERM, _signature, query_similarity  # noqa: E402
 from cli_io import dumps  # noqa: E402
 from url_canon import canonical_url  # noqa: E402
 MIN_TEXT_LENGTH = 40
@@ -69,14 +69,35 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
         if prior is None: seen_exact[key] = i; continue
         uf.union(prior, i)
         signals.append({"keys": f"{rows[prior]['key']},{rows[i]['key']}", "signal": "exact_text"})
-    for i in range(len(rows)):
-        if not eligible[i]: continue
-        for j in range(i + 1, len(rows)):
-            if not eligible[j]: continue
-            sim = query_similarity(texts[i], texts[j])
-            if sim >= SIMILARITY_THRESHOLD or (sim >= WIRE_THRESHOLD and (has_wire[i] or has_wire[j])):
-                uf.union(i, j); signal = "wire_syndication" if (sim < SIMILARITY_THRESHOLD and (has_wire[i] or has_wire[j])) else "body_shingle"
-                signals.append({"keys": f"{rows[i]['key']},{rows[j]['key']}", "signal": signal})
+    sigs = [_signature(texts[i]) if eligible[i] else () for i in range(len(rows))]
+    # Pigeonhole exact candidate index: sim >= 0.55 on 8 lanes requires >=5 matches,
+    # so any qualifying pair must match on at least one of the first 4 lanes.
+    probe_lanes = max(1, _MINHASH_PERM - int(WIRE_THRESHOLD * _MINHASH_PERM))
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for i, sig in enumerate(sigs):
+        if not sig: continue
+        for lane in range(min(probe_lanes, len(sig))):
+            buckets.setdefault((lane, sig[lane]), []).append(i)
+    checked_pairs: set[tuple[int, int]] = set()
+    for members in buckets.values():
+        if len(members) < 2: continue
+        for idx_a in range(len(members)):
+            i = members[idx_a]
+            si = sigs[i]
+            for idx_b in range(idx_a + 1, len(members)):
+                j = members[idx_b]
+                pair = (i, j) if i < j else (j, i)
+                if pair in checked_pairs: continue
+                checked_pairs.add(pair)
+                a, b = pair
+                if uf.find(a) == uf.find(b): continue
+                sj = sigs[b] if a == i else si
+                sa = si if a == i else sigs[a]
+                hits = sum(1 for x, y in zip(sa, sj) if x == y)
+                sim = hits / _MINHASH_PERM
+                if sim >= SIMILARITY_THRESHOLD or (sim >= WIRE_THRESHOLD and (has_wire[a] or has_wire[b])):
+                    uf.union(a, b); signal = "wire_syndication" if (sim < SIMILARITY_THRESHOLD and (has_wire[a] or has_wire[b])) else "body_shingle"
+                    signals.append({"keys": f"{rows[a]['key']},{rows[b]['key']}", "signal": signal})
     clusters: dict[int, list[int]] = {}
     for i in range(len(rows)): clusters.setdefault(uf.find(i), []).append(i)
     ordered = sorted(clusters.values(), key=lambda members: members[0])

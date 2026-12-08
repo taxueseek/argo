@@ -4,7 +4,8 @@ import { acquireMcp, DEFAULTS } from './runner.js'
 import { STATES } from './native-tools.mjs'
 import { quorumBoundedMap, buildFollowUpPlan } from './wide-research-scheduler.js'
 import { scanCitations, exactIndependentCount } from './cite-check.js'
-import { buildIndustryTracks, buildPlanPrompt, industryWarningsFor, normalizePreset, persistHtmlReport } from './wide-research-industry.js'
+import { buildIndustryTracks, buildPlanPrompt, buildPresetTracks, industryWarningsFor, normalizePreset, persistHtmlReport } from './wide-research-industry.js'
+import { runArgoCli } from './workbench-io.js'
 const text = (value) => [{ type: 'text', text: value }]
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 const asString = (value, fallback = '') => typeof value === 'string' ? value.trim() : fallback
@@ -464,7 +465,8 @@ export function createWideResearchTool(ctx, config, options = {}) {
         high_stakes: { type: 'boolean', description: '高后果或量化密集研究时设为 true，综合前派生独立复核子代理对关键数字与主张做一手核验。' },
         response_language: { type: 'string', description: 'Language for the final report. Defaults to the question language.' },
         delivery_mode: { type: 'string', enum: ['pointer', 'inline'], description: '报告回传形态：pointer（默认，落盘后仅回传指针以省上下文）或 inline（工具结果内联全文）。' },
-        preset: { type: 'string', enum: ['industry'], description: '行业研究填 industry：使用 MECE 四轨（规模、产业链、竞争模式、驱动与证伪），缺失证伪条件或定量口径时 conclusion_cap 封顶 medium。' },
+        preset: { type: 'string', enum: ['industry', 'tech', 'academic', 'general'], description: 'MECE 4 轨预设：industry（行研+证伪/量化门禁）/ tech（架构+基准+反例）/ academic（综述+方法+复现争议）/ general。' },
+        execution_mode: { type: 'string', enum: ['agent', 'fast'], description: '执行模式：agent（默认，多子代理深度综合）或 fast（零 LLM 往返延迟，直连 Argo Daemon 并行多轨取证，适合高频快研）。' },
         write_html: { type: 'boolean', description: '为 true 时在 Markdown 旁写零依赖离线 HTML，目录、表格、引用与转义与 CLI --write-html 相同。' },
       },
       required: ['question'],
@@ -521,9 +523,39 @@ export function createWideResearchTool(ctx, config, options = {}) {
         }
       }
       const preset = normalizePreset(args.preset); const writeHtml = args.write_html === true
+      const executionMode = asString(args.execution_mode, 'agent').toLowerCase()
+      if (executionMode === 'fast') {
+        const deliveryMode = args.delivery_mode === 'inline' ? 'inline' : 'pointer'
+        const cliArgs = ['wide-research', 'run', '--question', question, '--preset', preset || 'general', '--max-tracks', String(maxTracks), '--max-workers', String(workers)]
+        if (stragglerGraceMs >= 0) cliArgs.push('--straggler-grace', String(Math.round(stragglerGraceMs / 1000)))
+        if (writeHtml) cliArgs.push('--write-html')
+        if (deliveryMode === 'pointer') cliArgs.push('--write-report')
+        const fastRaw = await runArgoCli(cliArgs, { timeoutMs: Math.max(30_000, config.searchTimeoutMs || 30_000), signal: exec.signal })
+        const fast = JSON.parse(fastRaw.stdout || '{}')
+        const fastSources = (fast.sources || []).map(s => ({ key: s.key, title: s.title, url: s.url, sourceType: s.source_type || 'web', claim: s.claim, confidence: s.confidence || 'low', limitations: s.limitations || '' }))
+        const fastOut = {
+          question,
+          executiveSummary: fast.executive_summary || '',
+          report: deliveryMode === 'pointer' && fast.report_path
+            ? `Report persisted to ${fast.report_path}${fast.html_report_path ? ` HTML ${fast.html_report_path}` : ''} (cap=${fast.conclusion_cap || 'medium'}, sources=${fastSources.length}, mode=fast).`
+            : (fast.report || ''),
+          tracks: (fast.ledger || []).map(r => ({ id: r.track_id, title: r.track_id, status: r.status || (r.error ? 'failed' : 'completed') })),
+          sources: fastSources,
+          caveats: fast.caveats || [],
+          unansweredQuestions: fast.unanswered_questions || [],
+          warnings: fast.warnings || [],
+          local_sources: localSources,
+          recomputed_values: recomputedValues,
+          stats: { plannedTracks: fast.stats?.plannedTracks || 0, completedTracks: fast.stats?.completedTracks || 0, failedTracks: fast.stats?.failedTracks || 0, sourceCount: fastSources.length },
+          quality_gate_results: fast.quality_gate_results || { passed: Boolean(fast.passed), conclusion_cap: fast.conclusion_cap || 'medium', failures: [], warnings: [] },
+        }
+        if (fast.report_path) fastOut.reportPath = fast.report_path
+        if (fast.html_report_path) fastOut.htmlReportPath = fast.html_report_path
+        return fastOut
+      }
       const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks })
-      const planned = preset === 'industry'
-        ? buildIndustryTracks(question, maxTracks)
+      const planned = preset
+        ? buildPresetTracks(preset, question, maxTracks)
         : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), toolFilter, trackChild), maxTracks)
       if (planned.length < 2) throw new Error('wide_research planner returned fewer than two valid research tracks')
       const { stages, warnings: stageWarnings } = stageTracks(planned)

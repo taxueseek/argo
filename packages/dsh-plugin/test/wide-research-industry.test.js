@@ -117,9 +117,10 @@ test('offline HTML matches the Python report and escapes script tags', async () 
   assert.equal(readFileSync(htmlPath, 'utf8'), html)
 })
 
-test('wide_research tool exposes preset and write_html', () => {
+test('wide_research tool exposes preset, execution_mode, and write_html', () => {
   const tool = createWideResearchTool({}, { reportDir: '/tmp' }, { toolName: 'wide_research' })
-  assert.deepEqual(tool.parameters.properties.preset.enum, ['industry'])
+  assert.deepEqual(tool.parameters.properties.preset.enum, ['industry', 'tech', 'academic', 'general'])
+  assert.deepEqual(tool.parameters.properties.execution_mode.enum, ['agent', 'fast'])
   assert.equal(tool.parameters.properties.write_html.type, 'boolean')
   assert.match(tool.description, /preset=industry/)
   assert.match(tool.description, /write_html=true/)

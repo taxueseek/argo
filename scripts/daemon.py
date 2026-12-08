@@ -14,7 +14,7 @@ POINTER_NAME = ".daemon_sock"  # 指针文件：落 bin/argo 可预测的缓存�
 MARKER_NAME = ".daemon_autostart"  # 自启节流文件：落 _cache_root()
 MAX_REQ_BYTES = 1 << 20  # 单请求上限 1MB（args 很小，此值纯防失控）
 _SEND_TIMEOUT_S = 300.0
-RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe", "seek": "seek"}
+RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe", "seek": "seek", "research": "research_cli", "wide-research": "wide_research"}
 _fp_memo: tuple[float, str] | None = None
 _FP_TTL_S = 1.0  # 与 config_stamp() 同口径：1s 内突发请求免扫 220 个文件
 def _code_fingerprint(force: bool = False) -> str:
@@ -172,7 +172,8 @@ _RESP_CACHE: dict[tuple, tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
 _RESP_CACHE_MAX = 256
 _RESP_CACHE_TTL_S = 60.0
-_CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget", "seek"})
+_CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget", "seek", "research", "wide-research"})
+_STATEFUL_RESEARCH_FLAGS = frozenset({"--write-report", "--write-html", "--pointer-only", "--auto-note", "--allow-recompute", "--run-dir", "merge", "followup"})
 def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
     target = cwd or "."
     for i, a in enumerate(args):
@@ -191,6 +192,7 @@ def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
 def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "") -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
+    if script in ("research", "wide-research") and any(a in _STATEFUL_RESEARCH_FLAGS or a.startswith("--run-dir=") for a in args): return None
     e = env or {}
     if str(e.get("ARGO_NO_CACHE") or os.environ.get("ARGO_NO_CACHE", "")).strip().lower() in ("1", "true", "yes"): return None
     if script == "seek":

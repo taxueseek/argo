@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mcp_handlers.py — MCP 工具执行逻辑与集中分发。"""
 from __future__ import annotations
-import functools, importlib, importlib.util, json, os, subprocess, sys, threading, cli_io
+import functools, importlib, importlib.util, json, os, subprocess, sys, threading, time, cli_io
 from typing import Any
 from mcp_compact import (_cap_extract_output, _compact_research_result, _compact_search_result, _trim_snippet)
 from mcp_local import (_LOCAL_READ_ALLOWED_EXTS, _local_read_preview, _local_read_whitelist, _seek_py, handle_local_read, handle_local_search, handle_recompute)
@@ -19,6 +19,23 @@ sys.stderr.write("[argo-mcp] starting (lazy imports enabled)\n")
 sys.stderr.flush()
 _cache_instance = None
 _module_cache: dict[str, Any] = {}
+_L1_LOCK = threading.Lock()
+_L1_CACHE: dict[tuple, tuple[float, Any]] = {}
+_L1_TTL_S = 120.0
+_L1_MAX = 128
+
+def _l1_get(key: tuple) -> Any | None:
+    if _env_bool("ARGO_NO_CACHE", False): return None
+    with _L1_LOCK:
+        hit = _L1_CACHE.get(key)
+        if hit is not None and (time.monotonic() - hit[0]) < _L1_TTL_S: return hit[1]
+    return None
+
+def _l1_set(key: tuple, val: Any) -> None:
+    if _env_bool("ARGO_NO_CACHE", False): return
+    with _L1_LOCK:
+        if len(_L1_CACHE) >= _L1_MAX: _L1_CACHE.pop(next(iter(_L1_CACHE)), None)
+        _L1_CACHE[key] = (time.monotonic(), val)
 def _lazy_cached(module_name: str):
     m = _module_cache.get(module_name)
     if m is None: m = importlib.import_module(module_name); _module_cache[module_name] = m
@@ -135,7 +152,26 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         elif name == "argo_local_read": return handle_local_read(arguments, pretty=pretty, ok_fn=_ok, int_param_fn=_int_param)
         elif name == "argo_recompute": return handle_recompute(arguments, pretty=pretty, ok_fn=_ok, clamp_int_fn=_clamp_int)
         elif name == "argo_research":
-            research_mod = _lazy_cached("research"); mode = arguments.get("mode", "auto")
+            mode = arguments.get("mode", "auto")
+            if mode == "wide":
+                wide_mod = _lazy_cached("wide_research")
+                raw_tracks = arguments.get("tracks")
+                parsed_tracks = wide_mod.normalize_tracks(raw_tracks, 9) if raw_tracks else None
+                out = wide_mod.run_wide_research(
+                    question=arguments["query"],
+                    tracks=parsed_tracks,
+                    preset=str(arguments.get("preset") or ""),
+                    max_results=_clamp_int(arguments.get("max_results", 5), 5, 1, 10),
+                    depth=str(arguments.get("depth") or "balanced"),
+                    mode="auto",
+                    followup=bool(arguments.get("followup", True)),
+                    cite_bind=bool(arguments.get("cite_bind", False)),
+                    write_report=bool(arguments.get("write_report", False)),
+                    write_html=bool(arguments.get("write_html", False)),
+                    pointer_only=bool(arguments.get("pointer_only", False)),
+                )
+                return _ok(out, pretty=pretty)
+            research_mod = _lazy_cached("research")
             if mode == "social-sentiment":
                 platforms_str = arguments.get("platforms", "hackernews,zhihu,bilibili"); platforms = [p.strip() for p in platforms_str.split(",") if p.strip()]
                 result = research_mod.social_sentiment_research(query=arguments["query"], platforms=platforms, max_results=arguments.get("max_results", 5))
@@ -154,13 +190,20 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             return _ok(payload, pretty=pretty)
         elif name == "argo_evidence":
             results_json_str = arguments.get("results_json", "")
+            ev_ckey = ("evidence", arguments["query"], results_json_str, int(arguments.get("max_results", 10)))
+            cached_ev = _l1_get(ev_ckey)
+            if cached_ev is not None: return _ok(cached_ev, pretty=pretty)
             if not results_json_str or not results_json_str.strip():
                 search_mod = _lazy_cached("search"); search_result = search_mod.super_search(query=arguments["query"], n=arguments.get("max_results", 10), depth="fast", mode="auto", cache=_get_cache())
                 results = search_result.get("results", [])
             else:
                 results_data = json.loads(results_json_str); results = results_data.get("results", [])
-            evidence_mod = _lazy_cached("evidence"); result = evidence_mod.compute_credibility(results, arguments["query"]); return _ok(result, pretty=pretty)
-        elif name == "argo_clarify": clarify_mod = _lazy_cached("clarify"); analysis = clarify_mod.analyze_query(arguments["query"]); routing = clarify_mod.recommend_routing(analysis); analysis["routing"] = routing; return _ok(analysis, pretty=pretty)
+            evidence_mod = _lazy_cached("evidence"); result = evidence_mod.compute_credibility(results, arguments["query"]); _l1_set(ev_ckey, result); return _ok(result, pretty=pretty)
+        elif name == "argo_clarify":
+            cl_ckey = ("clarify", arguments["query"])
+            cached_cl = _l1_get(cl_ckey)
+            if cached_cl is not None: return _ok(cached_cl, pretty=pretty)
+            clarify_mod = _lazy_cached("clarify"); analysis = clarify_mod.analyze_query(arguments["query"]); routing = clarify_mod.recommend_routing(analysis); analysis["routing"] = routing; _l1_set(cl_ckey, analysis); return _ok(analysis, pretty=pretty)
         elif name == "argo_crawl":
             crawl_mod = _lazy_cached("crawl"); strategy = arguments.get("strategy", "bfs"); max_pages = _clamp_int(arguments.get("max_pages", 10), 10, 1, 50)
             max_depth = _clamp_int(arguments.get("max_depth", 2), 2, 1, 5); timeout = _env_int("ARGO_MCP_TIMEOUT_CRAWL", _int_param(arguments, "timeout", 8))

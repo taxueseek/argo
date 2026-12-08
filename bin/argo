@@ -666,6 +666,7 @@ def _usage_all() -> str:
 Usage:
   argo search    "query"          统一搜索（{head}，TF-IDF路由+RRF融合；支持 --agent / --intent）
   argo research  "query"          深度研究（问题分解→多源采集→综合报告）
+  argo wide-research run --question "q" 多轨并行广泛研究（MECE 预设/法定人数剪枝/门禁）
   argo note study  [url]          单篇精研归档（原文存档 + 五段式笔记骨架 + 索引；支持 stdin JSON 管道）
   argo note explore "<问题>"      方向探索归档（五段式笔记骨架 + 候选方向段）
   argo note list  [查询词]         检索研究笔记索引
@@ -763,6 +764,7 @@ def main():
     scripts = {
         "search":    ("search.py",     ["--json"]),
         "research":  ("research.py",   ["--json"]),
+        "wide-research": ("wide_research.py", []),
         # note：研究笔记归档（判断稿一等公民化）。study/explore/list 三个子命令
         # 与 SKILL.md 的 research-protocol 是同一条链的「沉淀」段：取证归 research，
         # 判断归 note，两者共用 <root> 但索引文件不同。
@@ -924,7 +926,7 @@ def main():
 
     args = defaults + rest
 
-    _DAEMON_SUBS = ("search", "clarify", "paths", "doctor", "stats", "budget", "cite", "fetch", "extract", "preflight", "seek")
+    _DAEMON_SUBS = ("search", "clarify", "paths", "doctor", "stats", "budget", "cite", "fetch", "extract", "preflight", "seek", "research", "wide-research")
     if sub in _DAEMON_SUBS and not any(a in ("-h", "--help", "--schema") for a in rest):
         if _daemon_run(args, py, script=sub):
             return

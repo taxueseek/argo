@@ -649,6 +649,81 @@ class TestCli(unittest.TestCase):
             self.assertNotIn("<script>alert(1)</script>", html_text)
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_text)
 
+    def test_run_wide_research_presets_and_cache(self) -> None:
+        import os
+        from unittest import mock
+        import wide_research as wr
+        from wide_research_presets import VALID_PRESETS, build_preset_tracks
+
+        for p in VALID_PRESETS:
+            tr = build_preset_tracks(p, "Rust Async Runtime", 4)
+            self.assertEqual(len(tr), 4)
+            self.assertTrue(all(t["id"] and t["question"] for t in tr))
+
+        calls = {"n": 0}
+        def fake_super_search(**kwargs):
+            calls["n"] += 1
+            q = kwargs.get("query", "")
+            idx = calls["n"]
+            return {
+                "results": [
+                    {"title": f"Primary Report {idx} for {q[:20]}", "url": f"https://primary{idx}.org/doc/{idx}", "snippet": f"Measured latency dropped by {idx * 10}% in 2026 benchmark.", "source": "github", "score": 0.85, "consensus_engines": ["github", "octen"]},
+                    {"title": f"Independent Study {idx}", "url": f"https://study{idx}.edu/paper/{idx}", "snippet": f"Independent evaluation confirms {idx * 5}ms p99 throughput.", "source": "arxiv", "score": 0.78},
+                ],
+                "engines_used": ["github", "arxiv"],
+            }
+
+        wr.clear_wide_run_cache()
+        with mock.patch("search.super_search", side_effect=fake_super_search), \
+             mock.patch.dict(os.environ, {"ARGO_NO_CACHE": "0"}):
+            res1 = wr.run_wide_research("Rust Async Runtime", preset="tech", followup=False, use_cache=True)
+            self.assertEqual(res1["preset"], "tech")
+            self.assertEqual(res1["stats"]["plannedTracks"], 4)
+            self.assertEqual(res1["stats"]["completedTracks"], 4)
+            self.assertGreaterEqual(res1["stats"]["sourceCount"], 4)
+            self.assertFalse(res1.get("wide_cached", False))
+            first_calls = calls["n"]
+            self.assertEqual(first_calls, 4)
+
+            res2 = wr.run_wide_research("Rust Async Runtime", preset="tech", followup=False, use_cache=True)
+            self.assertTrue(res2.get("wide_cached", False))
+            self.assertEqual(calls["n"], first_calls)
+        wr.clear_wide_run_cache()
+
+    def test_deep_research_dossier_cache_and_mcp_wide_tool(self) -> None:
+        import os
+        from unittest import mock
+        import research as rmod
+        import mcp_handlers
+
+        rmod.clear_dossier_cache()
+        calls = {"n": 0}
+        def fake_collect(sub_queries, *args, **kwargs):
+            calls["n"] += 1
+            return {
+                "merged_results": [{"title": "Argo Engine", "url": "https://argo.example.org/1", "snippet": "Fast retrieval 2026.", "source": "github", "score": 0.9}],
+                "sub_results": [{"sub_query": sq["query"], "intent": sq["intent"], "strategy": sq["strategy"], "results": [{"title": "Argo Engine", "url": "https://argo.example.org/1", "snippet": "Fast retrieval 2026.", "source": "github", "score": 0.9}], "engines_used": ["github"], "elapsed_ms": 5} for sq in sub_queries],
+                "engines_used": ["github"], "total_results": 1, "elapsed_ms": 5,
+            }
+
+        with mock.patch.object(rmod, "collect_sources", side_effect=fake_collect), \
+             mock.patch.dict(os.environ, {"ARGO_NO_CACHE": "0"}):
+            d1 = rmod.deep_research("Argo Engine Benchmark", num_sub_queries=2, max_results=3, use_cache=True)
+            self.assertFalse(d1.get("dossier_cached", False))
+            self.assertEqual(calls["n"], 1)
+            d2 = rmod.deep_research("Argo Engine Benchmark", num_sub_queries=2, max_results=3, use_cache=True)
+            self.assertTrue(d2.get("dossier_cached", False))
+            self.assertEqual(calls["n"], 1)
+        rmod.clear_dossier_cache()
+
+        from mcp_tools import TOOLS
+        research_tool = next(t for t in TOOLS if t["name"] == "argo_research")
+        self.assertIn("wide", research_tool["inputSchema"]["properties"]["mode"]["enum"])
+        with mock.patch("wide_research.run_wide_research", return_value={"question": "q", "passed": True, "conclusion_cap": "high", "stats": {"sourceCount": 2}}) as m_run:
+            resp = mcp_handlers.execute_tool("argo_research", {"query": "q", "mode": "wide", "preset": "tech"})
+            self.assertFalse(resp.get("isError", False))
+            m_run.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

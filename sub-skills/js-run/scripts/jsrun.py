@@ -1,6 +1,6 @@
-"""jsrun — 不开浏览器跑网页 JS（最小核 v0）。"""
+"""jsrun — 不开浏览器跑网页 JS（含线程安全热 V8 Isolate 池）。"""
 from __future__ import annotations
-import json, secrets
+import contextlib, json, queue, secrets
 from pathlib import Path
 try:
     from py_mini_racer import MiniRacer, JSUndefined, JSTimeoutException
@@ -21,10 +21,37 @@ def _to_py(v):
     if isinstance(v, _abc.Sequence): return [_to_py(x) for x in v]
     return v  # 函数等不可转换对象原样交还
 class JsRun:
-    """单上下文。每实例一个独立 V8 isolate；用完 close() 或随 GC。"""
+    """单上下文。每实例一个独立 V8 isolate；高频调用推荐 JsRun.acquire() 复用热池。"""
     def __init__(self, environment: dict | None = None):
         if MiniRacer is None: raise RuntimeError(f"缺少 mini-racer：pip install mini-racer（{_IMPORT_ERR}）")
-        self._ctx = MiniRacer(); env = json.dumps(environment or {}, ensure_ascii=False); entropy = secrets.token_hex(16); self._ctx.eval(f"var __jsrun_env__ = {env}; var __jsrun_entropy__ = '{entropy}';"); self._ctx.eval(_get_shim_code())
+        self._ctx = MiniRacer()
+        self._init_env(environment)
+    def _init_env(self, environment: dict | None = None) -> None:
+        env = json.dumps(environment or {}, ensure_ascii=False); entropy = secrets.token_hex(16)
+        self._ctx.eval(f"var __jsrun_env__ = {env}; var __jsrun_entropy__ = '{entropy}';")
+        self._ctx.eval(_get_shim_code())
+    def reset(self, environment: dict | None = None) -> None:
+        """在复用同一 V8 isolate 时重置环境、cookie、存储与定时器队列，避免冷启动开销。"""
+        if self._ctx is None:
+            if MiniRacer is None: raise RuntimeError(f"缺少 mini-racer：pip install mini-racer（{_IMPORT_ERR}）")
+            self._ctx = MiniRacer()
+        self._init_env(environment)
+    @classmethod
+    @contextlib.contextmanager
+    def acquire(cls, environment: dict | None = None):
+        """从进程级热池借用 V8 isolate（自动重置环境与归还），消除重复冷建 isolate 延迟。"""
+        inst = _DEFAULT_POOL.borrow(environment)
+        healthy = True
+        try:
+            yield inst
+        except TimeoutError:
+            healthy = False
+            raise
+        finally:
+            if healthy:
+                _DEFAULT_POOL.release(inst)
+            else:
+                inst.close()
     def run(self, source: str, timeout_ms: int = 5000) -> object:
         """执行 JS 脚本，返回完成值（递归转 Python 容器）。"""
         timeout_sec = (timeout_ms / 1000.0) if timeout_ms and timeout_ms > 0 else None
@@ -54,3 +81,29 @@ class JsRun:
             self._ctx = None
     def __enter__(self) -> "JsRun": return self
     def __exit__(self, *exc) -> None: self.close()
+
+class JsRunPool:
+    """线程安全热 V8 Isolate 池（上限 max_size，超时或损坏实例自动丢弃）。"""
+    def __init__(self, max_size: int = 4) -> None:
+        self._pool: queue.LifoQueue[JsRun] = queue.LifoQueue(maxsize=max(1, int(max_size)))
+    def borrow(self, environment: dict | None = None) -> JsRun:
+        try:
+            inst = self._pool.get_nowait()
+            inst.reset(environment)
+            return inst
+        except queue.Empty:
+            return JsRun(environment)
+    def release(self, inst: JsRun) -> None:
+        if inst._ctx is None: return
+        try:
+            self._pool.put_nowait(inst)
+        except queue.Full:
+            inst.close()
+    def clear(self) -> None:
+        while True:
+            try:
+                self._pool.get_nowait().close()
+            except queue.Empty:
+                break
+
+_DEFAULT_POOL = JsRunPool(max_size=4)

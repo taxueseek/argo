@@ -149,12 +149,13 @@ int main(int argc, char **argv) {
         sub = "search";
         prepend_arg = "--list-engines";
         default_json = 1;
-    } else if (strcmp(sub, "search") == 0 || strcmp(sub, "clarify") == 0 || strcmp(sub, "stats") == 0)
+    } else if (strcmp(sub, "search") == 0 || strcmp(sub, "clarify") == 0 || strcmp(sub, "stats") == 0 || strcmp(sub, "research") == 0)
         default_json = 1;
     else if (strcmp(sub, "paths") != 0 && strcmp(sub, "doctor") != 0 &&
              strcmp(sub, "budget") != 0 && strcmp(sub, "cite") != 0 &&
              strcmp(sub, "fetch") != 0 && strcmp(sub, "extract") != 0 &&
-             strcmp(sub, "preflight") != 0 && strcmp(sub, "seek") != 0)
+             strcmp(sub, "preflight") != 0 && strcmp(sub, "seek") != 0 &&
+             strcmp(sub, "wide-research") != 0)
         fallback_exec(argv[0], argc, argv);
 
     int wants_yaml = 0;

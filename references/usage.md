@@ -3,12 +3,13 @@
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。
 
-## 命令总览（36 个，唯一事实=bin/argo 分发表）
+## 命令总览（37 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
 | `argo search` | 统一搜索（多引擎融合；`--list-engines` 看源清单） |
 | `argo research` | 深度研究（问题分解→多源采集→综合报告，`--broaden`/`--deep-read`） |
+| `argo wide-research` | 多轨并行广泛研究（`run`/`stage`/`merge`/`followup`，MECE 预设与离线 HTML） |
 | `argo note` | 研究笔记归档（`study` 单篇精研 / `explore` 方向探索 / `list` 检索索引） |
 | `argo evidence` | 可信度评估（选拔×吸收两维） |
 | `argo clarify` | 意图消歧（歧义检测+意图分类+路由建议） |

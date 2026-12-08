@@ -16,8 +16,8 @@ description: 多轨并行深度研究与取证编排，含行业研究、赛道�
 
 ## 五条核心护栏
 
-1. **摸底定轨**：陌生题先 `argo search` 定边界，再拆互补轨道（有依赖写 `depends_on`）。行研可用 `--preset industry` 与 `--write-html`（见 `references/domain-industry.md`）；上限见 `references/research-protocol.md`。
-2. **选对管道**：DSH 宿主直调 `wide_research` 工具（带 `toolFilter` 硬白名单）；其余宿主走 `scripts/wide_research.py stage/merge` 确定性管道，worker 仅调 `argo search`、`argo fetch` 与读文件，禁止递归套娃。
+1. **摸底定轨**：陌生题先 `argo search` 定边界再拆轨（依赖写 `depends_on`）。预设 `--preset industry|tech|academic|general` 与 `--write-html`（见 `references/domain-industry.md`、`references/research-protocol.md`）。
+2. **选对管道**：DSH 调 `wide_research`（`agent` 或零延迟 `fast`）；其余宿主用 `argo wide-research run` / MCP `argo_research(mode=wide)` 一步并行取证，或 `wide_research.py stage/merge`，禁套娃。
 3. **一手核验与预算折返**：每轨优先一手来源，SERP 跳转链（`baidu/s`、`sogou/link`）须解析正文再入账，仅 `http(s)` URL 进账本。单轨逼近步数或时间预算时立即交回已核验部分结果与 `gaps`，禁止空转重试。
 4. **门禁封顶与未决显式化**：收齐轨道后由门禁自动封顶结论强度（无来源或全轨失败 → `low`；存在警告、单源孤证或未解矛盾 → `medium`；不同独立出处交叉印证且无警告 → `high`）。`merge` 默认审计来源独立性，同稿转载只算一个出处，去空白后逐字相同且不少于 8 字的短正文也算同一出处，单源与虚假共识都降 `medium`，明细落 `source-independence.json`。定稿前对带综合正文的报告加 `wide_research.py merge --cite-bind`，逐句核验每一个引用标记（`[S1]`、`[S1, S2]`、`(S1)`、`（S1）`、`【S1，S2】` 等括号组与范围 `[S1-S3]` 都按账本核验；纯数字方括号 `[1]`、`[^1]` 等无法映射账本键的写法记待复核，不静默跳过），数字与引号锚点对照该句已解析来源的并集（正负号与 %、亿、万、千、倍及 million/billion/bn/mn 等量级词属于数字串，千分位逗号与 percent/pct 按排版归一）；正文硬失败降 `low` 并非零退出，caveat 与未决项里的硬失败同样计入，无锚点叙述句只提示复核，附录里的纯叙述引用不单独降档。所有冲突与缺失数据必须写入 `## Unresolved`，禁止强行弥合。DSH 宿主的 `wide_research` 工具与 Python 共用同一份 `cite-rules.json` 规则核正文、摘要、caveat 与未决项：悬空标记、数字或引号对不上即 `low`，零标记或不支持的写法降 `medium`，单源或逐字相同的多条来源降 `medium`（字符 3-gram 模糊转载聚类仍仅在 Python `merge` 执行）。
 5. **指针式交付**：顶部 `Executive summary` 限 2 句总纲加 `conclusion_cap`。报告落盘后优先指针回传（`wide_research.py merge --write-report --pointer-only` 或 DSH 默认 `delivery_mode=pointer`），主对话只输出文件路径、总纲与关键未决项，避免长报告挤占上下文。
