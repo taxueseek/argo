@@ -5,13 +5,17 @@
   1. quality.assess_auth_with_cookies：Cookie 命中时正文嫌疑不得升级 auth_failed（误封锁站）；
   2. ego_search.emit_json：冷却键 URL 优先，与读取侧 _target_site_key 域名键对称；
   3. ego_search.emit_json：冷却记账锁超时不吞抓取结果（stderr 留痕照常输出）；
-  4. pacing：同一状态文件单一写锁（跨写并发互不覆盖）+ tmp 名带线程号防同进程碰撞。
+  4. pacing：公开状态读写共用文件锁，线程与进程间冷却记录完整保留。
 """
 from __future__ import annotations
 
 import concurrent.futures
 import json
+import multiprocessing
 import sys
+import threading
+
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -121,22 +125,142 @@ def test_pacing_concurrent_writers_both_persist(tmp_path):
     assert "xueqiu.com" in (data.get("cooldowns") or {})
 
 
-def test_atomic_write_json_thread_safe(tmp_path):
-    """同进程两线程并发写同一文件：tmp 名带线程号，os.replace 不再互踩炸 FileNotFoundError。"""
-    errors = []
-
+def test_record_cooldown_thread_safe(tmp_path):
+    """并发公开写入遵守状态锁协议，各站点记录完整保留。"""
     def write_loop(tag):
         for i in range(20):
-            try:
-                pacing._atomic_write_json(tmp_path / "state.json", {"tag": tag, "i": i})
-            except Exception as exc:  # noqa: BLE001
-                errors.append(repr(exc))
+            pacing.record_cooldown(f"{tag}.example", f"reason-{i}", root=tmp_path)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         list(ex.map(write_loop, ["a", "b"]))
+    final = pacing.active_cooldowns(root=tmp_path)
+    assert set(final) == {"a.example", "b.example"}
+    assert all(entry["reason"] == "reason-19" for entry in final.values())
+
+
+def _record_after_lock_probe(root, send):
+    """Report actual lock contention before running the public writer."""
+    try:
+        try:
+            with pacing._try_file_lock("pacing:state", root=root):
+                blocked = False
+        except pacing.SlotBusyError:
+            blocked = True
+        send.send(("blocked", blocked))
+        if not blocked:
+            try:
+                pacing.record_cooldown("after.example", "auth_failed", root=root)
+            except OSError as exc:
+                send.send(("write", type(exc).__name__, getattr(exc, "winerror", None)))
+            else:
+                send.send(("write", "ok"))
+            return
+        # This attempt is deliberately made while the reader's handle is open.
+        acquire = pacing._acquire_any
+
+        def observed_acquire(names, **kwargs):
+            try:
+                return acquire(names, wait=0, root=kwargs.get("root"))
+            except pacing.SlotBusyError:
+                send.send(("waiting",))
+            return acquire(names, **kwargs)
+
+        pacing._acquire_any = observed_acquire
+        try:
+            pacing.record_cooldown("after.example", "auth_failed", root=root)
+        finally:
+            pacing._acquire_any = acquire
+        send.send(("write", "ok"))
+    except Exception as exc:
+        send.send(("error", repr(exc)))
+    finally:
+        send.close()
+
+
+@pytest.mark.parametrize("reader_name", ["check_cooldown", "active_cooldowns"])
+@pytest.mark.parametrize("writer_kind", ["thread", "process"])
+def test_cooldown_reader_serializes_with_writer(tmp_path, monkeypatch, reader_name, writer_kind):
+    """Public reads hold the shared state lock until the real file handle closes."""
+    pacing.record_cooldown("before.example", "auth_failed", root=tmp_path)
+    entered = threading.Event()
+    release = threading.Event()
+    original_read = Path.read_text
+
+    def held_read(path, *args, **kwargs):
+        if path == tmp_path / "pacing_state.json" and threading.current_thread().name == "cooldown-reader":
+            with path.open("r", encoding="utf-8") as handle:
+                entered.set()
+                assert release.wait(10), "reader release timed out"
+                return handle.read()
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held_read)
+    result = []
+    errors = []
+
+    def read_cooldown():
+        try:
+            reader = getattr(pacing, reader_name)
+            args = ("before.example",) if reader_name == "check_cooldown" else ()
+            result.append(reader(*args, root=tmp_path))
+        except Exception as exc:
+            errors.append(exc)
+
+    reader = threading.Thread(target=read_cooldown, name="cooldown-reader")
+    context = multiprocessing.get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    worker_type = threading.Thread if writer_kind == "thread" else context.Process
+    writer = worker_type(target=_record_after_lock_probe, args=(tmp_path, send))
+    messages = []
+    reader.start()
+    try:
+        assert entered.wait(10), "reader did not open the state file"
+        writer.start()
+        assert receive.poll(10), "writer did not probe the state lock"
+        messages.append(receive.recv())
+        assert receive.poll(10), "writer did not attempt to record the cooldown"
+        messages.append(receive.recv())
+    finally:
+        release.set()
+        reader.join(10)
+        if writer.ident is not None:
+            writer.join(10)
+        if writer_kind == "process" and writer.is_alive():
+            writer.terminate()
+            writer.join(5)
+        send.close()
+        for _ in range(3 - len(messages)):
+            try:
+                if not receive.poll():
+                    break
+                messages.append(receive.recv())
+            except (EOFError, BrokenPipeError):
+                break
+        receive.close()
+    assert not reader.is_alive() and not writer.is_alive()
     assert errors == []
-    final = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
-    assert final.get("tag") in ("a", "b")
+    assert result and result[0]
+    assert messages == [("blocked", True), ("waiting",), ("write", "ok")]
+    assert pacing.check_cooldown("after.example", root=tmp_path) is not None
+
+
+@pytest.mark.parametrize("reader_name", ["check_cooldown", "active_cooldowns"])
+def test_cooldown_reader_lock_timeout_is_explicit(tmp_path, monkeypatch, reader_name):
+    """Contention has a finite budget and must not look like an empty cooldown."""
+    acquire = pacing._acquire_any
+
+    def no_wait(names, **kwargs):
+        assert names == ["pacing:state"]
+        assert kwargs["root"] == tmp_path
+        assert 0 < kwargs["wait"] <= 15.0
+        return acquire(names, wait=0, root=tmp_path)
+
+    monkeypatch.setattr(pacing, "_acquire_any", no_wait)
+    reader = getattr(pacing, reader_name)
+    args = ("before.example",) if reader_name == "check_cooldown" else ()
+    with pacing._try_file_lock("pacing:state", root=tmp_path):
+        with pytest.raises(pacing.SlotBusyError):
+            reader(*args, root=tmp_path)
 
 
 def test_unknown_site_text_suspicion_not_escalated():
