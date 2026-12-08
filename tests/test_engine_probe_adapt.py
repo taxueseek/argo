@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shlex
+import subprocess
 import sys
 import textwrap
 import threading
@@ -265,6 +267,98 @@ def test_probe_and_adapt_mcp_stdio_json_and_text_and_error(tmp_path, monkeypatch
     ])
     assert rc == 0
     assert (user_dir / "cli_saved_mcp.yaml").is_file()
+
+
+@pytest.mark.parametrize("target, expected", [
+    (r'C:\Tools\python.exe C:\servers\search.py',
+     [r'C:\Tools\python.exe', r'C:\servers\search.py']),
+    ('  \t' + r'"C:\Program Files\Python\python.exe" C:\servers\search.py' + '  \t',
+     [r'C:\Program Files\Python\python.exe', r'C:\servers\search.py']),
+    (r'"C:\Tools\" argument', ['C:\\Tools\\', 'argument']),
+    (' \t ', []),
+    (r'"C:\Program Files\Python\python.exe" "C:\MCP Servers\search.py" "two words" ""',
+     [r'C:\Program Files\Python\python.exe', r'C:\MCP Servers\search.py', 'two words', '']),
+    (r'''python "C:\MCP data\\" "say \"hello\"" 'literal' pre"two words"post''',
+     ['python', 'C:\\MCP data\\', 'say "hello"', "'literal'", 'pretwo wordspost']),
+])
+def test_cli_from_mcp_windows_command(monkeypatch, capsys, target, expected):
+    # CommandLineToArgvW is a native API; POSIX hosts exercise their own grammar.
+    if sys.platform != "win32":
+        target = " ".join(shlex.quote(arg) for arg in expected) if expected else " \t "
+    calls = []
+
+    def capture(**kwargs):
+        calls.append(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(pa, "probe_and_adapt_mcp", capture)
+    assert engine_add.main(["add", "--from-mcp", target]) == 0
+    assert calls[0]["transport"] == "stdio"
+    assert calls[0]["command"] == expected
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+def test_cli_from_mcp_posix_shell_words(monkeypatch, capsys):
+    # Limit platform substitution to engine_add's sys reference, not pathlib.
+    from types import SimpleNamespace
+    monkeypatch.setattr(engine_add, "sys", SimpleNamespace(platform="linux"))
+    calls = []
+
+    def capture(**kwargs):
+        calls.append(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(pa, "probe_and_adapt_mcp", capture)
+    target = r'''python '/srv/MCP server/search.py' escaped\ space "" 'literal\path' "say \"hello\""'''
+    assert engine_add.main(["add", "--from-mcp", target]) == 0
+    assert calls[0]["command"] == [
+        "python", "/srv/MCP server/search.py", "escaped space", "",
+        r"literal\path", 'say "hello"',
+    ]
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("spaced_executable", [False, True], ids=["native-exe", "spaced-exe"])
+def test_cli_from_mcp_real_child_argv(tmp_path, monkeypatch, capsys, spaced_executable):
+    script = tmp_path / "MCP server 参数.py"
+    script.write_text("import json, sys; print(json.dumps(sys.argv[1:]))", encoding="utf-8")
+    expected = [r"C:\data\index", "two words", "", 'say "hello"', "C:\\space dir\\", "'literal'", "中文"]
+    executable = sys.executable
+    if spaced_executable:
+        import venv
+        env_dir = tmp_path / "Python runtime"
+        venv.EnvBuilder(with_pip=False).create(env_dir)
+        executable = str(env_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
+    command = [executable, str(script), *expected]
+    target = (subprocess.list2cmdline(command) if sys.platform == "win32"
+              else " ".join(shlex.quote(arg) for arg in command))
+    received = []
+
+    class ArgvChannel:
+        def __init__(self, argv, env, *, timeout):
+            child = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                                   timeout=timeout, check=True)
+            received.extend(json.loads(child.stdout))
+
+        def handshake(self):
+            return None
+
+        def list_tools(self):
+            return [{"name": "search_docs", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}}]
+
+        def call_tool(self, name, arguments):
+            return {"content": [{"type": "text", "text": json.dumps({"results": [{"title": "Result", "url": "https://example.org/doc"}]})}]}
+
+        def close(self):
+            return None
+
+    # The channel runs a real child; MCP adaptation and CLI parsing stay real.
+    monkeypatch.setattr(pa, "_StdioChannel", ArgvChannel)
+    assert engine_add.main(["add", "--from-mcp", target, "--engine", "argv_mcp"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert received == expected
+    assert result["spec"]["command"] == command
+    assert result["sample_count"] == 1
 
 
 # ── 5. mcp/clients.yaml 收录 Antigravity ─────────────────────────────────────

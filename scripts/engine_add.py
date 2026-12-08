@@ -294,7 +294,7 @@ def _template_from_url(url: str, eid: str, args: argparse.Namespace) -> dict[str
     }
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="argo engine add", description="新引擎一键接入：spec → 探测 → 派生 → 语料 → 验证 → 准入 → 同步"); p.add_argument("--from-yaml", help="从现有 spec 文件接入"); p.add_argument("--from-url", help="从 API URL 生成 L1 模板接入")
-    p.add_argument("--from-mcp", help="从 MCP Server（Streamable HTTP URL 或 stdio 命令）自动探测并适配"); p.add_argument("--from-curl", help="从 curl 命令自动脱敏、探测并适配 HTTP 搜索 API"); p.add_argument("--mcp-tool", default="", help="配合 --from-mcp 显式指定工具名")
+    p.add_argument("--from-mcp", help='从 MCP Server（Streamable HTTP URL 或 stdio 命令）自动探测并适配；Windows 用原生命令行（空格路径用双引号），POSIX 用 shell words'); p.add_argument("--from-curl", help="从 curl 命令自动脱敏、探测并适配 HTTP 搜索 API"); p.add_argument("--mcp-tool", default="", help="配合 --from-mcp 显式指定工具名")
     p.add_argument("--header", action="append", default=[], help="附加 HTTP 请求头（格式 'Key: Value'，可重复）")
     p.add_argument("--save-user", action="store_true", help="将探测适配生成的 spec 落盘到用户级真源 ~/.config/argo/engines/"); p.add_argument("--probe-domain", help="自动探测域名的零维护协议（Discourse/MediaWiki/OpenSearch/llms.txt/RSS）")
     p.add_argument("--from-har", help="从浏览器 HAR 抓包自动合成脱敏 YAML Spec 草稿"); p.add_argument("--query-hint", default="", help="配合 --from-har 过滤包含该查询词的 XHR 请求")
@@ -339,8 +339,39 @@ def _cmd_discovery(args: argparse.Namespace) -> int:
         if args.verify_draft: out["smoke_verification"] = source_discovery.verify_spec_draft_isolated(spec, timeout=args.timeout)
         print(dumps(out)); return 0
     print(dumps(source_discovery.discover_gaps_from_logs())); return 0
+def _split_mcp_command(command: str) -> list[str]:
+    """Parse native Windows command lines or POSIX shell words (without a shell)."""
+    if not command:
+        return []
+    if sys.platform != "win32":
+        import shlex
+        return shlex.split(command)
+
+    import ctypes
+    from ctypes import wintypes
+
+    # Parse the full command line: argv[0] has Windows executable-name rules,
+    # while subsequent arguments use backslash/quote escaping. Paths containing
+    # spaces must be double-quoted; single quotes are literal characters.
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    split = shell32.CommandLineToArgvW
+    split.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    split.restype = ctypes.POINTER(wintypes.LPWSTR)
+    free = kernel32.LocalFree
+    free.argtypes = [wintypes.HLOCAL]
+    free.restype = wintypes.HLOCAL
+    argc = ctypes.c_int()
+    argv = split(command, ctypes.byref(argc))
+    if not argv:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return list(argv[:argc.value])
+    finally:
+        free(argv)
+
+
 def _cmd_probe_adapt(args: argparse.Namespace) -> int:
-    import shlex
     import engine_probe_adapt as pa
     hdrs: dict[str, str] = {}
     for item in args.header or []:
@@ -350,7 +381,7 @@ def _cmd_probe_adapt(args: argparse.Namespace) -> int:
     if args.from_mcp:
         target = args.from_mcp.strip()
         is_http = target.startswith("http://") or target.startswith("https://")
-        res = pa.probe_and_adapt_mcp(transport="http" if is_http else "stdio", url=target if is_http else "", command=None if is_http else shlex.split(target), tool=args.mcp_tool or "", headers=hdrs, engine_id=args.engine or "", canary=args.demo or "python", timeout=args.timeout)
+        res = pa.probe_and_adapt_mcp(transport="http" if is_http else "stdio", url=target if is_http else "", command=None if is_http else _split_mcp_command(target), tool=args.mcp_tool or "", headers=hdrs, engine_id=args.engine or "", canary=args.demo or "python", timeout=args.timeout)
     else:
         res = pa.probe_and_adapt_http(curl_text=args.from_curl, headers=hdrs, engine_id=args.engine or "", canary=args.demo or "python", timeout=args.timeout)
     if args.save_user and not args.dry_run and res.get("ok") and isinstance(res.get("spec"), dict):
