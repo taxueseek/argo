@@ -482,7 +482,7 @@ class TestSurveyFixes:
             assert last.startswith("/") or not ("/" in last), \
                 f"{name} 的 cmd 仍是相对路径: {cmd}"
 
-    def test_engine_set_is_cwd_independent(self):
+    def test_engine_set_is_cwd_independent(self, tmp_path):
         """同一份配置在不同 CWD 下必须解析出同一批引擎。
 
         此前 _validate_engine_paths 用 Path(cmd).exists() 做 CWD 相对判定，
@@ -491,12 +491,12 @@ class TestSurveyFixes:
         import json
         import subprocess
         script = (
-            "import sys,json; sys.path.insert(0,'" + str(SCRIPTS_DIR) + "');"
+            f"import sys,json; sys.path.insert(0,{str(SCRIPTS_DIR)!r});"
             "from config import load_config,get_engines;"
             "print(json.dumps(sorted(get_engines(load_config()).keys())))"
         )
         outs = []
-        for cwd in (str(SKILL_DIR), "/tmp"):
+        for cwd in (SKILL_DIR, tmp_path):
             r = subprocess.run([sys.executable, "-c", script], cwd=cwd,
                                capture_output=True, text=True, timeout=120)
             assert r.returncode == 0, r.stderr[:300]

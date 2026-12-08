@@ -168,10 +168,12 @@ def test_extras_is_sharded_like_unit():
 def test_repo_entrypoint_reaches_path():
     """一批用例 subprocess 跑 `argo …`：conftest 必须把 repo/bin 放上 PATH，
     否则在没装过 argo 的机器（CI）上红成 FileNotFoundError: 'argo'。"""
+    import os
     import shutil
     found = shutil.which("argo")
     assert found, "repo/bin 没上 PATH"
-    assert Path(found).resolve().as_posix().endswith("/bin/argo")
+    entrypoint = "argo.js" if os.name == "nt" else "argo"
+    assert Path(found).resolve() == (ROOT / "bin" / entrypoint).resolve()
 
 
 def test_extras_reuses_cached_venv_but_self_heals():
