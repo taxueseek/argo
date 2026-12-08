@@ -38,14 +38,15 @@ def _breaker_blocked(engine_id: str) -> bool:
         return False
     import engine_states
     state = st.get("state")
-    if state == engine_states.BREAKER_DISABLED:
-        try:
-            if hasattr(breaker, "try_reenable_disabled"): breaker.try_reenable_disabled(engine_id)
-            else:
-                breaker.allow(engine_id)
-        except Exception as _exc:  # 翻转失败不阻塞路由，但留痕（防再吞成静默）
-            import logging
-            logging.getLogger("unified_search").debug(f"breaker.allow({engine_id!r}) 探测翻转失败，按 disabled 处理: {_exc!r}")
+    if not engine_states.is_breaker_routable(state):
+        if state == engine_states.BREAKER_DISABLED:
+            try:
+                if hasattr(breaker, "try_reenable_disabled"): breaker.try_reenable_disabled(engine_id)
+                else:
+                    breaker.allow(engine_id)
+            except Exception as _exc:  # 翻转失败不阻塞路由，但留痕（防再吞成静默）
+                import logging
+                logging.getLogger("unified_search").debug(f"breaker.allow({engine_id!r}) 探测翻转失败，按 disabled 处理: {_exc!r}")
         return True
     return int(st.get("cooldown_remain") or 0) > 0
 def _filter_breaker_blocked(engine_list: list[str]) -> list[str]:

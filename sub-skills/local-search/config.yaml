@@ -209,6 +209,7 @@ engines:
   local_crossref:
     type: json
     enabled: true
+    explicit_only: true
     categories: [academic]
     url: "https://api.crossref.org/works"
     query_param: query
@@ -249,6 +250,7 @@ engines:
   local_google_news:
     type: rss
     enabled: true
+    explicit_only: true
     categories: [news]
     url: "https://news.google.com/rss/search"
     query_param: q
@@ -311,6 +313,7 @@ engines:
   local_gitlab:
     type: json
     enabled: true
+    explicit_only: true
     categories: [code]
     url: "https://gitlab.com/api/v4/search"
     query_param: search
@@ -356,6 +359,7 @@ engines:
   local_wiktionary:
     type: json
     enabled: true
+    explicit_only: true
     categories: [reference]
     url: "https://en.wiktionary.org/w/api.php"
     query_param: srsearch
@@ -371,6 +375,7 @@ engines:
   local_wikiquote:
     type: json
     enabled: true
+    explicit_only: true
     categories: [reference]
     url: "https://en.wikiquote.org/w/api.php"
     query_param: srsearch

@@ -78,6 +78,9 @@ SUBSTRING_ACCIDENTS = [
     ("ADC drug market size 2026", "chem_search"),
     ("创新药物 2026 市场规模", "medical"),
     ("药品集采 中选结果 市场份额", "medical"),
+    # 专用数据域的子串误吸（2026-12-09）
+    ("空气净化器 怎么选", "air_quality"),
+    ("参考文献格式 怎么写", "citation_graph"),
 ]
 
 

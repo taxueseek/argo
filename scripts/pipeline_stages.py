@@ -84,7 +84,7 @@ def run_filter_chain(
     merged: list[dict[str, Any]],
     *,
     decision: dict[str, Any] | None,
-    pool_limit: int,
+    pool_limit: int | None,
     exclude_terms: list[str],
     time_aware: bool,
     since_ts: float | None,
@@ -111,7 +111,7 @@ def run_filter_chain(
         if video_only: merged, rep.video_filtered = filter_video_results(merged)
         if min_d is not None or max_d is not None: merged, rep.duration_filtered, rep.duration_unknown = filter_duration(merged, min_d, max_d)
         log_fn(f"视频过滤：非视频 {rep.video_filtered}，时长不符 {rep.duration_filtered}，" f"时长未知保留 {rep.duration_unknown}")
-    merged = merged[:pool_limit]
+    if pool_limit is not None: merged = merged[:pool_limit]
     if merged and exclude_terms:
         low_terms = [t.lower() for t in exclude_terms if t]
         kept: list[dict[str, Any]] = []

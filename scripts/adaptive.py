@@ -250,9 +250,6 @@ class AdaptiveLearner:
                 "score": self.get_score(engine),
             }
         return stats
-    def should_use(self, engine: str, threshold: float = 0.3) -> bool:
-        """判断引擎是否值得使用（分数高于阈值）。"""
-        return self.get_score(engine) >= threshold
     def latency_percentile(self, engine: str, p: float = 0.75,
                            min_samples: int = 5) -> Optional[float]:
         """窗口内「正常交付」延迟的分位数（毫秒）；样本不足/过时/无数据 → None。"""

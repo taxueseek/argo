@@ -239,6 +239,10 @@ def test_every_rule_compiles_and_survives_compilation():
         ("chinese_general", "百度 site:baidu.com 搜索"),
         ("english_tech", "wikipedia api 本地 查询"),
         ("news_realtime", "本地新闻 bing news"),
+        # air_quality / citation_graph unless（2026-12-09）：产品与写作语境的
+        # 子串不得吸进专用数据域
+        ("air_quality", "空气净化器 怎么选"),
+        ("citation_graph", "参考文献格式 怎么写"),
     ],
 )
 def test_unless_has_a_negative_case(domain_name, query):
@@ -265,7 +269,9 @@ def test_unless_declared_domains_are_covered_by_negative_cases():
                # 2026-11-04：这三域为让位 local_* 通道域加了 @local_channel 否决
                "chinese_general", "english_tech", "news_realtime",
                # 2026-12-04：entity_search 的「总部在哪」挂 @question_direction
-               "entity_search"}
+               "entity_search",
+               # 2026-12-09：空气质量与引文域的 unless 反例
+               "air_quality", "citation_graph"}
     declared = {d.get("name") for d in DOMAINS
                 if any(_split_pattern_entry(p)[1] for p in _entries_of(d))}
     missing = sorted(declared - covered)

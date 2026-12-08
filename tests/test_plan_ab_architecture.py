@@ -148,6 +148,39 @@ class TestSimhashAndPipelineStages(unittest.TestCase):
         self.assertEqual(len(out), 2)
         self.assertEqual(rep.funnel_filtered, 2)
 
+    def test_hard_filters_can_run_before_dedupe_cap(self):
+        rows = [
+            {"title": f"row {i}", "snippet": "body", "url": f"https://e.com/{i}",
+             "published_at": 100 if i < 3 else 200}
+            for i in range(6)
+        ]
+        filtered, rep, _ = ps.run_filter_chain(
+            rows,
+            decision={},
+            pool_limit=None,
+            exclude_terms=[],
+            time_aware=True,
+            since_ts=150,
+            until_ts=None,
+            since_iso=None,
+            until_iso=None,
+            domain="general",
+            engines=["anysearch"],
+            lang_script=set(),
+            lang_prefer_rerank_fn=lambda xs, _l: xs,
+            apply_time_window_fn=lambda xs, _s, _u: ([r for r in xs if r["published_at"] >= 150], 3),
+            log_fn=lambda _m: None,
+        )
+        kept, _deduped, _serp, removed, _image = ps.run_serp_and_dedupe(
+            filtered,
+            pool_limit=2,
+            minhash_dedupe_fn=lambda xs, max_keep: (xs[:max_keep], 0),
+            log_fn=lambda _m: None,
+        )
+        self.assertEqual(rep.time_filtered, 3)
+        self.assertEqual(removed, 0)
+        self.assertEqual([r["published_at"] for r in kept], [200, 200])
+
 
 if __name__ == "__main__":
     unittest.main()

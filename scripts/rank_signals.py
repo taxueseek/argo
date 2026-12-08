@@ -336,15 +336,19 @@ def _rf_token_set_ratio(a: str, b: str) -> float:
         return float(_RF_FUZZ(a, b)) / 100.0
     except Exception:
         return -1.0
-def fuzzy_near_dup(sig_a: str, sig_b: str, minhash_sim: float, band_lo: float = 0.55, threshold: float = 0.88) -> bool:
-    """近似命中带内的模糊近重复判定（minhash 未过阈值时的第二判据）。"""
-    if not sig_a or not sig_b: return False
-    if not _env_flag("ARGO_DEDUP_FUZZY"): return False
+def fuzzy_dedupe_config(band_lo: float = 0.55, threshold: float = 0.88) -> tuple[bool, float, float]:
+    """一次解析模糊去重配置，供整个候选池复用，避免内层循环反复读环境文件。"""
+    if not _env_flag("ARGO_DEDUP_FUZZY"): return False, band_lo, threshold
     try:
         band = float(get_env("ARGO_DEDUP_FUZZY_BAND") or band_lo); thr = float(get_env("ARGO_DEDUP_FUZZY_THR") or threshold)
     except (TypeError, ValueError):
         band, thr = band_lo, threshold
-    if not (band <= minhash_sim < thr): return False
+    return True, band, thr
+def fuzzy_near_dup(sig_a: str, sig_b: str, minhash_sim: float, band_lo: float = 0.55, threshold: float = 0.88, *, config: tuple[bool, float, float] | None = None) -> bool:
+    """近似命中带内的模糊近重复判定（minhash 未过阈值时的第二判据）。"""
+    if not sig_a or not sig_b: return False
+    enabled, band, thr = config if config is not None else fuzzy_dedupe_config(band_lo, threshold)
+    if not enabled or not (band <= minhash_sim < thr): return False
     return _rf_token_set_ratio(sig_a, sig_b) >= thr
 def upstream_score_boost(row: dict[str, Any]) -> float:
     """对显式带正数 upstream_score 的结果给微幅有界加权，无该字段时返回 0.0。"""

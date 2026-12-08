@@ -32,6 +32,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
@@ -140,6 +141,19 @@ class TestTitleSuffixNormalization(unittest.TestCase):
 
 class TestMinhashDedupeIntegration(unittest.TestCase):
     """minhash_dedupe 端到端：跨站后缀对合并、数据行不合并。"""
+
+    def test_hot_path_config_and_url_keys_are_resolved_once_per_row(self):
+        import search_rank
+        rows = [
+            {"title": f"distinct article number {i}", "snippet": f"unique body {i} " * 8,
+             "url": f"https://site{i}.example.com/p/{i}", "score": 1.0 - i / 100}
+            for i in range(30)
+        ]
+        with patch.object(search_rank, "fuzzy_dedupe_config", wraps=search_rank.fuzzy_dedupe_config) as config:
+            with patch.object(search_rank, "_url_data_key", wraps=search_rank._url_data_key) as url_key:
+                minhash_dedupe(rows)
+        self.assertEqual(config.call_count, 1, "模糊去重配置应在候选池外只解析一次")
+        self.assertEqual(url_key.call_count, len(rows), "URL 数据行键应每条结果只计算一次")
 
     def test_cross_site_suffix_pair(self):
         a, b = _pair(" - 知乎", " | 知乎专栏")

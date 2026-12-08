@@ -280,6 +280,23 @@ class QuotaManager:
                     for eng in stale: (self._state.get(eng) or {}).pop("remote_exhausted", None)
                 self._mutate_locked(_drop)
             return out
+    def hard_down_engines(self) -> set[str]:
+        """一次读取并返回所有硬耗尽引擎，供路由批量排除，避免逐引擎重复刷新状态。"""
+        with self._lock:
+            self._fresh_locked(); now = time.time(); down: set[str] = set()
+            for engine in set(self._profiles) | set(self._state):
+                if not isinstance(engine, str): continue
+                st = self._state.get(engine); st = st if isinstance(st, dict) else {}
+                profile = self._profiles.get(engine); profile = profile if isinstance(profile, dict) else {}
+                mark = st.get("remote_exhausted")
+                if mark is not None and not self._mark_expired(engine, mark, now):
+                    down.add(engine); continue
+                expired = self._period_elapsed(engine, now)
+                used = 0 if expired else st.get("used", 0); cost_used = 0.0 if expired else st.get("cost_used", 0.0)
+                limit = profile.get("limit"); budget = profile.get("budget_amount")
+                if limit is not None and (limit - used) <= 0: down.add(engine); continue
+                if budget is not None and _at_or_over_budget(cost_used, budget): down.add(engine)
+            return down
     def is_hard_down(self, engine: str) -> bool:
         """配额意义上不可用：远端耗尽或本地剩余为 0。"""
         with self._lock:

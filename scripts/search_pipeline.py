@@ -156,14 +156,17 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             _e, _res, _out, _lat = _run_one(_eng); _ingest(_e, _res, _out, _lat); _goods = [r for r in _res if isinstance(r, dict) and "error" not in r]
             if _goods: _extra_lists.append(_goods)
         if _extra_lists: merged = rrf_merge([merged] + _extra_lists)
-    _tock(timing, "fusion", _tk_fusion); _tk_dedupe = _tick(timing)
+    _tock(timing, "fusion", _tk_fusion)
     from pipeline_stages import run_filter_chain, run_serp_and_dedupe
     _pool_limit = _rerank_pool_limit(max_results)
-    (merged, _funnel_deduped, _funnel_serp_dropped, minhash_removed, image_dup_removed) = run_serp_and_dedupe(merged, pool_limit=_pool_limit, minhash_dedupe_fn=minhash_dedupe, log_fn=_log)
-    _tock(timing, "dedupe", _tk_dedupe); _tk_filter = _tick(timing)
-    merged, _frep, _video_scope = run_filter_chain(merged, decision=decision, pool_limit=_pool_limit, exclude_terms=exclude_terms, time_aware=time_aware, since_ts=since_ts, until_ts=until_ts, since_iso=since_iso, until_iso=until_iso, domain=domain, engines=engines, lang_script=_LANG_SCRIPT, lang_prefer_rerank_fn=_lang_prefer_rerank, apply_time_window_fn=_apply_time_window, log_fn=_log)
+    _tk_filter = _tick(timing)
+    merged, _frep, _video_scope = run_filter_chain(merged, decision=decision, pool_limit=None, exclude_terms=exclude_terms, time_aware=time_aware, since_ts=since_ts, until_ts=until_ts, since_iso=since_iso, until_iso=until_iso, domain=domain, engines=engines, lang_script=_LANG_SCRIPT, lang_prefer_rerank_fn=_lang_prefer_rerank, apply_time_window_fn=_apply_time_window, log_fn=_log)
     video_filtered = _frep.video_filtered; duration_filtered = _frep.duration_filtered; duration_unknown = _frep.duration_unknown; excluded_count = _frep.excluded_count
-    time_filtered = _frep.time_filtered; _funnel_filtered = _frep.funnel_filtered; image_dropped = _frep.image_dropped; time_filter_warning = _frep.time_filter_warning; _tock(timing, "filter", _tk_filter)
+    time_filtered = _frep.time_filtered; image_dropped = _frep.image_dropped; time_filter_warning = _frep.time_filter_warning; _tock(timing, "filter", _tk_filter)
+    _tk_dedupe = _tick(timing)
+    (merged, _funnel_deduped, _funnel_serp_dropped, minhash_removed, image_dup_removed) = run_serp_and_dedupe(merged, pool_limit=_pool_limit, minhash_dedupe_fn=minhash_dedupe, log_fn=_log)
+    _funnel_filtered = len(merged)
+    _tock(timing, "dedupe", _tk_dedupe)
     from plan import URL_INPUT_ENGINES  # plan 模块级拖 argparse，热路径外导入
     recovery_info: dict[str, Any] | None = None
     _max_rec_level: str | None = None

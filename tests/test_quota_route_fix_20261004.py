@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -159,6 +160,30 @@ class QuotaRouteFixTests(unittest.TestCase):
     marks = {EXHAUSTED_ENGINE: {
         "reason": "HTTP 403 not enough money",
         "until": time.time() + 86400}}
+
+    def test_bulk_hard_down_snapshot_matches_point_checks(self):
+        from quota import QuotaManager
+        qm = QuotaManager.__new__(QuotaManager)
+        qm._lock = threading.RLock()
+        qm._profiles = {
+            "_description": "quota profiles",
+            "healthy": {},
+            "limited": {"limit": 2},
+            "budgeted": {"budget_amount": 1.0},
+            "expired": {"limit": 1},
+        }
+        now = time.time()
+        qm._state = {
+            "healthy": {"used": 0, "cost_used": 0.0, "last_reset": now},
+            "limited": {"used": 2, "cost_used": 0.0, "last_reset": now},
+            "budgeted": {"used": 0, "cost_used": 1.0, "last_reset": now},
+            "expired": {"used": 1, "cost_used": 0.0, "last_reset": now - 86400 * 2},
+            "remote": {"remote_exhausted": {"until": now + 3600, "marked_at": now, "reason": "quota"}},
+        }
+        with patch.object(qm, "_fresh_locked"):
+            down = qm.hard_down_engines()
+        self.assertEqual(down, {"limited", "budgeted", "remote"})
+        self.assertNotIn("expired", down, "过期周期应按已重置处理，不能继续判为耗尽")
 
     def test_exhausted_engine_not_called(self):
         """耗尽引擎不进 engine_search，健康引擎照常跑。"""

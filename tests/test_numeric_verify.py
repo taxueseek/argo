@@ -43,10 +43,11 @@ class TestExtractCriticalNumbers(unittest.TestCase):
         self.assertIn("9月13日", dates)
         self.assertIn("2025-09-15", dates)
 
-    def test_wan_notation_excluded(self):
-        # 「2.5万」vs「25000」换算噪音：v1 不抽万/亿记数法
+    def test_wan_notation_excluded_from_price_but_tracked_as_magnitude(self):
+        # 万/亿不冒充价格，但作为量级数字参与原文印证与等价单位换算。
         nums = extract_critical_numbers("销量 2.5万 台，营收 5999万")
         self.assertEqual([n for n in nums if n["kind"] == "price"], [])
+        self.assertEqual({n["norm"] for n in nums if n["kind"] == "magnitude"}, {"2.5", "5999"})
 
     def test_number_quantifier_not_date(self):
         # 「12 组 3 通道」不是 12月3日
@@ -74,6 +75,16 @@ class TestVerdictAndFetch(unittest.TestCase):
             "success": True, "content": page, "fetch_method": "http"})
         self.assertEqual(out["summary"]["confirmed"], 1)
         self.assertEqual(res[0]["numeric_verification"]["verdict"], "confirmed")
+
+    def test_equivalent_magnitude_units_confirm(self):
+        page = ("公司公布年度营收为1亿元，同比增长保持稳定。"
+                "管理层表示该数据已经审计，并将用于下一阶段经营计划。"
+                "更多详情以官方公告为准，本次内容不构成投资建议。" * 3)
+        res = [_mk("https://x.example/m", "营收", "全年营收10000万元")]
+        out = self._run(res, lambda url, max_chars, timeout: {
+            "success": True, "content": page, "fetch_method": "http"})
+        self.assertEqual(out["summary"]["confirmed"], 1)
+        self.assertEqual(res[0]["numeric_verification"]["misses"], [])
 
     def test_missing_on_spam_page(self):
         # 摘要全是 iPhone 价格，页面是博彩内容：一个数字都没有 → missing

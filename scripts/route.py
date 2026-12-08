@@ -306,7 +306,12 @@ def route_query(query: str, engine_override: str = "auto", mode: str = "auto", d
     quota_mgr = get_quota_manager()  # 预算过滤 + auto/deep 硬耗尽剔除（fail-open）
     if mode in ("fast", "budget"): enabled = {e for e in enabled if quota_mgr.is_available(e, mode=mode)}
     else:
-        enabled = {e for e in enabled if not quota_mgr.is_hard_down(e)} or enabled
+        try:
+            bulk_hard_down = getattr(quota_mgr, "hard_down_engines", None)
+            hard_down = bulk_hard_down() if callable(bulk_hard_down) else {e for e in enabled if quota_mgr.is_hard_down(e)}
+        except Exception:
+            hard_down = {e for e in enabled if quota_mgr.is_hard_down(e)}
+        if hard_down: enabled = (enabled - hard_down) or enabled
     domains_cfg = get_domains(cfg); _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
     secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
     hard_domain = bool(domain and domain.get("patterns")); tfidf_best = None; tfidf_best_score = 0.0

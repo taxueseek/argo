@@ -8,6 +8,7 @@ _NUM_TOKEN_RE = re.compile(r"\d[\d,，]*(?:\.\d+)?")
 _PRICE_PREFIX_RE = re.compile(r"(?:US\$|[$€£¥￥]|RMB|CNY|USD|EUR|GBP|JPY)\s?(\d[\d,，]*(?:\.\d+)?)")
 _PRICE_SUFFIX_RE = re.compile(r"(\d[\d,，]*(?:\.\d+)?)\s?(?:元|块钱)")
 _PCT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s?[%％]")
+_MAGNITUDE_RE = re.compile(r"(\d[\d,，]*(?:\.\d+)?)\s*(万亿|千亿|百亿|十亿|千万|百万|十万|亿|万|千|trillions|trillion|billions|billion|millions|million|thousand)", re.IGNORECASE)
 _DATE_FULL_RE = re.compile(r"(?:(20\d{2})\s?[年\-/.]\s?)?(\d{1,2})\s?月\s?(\d{1,2})\s?[日号]?")
 _DATE_ISO_RE = re.compile(r"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})")
 VERDICTS = (engine_states.NUMERIC_CONFIRMED, engine_states.NUMERIC_PARTIAL, engine_states.NUMERIC_MISSING, engine_states.NUMERIC_UNFETCHABLE)
@@ -25,6 +26,9 @@ def extract_critical_numbers(text: str) -> list[dict[str, str]]:
     for m in _PRICE_PREFIX_RE.finditer(text): _add("price", m.group(0), _norm_num(m.group(1)))
     for m in _PRICE_SUFFIX_RE.finditer(text): _add("price", m.group(0), _norm_num(m.group(1)))
     for m in _PCT_RE.finditer(text): _add("pct", m.group(0), _norm_num(m.group(1)))
+    for m in _MAGNITUDE_RE.finditer(text):
+        norm = _norm_num(m.group(1))
+        if not any(item["norm"] == norm for item in out): _add("magnitude", m.group(0), norm)
     for m in _DATE_ISO_RE.finditer(text):
         y, mo, d = m.group(1), m.group(2), m.group(3)
         _add("date", m.group(0), f"{y}-{int(mo):02d}-{int(d):02d}")
@@ -44,14 +48,22 @@ def _page_date_hit(norm: str, page: str) -> bool:
         cands += [f"{yy}-{mo:02d}-{d:02d}", f"{yy}/{mo:02d}/{d:02d}", f"{yy}年{mo}月{d}日", f"{yy}-{mo}-{d}"]
     if md: cands.append(md.group(0))
     return any(c in page for c in cands)
+def _page_magnitude_hit(norm: str, raw: str, page: str, tokens: set[str]) -> bool:
+    if norm in tokens: return True
+    if not _MAGNITUDE_RE.search(raw or ""): return False
+    from evidence_grounding import normalize_magnitude_unit
+    for match in _MAGNITUDE_RE.finditer(page or ""):
+        converted = normalize_magnitude_unit(match.group(1), match.group(0), raw)
+        if converted.get("changed") and converted.get("normalized") == norm: return True
+    return False
 def _verdict_for(nums: list[dict[str, str]], page: str) -> tuple[str, list[str], list[str]]:
     tokens = _page_number_tokens(page)
     hits: list[str] = []
     misses: list[str] = []
     for n in nums:
         if n["kind"] == "date": hit = _page_date_hit(n["norm"], page)
-        else:
-            hit = n["norm"] in tokens
+        elif n["kind"] == "magnitude": hit = _page_magnitude_hit(n["norm"], n["raw"], page, tokens)
+        else: hit = n["norm"] in tokens
         (hits if hit else misses).append(n["raw"])
     if not misses: return engine_states.NUMERIC_CONFIRMED, hits, misses
     if hits: return engine_states.NUMERIC_PARTIAL, hits, misses

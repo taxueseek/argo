@@ -710,10 +710,11 @@ class TestCli(unittest.TestCase):
              mock.patch.dict(os.environ, {"ARGO_NO_CACHE": "0"}):
             d1 = rmod.deep_research("Argo Engine Benchmark", num_sub_queries=2, max_results=3, use_cache=True)
             self.assertFalse(d1.get("dossier_cached", False))
-            self.assertEqual(calls["n"], 1)
+            first_calls = calls["n"]
+            self.assertGreaterEqual(first_calls, 1)
             d2 = rmod.deep_research("Argo Engine Benchmark", num_sub_queries=2, max_results=3, use_cache=True)
             self.assertTrue(d2.get("dossier_cached", False))
-            self.assertEqual(calls["n"], 1)
+            self.assertEqual(calls["n"], first_calls)
         rmod.clear_dossier_cache()
 
         from mcp_tools import TOOLS

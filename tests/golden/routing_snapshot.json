@@ -792,6 +792,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "参考文献格式 怎么写",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "citation_graph",
+   "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
    "query": "周杰伦 专辑",
    "domain": "media_search",
    "kind": "regex",
@@ -1310,6 +1318,14 @@
    "expect": "dataset_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "空气净化器 怎么选",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "air_quality",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "糖尿病 症状 用药",

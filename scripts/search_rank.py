@@ -27,6 +27,7 @@ from rank_signals import (  # noqa: E402,F401
     authority_level,
     domain_score_floors as _domain_score_floors,
     fuzzy_near_dup,
+    fuzzy_dedupe_config,
     normalize_title_suffix,
     host_of as _host_of,
     ranking_relevance_scores as _ranking_relevance_scores,
@@ -132,11 +133,13 @@ def _content_similarity(a: str, b: str) -> float:
     if not sa or not sb: return 0.0
     return len(sa & sb) / len(sa | sb) if sa | sb else 0.0
 def _content_sig(r: dict[str, Any]) -> str: title = normalize_title_suffix(r.get("title", "") or ""); return f"{title} {r.get('snippet', '') or ''}".strip()
-def _distinct_data_rows(ka: str, kb: str) -> bool:
+def _url_data_key(url: str) -> tuple[str, str, str]:
     from urllib.parse import urlparse
-    pa, pb = urlparse(ka), urlparse(kb)
-    if (pa.netloc, pa.path) != (pb.netloc, pb.path): return False
-    return pa.query != pb.query
+    parsed = urlparse(url)
+    return parsed.netloc, parsed.path, parsed.query
+def _distinct_data_rows(ka: str, kb: str) -> bool:
+    na, pa, qa = _url_data_key(ka); nb, pb, qb = _url_data_key(kb)
+    return (na, pa) == (nb, pb) and qa != qb
 _RERANK_POOL_FACTOR = 3
 _RERANK_POOL_MIN = 15
 def _rerank_pool_limit(max_results: int) -> int: return max(max_results * _RERANK_POOL_FACTOR, _RERANK_POOL_MIN)
@@ -151,19 +154,20 @@ def minhash_dedupe(results: list[dict[str, Any]], threshold: float = 0.85, enabl
     pool = sorted(results, key=lambda r: (float(r.get("score", 0) or 0), float(r.get("selection", 0) or 0)), reverse=True)
     kept: list[dict[str, Any]] = []
     from pipeline_stages import simhash64
-    kept_keys: list[tuple[str, str, int | None]] = []
+    kept_keys: list[tuple[str, tuple[str, str, str], int | None]] = []
+    fuzzy_config = fuzzy_dedupe_config()
     removed = 0
     for r in pool:
         if max_keep is not None and len(kept) >= max_keep: break
-        sig = _content_sig(r); rkey = _canonical_url(r.get("url", "")); rhash = simhash64(sig) if len(sig) >= 40 else None; is_dup = False
+        sig = _content_sig(r); rkey = _canonical_url(r.get("url", "")); rdata = _url_data_key(rkey); rhash = simhash64(sig) if len(sig) >= 40 else None; is_dup = False
         for ks, ku, kh in kept_keys:
-            if _distinct_data_rows(rkey, ku): continue
+            if rdata[:2] == ku[:2] and rdata[2] != ku[2]: continue
             if rhash is not None and kh is not None and (rhash ^ kh).bit_count() > 22: continue
             _sim = _content_similarity(sig, ks)
-            if _sim >= threshold or fuzzy_near_dup(sig, ks, _sim): is_dup = True; break
+            if _sim >= threshold or fuzzy_near_dup(sig, ks, _sim, config=fuzzy_config): is_dup = True; break
         if is_dup: removed += 1; r["_near_dup"] = True
         else:
-            kept.append(r); kept_keys.append((sig, rkey, rhash))
+            kept.append(r); kept_keys.append((sig, rdata, rhash))
     return kept, removed
 def deduplicate_by_url(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """URL 去重（归一化键）。"""
