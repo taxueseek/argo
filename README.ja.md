@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.24.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.25.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 | バージョン | 主な変更点 |
 | :--- | :--- |
+| **v2.25.0** | Faster concurrent MCP and daemon paths, deterministic parallel wide- |
 | **v2.24.0** | Faster cached calls, quarantined sources stay out of auto-routing. |
 | **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
 | **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
@@ -101,9 +102,11 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 | **v2.13.0** | ドキュメント統合、22 ステートマシン SSOT、ディスパッチ待機改善 |
 
 <details>
-<summary>v2.24.0 リリース概要・機能サマリー</summary>
+<summary>v2.25.0 リリース概要・機能サマリー</summary>
 
-### 現時点の能力概要（v2.24.0）
+### 現時点の能力概要（v2.25.0）
+
+v2.25.0 では MCP `tools/call` を 8 スレッド並列多重化に刷新し（実測 6 並列 120 ms が >=720 ms 直列から 126.4 ms へ 5.70x）、リロード前の進行中リクエスト排空と DSH プラグインでの単一タイムアウト分離を実装しました。さらに 4 プリセット（`industry`、`tech`、`academic`、`general`）対応の決定論的並列 `argo wide-research run`・MCP `argo_research(mode="wide")`・DSH `execution_mode="fast"`、キー不要の Open-Meteo 大気質実測カードと 5 件構成の DOI 引用グラフ、鮮度検証と ripgrep 自動フォールバック付きのクロスプラットフォーム疎候補ローカル索引、MCP `tools/call` 許可リスト強制、一括クォータ判定と通貨付き量級単位換算、および Windows クロスプラットフォーム修正を取り込みました（Issue #64・#66・#67・#68、PR #65・#69・#70・#71；@OMSociety に感謝）。
 
 v2.24.0 はキャッシュ済みのプラグイン呼び出しとコールドスタートを速くします。プラグインのキャッシュ検索は中央値 91.48 ms から 0.37 ms、clarify は 41.12 ms から 0.33 ms、空の状態ディレクトリでの clarify は 549.6 ms から 42.1 ms、MCP 1 往復は 72 ms から 34 ms になりました。契約失敗が続いて隔離されたソースは自動ルーティングに入りません。独自ソースはユーザーエンジンディレクトリ（`ARGO_USER_ENGINES_DIR` で変更可）に置くか、`argo engine add --from-mcp` / `--from-curl` で下書きします。合成ソースは明示指定だけです。コマンドラインはロック済みの管理環境を優先し、`ARGO_NO_MANAGED_VENV=1` で自動作成を止めます。任意の加速クライアントは `cc -O2 -o bin/argo-fast bin/argo-fast.c` です。未コンパイルなら動作は変わりません。
 
@@ -118,6 +121,10 @@ v2.20.0 は新規ソースを追加せず、能力拡張から基盤の可用性
 v2.19.0 では Agent 向けコンパクト YAML 出力（`argo search --yaml`、サイズ 39.8%–46.7% 削減）とオフライン `--schema` を追加し、ローカルコード検索で識別子展開（`ARGO_LOCAL_FTS=1`、0.55ms ヒット）、コア定義優先順位付け、`--block` ワンホップ範囲取得（所要時間 -47.5%）、構文ベース構造検索（`ast-grep` 任意対応）を実現しました。さらに `argo table` 読み取り専用 SQL 分析・ローカル画像検索（`ARGO_LOCAL_IMAGE=1`）・ホットトピック検索修正・DSH プラグインの安定化（`plugin-fast-adapt` 継続最適化）を反映しています。
 
 v2.18.0 では Agent 向けエントリーポイント・専用 URL 取得・コミュニティ由来の SNS 検索を統合強化しました。`--agent` と `--intent` ルーティング（`intent_router.py`）、WeChat・X・arXiv・PDF を自動振り分けする `fetch_dispatch.py`、`local-seek` の `--outline` 範囲表示と `--symbol-body` 直読および Workbench 直結（`local-inspect`・`note-study`）、L2 変更検知テスト選択（`affected_tests.py`）を追加。さらに `@OMSociety` 氏による 4 件のコミュニティ PR（#52/#53/#54/#55：Zhihu 指定回答の本文・ページング要約取得、X キーワード検索検証と単体ポスト補完（313→314）、agent 出力での画像メタデータ保持、DSH 状態ロックディレクトリ初期化修正）を原作者署名付きで取り込みました。
+
+### v2.25.0: Faster concurrent MCP and daemon paths, deterministic parallel wide-research wit
+
+See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 

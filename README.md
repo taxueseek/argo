@@ -27,7 +27,7 @@
   <a href="https://glama.ai/mcp/servers/taxueseek/argo"><img alt="taxueseek/argo MCP server" src="https://glama.ai/mcp/servers/taxueseek/argo/badges/score.svg"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.24.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.25.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -238,6 +238,7 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 
 | Version | Highlights |
 | :--- | :--- |
+| **v2.25.0** | Faster concurrent MCP and daemon paths, deterministic parallel wide- |
 | **v2.24.0** | Faster cached calls, quarantined sources stay out of auto-routing. |
 | **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
 | **v2.22.0** | **Default in-process two-pass contrastive reranking, fail-closed con |
@@ -253,9 +254,11 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 | **v2.13.0** | Documentation consolidation, 22-state-machine SSOT, dispatch tail grace |
 
 <details>
-<summary>v2.24.0 Release Summary &amp; Capability Snapshot</summary>
+<summary>v2.25.0 Release Summary &amp; Capability Snapshot</summary>
 
-### Capabilities (v2.24.0)
+### Capabilities (v2.25.0)
+
+v2.25.0 adds concurrent 8-worker MCP `tools/call` multiplexing (6 concurrent 120 ms calls: >=720 ms serial -> 126.4 ms, 5.70x) with in-flight draining on reload and isolated per-request timeouts in the DSH plugin, deterministic parallel `argo wide-research run` and MCP `argo_research(mode="wide")` across four built-in presets (`industry`, `tech`, `academic`, `general`) with DSH `execution_mode="fast"`, live keyless Open-Meteo air-quality cards and 5-item DOI citation graphs, a zero-dependency cross-platform local candidate index with directory/file freshness checks and automatic ripgrep fallback, MCP `tools/call` allowlist enforcement, bulk quota routing with magnitude-unit numeric verification, and Windows cross-platform fixes (Issues #64, #66, #67, #68 and PRs #65, #69, #70, #71; thanks @OMSociety).
 
 v2.24.0 makes cached plugin calls and cold start faster: a cached plugin search dropped from a median 91.48 ms to 0.37 ms, clarify from 41.12 ms to 0.33 ms, clarify on an empty state directory from 549.6 ms to 42.1 ms, and one MCP round trip from 72 ms to 34 ms. A source isolated after repeated contract failures no longer enters automatic routing. Your own specs live in the user engine directory (`ARGO_USER_ENGINES_DIR` overrides the location) or can be drafted with `argo engine add --from-mcp` / `--from-curl`; synthesized sources stay explicit-only. The command line prefers a locked managed environment; set `ARGO_NO_MANAGED_VENV=1` to skip creating one. An optional accelerator is `cc -O2 -o bin/argo-fast bin/argo-fast.c`; without that binary, behavior is unchanged.
 
@@ -270,6 +273,10 @@ v2.20.0 shifts the focus from capability expansion to underlying reliability —
 v2.19.0 delivers Agent-native compact YAML output (`argo search --yaml`, reducing payload size by 39.8%–46.7% with lossless evidence) and offline `--schema` self-description; upgrades local code search with identifier-aware full-text indexing (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1 symbol hits), core-definition ranking, `--block` one-hop enclosing boundaries (-47.5% latency), and syntax-aware structural matching (`ast-grep` optional); adds `argo table` read-only SQL analytics with PDF table extraction and local image indexing (`ARGO_LOCAL_IMAGE=1`); fixes hot-topic aggregation issues, polishes the DSH plugin (`plugin-fast-adapt` continuous adaptation), and strengthens cross-platform launching and release preflight.
 
 v2.18.0 unifies Agent-first entrypoints, specialized URL fetching, and community social-retrieval upgrades: adds `--agent` and `--intent` routing (`intent_router.py`), unified URL dispatch (`fetch_dispatch.py` for WeChat, X tweets, arXiv papers, and PDFs), modular `local-seek` (`--outline` spans and `--symbol-body` one-hop reads) wired directly into Argo Workbench (`/argo/api/local-inspect` and `/argo/api/note-study`), L2 change-aware test selection (`affected_tests.py`), and four community PRs from `@OMSociety` (#52/#53/#54/#55: exact Zhihu answer fetch with `--answer-offset`, verified X keyword routing &amp; single-tweet FxTwitter fallback bringing total sources to 314, agent-tier image metadata retention, and DSH lock directory initialization).
+
+### v2.25.0: Faster concurrent MCP and daemon paths, deterministic parallel wide-research wit
+
+See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 

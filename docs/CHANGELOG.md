@@ -3,6 +3,20 @@
 > 单一时间线，按版本倒序。每版保留「定位 + 关键变更 + 默认关闭开关」三段，细节见提交历史与 `references/`。
 > 源数口径以 `docs/ENGINE_CATALOG.md`（生成）与 `argo search --list-engines`（本机）为准。
 
+## v2.25.0
+
+**定位**：并发 MCP 与缓存全链路提速、确定性并行广泛研究与多预设、空气质量实测卡片与 DOI 引用图谱、跨平台本地稀疏索引及 Windows 跨平台修复。
+
+**关键变更**：
+- **空气质量实测卡片与 DOI 引用图谱**：空气质量问法（如「北京空气质量」「air quality Beijing」）改走免认证 Open-Meteo 空气质量实测卡片，直接返回当前 PM2.5、PM10、美国 AQI 与欧洲 AQI，天气查询仍走原天气路由。带 DOI 的学术问法（如「10.1038/nature12373 被谁引用」）展开为 5 条紧凑卡片（总被引次数 + 最新施引与参考文献样本），并自动通过 OpenAlex 与 Crossref 并行补齐论文题名。
+- **确定性并行广泛研究与四套预设**：新增 `argo wide-research run` 与 MCP `argo_research(mode="wide")` 确定性多轨并行模式，无需 LLM 往返即可并行完成多轨取证，内置 `industry`、`tech`、`academic`、`general` 四套预设，支持法定人数慢尾剪枝、自动补漏、inline 正文渲染及可选 Markdown / HTML 持久化。DSH 插件的 `wide_research` 工具支持 `execution_mode="fast"`，无需配置子代理即可直接运行。
+- **跨平台本地稀疏候选索引**：本地检索（`local-seek`）引入纯标准库轻量稀疏候选索引（不存正文），覆盖 macOS、Linux 与 Windows，大幅加快全新冷词检索，同时追踪子目录与文件新鲜度，遇到文件修改、单文件目标或未全量覆盖时自动回退 ripgrep 保证零假阴性。
+- **并发 MCP 多路复用与缓存 / 守护进程提速**：MCP stdio `tools/call` 升级为 8 线程并发派发（本机实测 6 路 120 ms 并发调用从 >=720 ms 串行降至 126.4 ms，5.70x），热重载前自动排空在途请求；DSH 插件移除串行队头阻塞，单请求超时不再连坐同连接健康并发请求，并为进程内 L1 缓存补齐深拷贝隔离与取消信号隔离。热态缓存命中从 0.804 ms 降至 0.0044 ms，重复未命中从 2.361 ms 降至 0.0040 ms（支持 WAL 跨进程失效感知），`bin/argo-fast list-engines --json` 从 38.99 ms 降至 2.76 ms。
+- **MCP 权限收口与搜索后处理优化**：MCP `tools/call` 与 `tools/list` 保持同一白名单门禁，未通过 `ARGO_MCP_TOOLS` 显式开启的隐藏工具一律拒绝；搜索后处理将硬过滤前移至 top-k 截断之前、路由改为批量配额快照读取，数值印证支持带货币前缀的等价量级单位换算（如 `¥10000万` 与 `1亿元`）。
+- **Windows 跨平台修复**：修复 Windows 原生路径反斜杠在 MCP CLI 命令解析中被吞（Issue #68 / PR #71）、冷却状态读写竞争（Issue #67 / PR #70）、`ARGO_LOCAL_SEEK_ROOTS` 盘符被错误拆分（Issue #66 / PR #69），以及 DSH 插件在 Windows 下的 MCP 管道有界关闭与 UTF-8 自定义源调用（Issue #64 / PR #65）。
+
+---
+
 ## v2.24.0
 
 **定位**：缓存与冷启动更快，隔离源退出自动组合，可在仓库外接入自己的源。

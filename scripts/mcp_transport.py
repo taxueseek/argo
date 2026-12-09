@@ -14,7 +14,7 @@ try:
     import hot_state  # 代码/配置指纹自重启（失效则退化为旧行为：进程常驻）
 except Exception:  # pragma: no cover
     hot_state = None  # type: ignore[assignment]
-ARGO_MCP_VERSION = "2.24.0"
+ARGO_MCP_VERSION = "2.25.0"
 _response_format = "content-length"  # 根据客户端请求自动切换
 _stdout_lock = threading.Lock()
 def handle_rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
