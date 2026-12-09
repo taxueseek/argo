@@ -86,6 +86,16 @@ class TestVerdictAndFetch(unittest.TestCase):
         self.assertEqual(out["summary"]["confirmed"], 1)
         self.assertEqual(res[0]["numeric_verification"]["misses"], [])
 
+    def test_currency_prefixed_magnitude_confirms_via_unit_conversion(self):
+        page = ("公司公布年度营收为1亿元，同比增长保持稳定。"
+                "管理层表示该数据已经审计，并将用于下一阶段经营计划。"
+                "更多详情以官方公告为准，本次内容不构成投资建议。" * 3)
+        res = [_mk("https://x.example/m2", "营收", "全年营收¥10000万")]
+        out = self._run(res, lambda url, max_chars, timeout: {
+            "success": True, "content": page, "fetch_method": "http"})
+        self.assertEqual(out["summary"]["confirmed"], 1)
+        self.assertEqual(res[0]["numeric_verification"]["misses"], [])
+
     def test_missing_on_spam_page(self):
         # 摘要全是 iPhone 价格，页面是博彩内容：一个数字都没有 → missing
         page = "欢迎来到完美电竞平台，注册即送彩金，最新赛事直播与下注通道。" * 5

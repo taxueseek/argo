@@ -116,3 +116,37 @@ def test_public_api_does_not_leak_connections(tmp_path):
     assert after - before < 10, (
         f"缓存操作泄漏连接：fd {before} → {after}（40 轮 = {after - before} 条）"
     )
+
+
+def test_neg_l1_invalidates_on_wal_cross_process_write(tmp_path):
+    """WAL 模式下另一进程写入只更新 -wal 文件，_neg_l1 必须感知并立即失效。"""
+    db = str(tmp_path / "wal_neg.db")
+    c_reader = cache.SearchCache(db_path=db, ttl=60)
+    c_writer = cache.SearchCache(db_path=db, ttl=60)
+    # 1. reader 未命中，写入 _neg_l1
+    assert c_reader.get("wal-probe-query", "tavily", 5) is None
+    # 2. writer 在同一 WAL 库写入（主库文件 mtime/size 不变，-wal 变化）
+    c_writer.set(
+        "wal-probe-query", "tavily", 5,
+        {"results": [{"title": "WAL Hit", "url": "https://wal.example/1", "snippet": "ok"}]},
+        domain="general", ttl=60,
+    )
+    # 3. 1s 窗口内 reader 立即再查，必须命中而非被陈旧 _neg_l1 拦成 None
+    hit = c_reader.get("wal-probe-query", "tavily", 5)
+    assert hit is not None and hit["results"][0]["title"] == "WAL Hit"
+
+
+def test_neg_l1_respects_max_results_for_semantic_soft_hit(tmp_path):
+    """大 max_results 未命中不得封杀小 max_results 的柔性命中。"""
+    db = str(tmp_path / "neg_max.db")
+    c = cache.SearchCache(db_path=db, ttl=60)
+    c.set(
+        "python asyncio event loop guide", "tavily", 3,
+        {"results": [{"title": f"R{i}", "url": f"https://e.example/{i}", "snippet": "s"} for i in range(3)]},
+        domain="general", ttl=60,
+    )
+    # 查相似词要求 10 条 → 柔性截断不足返回 None
+    assert c.get("python asyncio event loop tutorial", "tavily", 10) is None
+    # 同一相似词要求 3 条 → 应允许柔性命中（不能被上一条写入的无 max_results _neg_l1 拦截）
+    hit = c.get("python asyncio event loop tutorial", "tavily", 3)
+    assert hit is not None and len(hit["results"]) == 3

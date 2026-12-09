@@ -125,3 +125,38 @@ test('wide_research tool exposes preset, execution_mode, and write_html', () => 
   assert.match(tool.description, /preset=industry/)
   assert.match(tool.description, /write_html=true/)
 })
+
+test('wide_research execution_mode=fast parses runArgoCli object directly and works without subagent provider', async () => {
+  const { chmodSync, writeFileSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'argo-fast-wr-'))
+  const fakeBin = join(dir, 'fake-argo.mjs')
+  const payload = {
+    question: 'RAG 架构',
+    executive_summary: '完成 2/2 轨取证',
+    report: '# RAG 架构\n\n正文内容 [S1]',
+    conclusion_cap: 'high',
+    passed: true,
+    sources: [{ key: 'S1', title: 'Doc A', url: 'https://a.example/1', source_type: 'web', claim: 'c1', confidence: 'high' }],
+    ledger: [{ track_id: 't1', status: 'completed', error: null }, { track_id: 't2', status: 'completed', error: null }],
+    stats: { plannedTracks: 2, completedTracks: 2, failedTracks: 0, sourceCount: 1 },
+    warnings: [],
+    caveats: [],
+    unanswered_questions: [],
+  }
+  writeFileSync(fakeBin, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(payload))})\n`)
+  chmodSync(fakeBin, 0o755)
+  const prevBin = process.env.ARGO_BIN
+  process.env.ARGO_BIN = fakeBin
+  try {
+    // fast 模式无需 subagents provider 或 parent agent
+    const tool = createWideResearchTool({ subagents: { getProvider: () => null, list: () => [] } }, { reportDir: dir }, { toolName: 'wide_research' })
+    const out = await tool.execute({ question: 'RAG 架构', execution_mode: 'fast', delivery_mode: 'inline', preset: 'tech' }, { agent: null })
+    assert.equal(out.executiveSummary, '完成 2/2 轨取证')
+    assert.match(out.report, /正文内容 \[S1\]/)
+    assert.equal(out.sources.length, 1)
+    assert.equal(out.stats.completedTracks, 2)
+  } finally {
+    if (prevBin === undefined) delete process.env.ARGO_BIN
+    else process.env.ARGO_BIN = prevBin
+  }
+})

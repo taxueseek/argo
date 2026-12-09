@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """source_independence.py — Wide Research 来源独立性审计（方案 B）。"""
 from __future__ import annotations
-import argparse, json, re, sys, unicodedata
+import argparse, json, math, re, sys, unicodedata
 from pathlib import Path
 from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cache_similarity import _MINHASH_PERM, _signature, query_similarity  # noqa: E402
+from cache_similarity import _MINHASH_PERM, _signature  # noqa: E402
 from cli_io import dumps  # noqa: E402
 from url_canon import canonical_url  # noqa: E402
 MIN_TEXT_LENGTH = 40
@@ -72,7 +72,7 @@ def cluster_sources(sources: list[dict[str, Any]]) -> dict[str, Any]:
     sigs = [_signature(texts[i]) if eligible[i] else () for i in range(len(rows))]
     # Pigeonhole exact candidate index: sim >= 0.55 on 8 lanes requires >=5 matches,
     # so any qualifying pair must match on at least one of the first 4 lanes.
-    probe_lanes = max(1, _MINHASH_PERM - int(WIRE_THRESHOLD * _MINHASH_PERM))
+    probe_lanes = max(1, _MINHASH_PERM - math.ceil(WIRE_THRESHOLD * _MINHASH_PERM) + 1)
     buckets: dict[tuple[int, int], list[int]] = {}
     for i, sig in enumerate(sigs):
         if not sig: continue

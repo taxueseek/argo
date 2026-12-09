@@ -92,8 +92,7 @@ def main() -> None:
     if profile_applied:
         report["topic_profile"] = profile_applied
         if profile_key: report["topic_profile_key"] = profile_key
-    if args.verify and args.deep_read:
-        from concurrent.futures import ThreadPoolExecutor
+    if args.verify or args.deep_read:
         def _do_verify() -> dict[str, Any] | None:
             try:
                 from evidence_loop import verify_results
@@ -116,14 +115,22 @@ def main() -> None:
                     if isinstance(c, dict) and c.get("url"): targets.append({"url": c.get("url"), "title": c.get("title") or "", "snippet": c.get("snippet") or "", "score": c.get("score", 0)})
                 targets.sort(key=lambda x: x.get("score", 0), reverse=True)
                 urls = [t["url"] for t in targets[:5]]
-                if not urls: return []
+                if not urls: return None
                 results = fetch_pages_parallel(urls, max_chars=8000, timeout=8, max_workers=5)
                 return [{"url": r.get("url", ""), "title": next((t["title"] for t in targets if t["url"] == r.get("url")), ""), "content_excerpt": (r.get("content") or "")[:2000], "length": r.get("length", 0), "success": r.get("success", False)} for r in results]
             except Exception as e:
                 print(f"  [deep-read error] {type(e).__name__}: {e}", file=sys.stderr); return None
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            fv, fd = pool.submit(_do_verify), pool.submit(_do_deep_read)
-            v_res, dr_res = fv.result(), fd.result()
+        v_res: dict[str, Any] | None = None
+        dr_res: list[dict[str, Any]] | None = None
+        if args.verify and args.deep_read:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fv, fd = pool.submit(_do_verify), pool.submit(_do_deep_read)
+                v_res, dr_res = fv.result(), fd.result()
+        elif args.verify:
+            v_res = _do_verify()
+        else:
+            dr_res = _do_deep_read()
         if v_res is not None:
             report["verify"] = v_res
             if not args.json:
@@ -135,43 +142,6 @@ def main() -> None:
         if v_res is not None or dr_res is not None:
             from research_gates import evaluate_dossier_gates
             report["quality_gate_results"] = evaluate_dossier_gates(report); report["conclusion_cap"] = report["quality_gate_results"]["conclusion_cap"]
-    elif args.verify:
-        try:
-            from evidence_loop import verify_results
-            targets = []
-            for c in report.get("citations") or report.get("sources") or []:
-                if isinstance(c, dict) and c.get("url"): targets.append({"url": c.get("url"), "title": c.get("title") or "", "snippet": c.get("snippet") or ""})
-            if not targets:
-                for block in report.get("key_findings") or []:
-                    if not isinstance(block, dict): continue
-                    top = block.get("top_result") or {}
-                    if top.get("url"): targets.append({"url": top.get("url"), "title": top.get("title") or "", "snippet": top.get("snippet") or ""})
-            v = verify_results(targets[:args.verify], args.query, top_k=args.verify)
-            report["verify"] = v
-            from research_gates import evaluate_dossier_gates
-            report["quality_gate_results"] = evaluate_dossier_gates(report); report["conclusion_cap"] = report["quality_gate_results"]["conclusion_cap"]
-            if not args.json:
-                rs = v.get("revision_summary") or {}
-                print(f"  [verify] 核验 {rs.get('n', 0)} 条，" f"improved={rs.get('improved', 0)} unchanged={rs.get('unchanged', 0)} " f"degraded={rs.get('degraded', 0)} mean_delta={rs.get('mean_delta', 0)}", file=sys.stderr)
-        except Exception as e:
-            print(f"  [verify error] {type(e).__name__}: {e}", file=sys.stderr)
-    elif args.deep_read:
-        try:
-            from fetch import fetch_pages_parallel
-            targets = []
-            for c in report.get("citations") or report.get("sources") or []:
-                if isinstance(c, dict) and c.get("url"): targets.append({"url": c.get("url"), "title": c.get("title") or "", "snippet": c.get("snippet") or "", "score": c.get("score", 0)})
-            targets.sort(key=lambda x: x.get("score", 0), reverse=True)
-            urls = [t["url"] for t in targets[:5]]
-            if urls:
-                results = fetch_pages_parallel(urls, max_chars=8000, timeout=8, max_workers=5); excerpts = []
-                for r in results: excerpts.append({"url": r.get("url", ""), "title": next((t["title"] for t in targets if t["url"] == r.get("url")), ""), "content_excerpt": (r.get("content") or "")[:2000], "length": r.get("length", 0), "success": r.get("success", False)})
-                report["fulltext_excerpts"] = excerpts
-                from research_gates import evaluate_dossier_gates
-                report["quality_gate_results"] = evaluate_dossier_gates(report); report["conclusion_cap"] = report["quality_gate_results"]["conclusion_cap"]
-                if not args.json: ok = sum(1 for e in excerpts if e.get("success")); print(f"  [deep-read] fetch {len(excerpts)} 篇，成功 {ok} 篇", file=sys.stderr)
-        except Exception as e:
-            print(f"  [deep-read error] {type(e).__name__}: {e}", file=sys.stderr)
     if do_archive:
         try:
             from archive_run import write_search_archive, resolve_archive_root

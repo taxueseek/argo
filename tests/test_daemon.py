@@ -670,3 +670,29 @@ def test_timestamped_stdout_prefixes_lines():
     assert len(lines) == 2, out
     for ln in lines:
         assert ln.startswith("[20") and "T" in ln[:20], out
+
+
+def test_seek_dir_stamp_resolves_relative_path_against_client_cwd(tmp_path):
+    """客户端传入相对 --path 时，必须基于客户端 cwd 而非 daemon 自身 cwd 解析。"""
+    import daemon as daemon_mod
+    sub = tmp_path / "repo" / "sub"
+    sub.mkdir(parents=True)
+    m1, _ = daemon_mod._seek_dir_stamp(["query", "--path", "sub"], cwd=str(tmp_path / "repo"))
+    assert m1 == sub.stat().st_mtime_ns and m1 > 0
+
+
+def test_resp_cache_key_bypasses_archive_flags():
+    """带归档写入/检索参数的 research 请求不得走响应缓存。"""
+    import daemon as daemon_mod
+    for flag in ("--archive-dir", "--search-archive", "--archive-tag", "--archive-note"):
+        assert daemon_mod._resp_cache_key("research", ["q", flag, "x"], {}) is None
+
+
+def test_resp_cache_key_ignores_transient_os_environ_mutation(monkeypatch):
+    """锁外计算 _resp_cache_key 不应受在途请求临时改写 os.environ['ARGO_NO_CACHE'] 污染。"""
+    import daemon as daemon_mod
+    monkeypatch.setattr(daemon_mod, "_BOOT_NO_CACHE", False, raising=False)
+    monkeypatch.setenv("ARGO_NO_CACHE", "1")
+    # 客户端未传 ARGO_NO_CACHE 时，不受进程内临时 os.environ 覆写影响
+    ckey = daemon_mod._resp_cache_key("clarify", ["hello"], {})
+    assert ckey is not None

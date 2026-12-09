@@ -28,7 +28,9 @@ def extract_critical_numbers(text: str) -> list[dict[str, str]]:
     for m in _PCT_RE.finditer(text): _add("pct", m.group(0), _norm_num(m.group(1)))
     for m in _MAGNITUDE_RE.finditer(text):
         norm = _norm_num(m.group(1))
-        if not any(item["norm"] == norm for item in out): _add("magnitude", m.group(0), norm)
+        existing = next((item for item in out if item["norm"] == norm), None)
+        if existing is None: _add("magnitude", m.group(0), norm)
+        elif existing["kind"] == "price": existing["kind"] = "magnitude"; existing["raw"] = m.group(0)
     for m in _DATE_ISO_RE.finditer(text):
         y, mo, d = m.group(1), m.group(2), m.group(3)
         _add("date", m.group(0), f"{y}-{int(mo):02d}-{int(d):02d}")

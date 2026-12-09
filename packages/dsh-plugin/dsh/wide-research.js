@@ -491,19 +491,10 @@ export function createWideResearchTool(ctx, config, options = {}) {
     },
     isConcurrencySafe: () => true,
     async execute(args, exec) {
-      const parent = exec.agent; if (!parent) throw new Error('wide_research requires a calling agent'); const provider = ctx.subagents.getProvider(providerName)
-      if (!provider) {
-        const available = ctx.subagents.list()
-        throw new Error(`wide_research provider "${providerName}" is unavailable. Registered providers: ${available.join(', ') || 'none'}`)
-      }
-      if (!providerSupportsStructured(provider)) {
-        throw new Error(`wide_research requires provider "${providerName}" to support outputSchema and depthLimit`)
-      }
       const liveToolName = asString(config.toolName, DEFAULTS.toolName); const defaultWorkers = clamp(config.defaultWorkers, DEFAULTS.defaultWorkers, 1, 9)
       const maxWorkers = clamp(config.maxWorkers, DEFAULTS.maxWorkers, 1, 9); const maxTracks = clamp(config.maxTracks, DEFAULTS.maxTracks, 2, 9)
       const maxSourcesPerTrack = clamp(config.maxSourcesPerTrack, DEFAULTS.maxSourcesPerTrack, 1, 10); const workerMaxTokens = clamp(config.workerMaxTokens, DEFAULTS.workerMaxTokens, 512, 16_000)
       const synthesisMaxTokens = clamp(config.synthesisMaxTokens, DEFAULTS.synthesisMaxTokens, 512, 24_000)
-      const { allow: childToolAllow, deny: childToolDeny } = buildChildToolFilters(config, liveToolName)
       const question = clip(asString(args.question), 4_000); if (!question) throw new Error('wide_research question must not be empty')
       const scope = clip(asString(args.scope, 'No additional scope was supplied.'), 2_000); const perspective = clip(asString(args.perspective, 'Use complementary factual and skeptical angles.'), 1_000)
       const language = clip(asString(args.response_language, 'Use the language of the question.'), 120); const workers = clamp(args.max_workers, defaultWorkers, 1, maxWorkers)
@@ -511,13 +502,12 @@ export function createWideResearchTool(ctx, config, options = {}) {
         ? Math.max(0, Math.floor(args.straggler_grace_ms))
         : (Number.isFinite(config.stragglerGraceMs) ? Math.max(0, config.stragglerGraceMs) : 15_000)
       const highStakes = args.high_stakes === true; const includeLocal = args.include_local === true
-      const toolFilter = childToolAllow.length ? { allow: childToolAllow } : { deny: childToolDeny }
       const fileInputs = parseJsonArray(args.file_inputs, 'file_inputs'); const recomputeSpec = parseJsonObject(args.recompute, 'recompute'); const localSources = buildLocalSources(fileInputs); let recomputedValues = []
       let recomputeExpected = false; let recomputeWarning = null
       if (recomputeSpec && recomputeSpec.script) {
         recomputeExpected = true
         try {
-          recomputedValues = await runRecomputeForResearch(recomputeSpec, fileInputs, {command: config.searchCommand, args: config.searchArgs, timeoutMs: config.searchTimeoutMs, idleMs: config.searchIdleMs, max: config.searchConcurrency, config,}, exec.signal)
+          recomputedValues = await runRecomputeForResearch(recomputeSpec, fileInputs, {command: config.searchCommand, args: config.searchArgs, timeoutMs: config.searchTimeoutMs, idleMs: config.searchIdleMs, max: config.searchConcurrency, config,}, exec?.signal)
         } catch (err) {
           recomputeWarning = `recompute_skipped: ${clip(String(err?.message || err), 200)}`
         }
@@ -530,9 +520,12 @@ export function createWideResearchTool(ctx, config, options = {}) {
         if (stragglerGraceMs >= 0) cliArgs.push('--straggler-grace', String(Math.round(stragglerGraceMs / 1000)))
         if (writeHtml) cliArgs.push('--write-html')
         if (deliveryMode === 'pointer') cliArgs.push('--write-report')
-        const fastRaw = await runArgoCli(cliArgs, { timeoutMs: Math.max(30_000, config.searchTimeoutMs || 30_000), signal: exec.signal })
-        const fast = JSON.parse(fastRaw.stdout || '{}')
+        if ((deliveryMode === 'pointer' || writeHtml) && config.reportDir) cliArgs.push('--run-dir', String(config.reportDir))
+        const fastRaw = await runArgoCli(cliArgs, { timeoutMs: Math.max(30_000, config.searchTimeoutMs || 30_000), signal: exec?.signal })
+        const fast = (fastRaw && typeof fastRaw === 'object') ? fastRaw : {}
         const fastSources = (fast.sources || []).map(s => ({ key: s.key, title: s.title, url: s.url, sourceType: s.source_type || 'web', claim: s.claim, confidence: s.confidence || 'low', limitations: s.limitations || '' }))
+        const fastWarnings = Array.isArray(fast.warnings) ? [...fast.warnings] : []
+        if (recomputeWarning) fastWarnings.push(recomputeWarning)
         const fastOut = {
           question,
           executiveSummary: fast.executive_summary || '',
@@ -543,7 +536,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
           sources: fastSources,
           caveats: fast.caveats || [],
           unansweredQuestions: fast.unanswered_questions || [],
-          warnings: fast.warnings || [],
+          warnings: fastWarnings,
           local_sources: localSources,
           recomputed_values: recomputedValues,
           stats: { plannedTracks: fast.stats?.plannedTracks || 0, completedTracks: fast.stats?.completedTracks || 0, failedTracks: fast.stats?.failedTracks || 0, sourceCount: fastSources.length },
@@ -553,6 +546,16 @@ export function createWideResearchTool(ctx, config, options = {}) {
         if (fast.html_report_path) fastOut.htmlReportPath = fast.html_report_path
         return fastOut
       }
+      const parent = exec.agent; if (!parent) throw new Error('wide_research requires a calling agent'); const provider = ctx.subagents.getProvider(providerName)
+      if (!provider) {
+        const available = ctx.subagents.list()
+        throw new Error(`wide_research provider "${providerName}" is unavailable. Registered providers: ${available.join(', ') || 'none'}`)
+      }
+      if (!providerSupportsStructured(provider)) {
+        throw new Error(`wide_research requires provider "${providerName}" to support outputSchema and depthLimit`)
+      }
+      const { allow: childToolAllow, deny: childToolDeny } = buildChildToolFilters(config, liveToolName)
+      const toolFilter = childToolAllow.length ? { allow: childToolAllow } : { deny: childToolDeny }
       const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks })
       const planned = preset
         ? buildPresetTracks(preset, question, maxTracks)

@@ -355,7 +355,7 @@ def clear_wide_run_cache() -> None:
     with _WIDE_RUN_CACHE_LOCK:
         _WIDE_RUN_CACHE.clear()
 
-def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: int, depth: str, mode: str, shared_cache: Any) -> dict[str, Any]:
+def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: int, depth: str, mode: str, shared_cache: Any, finding_urls_out: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """确定性单轨检索执行器：直接调用 Argo super_search，返回标准化 track 结果。"""
     from search import super_search
     res = super_search(
@@ -366,6 +366,7 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
     hits = res.get("results") or []
     sources: list[dict[str, Any]] = []
     findings: list[str] = []
+    finding_urls: list[str] = []
     for h in hits[:MAX_SOURCES_PER_TRACK]:
         url = str(h.get("url") or "").strip()
         title = str(h.get("title") or "").strip()
@@ -385,7 +386,11 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
             "confidence": conf,
             "limitations": "Deterministic retrieval snippet; verify primary document for high-stakes claims.",
         })
-        if snippet: findings.append(_clip(f"{title}：{snippet[:240]}", CLIP["finding"]))
+        if snippet:
+            findings.append(_clip(f"{title}：{snippet[:240]}", CLIP["finding"]))
+            finding_urls.append(canonical_url(url))
+    if finding_urls_out is not None:
+        finding_urls_out[track["id"]] = finding_urls[:MAX_FINDINGS_PER_TRACK]
     gaps: list[str] = []
     if not sources: gaps.append(f"轨道「{track['title']}」未检索到可用一手链接，建议更换关键词或人工复核。")
     elif len(sources) < 2: gaps.append(f"轨道「{track['title']}」仅命中 1 条来源，缺少交叉印证。")
@@ -449,16 +454,21 @@ def run_wide_research(
             shared_cache = SearchCache()
         except Exception:
             shared_cache = None
-        stages, stage_warnings = stage_tracks(planned)
-        target_dir = Path(run_dir).expanduser() if run_dir else Path(tempfile.mkdtemp(prefix="argo-wide-"))
-        tracks_dir = target_dir / "tracks"; tracks_dir.mkdir(parents=True, exist_ok=True)
+        _, stage_warnings = stage_tracks(planned)
+        do_write = bool(write_report or write_html or pointer_only)
+        persist_tracks = bool(run_dir or do_write)
+        target_dir = Path(run_dir).expanduser() if run_dir else (Path(tempfile.mkdtemp(prefix="argo-wide-")) if do_write else None)
+        tracks_dir = (target_dir / "tracks") if (persist_tracks and target_dir is not None) else None
+        if tracks_dir is not None:
+            tracks_dir.mkdir(parents=True, exist_ok=True)
         all_results: list[dict[str, Any]] = []
+        finding_urls_by_track: dict[str, list[str]] = {}
         grace = max(0.0, float(straggler_grace_s or 0.0))
         def _dispatch(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
             bound = float(timeout * 2 + 5)
             finished, unfinished = run_bounded(
                 batch,
-                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache),
+                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache, finding_urls_out=finding_urls_by_track),
                 bound,
                 max_workers=min(len(batch), max(1, int(max_workers))),
                 quorum_ratio=0.75 if grace > 0 else None,
@@ -467,19 +477,22 @@ def run_wide_research(
             out_rows: list[dict[str, Any]] = []
             for tr, val in finished:
                 row = normalize_track_result({"error": str(val.exc)}, tr["id"]) if isinstance(val, TaskError) else val
-                out_rows.append(row); _write_json_atomic(tracks_dir / f"{tr['id']}.json", row, indent=2)
+                out_rows.append(row)
+                if tracks_dir is not None: _write_json_atomic(tracks_dir / f"{tr['id']}.json", row, indent=2)
             for tr in unfinished:
                 row = normalize_track_result({"status": "cancelled_straggler" if grace > 0 else "failed", "error": f"cancelled_straggler (grace {grace:.1f}s)" if grace > 0 else f"timeout (>{bound:.0f}s)"}, tr["id"])
-                out_rows.append(row); _write_json_atomic(tracks_dir / f"{tr['id']}.json", row, indent=2)
+                out_rows.append(row)
+                if tracks_dir is not None: _write_json_atomic(tracks_dir / f"{tr['id']}.json", row, indent=2)
             return out_rows
-        for st in stages:
-            all_results.extend(_dispatch(st))
+        # 确定性检索各轨相互独立，合并为单波并行，避免 presets 的 agent 阶段屏障把延迟翻倍
+        all_results.extend(_dispatch(planned))
         followup_tracks: list[dict[str, Any]] = []
         if followup:
             _, tmp_ledger = build_ledger(all_results)
             followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2)
             if followup_tracks: all_results.extend(_dispatch(followup_tracks))
         sources, ledger = build_ledger(all_results)
+        url_to_key = {canonical_url(s["url"]): s["key"] for s in sources}
         independence = cluster_sources(sources); annotate_source_independence(ledger, independence)
         caveats = [d for row in ledger for d in row.get("disagreements") or []][:12]
         unanswered = [g for row in ledger for g in row.get("gaps") or []][:12]
@@ -488,10 +501,15 @@ def run_wide_research(
         answer_blocks: list[str] = []
         for row in ledger:
             if row["error"]: continue
-            cite_tags = " ".join(f"[{k}]" for k in (row.get("source_keys") or [])[:3])
-            block = [f"### {row['track_id']} {cite_tags}".strip(), row["summary"]]
+            track_furls = finding_urls_by_track.get(row["track_id"]) or []
+            row_keys = list(row.get("source_keys") or [])
+            if not row_keys and track_furls:
+                row_keys = list(dict.fromkeys(url_to_key[u] for u in track_furls if u in url_to_key))
+            block = [f"### {row['track_id']}", row["summary"]]
             for idx_f, f in enumerate(row.get("findings") or []):
-                sk = row["source_keys"][idx_f] if idx_f < len(row.get("source_keys") or []) else (row["source_keys"][0] if row.get("source_keys") else "")
+                sk = url_to_key.get(track_furls[idx_f], "") if idx_f < len(track_furls) else ""
+                if not sk:
+                    sk = row_keys[idx_f] if idx_f < len(row_keys) else (row_keys[0] if row_keys else "")
                 block.append(f"- {f}" + (f" [{sk}]" if sk else ""))
             answer_blocks.append("\n".join(block))
         answer = "\n\n".join(answer_blocks)
@@ -499,13 +517,12 @@ def run_wide_research(
         extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset_key == "industry" else None
         gates = evaluate_gates(sources, ledger, caveats, unanswered, cb, independence, extra_warnings=extra_warnings)
         warnings = [*stage_warnings, *(w["detail"] for w in gates["warnings"])]
-        do_write = bool(write_report or write_html or pointer_only)
-        report_text = render_report(q, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence) if do_write else ""
-        report_path = persist_report(target_dir, q, report_text) if do_write else None
+        report_text = render_report(q, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence)
+        report_path = persist_report(target_dir, q, report_text) if (do_write and target_dir is not None) else None
         html_report_path = persist_html_report(report_path, q, report_text) if (write_html and report_path) else None
         stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
         payload: dict[str, Any] = {
-            "question": q, "preset": preset_key or "custom", "run_dir": str(target_dir),
+            "question": q, "preset": preset_key or "custom", "run_dir": str(target_dir) if target_dir is not None else "",
             "delivery_mode": "pointer" if (pointer_only and report_path) else "inline",
             "executive_summary": summary, "conclusion_cap": gates["conclusion_cap"], "passed": gates["passed"],
             "stats": stats, "warnings": warnings, "quality_gate_results": gates,

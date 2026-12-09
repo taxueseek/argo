@@ -84,6 +84,22 @@ def test_run_in_worker_thread():
     assert "err" not in out_box, f"工作线程执行失败: {out_box.get('err')!r}"
     assert out_box.get("val") == "Win32:42"
     assert out_box.get("timeout_ok") is True
+def test_acquire_pool_isolates_lexical_bindings_and_discards_poisoned():
+    from jsrun import _DEFAULT_POOL
+    _DEFAULT_POOL.clear()
+    with JsRun.acquire() as jr:
+        assert jr.run("const x = 1; x") == 1
+    with JsRun.acquire() as jr:
+        assert jr.run("const x = 2; x") == 2
+    # Throwing a JS error must not leave a poisoned instance in the pool
+    try:
+        with JsRun.acquire() as jr:
+            jr.run("Object.defineProperty(globalThis, 'document', { writable: false, configurable: false }); throw new Error('boom')")
+            assert False, "should raise RuntimeError"
+    except RuntimeError:
+        pass
+    with JsRun.acquire() as jr:
+        assert jr.run("typeof document") == "object"
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

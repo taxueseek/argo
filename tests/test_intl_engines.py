@@ -821,6 +821,25 @@ class TestCitationGraph(unittest.TestCase):
         paper = route_query("空气质量 论文", mode="fast", depth="fast")
         self.assertNotEqual(paper["domain"], "air_quality")
 
+    def test_titles_raced_does_not_block_on_hung_peer(self):
+        import time
+        import engines_builders_science as science
+
+        def slow_openalex(dois, timeout, engine):
+            time.sleep(2.5)
+            return {}
+
+        def fast_crossref(dois, timeout, engine):
+            return {"10.1000/a": "Fast Crossref Title"}
+
+        t0 = time.monotonic()
+        with patch.object(science, "_titles_openalex", side_effect=slow_openalex), \
+             patch.object(science, "_titles_crossref", side_effect=fast_crossref):
+            titles = science._titles_raced(["10.1000/a"], timeout=0.9, engine="opencitations")
+        elapsed = time.monotonic() - t0
+        self.assertEqual(titles, {"10.1000/a": "Fast Crossref Title"})
+        self.assertLess(elapsed, 1.8, f"_titles_raced blocked for {elapsed:.2f}s waiting for hung peer")
+
 
 if __name__ == "__main__":
     unittest.main()

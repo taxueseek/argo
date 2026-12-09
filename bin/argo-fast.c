@@ -93,15 +93,44 @@ static void str_json(Str *b, const char *s) {
     str_add(b, "\"", 1);
 }
 
+/* Find top-level JSON object key value start (skips string contents & nested objects) */
+static const char *find_top_level_key(const char *json, const char *key) {
+    size_t klen = strlen(key);
+    const char *p = json;
+    int depth = 0;
+    while (*p) {
+        if (*p == '{' || *p == '[') { depth++; p++; continue; }
+        if (*p == '}' || *p == ']') { depth--; p++; continue; }
+        if (*p == '"') {
+            const char *ks = p + 1;
+            p++;
+            while (*p && *p != '"') {
+                if (*p == '\\' && p[1]) p += 2;
+                else p++;
+            }
+            if (!*p) return NULL;
+            size_t len = (size_t)(p - ks);
+            p++;
+            if (depth == 1 && len == klen && memcmp(ks, key, klen) == 0) {
+                const char *q = p;
+                while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+                if (*q == ':') {
+                    q++;
+                    while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+                    return q;
+                }
+            }
+            continue;
+        }
+        p++;
+    }
+    return NULL;
+}
+
 /* Extract JSON string field value into newly allocated unescaped buffer */
 static char *extract_json_str(const char *json, const char *key, size_t *out_len) {
-    char pat[64];
-    snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char *p = strstr(json, pat);
-    if (!p) return NULL;
-    p += strlen(pat);
-    while (*p == ' ' || *p == ':' || *p == '\t') p++;
-    if (*p != '"') return NULL;
+    const char *p = find_top_level_key(json, key);
+    if (!p || *p != '"') return NULL;
     p++;
     Str out = {0};
     while (*p && *p != '"') {
@@ -162,7 +191,9 @@ int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "--schema") == 0)
             fallback_exec(argv[0], argc, argv);
-        if (strcmp(argv[i], "--explain") == 0 || strcmp(argv[i], "--yaml") == 0 || strcmp(argv[i], "--format=yaml") == 0)
+        if (strcmp(argv[i], "--explain") == 0 || strcmp(argv[i], "--yaml") == 0 ||
+            strcmp(argv[i], "--format=yaml") == 0 ||
+            (strcmp(argv[i], "--format") == 0 && i + 1 < argc && strcmp(argv[i + 1], "yaml") == 0))
             wants_yaml = 1;
     }
 

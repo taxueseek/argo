@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mcp_handlers.py — MCP 工具执行逻辑与集中分发。"""
 from __future__ import annotations
-import functools, importlib, importlib.util, json, os, subprocess, sys, threading, time, cli_io
+import copy, functools, importlib, importlib.util, json, os, subprocess, sys, threading, time, cli_io
 from typing import Any
 from mcp_compact import (_cap_extract_output, _compact_research_result, _compact_search_result, _trim_snippet)
 from mcp_local import (_LOCAL_READ_ALLOWED_EXTS, _local_read_preview, _local_read_whitelist, _seek_py, handle_local_read, handle_local_search, handle_recompute)
@@ -28,21 +28,24 @@ def _l1_get(key: tuple) -> Any | None:
     if _env_bool("ARGO_NO_CACHE", False): return None
     with _L1_LOCK:
         hit = _L1_CACHE.get(key)
-        if hit is not None and (time.monotonic() - hit[0]) < _L1_TTL_S: return hit[1]
+        if hit is not None and (time.monotonic() - hit[0]) < _L1_TTL_S: return copy.deepcopy(hit[1])
     return None
 
 def _l1_set(key: tuple, val: Any) -> None:
     if _env_bool("ARGO_NO_CACHE", False): return
     with _L1_LOCK:
         if len(_L1_CACHE) >= _L1_MAX: _L1_CACHE.pop(next(iter(_L1_CACHE)), None)
-        _L1_CACHE[key] = (time.monotonic(), val)
+        _L1_CACHE[key] = (time.monotonic(), copy.deepcopy(val))
 def _lazy_cached(module_name: str):
     m = _module_cache.get(module_name)
     if m is None: m = importlib.import_module(module_name); _module_cache[module_name] = m
     return m
 def _get_cache():
     global _cache_instance
-    if _cache_instance is None: cache = _lazy_cached("cache"); _cache_instance = cache.SearchCache()
+    if _cache_instance is None:
+        with _L1_LOCK:
+            if _cache_instance is None:
+                cache = _lazy_cached("cache"); _cache_instance = cache.SearchCache()
     return _cache_instance
 def _dumps(obj: Any, pretty: bool = False) -> str: return cli_io.dumps_pretty(obj) if pretty else cli_io.dumps(obj)
 def _err_is(message: str) -> dict[str, Any]: return {"content": [{"type": "text", "text": _dumps({"error": message})}], "isError": True}

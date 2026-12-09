@@ -144,5 +144,50 @@ class TestEofHardExit:
         assert exited == [0], "EOF 后未硬退——在途线程会拖住进程退出最长 ~15s"
 
 
+class TestReloadDrainsInflight:
+    """hot_state.self_exec() 触发重载前必须排空在途 tools/call 线程，不得强杀在途请求。"""
+
+    def test_self_exec_waits_for_inflight_tools_call(self, monkeypatch):
+        import io
+        import os as _os
+        import sys
+        import threading
+        import time
+
+        finished = threading.Event()
+        reload_saw_finished = []
+
+        def slow_handle_rpc(method, params):
+            if method == "tools/call":
+                time.sleep(0.15)
+                finished.set()
+                return {"content": [{"type": "text", "text": '{"ok": true}'}]}
+            return {}
+
+        reload_calls = {"n": 0}
+
+        class FakeHotState:
+            @staticmethod
+            def should_reload():
+                reload_calls["n"] += 1
+                # 第 1 条请求前不重载；第 1 条提交到线程池后、第 2 轮循环触发重载
+                return reload_calls["n"] == 2
+
+            @staticmethod
+            def self_exec():
+                reload_saw_finished.append(finished.is_set())
+                return False
+
+        req_line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "argo_search", "arguments": {"query": "q"}}}) + "\n"
+        monkeypatch.setattr(mcp_transport, "handle_rpc", slow_handle_rpc)
+        monkeypatch.setattr(mcp_transport, "hot_state", FakeHotState)
+        monkeypatch.setattr(_os, "_exit", lambda code=0: None)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(req_line.encode("utf-8"))))
+        monkeypatch.setattr(sys, "stdout", io.StringIO())
+
+        mcp_transport.run_stdio()
+        assert reload_saw_finished == [True], "self_exec 在途 tools/call 未排空即被调用"
+
+
 if __name__ == "__main__":
     import unittest  # noqa: F401  — pytest 收集，保留 main 以便单独直跑

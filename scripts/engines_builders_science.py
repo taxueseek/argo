@@ -405,7 +405,8 @@ def _fit_lists(citations: list[dict[str, Any]], references: list[dict[str, Any]]
 def _titles_raced(dois: list[str], timeout: float, engine: str) -> dict[str, str]:
     """OpenAlex 与 Crossref 并行补题名。OpenAlex 优先，缺的用 Crossref。"""
     if not dois or timeout < 0.8: return {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
         jobs = (pool.submit(_titles_openalex, dois, timeout, engine), pool.submit(_titles_crossref, dois, timeout, engine))
         done, pending = wait(jobs, timeout=timeout + 0.4)
         for job in pending: job.cancel()
@@ -414,6 +415,8 @@ def _titles_raced(dois: list[str], timeout: float, engine: str) -> dict[str, str
             if job not in done: found.append({}); continue
             try: found.append(job.result() or {})
             except Exception: found.append({})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     titles = dict(found[0])
     for key, title in found[1].items(): titles.setdefault(key, title)
     return titles
@@ -440,7 +443,10 @@ def _build_opencitations_engine(spec: dict[str, Any]) -> Any:
             pending = set(fetched.values())
             payload: dict[str, Any] = {}
             while pending:
-                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                left = to - (time.monotonic() - started)
+                if left <= 0.05: break
+                done, pending = wait(pending, timeout=left, return_when=FIRST_COMPLETED)
+                if not done: break
                 for job in done:
                     key = next(k for k, item in fetched.items() if item is job)
                     payload[key] = job.result()

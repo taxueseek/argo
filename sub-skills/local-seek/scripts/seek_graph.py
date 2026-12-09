@@ -23,26 +23,12 @@ _RS_DEF_RE = re.compile(
     r"^\s*(?:pub\s+)?(?:fn|struct|enum|trait|type)\s+([A-Za-z_]\w{2,})", re.M
 )
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w{2,})", re.M)
-_PY_IMP_RE = re.compile(r"^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import\s+([^\n#]+)|import\s+([^\n#]+))", re.M)
 _IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
 
-def _extract_py(text: str) -> tuple[frozenset[str], frozenset[str]]:
-    defs = {m.group(1).lower() for m in _PY_DEF_RE.finditer(text)} - _GENERIC_SYMS
-    refs: set[str] = set()
-    for m in _PY_IMP_RE.finditer(text):
-        mod, names1, names2 = m.group(1), m.group(2), m.group(3)
-        if mod:
-            for part in mod.split("."):
-                if len(part) >= 3: refs.add(part.lower())
-        raw = names1 or names2 or ""
-        for tok in _IDENT_RE.findall(raw):
-            tl = tok.lower()
-            if tl not in _GENERIC_SYMS and tl != "as": refs.add(tl)
-    refs |= ({m.group(0).lower() for m in _IDENT_RE.finditer(text)} - _GENERIC_SYMS - defs)
-    return frozenset(defs), frozenset(refs)
-
 def _extract_other(text: str, ext: str) -> tuple[frozenset[str], frozenset[str]]:
-    if ext in (".js", ".jsx", ".ts", ".tsx"):
+    if ext in (".py", ".pyi"):
+        defs = {m.group(1).lower() for m in _PY_DEF_RE.finditer(text)}
+    elif ext in (".js", ".jsx", ".ts", ".tsx"):
         defs = {m.group(1).lower() for m in _JS_DEF_RE.finditer(text)}
     elif ext == ".go":
         defs = {m.group(1).lower() for m in _GO_DEF_RE.finditer(text)}
@@ -69,10 +55,7 @@ def _extract_file_symbols(fp: str) -> tuple[frozenset[str], frozenset[str]]:
         text = Path(fp).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return frozenset(), frozenset()
-    if ext in (".py", ".pyi"):
-        defs, refs = _extract_py(text)
-    else:
-        defs, refs = _extract_other(text, ext)
+    defs, refs = _extract_other(text, ext)
     stem = Path(fp).stem.lower()
     if len(stem) >= 3 and stem not in _GENERIC_SYMS and not stem.startswith("test_"):
         defs = defs | {stem}

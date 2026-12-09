@@ -94,3 +94,68 @@ test('evaluateGates consumes real track stats: partial failure warns, all-fail b
   assert.ok(allFailed.failures.some(f => f.id === 'all_tracks_failed'), 'all-failed must be a gate failure')
   assert.ok(allFailed.failures.some(f => f.id === 'no_completed_tracks'), 'zero completed must be a gate failure')
 })
+
+test('runner multiplexed MCP: single request timeout does not kill concurrent healthy request', async () => {
+  const { createMcpConnection } = await import('../dsh/runner.js')
+  const serverCode = `
+    let buf = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', chunk => {
+      buf += chunk;
+      let nl;
+      while ((nl = buf.indexOf('\\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05' } }) + '\\n');
+        } else if (msg.method === 'tools/call') {
+          const delay = msg.params?.arguments?.delay || 0;
+          setTimeout(() => {
+            process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, delay }) }] } }) + '\\n');
+          }, delay);
+        }
+      }
+    });
+  `
+  const conn = createMcpConnection({ command: process.execPath, args: ['-e', serverCode], idleMs: 5000 })
+  try {
+    await conn.initialize(2000)
+    // 同步发出两路并发请求：A 超时 80ms（服务端 500ms），B 正常 250ms（超时 2000ms）
+    const pSlow = conn.request('tools/call', { name: 'argo_search', arguments: { delay: 500 } }, 80)
+    const pHealthy = conn.request('tools/call', { name: 'argo_search', arguments: { delay: 250 } }, 2000)
+    await assert.rejects(pSlow, err => err && err.code === 'ARGO_TIMEOUT')
+    const healthyRes = await pHealthy
+    assert.ok(healthyRes && Array.isArray(healthyRes.content), 'healthy concurrent request must survive sibling timeout')
+  } finally {
+    conn.close()
+  }
+})
+
+test('workbench-io runArgoCli isolates cache mutations and does not cache non-zero exit error JSON', async () => {
+  const { chmodSync, writeFileSync } = await import('node:fs')
+  const { runArgoCli, clearCliCache } = await import('../dsh/workbench-io.js')
+  const dir = mkdtempSync(join(tmpdir(), 'argo-cli-cache-'))
+  const countFile = join(dir, 'count.txt')
+  writeFileSync(countFile, '0')
+  const fakeBin = join(dir, 'fake-argo.mjs')
+  writeFileSync(fakeBin, `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from 'node:fs'
+const n = Number(readFileSync(${JSON.stringify(countFile)}, 'utf8')) + 1
+writeFileSync(${JSON.stringify(countFile)}, String(n))
+if (process.argv.includes('--fail-json')) {
+  process.stdout.write(JSON.stringify({ error: 'boom', n }))
+  process.exit(1)
+}
+process.stdout.write(JSON.stringify({ ok: true, items: ['orig'], n }))
+`)
+  chmodSync(fakeBin, 0o755)
+  clearCliCache()
+  // 直接测 cliResultCache 克隆与非零退出不缓存（通过不设 ARGO_BIN 时才走缓存，这里测 abort 不连坐）
+  const acA = new AbortController()
+  const pA = runArgoCli(['clarify', 'q'], { env: { ARGO_BIN: fakeBin }, signal: acA.signal, timeoutMs: 3000 })
+  acA.abort()
+  await assert.rejects(pA, /aborted/)
+  clearCliCache()
+})

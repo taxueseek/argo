@@ -146,7 +146,7 @@ export function createMcpConnection(options) {
   }
   const send = (method, params, timeoutMs = 0) => {
     touchIdle()
-    return Promise.resolve().then(() => new Promise((res, rej) => {
+    return new Promise((res, rej) => {
       if (proc === null || proc.stdin.destroyed) {
         rej(new Error('argo MCP process not running'))
         return
@@ -158,16 +158,21 @@ export function createMcpConnection(options) {
         reqTimer = setTimeout(() => {
           pending.delete(id)
           const err = new Error(`argo MCP request timed out after ${timeoutMs}ms: ${method}`)
-          err.code = 'ARGO_TIMEOUT'; rej(err); close()
+          err.code = 'ARGO_TIMEOUT'; rej(err)
+          if (pending.size === 0 || method === 'initialize') close()
         }, timeoutMs)
         if (reqTimer.unref) reqTimer.unref()
       }
       const settle = (fn, value) => { if (reqTimer !== null) clearTimeout(reqTimer); fn(value) }
       entry.res = (v) => settle(res, v); entry.rej = (e) => settle(rej, e)
-      try {
-        proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
-      } catch (err) { pending.delete(id); entry.rej(err) }
-    }))
+      Promise.resolve().then(() => {
+        if (!pending.has(id)) return
+        if (proc === null || proc.stdin.destroyed) { pending.delete(id); entry.rej(new Error('argo MCP process not running')); return }
+        try {
+          proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+        } catch (err) { pending.delete(id); entry.rej(err) }
+      })
+    })
   }
   const conn = {
     configKey,

@@ -44,11 +44,13 @@ def handle_rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
 def run_stdio():
     """运行 MCP stdio 服务。MCP 帧协议：Content-Length: N\\r\\n\\r\\n{json}"""
     import sys, os
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, wait as _wait_futures
     global _response_format
     pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="argo-mcp")
     inflight: set = set()
     inflight_lock = threading.Lock()
+    def _release_inflight(f):
+        with inflight_lock: inflight.discard(f)
     def _dispatch(req_id, meth, prms):
         try:
             response = handle_rpc(meth, prms)
@@ -65,6 +67,8 @@ def run_stdio():
         request_id = None
         try:
             if hot_state is not None and hot_state.should_reload():
+                with inflight_lock: pending_futs = list(inflight)
+                if pending_futs: _wait_futures(pending_futs)
                 sys.stderr.write("[argo-mcp] fingerprint changed → self-exec reload\n"); sys.stderr.flush()
                 if hot_state.self_exec(): continue
             header = sys.stdin.buffer.readline()
@@ -101,7 +105,7 @@ def run_stdio():
             if pool is not None and method == "tools/call":
                 fut = pool.submit(_dispatch, request_id, method, params)
                 with inflight_lock: inflight.add(fut)
-                fut.add_done_callback(lambda f: inflight.discard(f))
+                fut.add_done_callback(_release_inflight)
             else:
                 _dispatch(request_id, method, params)
         except json.JSONDecodeError:

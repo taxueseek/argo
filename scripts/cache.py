@@ -575,14 +575,20 @@ class SearchCache:
         self._l2 = SQLiteCache(db_path=self._db_path, ttl=self._ttl,
                                max_size_mb=self._max_size_mb)
         self._miss_memo: tuple[float, frozenset[str]] = (0.0, frozenset())
-        self._neg_l1: dict[str, tuple[float, int, int]] = {}
-    def _db_sig(self) -> tuple[int, int]:
+        self._neg_lock = threading.Lock()
+        self._neg_l1: dict[tuple[str, int], tuple[float, tuple[int, int, int, int]]] = {}
+    def _db_sig(self) -> tuple[int, int, int, int]:
         if self._db_path in (":memory:", "") or self._db_path.startswith("file:"):
-            return (0, 0)
+            return (0, 0, 0, 0)
         try:
-            st = os.stat(self._db_path); return (st.st_mtime_ns, st.st_size)
+            st = os.stat(self._db_path); dm, ds = st.st_mtime_ns, st.st_size
         except OSError:
-            return (-1, -1)
+            return (-1, -1, -1, -1)
+        try:
+            wst = os.stat(self._db_path + "-wal"); wm, ws = wst.st_mtime_ns, wst.st_size
+        except OSError:
+            wm, ws = 0, 0
+        return (dm, ds, wm, ws)
     @staticmethod
     def _key(query: str, engine: str, max_results: int = 0, domain: str = "general",
              mode: str = "auto", depth: str = "fast", kind: str = "combo",
@@ -678,7 +684,8 @@ class SearchCache:
         if self._disabled():
             return
         self._miss_memo = (0.0, frozenset())
-        self._neg_l1.clear()
+        with self._neg_lock:
+            self._neg_l1.clear()
         payload = {**value, "_domain": domain, "_ttl": ttl, "_ts": time.time(),
                    "_max_results": max_results, "_policy": policy}
         self._l1.set(key, payload)
@@ -703,8 +710,10 @@ class SearchCache:
         if self._disabled():
             return None
         key = self._key(query, engine, max_results, domain, mode, depth, kind="combo")
-        neg = self._neg_l1.get(key)
-        if neg is not None and (time.monotonic() - neg[0]) < 1.0 and (neg[1], neg[2]) == self._db_sig():
+        neg_key = (key, max_results)
+        with self._neg_lock:
+            neg = self._neg_l1.get(neg_key)
+        if neg is not None and (time.monotonic() - neg[0]) < 1.0 and neg[1] == self._db_sig():
             return None
         hit = self._read(key)
         if hit is None:
@@ -728,8 +737,10 @@ class SearchCache:
                             self._l1.set(key, out); return out
                 except IO_BENIGN:
                     pass
-            if len(self._neg_l1) >= 256: self._neg_l1.clear()
-            _m, _s = self._db_sig(); self._neg_l1[key] = (time.monotonic(), _m, _s)
+            sig = self._db_sig()
+            with self._neg_lock:
+                if len(self._neg_l1) >= 256: self._neg_l1.clear()
+                self._neg_l1[neg_key] = (time.monotonic(), sig)
             return None
         sliced = self._soft_slice(hit, max_results); return sliced
     def set(self, query: str, engine: str, max_results: int, results: dict,

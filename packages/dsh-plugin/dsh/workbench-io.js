@@ -11,12 +11,12 @@ const MONOREPO_ROOT = join(HERE, '..', '..', '..')
 const MONOREPO_ARGO_BIN = join(MONOREPO_ROOT, 'bin', 'argo')
 const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight', 'seek', 'research', 'wide-research'])
 const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines', 'seek', 'research', 'wide-research'])
-const STATEFUL_RESEARCH_FLAGS = new Set(['--write-report', '--write-html', '--pointer-only', '--auto-note', '--allow-recompute', '--run-dir', 'merge', 'followup'])
+const STATEFUL_RESEARCH_FLAGS = new Set(['--write-report', '--write-html', '--pointer-only', '--auto-note', '--allow-recompute', '--run-dir', '--archive-dir', '--archive-tag', '--archive-note', '--search-archive', 'merge', 'followup'])
 const CLI_CACHE_TTL_MS = 60_000
 const CLI_CACHE_MAX = 256
 const cliResultCache = new Map()
 const cliInflight = new Map()
-export function clearCliCache() { cliResultCache.clear(); cliInflight.clear(); _basePassEnv = null; _baseEnvTs = 0 }
+export function clearCliCache() { cliResultCache.clear(); cliInflight.clear(); _basePassEnv = null; _baseEnvTs = 0; _cachedSockPointer = null; _cachedSockPath = null; _cachedSockTs = 0 }
 let _cachedSockPointer = null
 let _cachedSockPath = null
 let _cachedSockTs = 0
@@ -78,6 +78,8 @@ function computeSeekStamp(args) {
     if ((args[i] === '--path' || args[i] === '-p') && i + 1 < args.length) { dir = args[i + 1]; break }
     if (args[i].startsWith('--path=')) { dir = args[i].slice(7); break }
   }
+  if (dir === '~') dir = homedir()
+  else if (dir.startsWith('~/') || dir.startsWith('~\\')) dir = join(homedir(), dir.slice(2))
   let m1 = 0; let m2 = 0
   try { m1 = statSync(dir).mtimeMs } catch {}
   try { m2 = Math.max(m2, statSync(join(dir, '.git', 'index')).mtimeMs) } catch {}
@@ -90,7 +92,7 @@ function computeCliCacheKey(args, env = {}) {
   for (let i = 1; i < args.length; i++) {
     const a = args[i]
     if (a === '--no-cache' || a === '--refresh' || a === '--live' || a === '-h' || a === '--help') return null
-    if ((sub === 'research' || sub === 'wide-research') && (STATEFUL_RESEARCH_FLAGS.has(a) || a.startsWith('--run-dir='))) return null
+    if ((sub === 'research' || sub === 'wide-research') && (STATEFUL_RESEARCH_FLAGS.has(a) || a.startsWith('--run-dir=') || a.startsWith('--archive-dir=') || a.startsWith('--archive-tag=') || a.startsWith('--archive-note=') || a.startsWith('--search-archive='))) return null
   }
   const noCache = String(env.ARGO_NO_CACHE || process.env.ARGO_NO_CACHE || '').trim().toLowerCase()
   if (noCache === '1' || noCache === 'true' || noCache === 'yes') return null
@@ -107,7 +109,7 @@ function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {})
   if (rest.some(a => a === '-h' || a === '--help' || a === '--schema')) return Promise.resolve(null)
   const sockPath = resolveDaemonSockPath(env); if (!sockPath) return Promise.resolve(null)
   const passEnv = extractPassEnv(env)
-  const wantsYaml = rest.some(a => a === '--explain' || a === '--yaml' || a === '--format=yaml'); const defaults = (sub === 'search' || sub === 'clarify' || sub === 'stats' || sub === 'research') && !wantsYaml ? ['--json'] : []
+  const wantsYaml = rest.some((a, idx) => a === '--explain' || a === '--yaml' || a === '--format=yaml' || (a === '--format' && rest[idx + 1] === 'yaml')); const defaults = (sub === 'search' || sub === 'clarify' || sub === 'stats' || sub === 'research') && !wantsYaml ? ['--json'] : []
   const payload = JSON.stringify({
     op: 'run', script: sub, args: [...defaults, ...rest],
     cwd: process.cwd(), env: passEnv, send_timeout: Math.ceil(timeoutMs / 1000) + 5,
@@ -165,15 +167,19 @@ export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 300
     const hit = cliResultCache.get(ckey)
     if (hit !== undefined && (Date.now() - hit.ts) < CLI_CACHE_TTL_MS) {
       cliResultCache.delete(ckey); cliResultCache.set(ckey, hit)
-      return hit.value
+      return structuredClone(hit.value)
     }
-    const inflight = cliInflight.get(ckey)
-    if (inflight !== undefined) return inflight
+    if (!signal) {
+      const inflight = cliInflight.get(ckey)
+      if (inflight !== undefined) return inflight.then(v => structuredClone(v))
+    }
   }
+  let exitCode = 0
   const execPromise = (async () => {
     if (stdin === null || stdin === undefined) {
       const rpc = await tryDaemonRpc(args, { env, timeoutMs, signal })
       if (rpc) {
+        exitCode = Number(rpc.exit_code || 0)
         const text = String(rpc.stdout || '').trim()
         if (rpc.exit_code && !text) throw new Error(String(rpc.stderr || '').trim() || `argo exit ${rpc.exit_code}`)
         try { return JSON.parse(text || '{}') } catch { throw new Error(`invalid json from argo ${args[0] || ''}`) }
@@ -206,6 +212,7 @@ export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 300
       child.on('close', (code) => {
         clearTimeout(timer)
         signal?.removeEventListener('abort', onAbort)
+        exitCode = Number(code || 0)
         const text = Buffer.concat(out).toString('utf8').trim()
         if (code !== 0 && !text) {
           reject(new Error(Buffer.concat(err).toString('utf8').trim() || `argo exit ${code}`))
@@ -224,14 +231,17 @@ export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 300
     })
   })()
   if (ckey !== null) {
-    cliInflight.set(ckey, execPromise)
+    if (!signal) cliInflight.set(ckey, execPromise)
     try {
       const value = await execPromise
-      if (cliResultCache.size >= CLI_CACHE_MAX) cliResultCache.delete(cliResultCache.keys().next().value)
-      cliResultCache.set(ckey, { ts: Date.now(), value })
+      if (exitCode === 0) {
+        cliResultCache.delete(ckey)
+        if (cliResultCache.size >= CLI_CACHE_MAX) cliResultCache.delete(cliResultCache.keys().next().value)
+        cliResultCache.set(ckey, { ts: Date.now(), value: structuredClone(value) })
+      }
       return value
     } finally {
-      cliInflight.delete(ckey)
+      if (!signal && cliInflight.get(ckey) === execPromise) cliInflight.delete(ckey)
     }
   }
   return execPromise

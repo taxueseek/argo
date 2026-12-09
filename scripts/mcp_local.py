@@ -54,11 +54,13 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
     except Exception as e:
         sys.stderr.write(f"[argo-mcp] local_search 宽泛根守卫不可用（{type(e).__name__}），fail-open\n")
     exp_path = os.path.realpath(os.path.expanduser(path))
+    no_cache = os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
     m1, m2 = _dir_stamp(exp_path)
     ckey = (query, exp_path, max_results, exact)
-    hit = _MCP_LOCAL_CACHE.get(ckey)
-    if hit is not None and (time.monotonic() - hit[0]) < _MCP_LOCAL_CACHE_TTL_S and hit[1] == m1 and hit[2] == m2:
-        return ok_fn(dict(hit[3], cached=True), pretty=pretty)
+    if not no_cache:
+        hit = _MCP_LOCAL_CACHE.get(ckey)
+        if hit is not None and (time.monotonic() - hit[0]) < _MCP_LOCAL_CACHE_TTL_S and hit[1] == m1 and hit[2] == m2:
+            return ok_fn(dict(hit[3], cached=True), pretty=pretty)
     payload = None
     try:
         from local_seek import seek_query_payload

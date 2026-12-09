@@ -725,6 +725,43 @@ class TestCli(unittest.TestCase):
             self.assertFalse(resp.get("isError", False))
             m_run.assert_called_once()
 
+    def test_run_wide_research_inline_renders_report_and_aligns_deduped_citations(self) -> None:
+        from unittest import mock
+        import wide_research as wr
+
+        def fake_super_search(**kwargs):
+            q = kwargs.get("query", "")
+            if "t1" in q:
+                return {
+                    "results": [
+                        {"title": "Alpha Doc", "url": "https://alpha.example.org/a", "snippet": "Alpha revenue reached 120 million in 2026.", "source": "web", "score": 0.9},
+                        {"title": "Beta Doc", "url": "https://beta.example.org/b", "snippet": "Beta margin was 45% in Q1.", "source": "web", "score": 0.8},
+                    ],
+                }
+            return {
+                "results": [
+                    {"title": "Alpha Doc", "url": "https://alpha.example.org/a", "snippet": "Alpha revenue reached 120 million in 2026.", "source": "web", "score": 0.9},
+                    {"title": "Gamma Doc", "url": "https://gamma.example.org/c", "snippet": "Gamma throughput hit 9900 qps.", "source": "web", "score": 0.85},
+                ],
+            }
+
+        tracks = [
+            {"id": "t1", "title": "Track 1", "question": "query t1"},
+            {"id": "t2", "title": "Track 2", "question": "query t2"},
+        ]
+        wr.clear_wide_run_cache()
+        with mock.patch("search.super_search", side_effect=fake_super_search):
+            res = wr.run_wide_research("Test Topic", tracks=tracks, followup=False, cite_bind=True, use_cache=False)
+        self.assertEqual(res["delivery_mode"], "inline")
+        self.assertTrue(res["report"], "inline mode must render non-empty report")
+        # Track 2's Alpha finding must cite [S1] (alpha.example.org), NOT [S3] (gamma.example.org)
+        self.assertIn("Alpha revenue reached 120 million in 2026. [S1]", res["report"])
+        self.assertIn("Gamma throughput hit 9900 qps. [S3]", res["report"])
+        self.assertFalse(res["cite_bind"]["hard_failure"], f"unexpected cite_bind hard_failure: {res['cite_bind']}")
+        # Ephemeral inline run without run_dir should not leak a temp directory on disk
+        if res.get("run_dir"):
+            self.assertFalse(Path(res["run_dir"]).exists(), f"leaked temp run_dir: {res['run_dir']}")
+
 
 if __name__ == "__main__":
     unittest.main()

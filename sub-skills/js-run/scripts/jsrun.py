@@ -1,6 +1,6 @@
 """jsrun — 不开浏览器跑网页 JS（含线程安全热 V8 Isolate 池）。"""
 from __future__ import annotations
-import contextlib, json, queue, secrets
+import contextlib, json, queue, re, secrets
 from pathlib import Path
 try:
     from py_mini_racer import MiniRacer, JSUndefined, JSTimeoutException
@@ -8,6 +8,7 @@ except ImportError as _e:  # pragma: no cover
     MiniRacer = None; _IMPORT_ERR = _e; JSUndefined = type("_JSUndefinedMissing", (), {}); JSTimeoutException = type("_JSTimeoutMissing", (Exception,), {})
 _SHIM_PATH = Path(__file__).parent / "shim.js"
 _SHIM_CODE: str | None = None
+_TAINT_RE = re.compile(r"\b(?:const|let|class)\b|Object\.definePropert|__proto__|prototype\s*\.")
 def _get_shim_code() -> str:
     global _SHIM_CODE
     if _SHIM_CODE is None: _SHIM_CODE = _SHIM_PATH.read_text(encoding="utf-8")
@@ -25,6 +26,7 @@ class JsRun:
     def __init__(self, environment: dict | None = None):
         if MiniRacer is None: raise RuntimeError(f"缺少 mini-racer：pip install mini-racer（{_IMPORT_ERR}）")
         self._ctx = MiniRacer()
+        self._tainted = False
         self._init_env(environment)
     def _init_env(self, environment: dict | None = None) -> None:
         env = json.dumps(environment or {}, ensure_ascii=False); entropy = secrets.token_hex(16)
@@ -32,9 +34,11 @@ class JsRun:
         self._ctx.eval(_get_shim_code())
     def reset(self, environment: dict | None = None) -> None:
         """在复用同一 V8 isolate 时重置环境、cookie、存储与定时器队列，避免冷启动开销。"""
-        if self._ctx is None:
+        if self._ctx is None or self._tainted:
+            self.close()
             if MiniRacer is None: raise RuntimeError(f"缺少 mini-racer：pip install mini-racer（{_IMPORT_ERR}）")
             self._ctx = MiniRacer()
+            self._tainted = False
         self._init_env(environment)
     @classmethod
     @contextlib.contextmanager
@@ -44,24 +48,29 @@ class JsRun:
         healthy = True
         try:
             yield inst
-        except TimeoutError:
+        except BaseException:
             healthy = False
             raise
         finally:
-            if healthy:
+            if healthy and not inst._tainted:
                 _DEFAULT_POOL.release(inst)
             else:
                 inst.close()
     def run(self, source: str, timeout_ms: int = 5000) -> object:
         """执行 JS 脚本，返回完成值（递归转 Python 容器）。"""
+        if _TAINT_RE.search(source):
+            self._tainted = True
         timeout_sec = (timeout_ms / 1000.0) if timeout_ms and timeout_ms > 0 else None
         try:
             return _to_py(self._ctx.eval(source, timeout_sec=timeout_sec))
         except JSTimeoutException as e:
+            self._tainted = True
             raise TimeoutError(f"js-run 执行超时（{timeout_ms}ms）") from e
         except TimeoutError:
+            self._tainted = True
             raise
         except Exception as e:
+            self._tainted = True
             raise RuntimeError(f"js-run 执行失败: {e}") from e
     def eval_raw(self, source: str):
         """不经 JSON 包装的原始求值（拿标量用）。"""
@@ -87,12 +96,16 @@ class JsRunPool:
     def __init__(self, max_size: int = 4) -> None:
         self._pool: queue.LifoQueue[JsRun] = queue.LifoQueue(maxsize=max(1, int(max_size)))
     def borrow(self, environment: dict | None = None) -> JsRun:
-        try:
-            inst = self._pool.get_nowait()
-            inst.reset(environment)
-            return inst
-        except queue.Empty:
-            return JsRun(environment)
+        while True:
+            try:
+                inst = self._pool.get_nowait()
+            except queue.Empty:
+                return JsRun(environment)
+            try:
+                inst.reset(environment)
+                return inst
+            except Exception:
+                inst.close()
     def release(self, inst: JsRun) -> None:
         if inst._ctx is None: return
         try:

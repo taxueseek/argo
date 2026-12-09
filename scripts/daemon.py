@@ -173,7 +173,8 @@ _CACHE_LOCK = threading.Lock()
 _RESP_CACHE_MAX = 256
 _RESP_CACHE_TTL_S = 60.0
 _CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget", "seek", "research", "wide-research"})
-_STATEFUL_RESEARCH_FLAGS = frozenset({"--write-report", "--write-html", "--pointer-only", "--auto-note", "--allow-recompute", "--run-dir", "merge", "followup"})
+_STATEFUL_RESEARCH_FLAGS = frozenset({"--write-report", "--write-html", "--pointer-only", "--auto-note", "--allow-recompute", "--run-dir", "--archive-dir", "--archive-tag", "--archive-note", "--search-archive", "merge", "followup"})
+_BOOT_NO_CACHE = False
 def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
     target = cwd or "."
     for i, a in enumerate(args):
@@ -181,7 +182,10 @@ def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
             target = args[i + 1]; break
         if a.startswith("--path="):
             target = a.split("=", 1)[1]; break
-    p = os.path.realpath(os.path.expanduser(target))
+    expanded = os.path.expanduser(target)
+    if cwd and not os.path.isabs(expanded):
+        expanded = os.path.join(cwd, expanded)
+    p = os.path.realpath(expanded)
     m1 = m2 = 0
     try: m1 = os.stat(p).st_mtime_ns
     except OSError: pass
@@ -192,9 +196,12 @@ def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
 def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "") -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
-    if script in ("research", "wide-research") and any(a in _STATEFUL_RESEARCH_FLAGS or a.startswith("--run-dir=") for a in args): return None
+    if script in ("research", "wide-research") and any(a in _STATEFUL_RESEARCH_FLAGS or a.startswith(("--run-dir=", "--archive-dir=", "--archive-tag=", "--archive-note=", "--search-archive=")) for a in args): return None
     e = env or {}
-    if str(e.get("ARGO_NO_CACHE") or os.environ.get("ARGO_NO_CACHE", "")).strip().lower() in ("1", "true", "yes"): return None
+    if "ARGO_NO_CACHE" in e:
+        if str(e.get("ARGO_NO_CACHE") or "").strip().lower() in ("1", "true", "yes"): return None
+    elif _BOOT_NO_CACHE:
+        return None
     if script == "seek":
         env_sig = tuple(sorted((k, str(v)) for k, v in e.items()))
         return (script, tuple(args), env_sig, cwd, _seek_dir_stamp(args, cwd))
@@ -204,11 +211,13 @@ def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "
     except Exception:
         stamp = 0.0
     env_sig = tuple(sorted((k, str(v)) for k, v in e.items())); return (script, tuple(args), env_sig, stamp)
-def _run_request(req: dict) -> dict:
+_UNSET = object()
+def _run_request(req: dict, ckey=_UNSET) -> dict:
     script = req.get("script"); module = RUNNABLE.get(script or ""); args = req.get("args") or []
     if module is None: return {"ok": False, "error": f"script 不在白名单: {script!r}"}
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args): return {"ok": False, "error": "args 必须是字符串列表"}
-    ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "")
+    if ckey is _UNSET:
+        ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "")
     if ckey is not None:
         with _CACHE_LOCK:
             hit = _RESP_CACHE.get(ckey)
@@ -255,6 +264,8 @@ def _peer_closed(conn: socket.socket) -> bool:
 _STOP_GRACE_S = 20.0
 class _Server:
     def __init__(self, idle_exit_s: float) -> None:
+        global _BOOT_NO_CACHE
+        _BOOT_NO_CACHE = os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes")
         self.idle_exit_s = idle_exit_s; self.stop_evt = threading.Event(); self.active = 0; self.active_lock = threading.Lock(); self.last_activity = time.monotonic(); self.started_at = time.monotonic()
         self.in_run = 0  # 正在执行的 run 数（0/1，受 _EXEC_LOCK 约束）
         self.fp = ""  # 启动时的源码指纹；请求时比对，变更即 stale
@@ -271,11 +282,13 @@ class _Server:
                 if not pending: break
                 if b"\n" in pending:
                     buf, pending = pending.split(b"\n", 1)
+                    too_long = len(buf) > MAX_REQ_BYTES
                 else:
                     buf, pending = pending, b""
+                    too_long = len(buf) >= MAX_REQ_BYTES
                 resp: dict = {"ok": False, "error": "空请求"}
                 req: dict = {}
-                if len(buf) > MAX_REQ_BYTES:
+                if too_long:
                     resp = {"ok": False, "error": "请求超长"}
                     buf = b""
                 if buf.strip():
@@ -315,6 +328,7 @@ class _Server:
             self.stop_evt.set()  # 旧代码 daemon 退役，下次冷调用按需起新
             return {"ok": False, "stale": True, "error": "仓库源码已变更：daemon 退出，客户端回退冷路径"}
         script = req.get("script"); args = req.get("args") or []
+        ckey = _UNSET
         if isinstance(args, list) and all(isinstance(a, str) for a in args):
             ckey = _resp_cache_key(script or "", args, req.get("env"), req.get("cwd") or "")
             if ckey is not None:
@@ -329,7 +343,7 @@ class _Server:
             if _peer_closed(conn): return {"ok": False, "error": "客户端已断开，跳过执行"}
             self.last_activity = time.monotonic(); self.in_run += 1
             try:
-                resp = _run_request(req)
+                resp = _run_request(req, ckey=ckey)
             finally:
                 self.in_run -= 1
             self.last_activity = time.monotonic(); return resp
