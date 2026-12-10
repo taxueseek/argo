@@ -163,6 +163,26 @@ static char *extract_json_str(const char *json, const char *key, size_t *out_len
     return out.data;
 }
 
+/* 与 bin/argo _daemon_env 同一挑选：ARGO_*、UNIFIED_SEARCH_*、标准代理、密钥后缀。 */
+static int env_key_kept(const char *k, size_t n) {
+    if (n >= 5 && memcmp(k, "ARGO_", 5) == 0) return 1;
+    if (n >= 15 && memcmp(k, "UNIFIED_SEARCH_", 15) == 0) return 1;
+    static const char *proxies[] = {
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    };
+    for (size_t i = 0; i < sizeof(proxies) / sizeof(proxies[0]); i++) {
+        size_t pl = strlen(proxies[i]);
+        if (n == pl && memcmp(k, proxies[i], n) == 0) return 1;
+    }
+    static const char *suffixes[] = {"_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_APIKEY"};
+    for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+        size_t sl = strlen(suffixes[i]);
+        if (n >= sl && memcmp(k + n - sl, suffixes[i], sl) == 0) return 1;
+    }
+    return 0;
+}
+
 extern char **environ;
 
 int main(int argc, char **argv) {
@@ -261,10 +281,9 @@ int main(int argc, char **argv) {
     str_adds(&req, "],\"cwd\":");
     str_json(&req, cwd);
     str_adds(&req, ",\"env\":{");
-    /* 与 bin/argo _daemon_env 同口径（2026-12-09 收敛）：ARGO_* 全量 + 密钥后缀，
-       超 32KB 整包丢弃（与 daemon 侧 _MAX_ENV_OVERRIDE_BYTES 一致）；
-       UNIFIED_SEARCH_* 与 *_PROXY 保留透传（旧口径）。 */
-    static const char *suffixes[] = {"_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_APIKEY"};
+    /* 与 bin/argo _daemon_env 同口径：超 32KB 整包丢弃（空对象），不发送截断子集。
+       标准代理变量要带上，否则快路径在需要代理的网络里会空转到超时。 */
+    size_t env_mark = req.len;
     size_t env_bytes = 0;
     int env_too_big = 0;
     int efirst = 1;
@@ -272,17 +291,8 @@ int main(int argc, char **argv) {
         const char *eq0 = strchr(*ep, '=');
         if (!eq0) continue;
         size_t klen0 = (size_t)(eq0 - *ep);
-        int keep = (klen0 >= 5 && strncmp(*ep, "ARGO_", 5) == 0) ||
-                   (klen0 >= 15 && strncmp(*ep, "UNIFIED_SEARCH_", 15) == 0);
-        if (!keep) {
-            for (size_t si = 0; si < sizeof(suffixes) / sizeof(suffixes[0]); si++) {
-                size_t sl = strlen(suffixes[si]);
-                if (klen0 >= sl && strncmp(*ep + klen0 - sl, suffixes[si], sl) == 0) { keep = 1; break; }
-            }
-        }
-        if (!keep) continue;
-        const char *eq = eq0;
-        env_bytes += klen0 + strlen(eq + 1);
+        if (!env_key_kept(*ep, klen0)) continue;
+        env_bytes += klen0 + strlen(eq0 + 1);
         if (env_bytes > 32768) { env_too_big = 1; break; }
         if (!efirst) str_add(&req, ",", 1);
         char kbuf[128];
@@ -291,11 +301,13 @@ int main(int argc, char **argv) {
         memcpy(kbuf, *ep, kl); kbuf[kl] = 0;
         str_json(&req, kbuf);
         str_add(&req, ":", 1);
-        str_json(&req, eq + 1);
+        str_json(&req, eq0 + 1);
         efirst = 0;
     }
-    (void)env_too_big; /* 超限不中断构建：与 py 侧整包丢弃等价需重发请求，此处沿用截断集，
-                        daemon 侧 _apply_env_overrides 超限拒绝部分应用，不回滚 */
+    if (env_too_big) {
+        req.len = env_mark;
+        if (req.data) req.data[req.len] = '\0';
+    }
     /* send_timeout 读 ARGO_DAEMON_TIMEOUT（与 py 侧 120+5 同口径），未设默认 125 */
     long tmo = 125;
     {

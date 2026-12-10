@@ -258,6 +258,52 @@ test('resolveRuntime: uses persistent cache with zero probes and invalidates on 
   assert.ok(probes > probesAfterMtime)
 })
 
+test('resolveRuntime: shared runtime cache skips probes until 24h TTL', () => {
+  const { resolveRuntime } = require(LAUNCHER_PATH)
+  const files = new Map()
+  const sharedPath = '/cache/.argo_runtime.json'
+  const exe = '/usr/bin/python3.12'
+  const savedAt = 50_000
+  files.set(sharedPath, JSON.stringify({
+    schemaVersion: 1,
+    exe,
+    prefixArgs: [],
+    version: [3, 12],
+    fast: ['curl_cffi', 'rapidfuzz'],
+    score: 65,
+    source: 'py',
+    writer: 'py',
+    savedAt,
+    mtimeMs: 1000,
+    pkgVersion: '',
+  }))
+  let probes = 0
+  const base = {
+    env: { ARGO_STATE_DIR: '/cache' },
+    platform: 'linux',
+    repoRoot: '/repo',
+    pkgVersion: '2.25.0',
+    cachePath: '/cache/.argo_js_runtime.json',
+    now: savedAt + 1000,
+    existsSync: (p) => p === exe || files.has(p),
+    statSync: () => ({ mtimeMs: 1000 }),
+    readFileSync: (p) => files.get(p),
+    writeFileSync: () => {},
+    mkdirSync: () => {},
+    renameSync: () => {},
+    probe: () => { probes += 1; return { ok: false, error: { code: 'ENOENT' } } },
+  }
+  const hit = resolveRuntime(base)
+  assert.equal(hit.ok, true)
+  assert.equal(hit.cacheHit, true)
+  assert.equal(hit.command, exe)
+  assert.equal(probes, 0)
+
+  const stale = resolveRuntime({ ...base, now: savedAt + (24 * 60 * 60 * 1000) + 1 })
+  assert.notEqual(stale.command, exe)
+  assert.ok(probes >= 1)
+})
+
 test('resolveRuntime: discovers bundled platform uv and respects ARGO_PROFILE=fast', () => {
   const { resolveRuntime, UV_FAST_PREFIX_ARGS } = require(LAUNCHER_PATH)
   const bundledUv = join('/repo', 'node_modules', '@taxueseek', 'uv-darwin-arm64', 'bin', 'uv')

@@ -980,3 +980,19 @@ class TestSearchControl(unittest.TestCase):
         )
         self.assertIn(["claim-counter"], report["work_package_stages"])
         self.assertEqual(stats["calls"], 2)
+
+
+class TestResearchBackfill(unittest.TestCase):
+    def test_total_results_is_pre_truncation_count(self):
+        from research import _backfill_collection_counts
+        collection = {
+            "merged_results": [{"u": 1}],
+            "engines_used": ["a"],
+            "elapsed_ms": 10,
+        }
+        hop = {"engines_used": ["b", "a"], "elapsed_ms": 5}
+        _backfill_collection_counts(collection, hop, 7)
+        self.assertEqual(collection["total_results"], 7)
+        self.assertEqual(collection["merged_results"], [{"u": 1}])
+        self.assertEqual(collection["engines_used"], ["a", "b"])
+        self.assertEqual(collection["elapsed_ms"], 15)

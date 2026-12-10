@@ -153,15 +153,22 @@ _EXEC_LOCK = threading.Lock()
 _EXEC_WAIT_S = 0.2
 _MAX_ENV_OVERRIDE_BYTES = 32768
 def _apply_env_overrides(overrides) -> dict:
-    saved: dict = {}
-    if not isinstance(overrides, dict): return saved
+    """应用请求级环境变量。超过 32KB 整包拒绝，一项都不写。"""
+    if not isinstance(overrides, dict):
+        return {}
+    clean: list[tuple[str, str]] = []
     total = 0
     for k, v in overrides.items():
-        if not isinstance(k, str) or not isinstance(v, str) or not k: continue
+        if not isinstance(k, str) or not isinstance(v, str) or not k:
+            continue
         total += len(k) + len(v)
         if total > _MAX_ENV_OVERRIDE_BYTES:
-            return saved  # 超限拒绝（防畸形请求灌爆环境）；已应用的不回滚
-        saved[k] = os.environ.get(k); os.environ[k] = v
+            return {}
+        clean.append((k, v))
+    saved: dict = {}
+    for k, v in clean:
+        saved[k] = os.environ.get(k)
+        os.environ[k] = v
     return saved
 def _restore_env(saved: dict) -> None:
     for k, prev in saved.items():

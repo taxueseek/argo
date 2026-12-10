@@ -19,9 +19,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import socket
+import threading
 import unittest
 import subprocess
 import sys
@@ -372,25 +375,119 @@ def test_env_overrides_applied_then_restored(monkeypatch):
     assert "ARGO_DAEMON_PROBE_NEW" not in os.environ
 
 
-def test_client_env_override_picks_argo_and_keys(monkeypatch):
+def _argo_entry():
+    """执行 bin/argo 取助手。入口不 import，测试直接打真实函数，避免副本漂移。"""
+    namespace = {"__file__": str(BIN), "__name__": "argo_entry_env_under_test"}
+    exec(compile(BIN.read_text(encoding="utf-8"), str(BIN), "exec"), namespace)  # noqa: S102
+    return namespace
+
+
+def test_client_env_override_picks_argo_keys_and_proxy(monkeypatch):
     monkeypatch.setenv("ARGO_DAEMON_PROBE", "1")
     monkeypatch.setenv("SOME_SERVICE_KEY", "k")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:8")
+    monkeypatch.setenv("UNIFIED_SEARCH_PROBE", "1")
     monkeypatch.setenv("UNRELATED_VAR", "x")
-    env = _client_env_overrides()
+    env = _argo_entry()["_daemon_env"]()
     assert env.get("ARGO_DAEMON_PROBE") == "1"
     assert env.get("SOME_SERVICE_KEY") == "k"
+    assert env.get("HTTPS_PROXY") == "http://127.0.0.1:9"
+    assert env.get("http_proxy") == "http://127.0.0.1:8"
+    assert env.get("UNIFIED_SEARCH_PROBE") == "1"
     assert "UNRELATED_VAR" not in env
 
 
-def _client_env_overrides() -> dict:
-    """复刻 bin/argo._daemon_env 的挑选规则（bin 不 import，测试侧独立验证）。"""
-    out = {}
-    for k, v in os.environ.items():
-        if not (k.startswith("ARGO_") or k.endswith(
-                ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_APIKEY"))):
-            continue
-        out[k] = v
-    return out
+def test_client_env_override_drops_whole_packet_over_32kb(monkeypatch):
+    monkeypatch.setenv("ARGO_HUGE_PACKET", "x" * 40000)
+    assert _argo_entry()["_daemon_env"]() == {}
+
+
+def test_env_override_over_limit_applies_nothing(monkeypatch):
+    monkeypatch.setenv("ARGO_DAEMON_PROBE", "orig")
+    saved = daemon_mod._apply_env_overrides({
+        "ARGO_DAEMON_PROBE": "changed",
+        "ARGO_PADDING": "x" * (daemon_mod._MAX_ENV_OVERRIDE_BYTES + 8),
+    })
+    assert saved == {}
+    assert os.environ["ARGO_DAEMON_PROBE"] == "orig"
+
+
+def test_fast_client_forwards_proxy_and_drops_oversize_env(tmp_path):
+    """原生快路径与 Python _daemon_env 同口径：代理要带上，超 32KB 整包丢弃。"""
+    if shutil.which("cc") is None:
+        pytest.skip("需要 cc")
+    exe_dir = tmp_path / "bin"
+    exe_dir.mkdir()
+    exe = exe_dir / "argo-fast"
+    compiled = subprocess.run(
+        ["cc", "-O2", "-Wall", "-Wextra", "-o", str(exe), str(ROOT / "bin" / "argo-fast.c")],
+        capture_output=True, text=True,
+    )
+    assert compiled.returncode == 0, compiled.stderr
+    home = os.path.dirname(os.path.dirname(os.path.realpath(exe)))
+    tag = hashlib.sha1(home.encode("utf-8")).hexdigest()[:12]
+    state = tmp_path / "state"
+    state.mkdir()
+    sock_short = Path("/tmp") / f"argo-ft-{os.getpid()}.sock"
+    if sock_short.exists():
+        sock_short.unlink()
+    got: list[bytes] = []
+    ready = threading.Event()
+
+    def serve():
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            srv.bind(str(sock_short))
+            srv.listen(2)
+            srv.settimeout(8)
+            ready.set()
+            for _ in range(2):
+                conn, _ = srv.accept()
+                data = b""
+                while b"\n" not in data:
+                    chunk = conn.recv(1 << 20)
+                    if not chunk:
+                        break
+                    data += chunk
+                got.append(data)
+                conn.sendall(b'{"ok":true,"stdout":"","stderr":""}\n')
+                conn.close()
+        finally:
+            srv.close()
+
+    th = threading.Thread(target=serve)
+    th.start()
+    assert ready.wait(2)
+    (state / f".daemon_sock-{tag}").write_text(str(sock_short) + "\n", encoding="utf-8")
+    base = {
+        "ARGO_STATE_DIR": str(state),
+        "PATH": "/usr/bin:/bin",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "HTTPS_PROXY": "http://127.0.0.1:9",
+        "ARGO_FAST_ENV_PROBE": "yes",
+        "UNIFIED_SEARCH_PROBE": "1",
+        "UNRELATED_FAST_VAR": "nope",
+    }
+    try:
+        first = subprocess.run([str(exe), "stats"], env=base, capture_output=True, text=True, timeout=10)
+        huge = dict(base)
+        huge["ARGO_HUGE_PACKET"] = "x" * 40000
+        second = subprocess.run([str(exe), "stats"], env=huge, capture_output=True, text=True, timeout=10)
+        th.join(timeout=5)
+        assert first.returncode == 0, first.stderr
+        assert second.returncode == 0, second.stderr
+        assert len(got) == 2
+        req1 = got[0].decode("utf-8")
+        req2 = got[1].decode("utf-8")
+        assert '"HTTPS_PROXY":"http://127.0.0.1:9"' in req1
+        assert "ARGO_FAST_ENV_PROBE" in req1
+        assert '"UNIFIED_SEARCH_PROBE":"1"' in req1
+        assert "UNRELATED_FAST_VAR" not in req1
+        assert '"env":{}' in req2
+        assert "HTTPS_PROXY" not in req2
+    finally:
+        sock_short.unlink(missing_ok=True)
 
 
 def test_client_falls_back_when_daemon_busy(tmp_path):

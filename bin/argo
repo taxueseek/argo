@@ -212,8 +212,14 @@ def _shared_runtime_cache_path() -> str:
     return os.path.join(root, ".argo_runtime.json") if root else ".argo_runtime.json"
 
 
+_SHARED_RUNTIME_TTL_MS = 24 * 60 * 60 * 1000
+
+
 def _read_shared_exe() -> str:
-    """读共享记录的 exe；不用 launcher 形态（prefixArgs 非空跳过本方）。"""
+    """读共享记录的 exe；不用 launcher 形态（prefixArgs 非空跳过本方）。
+
+    超过 24 小时的记录作废，下一笔重新探测，避免把慢解释器永久钉死。
+    """
     if os.environ.get("ARGO_NO_RUNTIME_CACHE", "").strip() == "1":
         return ""
     try:
@@ -222,6 +228,11 @@ def _read_shared_exe() -> str:
     except Exception:
         return ""
     if not isinstance(rec, dict) or rec.get("schemaVersion") != 1:
+        return ""
+    saved = rec.get("savedAt")
+    if not isinstance(saved, (int, float)):
+        return ""
+    if (time.time() * 1000 - float(saved)) > _SHARED_RUNTIME_TTL_MS:
         return ""
     if rec.get("prefixArgs"):
         return ""
@@ -464,17 +475,24 @@ def _tree_tag():
     return hashlib.sha1(ARGO_HOME.encode("utf-8")).hexdigest()[:12]
 
 
-def _daemon_env():
-    """透传给 daemon 的请求级环境变量（ARGO_* 全量 + 常见密钥命名）。
+_REQUEST_PROXY_KEYS = (
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+)
 
-    为什么需要：daemon 启动时同步一次 env 文件，此后按次覆盖
-    （`SERPER_API_KEY=x argo search`、`ARGO_LOCAL_RERANK=0 argo search`）
-    在快路径会被静默忽略——同一条命令冷路径生效、热路径不生效。daemon
-    侧请求结束即还原，不会污染后续请求。
+
+def _daemon_env():
+    """透传给 daemon 的请求级环境变量。
+
+    ARGO_*、UNIFIED_SEARCH_*、标准代理变量、常见密钥后缀。超 32KB 整包
+    丢弃。代理必须逐次带上：daemon 的启动环境不一定有本次命令的
+    HTTPS_PROXY，漏掉后快路径会在需要代理的网络上空转到抓取超时。
+    请求结束由 daemon 还原，不污染后续请求。
     """
     env = {}; size = 0
     for k, v in os.environ.items():
-        if not (k.startswith("ARGO_") or k.endswith(
+        if not (k.startswith("ARGO_") or k.startswith("UNIFIED_SEARCH_")
+                or k in _REQUEST_PROXY_KEYS or k.endswith(
                 ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_APIKEY"))):
             continue
         size += len(k) + len(v)

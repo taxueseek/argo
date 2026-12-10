@@ -112,7 +112,9 @@ function readSharedCache(options) {
   try {
     const raw = JSON.parse(readFileSync(sharedPath, 'utf8'));
     if (!raw || raw.schemaVersion !== 1) return null;
-    // pkgVersion 为空=Python 写方记录，放行版本门禁（结构版本已把关）。
+    // 与 JS 自身缓存同一 24h。无 savedAt 或过期则重新探测，避免慢解释器被永久钉死。
+    if (typeof now !== 'number' || typeof raw.savedAt !== 'number' || (now - raw.savedAt) > CACHE_TTL_MS) return null;
+    // pkgVersion 为空=Python 写方记录，放行版本门禁（结构版本与 TTL 已把关）。
     if (raw.pkgVersion && raw.pkgVersion !== pkgVersion) return null;
     if (raw.platform && raw.platform !== platform) return null;
     const cmd = typeof raw.exe === 'string' ? raw.exe : '';

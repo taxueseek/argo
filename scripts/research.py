@@ -262,24 +262,17 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
         "budget_limit": budget,
     }
 
-def _backfill_collection_counts(collection: dict[str, Any], hop: dict[str, Any]) -> None:
+def _backfill_collection_counts(collection: dict[str, Any], hop: dict[str, Any], total_results: int) -> None:
     """二轮（桥接/溯源）后回填三计数。
 
-    历史行为：二轮并入后 total_results/engines_used/elapsed_ms 仍停在一轮值，
-    下游 total_sources 与引擎清单系统性偏旧（2026-12-09 方案 A 修正）。
-    total_results 取并入后 merged 截断前条数：merged_results 已截断至
-    max_results*3，截断前全融合条数无法事后还原，故用 len(merged_results)
-    作为可观测口径（与一轮 total_results=len(merged) 的截断前口径差一个
-    截断，此字段仅供报告 total_sources 展示，不参与决策）。
+    total_results 由调用方在截断之前数好，与一轮 collect_sources 的
+    total_results=len(merged) 同口径。merged_results 仍是截断后的交付列表。
     """
-    try:
-        collection["total_results"] = len(collection.get("merged_results") or [])
-        engines = set(collection.get("engines_used") or [])
-        engines.update(hop.get("engines_used") or [])
-        collection["engines_used"] = sorted(engines)
-        collection["elapsed_ms"] = int(collection.get("elapsed_ms") or 0) + int(hop.get("elapsed_ms") or 0)
-    except Exception:
-        pass
+    collection["total_results"] = int(total_results)
+    engines = set(collection.get("engines_used") or [])
+    engines.update(hop.get("engines_used") or [])
+    collection["engines_used"] = sorted(str(e) for e in engines)
+    collection["elapsed_ms"] = int(collection.get("elapsed_ms") or 0) + int(hop.get("elapsed_ms") or 0)
 
 def _format_gap_error(raw: Any, limit: int = 80) -> str:
     """将子查询错误收敛为单行脱敏摘要，防止多行异常破坏报告或泄露凭据。"""
@@ -724,11 +717,15 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             sub_queries.extend(bridge_subs); added_count = len(hop_collection.get("merged_results", [])); result_lists = [sr["results"] for sr in collection["sub_results"] if sr.get("results")]
             from search_rank import rrf_merge as _hop_rrf_merge, local_five_dim_rerank
             if len(result_lists) > 1:
-                merged_hop = _hop_rrf_merge(result_lists)[:max_results * 3]
+                merged_full = _hop_rrf_merge(result_lists)
+                total_before_cap = len(merged_full)
+                merged_hop = merged_full[:max_results * 3]
             elif result_lists:
                 merged_hop = result_lists[0]
+                total_before_cap = len(merged_hop)
             else:
                 merged_hop = []
+                total_before_cap = int(collection.get("total_results") or 0)
             if merged_hop and bridge_terms:
                 ctx_terms = [t["term"] for t in bridge_terms if t.get("term")]
                 merged_hop = local_five_dim_rerank(
@@ -738,7 +735,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
                     context_terms=ctx_terms,
                 )
             collection["merged_results"] = merged_hop
-            _backfill_collection_counts(collection, hop_collection)
+            _backfill_collection_counts(collection, hop_collection, total_before_cap)
         bridge_hop_info = {
             "enabled": True,
             "triggered": bool(bridge_subs),
@@ -783,10 +780,15 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
                 result_lists = [sr["results"] for sr in collection["sub_results"] if sr.get("results")]
                 if len(result_lists) > 1:
                     from search_rank import rrf_merge
-                    collection["merged_results"] = rrf_merge(result_lists)[:max_results * 3]
+                    merged_full = rrf_merge(result_lists)
+                    total_before_cap = len(merged_full)
+                    collection["merged_results"] = merged_full[:max_results * 3]
                 elif result_lists:
                     collection["merged_results"] = result_lists[0]
-                _backfill_collection_counts(collection, trace_collection)
+                    total_before_cap = len(result_lists[0])
+                else:
+                    total_before_cap = int(collection.get("total_results") or 0)
+                _backfill_collection_counts(collection, trace_collection, total_before_cap)
     except Exception as _trace_err:
         import logging
         logging.getLogger("unified_search").warning("跨语言长程溯源跳过: %s", _trace_err)

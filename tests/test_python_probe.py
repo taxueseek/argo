@@ -366,5 +366,35 @@ class TestMcpLaunchSh(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class TestSharedRuntimeTtl(unittest.TestCase):
+    def test_stale_or_undated_record_is_ignored(self):
+        ns = _load_entry_module()
+        import json
+        import time
+        td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        ns["_PY_CACHE"] = str(Path(td) / ".argo_python")
+        path = Path(td) / ".argo_runtime.json"
+        exe = sys.executable
+        path.write_text(json.dumps({
+            "schemaVersion": 1,
+            "exe": exe,
+            "prefixArgs": [],
+            "savedAt": int(time.time() * 1000) - 25 * 60 * 60 * 1000,
+        }), encoding="utf-8")
+        self.assertEqual(ns["_read_shared_exe"](), "")
+        path.write_text(json.dumps({
+            "schemaVersion": 1, "exe": exe, "prefixArgs": [],
+        }), encoding="utf-8")
+        self.assertEqual(ns["_read_shared_exe"](), "")
+        path.write_text(json.dumps({
+            "schemaVersion": 1,
+            "exe": exe,
+            "prefixArgs": [],
+            "savedAt": int(time.time() * 1000),
+        }), encoding="utf-8")
+        self.assertEqual(ns["_read_shared_exe"](), exe)
+
+
 if __name__ == "__main__":
     unittest.main()

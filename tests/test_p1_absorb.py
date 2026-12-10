@@ -56,6 +56,21 @@ class TestGeneralFreeSingleSource(unittest.TestCase):
         self.assertEqual(set(fb), {"anysearch", "local_bing"})
         self.assertNotIn("local_search", fb)
 
+    def test_route_fallback_keeps_ranked_order(self):
+        """实测排序的顺序必须原样留下。集合相等盖不住顺序被丢掉。"""
+        import os
+        from unittest.mock import patch
+        from route import _general_fallback
+
+        def frozen(order, enabled, **kwargs):
+            return [e for e in ("local_bing", "anysearch") if e in enabled]
+
+        with patch.dict("os.environ", {"ARGO_GENERAL_FALLBACK_LEAD": ""}, clear=False):
+            os.environ.pop("ARGO_GENERAL_FALLBACK_LEAD", None)
+            with patch("source_selection.rank_general_candidates", frozen):
+                fb = _general_fallback({"anysearch", "local_bing"})
+        self.assertEqual(fb, ["local_bing", "anysearch"])
+
     def test_route_fallback_local_survives_when_general_gone(self):
         """最坏面：通用源全部不可用时，本地检索仍是最后一道保底。"""
         from route import _general_fallback
