@@ -121,7 +121,7 @@
 | `ARGO_PAID_BUDGET_BYPASS` | 单次绕过月度预算 | =1 时显式/自动调用都不检查预算；用于临时排障，不改变配置 |
 | `ARGO_TAIL_COMPLETE_S` | 早停后台补全的收割宽限（秒）：弃置引擎宽限内完成则记学习器真实成绩并把交付合并进 L2 缓存 | 默认 3；0=关闭（回到纯丢弃）。CLI 由 atexit 等待、输出已先行；MCP/daemon 常驻进程自然收割。证据见 docs/QUALITY_OF_SLOW_SOURCES.md |
 | `ARGO_ADMISSION_TTL_S` | 引擎准入缓存 TTL（秒） | 默认 1s，控制熔断与探针状态在进程间的同步延迟 |
-| `ARGO_DAEMON` | 允许 search 在 daemon 不在位时自动后台拉起（显式 opt-in） | 默认关；=1 开启。`argo daemon start` 手动启动的实例不受此开关影响；`ARGO_NO_DAEMON=1` 优先 |
+| `ARGO_DAEMON` | 允许 search 在 daemon 不在位时自动后台拉起 | 默认开（未设即自启）；=0/false/no/off 关闭。`argo daemon start` 手动启动的实例不受此开关影响；`ARGO_NO_DAEMON=1` 优先 |
 | `ARGO_DAEMON_TIMEOUT` | daemon 快路径客户端等待上限（秒） | 默认 120；deep 长查询可调大 |
 | `ARGO_FETCH_DEADLINE_S` | 网页抓取全降级链总墙钟时间上限（秒） | 默认 60s |
 | `ARGO_VERIFY_BUDGET_S` | `--verify` 全局墙钟预算（秒） | 默认 5：到点未回的 URL 进 `pending`，已回的照常回填；0=关闭（逐 URL 8s 降级链照旧）。2026-10-22 实测最坏 9.7s→≤5.5s |

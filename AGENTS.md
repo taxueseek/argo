@@ -41,7 +41,8 @@
 - `ARGO_SEMANTIC_EVIDENCE`：可选语义证据层。需配置 key
 - `ARGO_GENERAL_FALLBACK_LEAD`：通用兜底链领队覆盖。指向池内引擎时钉住池序，
   用于 A/B。STATIC/LEGACY 两门已删（2026-12-09），残留 env 被忽略
-- `ARGO_DAEMON`：search 自动拉起 daemon。显式 opt-in
+- `ARGO_DAEMON`：search 自动拉起 daemon。默认开（2026-12-09 方案 B 翻转，
+  `ARGO_NO_DAEMON=1` 紧急关闭，60s 节流与空闲自退沿用）
 - `ARGO_NO_CACHE`：跳过缓存读取。仅改动调试用（与 `ARGO_ROUTE_CACHE` 不同：
   后者默认开，只在测试环境默认关，不是产品决定）
 - `ARGO_ALLOW_PRIVATE_URLS`：SSRF 防护放行。**安全边界，非必要不动**

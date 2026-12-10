@@ -32,7 +32,7 @@ triggers:
 ## 快速上手
 
 ```bash
-argo search "查询词"               # 自动路由（daemon 需显式启动）
+argo search "查询词"               # 自动路由（daemon 默认自启）
 argo search "查询词" --yaml        # Agent 紧凑 YAML（省 ~60% Token）
 argo search "查询词" --agent       # Agent JSON（--json --fields agent）
 argo search --schema               # 离线自描述契约

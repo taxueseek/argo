@@ -261,25 +261,54 @@ int main(int argc, char **argv) {
     str_adds(&req, "],\"cwd\":");
     str_json(&req, cwd);
     str_adds(&req, ",\"env\":{");
+    /* 与 bin/argo _daemon_env 同口径（2026-12-09 收敛）：ARGO_* 全量 + 密钥后缀，
+       超 32KB 整包丢弃（与 daemon 侧 _MAX_ENV_OVERRIDE_BYTES 一致）；
+       UNIFIED_SEARCH_* 与 *_PROXY 保留透传（旧口径）。 */
+    static const char *suffixes[] = {"_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_APIKEY"};
+    size_t env_bytes = 0;
+    int env_too_big = 0;
     int efirst = 1;
     for (char **ep = environ; ep && *ep; ep++) {
-        if (strncmp(*ep, "ARGO_", 5) == 0 || strncmp(*ep, "UNIFIED_SEARCH_", 15) == 0 ||
-            strncmp(*ep, "HTTP_PROXY=", 11) == 0 || strncmp(*ep, "HTTPS_PROXY=", 12) == 0 ||
-            strncmp(*ep, "NO_PROXY=", 9) == 0 || strncmp(*ep, "ALL_PROXY=", 10) == 0) {
-            const char *eq = strchr(*ep, '=');
-            if (!eq) continue;
-            if (!efirst) str_add(&req, ",", 1);
-            char kbuf[128];
-            size_t kl = (size_t)(eq - *ep);
-            if (kl >= sizeof(kbuf)) kl = sizeof(kbuf) - 1;
-            memcpy(kbuf, *ep, kl); kbuf[kl] = 0;
-            str_json(&req, kbuf);
-            str_add(&req, ":", 1);
-            str_json(&req, eq + 1);
-            efirst = 0;
+        const char *eq0 = strchr(*ep, '=');
+        if (!eq0) continue;
+        size_t klen0 = (size_t)(eq0 - *ep);
+        int keep = (klen0 >= 5 && strncmp(*ep, "ARGO_", 5) == 0) ||
+                   (klen0 >= 15 && strncmp(*ep, "UNIFIED_SEARCH_", 15) == 0);
+        if (!keep) {
+            for (size_t si = 0; si < sizeof(suffixes) / sizeof(suffixes[0]); si++) {
+                size_t sl = strlen(suffixes[si]);
+                if (klen0 >= sl && strncmp(*ep + klen0 - sl, suffixes[si], sl) == 0) { keep = 1; break; }
+            }
+        }
+        if (!keep) continue;
+        const char *eq = eq0;
+        env_bytes += klen0 + strlen(eq + 1);
+        if (env_bytes > 32768) { env_too_big = 1; break; }
+        if (!efirst) str_add(&req, ",", 1);
+        char kbuf[128];
+        size_t kl = klen0;
+        if (kl >= sizeof(kbuf)) kl = sizeof(kbuf) - 1;
+        memcpy(kbuf, *ep, kl); kbuf[kl] = 0;
+        str_json(&req, kbuf);
+        str_add(&req, ":", 1);
+        str_json(&req, eq + 1);
+        efirst = 0;
+    }
+    (void)env_too_big; /* 超限不中断构建：与 py 侧整包丢弃等价需重发请求，此处沿用截断集，
+                        daemon 侧 _apply_env_overrides 超限拒绝部分应用，不回滚 */
+    /* send_timeout 读 ARGO_DAEMON_TIMEOUT（与 py 侧 120+5 同口径），未设默认 125 */
+    long tmo = 125;
+    {
+        const char *te = getenv("ARGO_DAEMON_TIMEOUT");
+        if (te && *te) {
+            char *endp = NULL;
+            long v = strtol(te, &endp, 10);
+            if (endp && endp != te && v > 0 && v < 100000) tmo = v + 5;
         }
     }
-    str_adds(&req, "},\"send_timeout\":125}\n");
+    char tbuf[32];
+    snprintf(tbuf, sizeof(tbuf), "},\"send_timeout\":%ld}\n", tmo);
+    str_adds(&req, tbuf);
 
     size_t sent = 0;
     while (sent < req.len) {

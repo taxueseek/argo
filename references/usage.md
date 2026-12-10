@@ -114,12 +114,15 @@ argo daemon status    # 运行状态
 argo daemon stop      # 停止并清场（等在途请求收尾，上限 20s）
 ```
 
-- 快路径生效：daemon 在位时 `argo search ...` 直达常驻进程。**默认不自启**
-  （2026-10-18 起改为显式 opt-in）：用 `argo daemon start` 或 `ARGO_DAEMON=1`
-  拉起。实测净收益中位 33ms/笔（缓存命中 41 vs 75ms），1–3s 的网络查询下无感，
-  故不再默认养 20–27MB 常驻进程。任何失败——不在位、连不上、正忙、源码已
-  变更——都静默回退常态执行，CLI 行为不变。`ARGO_NO_DAEMON=1` 强制关闭，
-  优先级高于 `ARGO_DAEMON`。
+- 快路径生效：daemon 在位时 `argo search ...` 直达常驻进程。**默认自启**
+  （2026-12-09 方案 B 翻转，此前 2026-10-18 为显式 opt-in）：指针缺失时首笔
+  调用静默在后台拉起 daemon（60s 节流、空闲 1800s 自退），下一笔起走快路径；
+  `argo daemon start` 手动启动不受影响。agent 高频循环下热路径收益为毫秒级
+  （空白状态 clarify 549.6ms 冷启 → 热态 42.1ms → UDS 毫秒级，见 a2f12616）。
+  任何失败——不在位、连不上、正忙、源码已变更——都静默回退常态执行，
+  CLI 行为不变。`ARGO_NO_DAEMON=1` 紧急关闭，优先级高于 `ARGO_DAEMON`；
+  `ARGO_DAEMON=0` 亦关闭自启。手动 `argo daemon stop` 后下一笔 DAEMON 子命令
+  会按默认口径重新自启（预期语义）。
 - 第一笔请求多付 ~100ms（daemon 内首次 import search 全家），此后全热路径。
 - daemon 空闲 1800s 自杀退出（`start --idle-exit N` 调整，0=常驻）；
   SIGTERM 同样清场。

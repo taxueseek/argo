@@ -429,8 +429,8 @@ def test_client_falls_back_when_daemon_busy(tmp_path):
         fake.wait(timeout=10)
 
 
-def test_autostart_requires_opt_in(tmp_path):
-    """默认不自启（2026-10-18 B2）：未设 ARGO_DAEMON 时调用只走冷路径，不起进程。"""
+def test_autostart_by_default(tmp_path):
+    """默认自启（2026-12-09 方案 B 翻转）：未设 ARGO_DAEMON 时冷调用后后台拉起 daemon。"""
     env = _env(tmp_path)
     env.pop("ARGO_NO_DAEMON", None)
     env.pop("ARGO_DAEMON", None)
@@ -438,8 +438,22 @@ def test_autostart_requires_opt_in(tmp_path):
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     assert len(json.loads(r.stdout)) > 100
+    _wait_sock(tmp_path, True, timeout=10.0)
+    _daemon(tmp_path, "stop")
+    _wait_sock(tmp_path, False)
+
+
+def test_autostart_disabled_by_zero(tmp_path):
+    """ARGO_DAEMON=0 关闭自启：未设默认开被显式关闭覆盖，不写指针、不起进程。"""
+    env = _env(tmp_path)
+    env.pop("ARGO_NO_DAEMON", None)
+    env["ARGO_DAEMON"] = "0"
+    r = subprocess.run([sys.executable, str(BIN), "search", "--list-engines", "--json"],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert len(json.loads(r.stdout)) > 100
     time.sleep(1.0)
-    assert not _pointer(tmp_path).exists(), "未 opt-in 却写了指针"
+    assert not _pointer(tmp_path).exists(), "ARGO_DAEMON=0 却写了指针"
 
 
 def test_autostart_brings_daemon_up(tmp_path):

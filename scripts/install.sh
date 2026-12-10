@@ -326,6 +326,32 @@ if [[ ${#LINK_ARGS[@]} -gt 0 || -n "${ARGO_LINK_TARGETS:-}" || -f "$INSTALL_DIR/
     || warn "链接未完成。可稍后手动: python3 $INSTALL_DIR/scripts/link_source.py --to ~/.claude/skills/argo"
 fi
 
+# ── 4b. 原生快路径客户端（POSIX；2026-12-09 方案 B）────────────────────────
+# bin/argo-fast 是零依赖 C 的 UDS 客户端：支持子命令零 Python 启动直达 daemon，
+# 其余经同目录 execv 回落 bin/argo，行为不变。编译失败（无 cc / 非 POSIX）静默
+# 跳过，保持现状（纯 bin/argo）。本机入口 ~/.local/bin/argo 若已是软链且指向
+# bin/argo，编译成功后改指 bin/argo-fast（仅当目标已编译存在，防悬空链接）。
+if [[ "$OSTYPE" != "msys"* && "$OSTYPE" != "cygwin"* && -f "$INSTALL_DIR/bin/argo-fast.c" ]]; then
+  if command -v cc >/dev/null 2>&1; then
+    if [[ "$DRY_RUN" == "1" ]]; then
+      printf '    [dry-run] cc -O2 -o %s/bin/argo-fast %s/bin/argo-fast.c\n' "$INSTALL_DIR" "$INSTALL_DIR"
+    elif cc -O2 -o "$INSTALL_DIR/bin/argo-fast" "$INSTALL_DIR/bin/argo-fast.c" 2>/dev/null && [[ -x "$INSTALL_DIR/bin/argo-fast" ]]; then
+      ok "原生快路径已编译: $INSTALL_DIR/bin/argo-fast"
+      _entry="$HOME/.local/bin/argo"
+      if [[ -L "$_entry" ]]; then
+        _cur="$(readlink "$_entry" || true)"
+        case "$_cur" in
+          */bin/argo|*/bin/argo.js)
+            ln -sf "$INSTALL_DIR/bin/argo-fast" "$_entry" && ok "入口已切原生快路径: $_entry -> bin/argo-fast（不支持的子命令自动回落 bin/argo）" || warn "入口链接切换失败（保持现状）"
+            ;;
+        esac
+      fi
+    else
+      warn "argo-fast 编译失败，保持 bin/argo 入口不变"
+    fi
+  fi
+fi
+
 # ── 5. 安装后验证 ─────────────────────────────────────────────────────────────
 # 用 venv 的 python 真 import 一次，把「装好了但跑不起来」挡在安装时。
 RUN_PY="python3"

@@ -202,8 +202,38 @@ def _resolve_launcher(argv: list[str]) -> str:
     lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]; p = lines[-1] if lines else ""; return p if p and os.path.isabs(p) else ""
 
 
+def _shared_runtime_cache_path() -> str:
+    """Python 与 JS 两入口共读的运行时记录（2026-12-09 方案 B 统一）。
+
+    只统一文件、不统一优先级：两方各在原有查缓存位置读、只把自身选出的
+    best 写入。读方不得跨写方比较 score（托管加分口径不同：py 10 / js 20）。
+    """
+    root = os.path.dirname(_PY_CACHE)
+    return os.path.join(root, ".argo_runtime.json") if root else ".argo_runtime.json"
+
+
+def _read_shared_exe() -> str:
+    """读共享记录的 exe；不用 launcher 形态（prefixArgs 非空跳过本方）。"""
+    if os.environ.get("ARGO_NO_RUNTIME_CACHE", "").strip() == "1":
+        return ""
+    try:
+        with open(_shared_runtime_cache_path(), "r", encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        return ""
+    if not isinstance(rec, dict) or rec.get("schemaVersion") != 1:
+        return ""
+    if rec.get("prefixArgs"):
+        return ""
+    p = rec.get("exe") or ""
+    return p if isinstance(p, str) else ""
+
+
 def _cached_python() -> str:
-    """读缓存的解释器绝对路径；不可用/校验不过返回空串。"""
+    """读缓存的解释器绝对路径；不可用/校验不过返回空串。先共享记录、后旧文本。"""
+    for p in (_read_shared_exe(),):
+        if p and os.path.isabs(p) and os.access(p, os.X_OK) and _probe_python(p, False):
+            return p
     try:
         with open(_PY_CACHE, "r", encoding="utf-8") as f:
             p = f.read().strip()
@@ -214,8 +244,8 @@ def _cached_python() -> str:
     return ""
 
 
-def _remember_python(p: str) -> None:
-    """原子写入缓存；失败静默（只读环境下退回每次探测的老行为）。"""
+def _remember_python(p: str, ver=None, fast=None, score=None) -> None:
+    """原子写入缓存（旧文本 + 共享记录）；失败静默（只读环境退回每次探测）。"""
     try:
         d = os.path.dirname(_PY_CACHE)
         if d:
@@ -225,6 +255,41 @@ def _remember_python(p: str) -> None:
             f.write(p)
         os.replace(tmp, _PY_CACHE)
     except OSError:
+        pass
+    _remember_shared(p, ver, fast, score)
+
+
+def _remember_shared(p: str, ver=None, fast=None, score=None) -> None:
+    """写共享运行时记录（供 JS 入口命中）；失败静默。"""
+    if os.environ.get("ARGO_NO_RUNTIME_CACHE", "").strip() == "1":
+        return
+    try:
+        path = _shared_runtime_cache_path()
+        d = os.path.dirname(path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        try:
+            mtime_ms = int(os.stat(p).st_mtime * 1000) if p else 0
+        except OSError:
+            mtime_ms = 0
+        rec = {
+            "schemaVersion": 1,
+            "exe": p,
+            "prefixArgs": [],
+            "version": list(ver) if ver else [],
+            "fast": list(fast) if fast else [],
+            "score": score if isinstance(score, (int, float)) else 0,
+            "source": "py",
+            "writer": "py",
+            "savedAt": int(time.time() * 1000),
+            "mtimeMs": mtime_ms,
+            "pkgVersion": "",
+        }
+        tmp = "%s.tmp.%d" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rec, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
         pass
 
 
@@ -327,7 +392,7 @@ def _pick_python() -> str:
         ("python3.exe", 0),
         ("python.exe", 0),
     ]
-    seen = set(); best_py = ""; best_score = -1
+    seen = set(); best_py = ""; best_score = -1; best_ver = None; best_fast = None
 
     for cand, bonus in raw_cands:
         if isinstance(cand, str):
@@ -349,13 +414,13 @@ def _pick_python() -> str:
             continue
         score = _score_python_profile(ver, fast, bonus=bonus)
         if score > best_score:
-            best_score = score; best_py = py
+            best_score = score; best_py = py; best_ver = ver; best_fast = fast
         if best_score >= _OPTIMAL_PY_SCORE:
             break
 
     if best_py:
         if not env_py:
-            _remember_python(best_py)
+            _remember_python(best_py, best_ver, best_fast, best_score)
         return best_py
     return sys.executable
 
@@ -430,18 +495,21 @@ def _clear_autostart_marker(root):
 def _daemon_autostart(root, py):
     """指针缺失/失效时后台拉起 daemon（fire-and-forget，不拖慢本次调用）。
 
-    2026-10-18 起改为**显式 opt-in**：只有 `ARGO_DAEMON=1` 才后台拉起，
-    `argo daemon start` 手动启动的实例照常服务。理由是本机实测的净收益
-    只有中位 33.5ms/笔（缓存命中 41 vs 75ms，网络查询 1–3s 时无感），
-    却要养 20–27MB 常驻进程、866 行生命周期代码与 bind/stale 竞态。
+    2026-12-09 方案 B 翻转默认：未设 ARGO_DAEMON 即自启；ARGO_DAEMON=0 与
+    ARGO_NO_DAEMON=1 紧急关闭（与上游 _daemon_run 的检查同口径，此处补纵深
+    防御）。此前 2026-10-18 为显式 opt-in（净收益中位 33.5ms/笔、常驻
+    20–27MB 的成本在 agent 高频循环下不成立——空白状态 clarify 实测
+    549.6ms→42.1ms 走 UDS 后降至毫秒级，见 a2f12616）。
     首次调用仍走冷路径，下一笔起享受快路径；失败静默（daemon 是加速器
-    不是依赖）；60s 节流防每次调用都拉一个；ARGO_NO_DAEMON=1 优先关闭。
+    不是依赖）；60s 节流防每次调用都拉一个；空闲 1800s 自退。
     py 必须是 _pick_python/_self_capable 判定的达标解释器（带 PyYAML、版本
     达标）——用当前解释器盲拉，会在「当前解释器不达标」的机器上起一个跑不动
     search 的 daemon：它每次 run 都以 exit 1 告终，而客户端对「已执行」的响应
     不回退（与冷路径 execv 升级解释器的行为不符）。
     """
-    if os.environ.get("ARGO_DAEMON", "").strip().lower() not in ("1", "true", "yes", "on"):
+    if os.environ.get("ARGO_DAEMON", "").strip().lower() in ("0", "false", "no", "off"):
+        return 1
+    if os.environ.get("ARGO_NO_DAEMON", "").strip().lower() in ("1", "true", "yes"):
         return 1
     if os.name == "nt":
         return 1  # Windows 无后台化，别拉（start 在前台阻塞）

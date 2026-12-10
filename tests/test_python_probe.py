@@ -220,7 +220,7 @@ class TestVenvInterpreter(unittest.TestCase):
 
         ns = self.ns
         ns["_cached_python"] = lambda: ""
-        ns["_remember_python"] = lambda p: None
+        ns["_remember_python"] = lambda p, ver=None, fast=None, score=None: None
         ns["_probe_python"] = lambda py, strict: (
             os.path.realpath(py) == os.path.realpath(venv_py))
         old_env = os.environ.pop("ARGO_PYTHON", None)
@@ -261,7 +261,7 @@ class TestProfileScoringAndSelection(unittest.TestCase):
         """即使系统 python3.14 达标（仅 PyYAML），带 fast 加速包的 .venv 必须胜出。"""
         ns = _load_entry_module()
         ns["_cached_python"] = lambda: ""
-        ns["_remember_python"] = lambda p: None
+        ns["_remember_python"] = lambda p, ver=None, fast=None, score=None: None
         ns["_venv_python"] = lambda: "/fake/argo/.venv/bin/python"
         ns["_managed_uv_venv_python"] = lambda: ""
         ns["_which_python"] = lambda name: (

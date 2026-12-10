@@ -37,6 +37,7 @@ function getDefaultCacheRoot(env = process.env, platform = process.platform) {
   const xdg = (env.XDG_CACHE_HOME || '').trim(); if (xdg) return path.join(xdg, 'unified-search'); return path.join(os.homedir(), '.cache', 'unified-search');
 }
 function getRuntimeCachePath(env = process.env, platform = process.platform) { return path.join(getDefaultCacheRoot(env, platform), '.argo_js_runtime.json'); }
+function getSharedRuntimeCachePath(env = process.env, platform = process.platform) { return path.join(getDefaultCacheRoot(env, platform), '.argo_runtime.json'); }
 function getManagedVenvPythonPath(env = process.env, platform = process.platform) {
   const root = path.join(getDefaultCacheRoot(env, platform), 'uv-venv'); return platform === 'win32'
     ? path.join(root, 'Scripts', 'python.exe')
@@ -102,6 +103,76 @@ function readValidCache(options) {
       cacheHit: true,
     };
   } catch (_) { return null; }
+}
+function readSharedCache(options) {
+  const { env, platform, pkgVersion, existsSync, statSync, readFileSync, now, } = options;
+  if (env.ARGO_NO_RUNTIME_CACHE === '1') return null;
+  const sharedPath = getSharedRuntimeCachePath(env, platform);
+  if (!existsSync(sharedPath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(sharedPath, 'utf8'));
+    if (!raw || raw.schemaVersion !== 1) return null;
+    // pkgVersion 为空=Python 写方记录，放行版本门禁（结构版本已把关）。
+    if (raw.pkgVersion && raw.pkgVersion !== pkgVersion) return null;
+    if (raw.platform && raw.platform !== platform) return null;
+    const cmd = typeof raw.exe === 'string' ? raw.exe : '';
+    const prefixArgs = Array.isArray(raw.prefixArgs) ? raw.prefixArgs : [];
+    if (!cmd && prefixArgs.length === 0) return null;
+    if (path.isAbsolute(cmd)) {
+      if (!existsSync(cmd)) return null;
+      if (typeof raw.mtimeMs === 'number' && statSync) {
+        const st = statSync(cmd);
+        if (!st || st.mtimeMs !== raw.mtimeMs) return null;
+      }
+    }
+    return {
+      ok: true,
+      command: cmd,
+      prefixArgs,
+      source: 'cache',
+      cachedSource: raw.source || 'path',
+      pyVersion: Array.isArray(raw.version) && raw.version.length >= 2 ? `${raw.version[0]}.${raw.version[1]}` : null,
+      tier: Array.isArray(raw.fast) && raw.fast.length > 0 ? 'fast' : 'core',
+      fastPackages: Array.isArray(raw.fast) ? raw.fast : [],
+      score: typeof raw.score === 'number' ? raw.score : 10,
+      cacheHit: true,
+    };
+  } catch (_) { return null; }
+}
+function writeSharedCache(record, options) {
+  const { env, platform, statSync, writeFileSync, mkdirSync, renameSync, now, } = options;
+  if (env.ARGO_NO_RUNTIME_CACHE === '1') return;
+  try {
+    const sharedPath = getSharedRuntimeCachePath(env, platform);
+    const isAbs = path.isAbsolute(record.command || '');
+    const payload = {
+      schemaVersion: 1,
+      exe: isAbs ? record.command : '',
+      prefixArgs: isAbs ? [] : (Array.isArray(record.prefixArgs) ? record.prefixArgs : []),
+      version: record.pyVersion ? record.pyVersion.split('.').map((n) => Number(n) || 0) : [],
+      fast: Array.isArray(record.fastPackages) ? record.fastPackages : [],
+      score: typeof record.score === 'number' ? record.score : 10,
+      source: record.source || 'path',
+      writer: 'js',
+      platform,
+      savedAt: now,
+      mtimeMs: 0,
+      pkgVersion: record.pkgVersion || '',
+    };
+    if (isAbs && statSync) {
+      try {
+        const st = statSync(record.command);
+        if (st && typeof st.mtimeMs === 'number') payload.mtimeMs = st.mtimeMs;
+      } catch (_) {
+      }
+    }
+    const dir = path.dirname(sharedPath);
+    if (mkdirSync) mkdirSync(dir, { recursive: true });
+    const tmp = `${sharedPath}.tmp.${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+    if (renameSync) renameSync(tmp, sharedPath);
+  } catch (_) {
+  }
 }
 function writeRuntimeCache(cachePath, record, options) {
   const { env, statSync, writeFileSync, mkdirSync, renameSync } = options;
@@ -257,6 +328,8 @@ function resolveRuntime(options = {}) {
     return { ok: true, command: venvPython, prefixArgs: [], source: 'venv', tier: 'venv', cacheHit: false };
   }
   if (cachePath) {
+    const shared = readSharedCache({env, platform, pkgVersion, existsSync, statSync, readFileSync, now,});
+    if (shared) return shared;
     const cached = readValidCache({env, platform, pkgVersion, cachePath, existsSync, statSync, readFileSync, now,});
     if (cached) return cached;
   }
@@ -315,6 +388,15 @@ function resolveRuntime(options = {}) {
         fastPackages: best.fastPackages,
         score: best.score,
       }, { env, statSync, writeFileSync, mkdirSync, renameSync, now });
+      writeSharedCache({
+        pkgVersion,
+        command: best.command,
+        prefixArgs: best.prefixArgs,
+        source: best.source,
+        pyVersion: best.pyVersion,
+        fastPackages: best.fastPackages,
+        score: best.score,
+      }, { env, platform, statSync, writeFileSync, mkdirSync, renameSync, now });
     }
     return best;
   }
@@ -427,6 +509,23 @@ function main() {
       score: runtime.score,
     }, {
       env,
+      statSync: fs.statSync,
+      writeFileSync: fs.writeFileSync,
+      mkdirSync: fs.mkdirSync,
+      renameSync: fs.renameSync,
+      now: Date.now(),
+    });
+    writeSharedCache({
+      pkgVersion: getPackageVersion(REPO_ROOT),
+      command: runtime.command,
+      prefixArgs: runtime.prefixArgs,
+      source: runtime.source,
+      pyVersion: runtime.pyVersion,
+      fastPackages: runtime.fastPackages,
+      score: runtime.score,
+    }, {
+      env,
+      platform: process.platform,
       statSync: fs.statSync,
       writeFileSync: fs.writeFileSync,
       mkdirSync: fs.mkdirSync,

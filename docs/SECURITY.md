@@ -45,7 +45,7 @@ Argo 面向终端与 AI Agent 提供公网搜索、网页抓取、深度研究�
 - **禁止 shell 拼接与最小环境变量**：CLI 引擎与 stdio MCP 连接器一律使用参数列表拉起子进程（`shell=False`），环境变量经 `build_child_env` 白名单过滤，不把宿主全部环境变量透传给第三方进程。
 - **工具单一白名单**：每个 `type: mcp` 源只能调用声明的那一个 `tool`，远端 payload 不 `eval`，上游返回 `isError` 时直接 fail-visible 不伪造条目。
 - **登录态检索硬隔离**：`argo ego-search` 默认关闭，且结果标记 `cache_eligible=false`，严禁写入公共 `SearchCache`，防止个人账号下的私密内容污染公共缓存。
-- **高权限默认关闭**：`ARGO_ALLOW_RECOMPUTE`（子进程复算）、`ARGO_ALLOW_PRIVATE_URLS`（私网放行）、`ARGO_DAEMON`（后台守护）均默认关闭。
+- **高权限默认关闭**：`ARGO_ALLOW_RECOMPUTE`（子进程复算）、`ARGO_ALLOW_PRIVATE_URLS`（私网放行）均默认关闭。`ARGO_DAEMON`（后台守护加速进程）自 2026-12-09 方案 B 起默认开（`ARGO_NO_DAEMON=1` 紧急关闭），它只是常驻加速器不执行特权操作，失败一律回退冷路径。
 
 ### 5. 自定义外置源与跨客户端接入安全
 
