@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""seek_fts — seek 内容搜索的 FTS5 持久倒排索引（opt-in，ARGO_LOCAL_FTS=1）。"""
+"""seek_fts — FTS5 持久倒排索引；查询快路已下线，仅供多跳复用常量与 helper。"""
 from __future__ import annotations
 import json
 import os
@@ -111,12 +111,9 @@ def _build_match_query(keyword: str, max_terms: int = 16):
             out.append(f'"{part}"*')
     return " ".join(out)
 
-def _truthy(v: str) -> bool:
-    return v.strip().lower() in ("1", "true", "yes", "on")
-
 def enabled() -> bool:
-    """总开关：ARGO_LOCAL_FTS=1 才启用（对齐 ARGO_LOCAL_IMAGE 的 opt-in 先例）。"""
-    return _truthy(os.environ.get("ARGO_LOCAL_FTS", ""))
+    """查询快路已下线：恒 False。常量与 helper 仍供 seek_multihop 复用。"""
+    return False
 
 def index_db_path() -> Path:
     """索引库路径：ARGO_STATE_DIR 优先（与 argo 状态同域），否则历史默认目录。"""

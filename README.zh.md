@@ -276,47 +276,47 @@ v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强
 
 ### v2.24.0: 缓存与冷启动更快，隔离源退出自动组合，可在仓库外接入自己的源。
 
-详见 [docs/RELEASE_NOTES_v2.24.0.md](docs/RELEASE_NOTES_v2.24.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.24.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.23.0: 抓取按全文评分并隔离窗口外注入，行业研究两端输出同一份离线报告，fast 档缩短尾等待。
 
-详见 [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.23.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.22.0: 默认开启零额外网络开销的双遍对比重排、搜索结果接入 fail-closed 内容安全门禁与句级语境降级、多轨深度研究补齐引用句绑定与来源独立性双门禁，并收口熔断
 
-详见 [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.22.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.21.0: 预算闸全链路收口、学术与医学域默认开启语料级 BM25、研究包按问法分阶段早停，并补齐 Official MCP Registry 发布所需元数据与 DSH 插
 
-详见 [docs/RELEASE_NOTES_v2.21.0.md](docs/RELEASE_NOTES_v2.21.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.21.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.20.0: 本版零新增数据源，重心从能力扩张转向底层的可用性与可靠性，并确立「如实上报」原则——截断、失败、空结果必须如实标注，不再静默降级。
 
-详见 [docs/RELEASE_NOTES_v2.20.0.md](docs/RELEASE_NOTES_v2.20.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.20.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.19.0: Agent 紧凑 YAML 输出（体积再降 40%+）+ 零依赖本地代码检索精度与一跳效率跃升 + 本地表格 SQL 分析 + 热榜与 DSH 插件稳定性加固。
 
-详见 [docs/RELEASE_NOTES_v2.19.0.md](docs/RELEASE_NOTES_v2.19.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.19.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.18.0：Agent 入口与统一抓取分发 + 社区 4 项 PR（#52–#55）
 
-详见 [docs/RELEASE_NOTES_v2.18.0.md](docs/RELEASE_NOTES_v2.18.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.18.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.17.0：查询原生下推 + 登录态与证据锚定 + 工作台每日热榜与门禁收口
 
-详见 [docs/RELEASE_NOTES_v2.17.0.md](docs/RELEASE_NOTES_v2.17.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.17.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.16.0：DSH 搜索工作台 + 直调四阶段管线 + 信源与并发收敛
 
-详见 [docs/RELEASE_NOTES_v2.16.0.md](docs/RELEASE_NOTES_v2.16.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.16.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.15.0：知乎全链 + 证据层权威透传 + MCP 连接器
 
-详见 [docs/RELEASE_NOTES_v2.15.0.md](docs/RELEASE_NOTES_v2.15.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.15.0](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.14.1：信源架构精简 + MCP 3+1 收敛 + 安全脱敏
 
-详见 [docs/RELEASE_NOTES_v2.14.1.md](docs/RELEASE_NOTES_v2.14.1.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [v2.14.1](docs/CHANGELOG.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 </details>
 

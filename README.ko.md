@@ -128,47 +128,47 @@ See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHA
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 
-See [docs/RELEASE_NOTES_v2.24.0.md](docs/RELEASE_NOTES_v2.24.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.24.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
 
-See [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.23.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
 
-See [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.22.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
 
-See [docs/RELEASE_NOTES_v2.21.0.md](docs/RELEASE_NOTES_v2.21.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.21.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.20.0: **Reliability over expansion: zero new sources, honest reporting end to end** — 
 
-See [docs/RELEASE_NOTES_v2.20.0.md](docs/RELEASE_NOTES_v2.20.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.20.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.19.0: **What's New**:
 
-See [docs/RELEASE_NOTES_v2.19.0.md](docs/RELEASE_NOTES_v2.19.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.19.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.18.0: Agent 진입점 + 통합 `fetch_dispatch` + 커뮤니티 PR (#52–#55)
 
-자세한 내용은 [docs/RELEASE_NOTES_v2.18.0.md](docs/RELEASE_NOTES_v2.18.0.md)를 참고하세요.
+자세한 내용은 [v2.18.0](docs/CHANGELOG.md)를 참고하세요.
 
 ### v2.17.0: 쿼리 네이티브 푸시다운 + 인증·근거 강화 + Workbench 일일 핫토픽
 
-자세한 내용은 [docs/RELEASE_NOTES_v2.17.0.md](docs/RELEASE_NOTES_v2.17.0.md)를 참고하세요.
+자세한 내용은 [v2.17.0](docs/CHANGELOG.md)를 참고하세요.
 
 ### v2.16.0: Argo Workbench UI + CLI 4단계 검증 + 소스·동시성 강화
 
-자세한 내용은 [docs/RELEASE_NOTES_v2.16.0.md](docs/RELEASE_NOTES_v2.16.0.md)를 참고하세요.
+자세한 내용은 [v2.16.0](docs/CHANGELOG.md)를 참고하세요.
 
 ### v2.15.0: Zhihu 전체 체인 + 증거 레이어 권위 전달 + MCP 커넥터
 
-자세한 내용은 [docs/RELEASE_NOTES_v2.15.0.md](docs/RELEASE_NOTES_v2.15.0.md)를 참고하세요.
+자세한 내용은 [v2.15.0](docs/CHANGELOG.md)를 참고하세요.
 
 ### v2.14.1: 아키텍처 슬리밍 + MCP 3+1 도구 + 보안 마스킹
 
-자세한 내용은 [docs/RELEASE_NOTES_v2.14.1.md](docs/RELEASE_NOTES_v2.14.1.md)를 참고하세요.
+자세한 내용은 [v2.14.1](docs/CHANGELOG.md)를 참고하세요.
 
 </details>
 

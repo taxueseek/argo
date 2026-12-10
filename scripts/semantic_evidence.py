@@ -9,10 +9,9 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 logger = logging.getLogger("unified_search.semantic_evidence")
-DEFAULT_ENDPOINT = "https://classifier.dev"
 DEFAULT_TIMEOUT_S = 5.0
 DEFAULT_TRANSPORT = "gemini"
-VALID_TRANSPORTS = ("gemini", "jev", "subq", "classify")
+VALID_TRANSPORTS = ("gemini", "jev", "subq")
 DEFAULT_GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
 DEFAULT_GEMINI_MODEL = "gemini-decision-1"
 GEMINI_KEY_ENV = ("ARGO_GEMINI_API_KEY", "GEMINI_API_KEY")
@@ -141,9 +140,6 @@ def enabled() -> bool:
     if isinstance(cfg_val, str) and cfg_val.strip().lower() == "auto": return _has_any_semantic_key()
     return bool(cfg_val)
 
-def _endpoint() -> str:
-    return str(_config().get("endpoint") or DEFAULT_ENDPOINT).rstrip("/")
-
 def _timeout() -> float:
     try:
         return float(_config().get("timeout_s") or DEFAULT_TIMEOUT_S)
@@ -180,11 +176,11 @@ def _gemini_model() -> str:
     return str(_config().get("gemini_model") or DEFAULT_GEMINI_MODEL)
 
 def _transport() -> str:
-    """通道选择：`gemini`（默认）、`jev`、`subq`（SubQ Snap）或 `classify`。"""
+    """通道选择：`gemini`（默认）、`jev` 或 `subq`（SubQ Snap）。"""
     declared = str(_config().get("transport") or "").strip().lower(); return declared if declared in VALID_TRANSPORTS else DEFAULT_TRANSPORT
 
 def _jev_endpoint() -> str:
-    """JEV 端点：**独立于 classify 通道的 endpoint 字段**。"""
+    """JEV 端点：通道独立字段，不与 gemini/subq 通道共用端点。"""
     return str(_config().get("jev_endpoint") or DEFAULT_JEV_ENDPOINT).rstrip("/")
 
 def _subq_endpoint() -> str:
@@ -356,8 +352,7 @@ def _classify_gemini(texts: list[str], labels: tuple[str, ...] | list[str], *,
 def classify(texts: list[str], labels: tuple[str, ...] | list[str], *,
              instructions: str | None = None,
              criteria: dict[str, str] | None = None,
-             timeout: float | None = None,
-             tier: str | None = None) -> Optional[list[dict[str, Any]]]:
+             timeout: float | None = None) -> Optional[list[dict[str, Any]]]:
     """一次批量远程语义分类。任何异常/非 200/条数不匹配 → None。"""
     if not texts or len(labels) < 2: return None
     keep = [(i, t) for i, t in enumerate(texts) if (t or "").strip()]
@@ -381,24 +376,7 @@ def classify(texts: list[str], labels: tuple[str, ...] | list[str], *,
         if res is not None: return res
         return _classify_jev(texts, labels, instructions=instructions,
                              criteria=criteria, keep=keep, timeout=to)
-    body: dict[str, Any] = {"labels": [str(x) for x in labels], "inputs": [t[:MAX_TEXT_CHARS] for _i, t in keep], "tier": tier or str(_config().get("tier") or "fast")}
-    if instructions: body["instructions"] = instructions
-    try:
-        from http_client import HttpClient
-        resp = HttpClient(timeout=to, max_retries=1, jitter=False).post(_endpoint(), body, extra_headers={"Content-Type": "application/json"})
-        if resp.get("status") != 200:
-            logger.debug(f"语义分类非 200: {resp.get('status')} {resp.get('error')}")
-            return None
-        data = json.loads(resp.get("text") or "{}"); results = data.get("results")
-        if not isinstance(results, list) or len(results) != len(keep):
-            logger.debug("语义分类返回条数与输入不匹配，按失败处理"); return None
-    except Exception as e:  # fail-open：语义层任何问题都不阻断核验
-        logger.debug(f"语义分类失败: {type(e).__name__}")
-        return None
-    out: list[Optional[dict[str, Any]]] = [None] * len(texts)
-    for (idx, _t), r in zip(keep, results):
-        if isinstance(r, dict): out[idx] = r
-    return out  # type: ignore[return-value]
+    return None  # 防御：三块已覆盖 _transport() 的全部返回值，未知通道不进入远程调用
 
 def _prepare_usable_texts(items: list[dict[str, Any]], *, require_text: bool = True) -> tuple[list[dict[str, Any]], list[str]]:
     """过滤非本地目标并拼装截断文本，统一三路语义评估的前置隔离逻辑。"""

@@ -61,27 +61,20 @@ class TestSummarizeDispatch:
 
 
 class TestGeneralFallbackLead:
+    """LEAD 逃生门：指向池内引擎时钉住池序（STATIC/LEGACY 两门已删，2026-12-09）。
+
+    配置池序为 anysearch → local_bing → octen（config.yaml general_fallback）。
+    """
+
     ENABLED = {"octen", "anysearch", "local_bing", "local_search"}
 
-    def test_static_escape_hatch_keeps_legacy_order(self, monkeypatch):
-        """ARGO_GENERAL_FALLBACK_STATIC=1 必须逐位回到 2026-10-26 之前的顺序。
-
-        默认路径已改为按实测先验排序；静态臂保留，A/B 与线上回滚都要能
-        复现旧行为。旧用例断言的正是这条逃生门，不是默认策略。
-        """
-        monkeypatch.setenv("ARGO_GENERAL_FALLBACK_STATIC", "1")
-        monkeypatch.delenv("ARGO_GENERAL_FALLBACK_LEAD", raising=False)
-        monkeypatch.delenv("ARGO_GENERAL_FALLBACK_LEGACY", raising=False)
-        assert _general_fallback(self.ENABLED)[:2] == ["octen", "anysearch"]
-
     def test_lead_override_moves_named_engine_first(self, monkeypatch):
-        monkeypatch.setenv("ARGO_GENERAL_FALLBACK_STATIC", "1")
         monkeypatch.setenv("ARGO_GENERAL_FALLBACK_LEAD", "anysearch")
-        monkeypatch.delenv("ARGO_GENERAL_FALLBACK_LEGACY", raising=False)
-        assert _general_fallback(self.ENABLED)[:2] == ["anysearch", "octen"]
+        assert _general_fallback(self.ENABLED)[:2] == ["anysearch", "local_bing"]
 
     def test_unknown_override_is_ignored(self, monkeypatch):
-        monkeypatch.setenv("ARGO_GENERAL_FALLBACK_STATIC", "1")
+        """未知 LEAD 被忽略：走配置池序，不钉住。"""
         monkeypatch.setenv("ARGO_GENERAL_FALLBACK_LEAD", "not_an_engine")
-        monkeypatch.delenv("ARGO_GENERAL_FALLBACK_LEGACY", raising=False)
-        assert _general_fallback(self.ENABLED)[:2] == ["octen", "anysearch"]
+        result = _general_fallback(self.ENABLED)
+        assert "not_an_engine" not in result
+        assert set(result) <= self.ENABLED

@@ -25,12 +25,6 @@ def general_kwargs(features: dict | None, mode: str, depth: str, context: str) -
     """通用选源需要的上下文参数（路由三条分支共用一个样板）。"""
     feats = features or {}; lang = str(feats.get("lang_override") or feats.get("effective_lang") or feats.get("primary_lang") or "")
     return {"mode": mode, "depth": depth, "context": context, "lang": lang, "intents": tuple(feats.get("intents") or ())}
-def _env_flag(name: str, default: bool = False) -> bool:
-    try:
-        from engine_env import env_flag
-        return bool(env_flag(name, default=default))
-    except Exception:
-        return default
 def _get_env(name: str, default: str = "") -> str:
     try:
         from engine_env import get_env
@@ -38,12 +32,16 @@ def _get_env(name: str, default: str = "") -> str:
     except Exception:
         return os.environ.get(name, default)
 def general_order() -> tuple[list[str], bool]:
-    """原始候选顺序 + 是否被逃生门钉住（排序在 ranked_general）。"""
-    static_fallback = _static_fallback(); static = _env_flag("ARGO_GENERAL_FALLBACK_STATIC"); order = (list(static_fallback) if static else (configured_general_pool() or list(static_fallback)))
+    """原始候选顺序 + 是否被 LEAD 逃生门钉住（排序在 ranked_general）。
+
+    历史 STATIC/LEGACY 两门已删（2026-12-09，方案 A 收口）：兜底链恒为
+    配置池（或静态元组回退）→ source_selection 实测排序，仅 LEAD 指向池内
+    引擎时钉住池序。环境残留旧值被静默忽略。
+    """
+    static_fallback = _static_fallback(); order = configured_general_pool() or list(static_fallback)
     lead_override = _get_env("ARGO_GENERAL_FALLBACK_LEAD").strip(); pinned = bool(lead_override and lead_override in order)
     if pinned: order = [lead_override] + [e for e in order if e != lead_override]
-    if _env_flag("ARGO_GENERAL_FALLBACK_LEGACY"): order = [e for e in order if e != "octen"]; pinned = True
-    return order, (static or pinned)
+    return order, pinned
 def ranked_general(enabled: set[str], *, mode: str = "auto", depth: str = "fast", context: str = "search", lang: str = "", intents: tuple[str, ...] | list[str] | None = None, score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None) -> list[str]:
     """通用候选池的当前排序（`_general_fallback` 与 `tfidf_lead_combo` 共用）。"""
     order, pinned = general_order()

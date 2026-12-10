@@ -128,47 +128,47 @@ See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHA
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 
-See [docs/RELEASE_NOTES_v2.24.0.md](docs/RELEASE_NOTES_v2.24.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.24.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
 
-See [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.23.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
 
-See [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.22.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
 
-See [docs/RELEASE_NOTES_v2.21.0.md](docs/RELEASE_NOTES_v2.21.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.21.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.20.0: **Reliability over expansion: zero new sources, honest reporting end to end** — 
 
-See [docs/RELEASE_NOTES_v2.20.0.md](docs/RELEASE_NOTES_v2.20.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.20.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.19.0: **What's New**:
 
-See [docs/RELEASE_NOTES_v2.19.0.md](docs/RELEASE_NOTES_v2.19.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.19.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.18.0：Agent エントリー統一 + `fetch_dispatch` + コミュニティ PR（#52–#55）
 
-詳細は [docs/RELEASE_NOTES_v2.18.0.md](docs/RELEASE_NOTES_v2.18.0.md) をご参照ください。
+詳細は [v2.18.0](docs/CHANGELOG.md) をご参照ください。
 
 ### v2.17.0：クエリネイティブ下押し + 認証・根拠強化 + Workbench デイリーホットトピック
 
-詳細は [docs/RELEASE_NOTES_v2.17.0.md](docs/RELEASE_NOTES_v2.17.0.md) をご参照ください。
+詳細は [v2.17.0](docs/CHANGELOG.md) をご参照ください。
 
 ### v2.16.0：Argo Workbench UI + CLI 4段階検証 + ソース・並行制御強化
 
-詳細は [docs/RELEASE_NOTES_v2.16.0.md](docs/RELEASE_NOTES_v2.16.0.md) をご参照ください。
+詳細は [v2.16.0](docs/CHANGELOG.md) をご参照ください。
 
 ### v2.15.0：Zhihu フルチェーン + 証拠レイヤー権威透過 + MCP コネクタ
 
-詳細は [docs/RELEASE_NOTES_v2.15.0.md](docs/RELEASE_NOTES_v2.15.0.md) をご参照ください。
+詳細は [v2.15.0](docs/CHANGELOG.md) をご参照ください。
 
 ### v2.14.1：アーキテクチャのスリム化 + MCP 3+1 ツール + セキュリティ編集
 
-詳細は [docs/RELEASE_NOTES_v2.14.1.md](docs/RELEASE_NOTES_v2.14.1.md) をご参照ください。
+詳細は [v2.14.1](docs/CHANGELOG.md) をご参照ください。
 
 </details>
 

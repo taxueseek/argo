@@ -44,8 +44,7 @@ def _route_state_fingerprint() -> str:
         from engine_env import get_env as _get_env
     except Exception:
         _get_env = lambda k, d="": os.environ.get(k, d)  # noqa: E731
-    parts.append("lead=" + (_get_env("ARGO_GENERAL_FALLBACK_LEAD") or "")); parts.append("legacy=" + (_get_env("ARGO_GENERAL_FALLBACK_LEGACY") or ""))
-    parts.append("static=" + (_get_env("ARGO_GENERAL_FALLBACK_STATIC") or "")); parts.append("hedge_defer=" + (_get_env("ARGO_PAID_HEDGE_DEFER") or "")); parts.append("paid=" + (_get_env("ARGO_PAID_SEARCH") or ""))
+    parts.append("lead=" + (_get_env("ARGO_GENERAL_FALLBACK_LEAD") or "")); parts.append("hedge_defer=" + (_get_env("ARGO_PAID_HEDGE_DEFER") or "")); parts.append("paid=" + (_get_env("ARGO_PAID_SEARCH") or ""))
     try:
         from budget import budget_signature
         parts.append(f"bgt={budget_signature()!r}")

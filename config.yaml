@@ -2265,13 +2265,12 @@ execution:
 semantic_evidence:
   enabled: auto
   # 通道：gemini（Google Gemini Decision 1，默认首选）| jev（TypeSafe System One，备用）
-  # | subq（SubQ Snap 1.2，备用）| classify（classifier.dev）。
+  # | subq（SubQ Snap 1.2，备用）。
   # gemini 未配 key 或失败时按 transport 声明的顺序降级，再由上层按 allow_heuristic
   # 决定是否兜底本地启发式。
   transport: gemini
-  # JEV 端点与模型。**独立于下方 endpoint 字段**——两个通道的请求体形状不同
-  # （JEV 是 state+questions，classify 是 inputs+labels），共用一个 endpoint 会
-  # 把 System One 的体发到 classifier.dev，拿回指向错误方向的 401。
+  # JEV 端点与模型。通道独立字段，请求体为 state+questions，不与
+  # gemini/subq 通道的端点共用。
   jev_endpoint: "https://api.typesafe.ai/v1/systemone"
   jev_model: "jev-latest"
   # SubQ Snap 端点与模型（2026-12-03 接入）。形状与 JEV 同为 state+questions，
@@ -2281,20 +2280,11 @@ semantic_evidence:
   # 无关条目置信度 0.998/1.0/0.979（三通道一致），单条延迟 0.65-1.07s。
   subq_endpoint: "https://api.subq.ai/v1/systemone"
   subq_model: "subq-snap-1.2"
-  # classify 通道（classifier.dev）的端点；JEV 与 subq 通道都不读它。
-  # **需付费 workspace key，本机未配 → 该通道当前不可用**：匿名路径自
-  # 2026-10-22 起回 403 `proxy_requires_payment`（见 semantic_evidence.py
-  # 顶部说明）。保留为不依赖 gemini/jev/subq 三家账号的退路，配 key 即恢复。
-  # 不要设为 transport 默认或降级目标：没 key 时每次先烧一次 403 才降级。
-  endpoint: "https://classifier.dev"
   # 单次请求的超时（秒）。服务不可达时核验链路最多多等这么久，然后静默降级。
   # 这是**每条正文**的超时（每条一个请求，并发 4）；整批另有硬截止
   # DEFAULT_JEV_DEADLINE_S（semantic_evidence.py，实测 p95 约 1.2s），
   # 防止单条卡死拖住整批。调大这里只放宽单条，不会放宽整批。
   timeout_s: 5
-  # fast：决策模型一次往返；smart：低置信度条目转推理模型复核（慢，配额小 10 倍）。
-  # 仅 classify 通道认这个字段。
-  tier: fast
 
 # ── 网络出口调度（issue #13，2026-09-14）────────────────────────────────
 # 解析优先级：rules 域名命中 > ARGO_PROXY 环境变量 > 本段 url > 标准环境变量

@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 157 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 152 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（48）
+### 能力开关（46）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -58,9 +58,7 @@
 | `ARGO_VIDEO_ASR_CMD` | 视频语音转写兜底命令模板（无字幕时调用） | 默认空，含 {url} 或自动追加 URL；shlex.split 执行 |
 | `ARGO_WOLFRAM_APPID` | WolframAlpha 知识计算引擎的 AppID | 缺省则跳过该引擎 |
 | `ARGO_XHS_TIMEOUT` | 小红书平台抓取请求超时上限（秒） | 默认 3.0s；慢网调试时可调大 |
-| `ARGO_LOCAL_FTS` | local-seek 内容搜索的 FTS5 持久倒排索引 | 默认关；=1 启用（索引曾建到 963MB 后删除，未设时查询走 rg 约 0.6-0.7s/次） |
 | `ARGO_SEEK_CONTENT_RERANK` | local-seek 池内内容重排（按查询词切分后的深行评分） | 默认开；=0 关闭并退回 (路径, 行号) 基准序 |
-| `ARGO_SEEK_FRECENCY` | local-seek 频次新近度排序 | 默认关；=1 启用（开启后排序不再确定性，local-seek 的排序契约是确定性，故默认关） |
 | `ARGO_SEEK_GRAPH_PAGERANK` | local-seek 图排序（PageRank）加分 | 默认开；=0 关闭 |
 
 ### API 密钥（值放 ~/.config/argo/env）（34）
@@ -102,13 +100,11 @@
 | `ARGO_SCIVERSE_API_TOKEN` | SciVerse 学术检索凭据（裸名 `SCIVERSE_API_TOKEN` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 
-### 行为调参（44）
+### 行为调参（42）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
 | `ARGO_ADAPTIVE_GRACE` | 对冲宽限窗按主引擎历史 P75 自适应收窄（只缩不放） | 默认开；=0 关闭（回固定 base 窗，作消融对照）。v2 冻结期 A/B 曾判未证实收益，c52b7d4 起转默认启用 |
-| `ARGO_GENERAL_FALLBACK_STATIC` | 通用兜底链完全回到静态元组顺序（不参与实测排序） | 默认关；=1 开启。用于逐位复现 2026-10-26 之前的行为，或 A/B 固定静态臂 |
-| `ARGO_GENERAL_FALLBACK_LEGACY` | 静态顺序并去掉 octen（anysearch → local_bing） | 默认关；=1 开启，且会钉住顺序（不再动态排序）。2026-10-17 交错 A/B：octen 第二顺位在 anysearch 抖动窗口把 p90 3273→1614ms、max 6266→1928ms、错误 9→0 |
 | `ARGO_GENERAL_FALLBACK_LEAD` | 通用兜底链领队覆盖（传引擎名，提到首位） | 默认空=按 `source_selection` 实测先验排序；=anysearch 复现旧顺位。会钉住顺序，用于交错 A/B |
 | `ARGO_PAID_SEARCH` | 付费搜索对冲开关 | 默认 `auto`：在 english_tech / intl_news_flash / global_event 的付费位插入 DeepSeek（预算用完回落 TinyFish）；`off` 关闭。见 `scripts/paid_policy.py` |
 | `ARGO_PAID_HEDGE_DEFER` | english_tech 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=常驻第二位（2026-10-26 四臂实测：p50 打平，均值 967 vs 1246ms、权威覆盖 0.83 vs 0.50）；=1 省 75% DeepSeek 调用，适合预算紧张。新闻域始终第二位 |
@@ -151,7 +147,7 @@
 | `ARGO_UV_BOOTSTRAP_TIMEOUT_MS` | `bin/argo.js` 通过 `uv` 创建虚拟环境与安装 `core` 依赖的超时（毫秒） | 默认 45000；超时后回落兼容环境并写入 24h 冷却 |
 | `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
 
-### 路径与数据位置（15）
+### 路径与数据位置（14）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -169,7 +165,6 @@
 | `ARGO_TEMPLATES_FILE` | 用户查询模板注册表路径覆盖 | 默认 ~/.config/argo/query-templates.yaml（见 query-templates.md） |
 | `ARGO_USAGE_LOG_DIR` | 本地使用日志（JSONL 流）存放目录 | 默认 <状态目录>/usage_log/ |
 | `ARGO_CACHE_DIR` | local-seek 多跳检索的缓存目录 | 默认 `$XDG_CACHE_HOME/argo/local_seek_multihop`，否则 `~/.cache/argo/local_seek_multihop` |
-| `ARGO_SEEK_FRECENCY_DB` | local-seek 频次新近度状态文件路径 | 默认 `~/.cache/local-seek/frecency.json`；仅 `ARGO_SEEK_FRECENCY=1` 时有意义 |
 
 ### MCP 运行配置（6）
 

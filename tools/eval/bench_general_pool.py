@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""bench_general_pool.py — 通用层选源的 static/dynamic 交错对拍。
+"""bench_general_pool.py — 通用层选源的静态池序/实测排序交错对拍。
 
 用途：`source_selection.GENERAL_PRIORS` 的先验不是拍脑袋写的，重测/改表
 前后用这个脚本给出同一网络时刻的两臂读数。两臂各自使用**独立的隔离状态
-目录**，并关闭路由缓存——否则静态臂先跑会把 decision 缓存给动态臂，
+目录**，并关闭路由缓存——否则先跑的一臂会把 decision 缓存给另一臂，
 两臂读到同一组合，A/B 变成自欺（2026-10-26 实测踩中）。
 
-    python3 scripts/bench_general_pool.py --rounds 2
-    python3 scripts/bench_general_pool.py --queries "git commit,上海 地铁 线路图" --json
+静态臂（ARGO_GENERAL_FALLBACK_STATIC）已于 2026-12-09 删除；本脚本改为
+以 LEAD 钉住的池序作为「静态臂」近似（LEAD=anysearch），与不设 LEAD 的
+实测排序臂对拍。两臂同为当前生产代码，仅 LEAD 一项 env 不同。
+
+    python3 tools/eval/bench_general_pool.py --rounds 2
+    python3 tools/eval/bench_general_pool.py --queries "git commit,上海 地铁 线路图" --json
 
 输出：每条查询的墙钟、结果数、词面相关代理（query_signals.result_relevance）
 与贡献引擎；末尾给两臂的 p50/mean/相关均值。词面相关只是代理，不等于内容
@@ -41,15 +45,13 @@ DEFAULT_QUERIES = [
 ]
 
 
-def _run(argo: str, query: str, static: bool, state_dir: str,
+def _run(argo: str, query: str, pinned: bool, state_dir: str,
          timeout: float) -> dict:
     env = dict(os.environ, ARGO_USAGE_LOG="0", ARGO_ROUTE_CACHE="0",
                ARGO_STATE_DIR=state_dir)
-    for key in ("ARGO_GENERAL_FALLBACK_STATIC", "ARGO_GENERAL_FALLBACK_LEAD",
-                "ARGO_GENERAL_FALLBACK_LEGACY"):
-        env.pop(key, None)
-    if static:
-        env["ARGO_GENERAL_FALLBACK_STATIC"] = "1"
+    env.pop("ARGO_GENERAL_FALLBACK_LEAD", None)
+    if pinned:
+        env["ARGO_GENERAL_FALLBACK_LEAD"] = "anysearch"
     started = time.perf_counter()
     try:
         proc = subprocess.run(
@@ -91,7 +93,7 @@ def _summary(rows: list[dict]) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="通用层选源 static/dynamic 对拍")
+    parser = argparse.ArgumentParser(description="通用层选源 LEAD 钉序/实测排序对拍")
     parser.add_argument("--queries", help="逗号分隔；默认 8 条混合中英查询")
     parser.add_argument("--rounds", type=int, default=2,
                         help="每臂轮数；两轮交错臂顺序，抵消网络漂移")
@@ -103,7 +105,7 @@ def main() -> int:
     queries = ([q.strip() for q in args.queries.split(",") if q.strip()]
                if args.queries else DEFAULT_QUERIES)
     root = tempfile.mkdtemp(prefix="argo-bench-gp-")
-    state = {"static": os.path.join(root, "static"),
+    state = {"pinned": os.path.join(root, "pinned"),
              "dynamic": os.path.join(root, "dynamic")}
     for path in state.values():
         os.makedirs(path, exist_ok=True)
@@ -112,9 +114,9 @@ def main() -> int:
     for rnd in range(max(1, args.rounds)):
         for query in queries:
             order = [True, False] if rnd % 2 == 0 else [False, True]
-            for static in order:
-                arm = "static" if static else "dynamic"
-                reading = _run(args.argo, query, static, state[arm], args.timeout)
+            for pinned in order:
+                arm = "pinned" if pinned else "dynamic"
+                reading = _run(args.argo, query, pinned, state[arm], args.timeout)
                 reading.update(query=query, arm=arm, round=rnd)
                 rows.append(reading)
                 if not args.json:
@@ -127,7 +129,7 @@ def main() -> int:
         "state_root": root,
         "queries": queries,
         "rounds": max(1, args.rounds),
-        "static": _summary([r for r in rows if r["arm"] == "static"]),
+        "pinned": _summary([r for r in rows if r["arm"] == "pinned"]),
         "dynamic": _summary([r for r in rows if r["arm"] == "dynamic"]),
         "rows": rows,
     }
@@ -136,7 +138,7 @@ def main() -> int:
         print(json.dumps(report, ensure_ascii=False))
     else:
         print("\n=== summary ===")
-        for arm in ("static", "dynamic"):
+        for arm in ("pinned", "dynamic"):
             print(arm, report[arm])
     return 0
 

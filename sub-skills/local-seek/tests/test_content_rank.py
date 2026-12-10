@@ -82,26 +82,4 @@ class TestSymbolSearch(unittest.TestCase):
         with patch.object(s, "run") as mock_run:
             mock_run.return_value = unittest.mock.MagicMock(returncode=0, stdout="a.py:1:fn foo()\n", stderr="")
             s.rg_search(["foo"], Path("."), [], [], 0, False, 10, fixed=True, symbol=True); called_cmd = mock_run.call_args[0][0]; self.assertIn("-w", called_cmd, "symbol=True 时 rg 命令必须包含 -w 参数")
-class TestFrecencyWiring(unittest.TestCase):
-    """frecency 默认关闭：不启用时不产生任何行为差异。"""
-    def test_disabled_by_default(self):
-        import os
-        old = os.environ.pop("ARGO_SEEK_FRECENCY", None)
-        try:
-            import seek_frecency
-            self.assertFalse(seek_frecency.enabled()); self.assertEqual(seek_frecency.boost("/any/path"), 0.0)
-        finally:
-            if old is not None: os.environ["ARGO_SEEK_FRECENCY"] = old
-    def test_boost_and_record_roundtrip(self):
-        import os, tempfile
-        old_flag = os.environ.pop("ARGO_SEEK_FRECENCY", None); old_db = os.environ.pop("ARGO_SEEK_FRECENCY_DB", None)
-        with tempfile.TemporaryDirectory() as td:
-            os.environ["ARGO_SEEK_FRECENCY"] = "1"; os.environ["ARGO_SEEK_FRECENCY_DB"] = str(Path(td) / "f.json")
-            try:
-                import seek_frecency
-                seek_frecency.record(["/a/b.py", "/c/d.py"]); self.assertGreater(seek_frecency.boost("/a/b.py"), 0.0); self.assertEqual(seek_frecency.boost("/z/missing.py"), 0.0)
-            finally:
-                os.environ.pop("ARGO_SEEK_FRECENCY", None); os.environ.pop("ARGO_SEEK_FRECENCY_DB", None)
-                if old_flag is not None: os.environ["ARGO_SEEK_FRECENCY"] = old_flag
-                if old_db is not None: os.environ["ARGO_SEEK_FRECENCY_DB"] = old_db
 if __name__ == "__main__": unittest.main()

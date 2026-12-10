@@ -19,22 +19,10 @@ if str(_SCRIPTS) not in sys.path:
 class TestGeneralFreeSingleSource(unittest.TestCase):
     """P1-3：通用免费源清单唯一来源。
 
-    2026-10-26 起默认路径按实测先验排序；本类守的是**静态逃生门**
-    （ARGO_GENERAL_FALLBACK_STATIC=1）仍能逐位回到旧顺序。默认策略
-    另由 TestGeneralFallbackConfigPool 与 test_source_selection_1026 覆盖。
+    STATIC 逃生门已删（2026-12-09）；本类改为守恒约：recovery 与本文件
+    共用同一常量、通用源全在启用集时兜底输出是其子集且 local_search 殿后。
+    静态元组序本身不再被断言（默认走配置池 + 实测排序）。
     """
-
-    def setUp(self):
-        import os
-        self._old_static = os.environ.get("ARGO_GENERAL_FALLBACK_STATIC")
-        os.environ["ARGO_GENERAL_FALLBACK_STATIC"] = "1"
-
-    def tearDown(self):
-        import os
-        if self._old_static is None:
-            os.environ.pop("ARGO_GENERAL_FALLBACK_STATIC", None)
-        else:
-            os.environ["ARGO_GENERAL_FALLBACK_STATIC"] = self._old_static
 
     def test_recovery_uses_shared_constant(self):
         from engine_policy import GENERAL_FREE_FALLBACK
@@ -44,15 +32,12 @@ class TestGeneralFreeSingleSource(unittest.TestCase):
     def test_route_fallback_general_first(self):
         from engine_policy import GENERAL_FREE_FALLBACK
         from route import _general_fallback
-        # 取样集合从唯一来源推导，不写死名单：名单增删时这条守的是
-        # 「通用源领队 + local_search 殿后 + 顺序与来源一致」这个契约，
-        # 而不是某天的某个快照。领队者是 local_search 会踩 combo_budget=2 的
-        # 截断（见 route_combo._general_fallback docstring 的实测）。
+        # STATIC 门已删：守恒约改为「兜底输出 ⊆ 通用源 ∪ {local_search}、
+        # local_search 殿后且不进前 2 位、非通用源（github）不被选中」。
+        # 静态元组序不再断言（默认走配置池 + 实测排序）。
         enabled = {"local_search", "github"} | set(GENERAL_FREE_FALLBACK)
         fb = _general_fallback(enabled)
-        # 领队取自唯一来源，不写死引擎名（2026-10-21 领队从 anysearch 换到 octen）。
-        self.assertEqual(fb[0], GENERAL_FREE_FALLBACK[0])
-        self.assertEqual(fb[:len(GENERAL_FREE_FALLBACK)], list(GENERAL_FREE_FALLBACK))
+        self.assertTrue(set(fb) <= (set(GENERAL_FREE_FALLBACK) | {"local_search"}))
         self.assertEqual(fb[-1], "local_search")
         self.assertNotIn("local_search", fb[:2],
                          "预算截断后 local_search 不得进入前 2 位")
@@ -60,7 +45,7 @@ class TestGeneralFreeSingleSource(unittest.TestCase):
 
     def test_route_fallback_filters_disabled(self):
         from route import _general_fallback
-        # 禁用项剔除，启用项保持清单顺序且 local_search 殿后。
+        # 禁用项剔除，启用项保留且 local_search 殿后（序为配置池 + 实测排序）。
         fb = _general_fallback({"local_search", "anysearch"})
         self.assertEqual(fb, ["anysearch", "local_search"])
 
@@ -68,7 +53,7 @@ class TestGeneralFreeSingleSource(unittest.TestCase):
         """local_search 不在 enabled（未注册/被禁）时不得被兜底选中。"""
         from route import _general_fallback
         fb = _general_fallback({"anysearch", "local_bing"})
-        self.assertEqual(fb, ["anysearch", "local_bing"])
+        self.assertEqual(set(fb), {"anysearch", "local_bing"})
         self.assertNotIn("local_search", fb)
 
     def test_route_fallback_local_survives_when_general_gone(self):

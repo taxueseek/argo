@@ -111,14 +111,14 @@ class TestReleaseConsistency(unittest.TestCase):
             problems = release_check.check(root)
         self.assertTrue(any("README.zh.md" in p for p in problems), problems)
 
-    def test_unlisted_release_notes_are_reported(self):
+    def test_unlisted_historical_release_notes_are_allowed(self):
+        """历史发布说明进不进 npm 包是可选的（2026-12-09 收窄包体）：盘上有、未登记不报错。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_fixture(root)
-            # 盘上多一份旧发布说明但白名单没登记（npm 包会缺文件）
             (root / "docs/RELEASE_NOTES_v9.9.0.md").write_text("# old\n", encoding="utf-8")
             problems = release_check.check(root)
-        self.assertTrue(any("RELEASE_NOTES_v9.9.0.md" in p for p in problems), problems)
+        self.assertFalse(any("RELEASE_NOTES_v9.9.0.md" in p for p in problems), problems)
 
     def test_missing_notes_file_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:

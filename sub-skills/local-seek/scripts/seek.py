@@ -148,8 +148,7 @@ def _rerank_content(rows, raw_query: str, context: int, count: bool, fixed: bool
     if not _rerank_wanted(raw_query, context, count, fixed): return rows
     try:
         import seek_rank
-        import seek_frecency
-        boost_fn = seek_frecency.boost if seek_frecency.enabled() else None; return seek_rank.rank_rows(rows, raw_query, boost_fn=boost_fn)
+        return seek_rank.rank_rows(rows, raw_query)
     except Exception:
         return rows
 _POOL_ZH_EN: dict[str, str] = {
@@ -242,16 +241,9 @@ def _finish_content(candidates, raw_query, context, count, fixed, path, max_resu
     out = _rerank_content(out, raw_query, context, count, fixed)
     if drop_noise: return _apply_noise_floor(out, path, max_results)
     return out[:max_results]
-def rg_search(patterns, path, excludes, exts, context, count, max_results, fixed, raw_query="", dots=False, drop_noise=True, timeout=None, since_ts=None, until_ts=None, fts_ok=True, symbol=False):
+def rg_search(patterns, path, excludes, exts, context, count, max_results, fixed, raw_query="", dots=False, drop_noise=True, timeout=None, since_ts=None, until_ts=None, symbol=False):
     timeout = _RUN_DEFAULT_TIMEOUT_S if timeout is None else timeout
-    if fts_ok and not count and context == 0 and len(patterns) == 1:
-        try:
-            import seek_fts
-        except ImportError:
-            seek_fts = None
-        if seek_fts is not None and seek_fts.query_suitable(patterns[0]):
-            rows = seek_fts.content_candidates(patterns[0], path, dots=dots, since_ts=since_ts, until_ts=until_ts)
-            if rows is not None: return _finish_content(iter(rows), raw_query, context, count, fixed, path, max_results, drop_noise), None
+    if not count and context == 0 and len(patterns) == 1:
         try:
             import seek_trigram
         except ImportError:
@@ -507,21 +499,10 @@ def _file_pinyin_bonus(path: str, query: str, query_initials: str | None = None)
     if has_cjk_query: qs = (query_initials if query_initials is not None else pinyin_initials(query).strip().lower()); return 50 if qs and qs in initials else 0
     return 8 if q in initials else 0
 def _rank_path_results(results, query: str):
-    """按文件名相关性排序：fzf V2 评分 + 拼音加分 + frecency（opt-in）+ mtime 新优先。"""
-    frec_on, boost_fn = False, None
-    try:
-        import seek_frecency
-        frec_on, boost_fn = seek_frecency.enabled(), seek_frecency.boost
-    except Exception:
-        pass
-    now = time.time(); q_low = query.lower(); q_init = (pinyin_initials(query).strip().lower() if any("\u4e00" <= c <= "\u9fff" for c in query) else "")
+    """按文件名相关性排序：fzf V2 评分 + 拼音加分 + mtime 新优先。"""
+    q_low = query.lower(); q_init = (pinyin_initials(query).strip().lower() if any("\u4e00" <= c <= "\u9fff" for c in query) else "")
     def key(it):
         fp = it[0] if isinstance(it, (list, tuple)) else str(it); sc = _fzf_score(Path(fp).name, query); sc += _file_pinyin_bonus(fp, query, query_initials=q_init); sc += max(0, _fzf_score(fp, q_low)) // 16
-        if frec_on and boost_fn is not None:
-            try:
-                sc += boost_fn(fp, now)
-            except Exception:
-                pass
         try:
             mt = os.path.getmtime(fp)
         except OSError:
@@ -770,16 +751,8 @@ def git_blame(path, line, timeout=None):
     """输出文件第 N 行的 blame 信息（委托至 seek_git）。"""
     return _git_blame_impl(path, line, timeout=timeout, runner=run)
 def _run_grep_fallback(args, patterns, fixed, path, excludes, exts, max_results, timeout=None, since_ts=None, until_ts=None):
-    """rg 缺失时的 FTS5 / grep 保底（目录内/全盘共用）。"""
+    """rg 缺失时的 grep 保底（目录内/全盘共用）。"""
     dots = getattr(args, "dot", False)
-    if not exts and not getattr(args, "exclude", None) and not args.count and args.context == 0:
-        try:
-            import seek_fts
-        except ImportError:
-            seek_fts = None
-        if seek_fts is not None and seek_fts.query_suitable(args.query):
-            rows = seek_fts.content_candidates(args.query, path, dots=dots, since_ts=since_ts, until_ts=until_ts)
-            if rows is not None: return _finish_content(iter(rows), args.query, args.context, args.count, fixed, path, max_results, not args.include_noise), None, "fts"
     grep_exe = resolve_grep()
     if not grep_exe:
         results, err = py_walk_search(patterns, path, excludes, exts, args.context, args.count, max_results, fixed, raw_query=args.query, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
@@ -895,24 +868,23 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
     elif not tool_exists("rg"):
         results, err, gmode = _run_grep_fallback(args, patterns, fixed, path, excludes, exts, max_results, timeout=time_budget, since_ts=since_ts, until_ts=until_ts)
         if results is None: engine, mode = "none", "fast"
-        elif gmode == "fts": engine, mode = "fts", gmode
         elif gmode.startswith("py-walk"): engine, mode = "py-walk", gmode
         else:
             engine, mode = "grep", gmode
     else:
-        mode = "deep" if (args.context > 0 or args.count) else "fast"; fts_ok = not exts and not args.exclude and not args.symbol
+        mode = "deep" if (args.context > 0 or args.count) else "fast"
         if not args.exact and len(patterns) > 1:
             _dn = not args.include_noise
-            results, err = rg_search([args.query], path, excludes, exts, args.context, args.count, max_results, is_literal(args.query), args.query, args.dot, drop_noise=_dn, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, fts_ok=fts_ok, symbol=args.symbol)
+            results, err = rg_search([args.query], path, excludes, exts, args.context, args.count, max_results, is_literal(args.query), args.query, args.dot, drop_noise=_dn, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, symbol=args.symbol)
             if not results and not err:
-                results, err = rg_search(patterns, path, excludes, exts, args.context, args.count, max_results, fixed, args.query, args.dot, drop_noise=_dn, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, fts_ok=fts_ok, symbol=args.symbol)
+                results, err = rg_search(patterns, path, excludes, exts, args.context, args.count, max_results, fixed, args.query, args.dot, drop_noise=_dn, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, symbol=args.symbol)
                 if results: mode += "+扩展"
         else:
-            results, err = rg_search(patterns, path, excludes, exts, args.context, args.count, max_results, fixed, args.query, args.dot, drop_noise=not args.include_noise, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, fts_ok=fts_ok, symbol=args.symbol)
+            results, err = rg_search(patterns, path, excludes, exts, args.context, args.count, max_results, fixed, args.query, args.dot, drop_noise=not args.include_noise, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, symbol=args.symbol)
         if not results and not err:
             alias_pats = list(patterns) + [en for p in patterns for en in _ZH_EN_ALIASES.get(p, ()) if en not in patterns]
             if alias_pats != patterns:
-                results, err = rg_search(alias_pats, path, excludes, exts, args.context, args.count, max_results, fixed, args.query, args.dot, drop_noise=not args.include_noise, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, fts_ok=fts_ok, symbol=args.symbol)
+                results, err = rg_search(alias_pats, path, excludes, exts, args.context, args.count, max_results, fixed, args.query, args.dot, drop_noise=not args.include_noise, timeout=time_budget, since_ts=since_ts, until_ts=until_ts, symbol=args.symbol)
                 if results: mode += "+中英"
     if not args.filename and (args.scope in ("doc", "office") or (exts and any(e in OFFICE_ZIP_EXTS for e in exts))):
         office_res = office_search(patterns, path, excludes, exts, args.count, max_results, fixed, args.query, args.dot, drop_noise=not args.include_noise, since_ts=since_ts, until_ts=until_ts)
@@ -921,12 +893,6 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
             if "office" not in engine: engine = f"{engine}+office"
     elapsed = int((time.time() - start) * 1000); results = filter_by_mtime(results, args.since, args.until)
     if (args.filename or args.spotlight) and results: results = _rank_path_results(results, args.query)
-    if results:
-        try:
-            import seek_frecency
-            if seek_frecency.enabled(): seek_frecency.record([r[0] if isinstance(r, (list, tuple)) else str(r) for r in results])
-        except Exception:
-            pass
     if err:
         if args.agent: return json.dumps({"ok": False, "query": args.query, "engine": engine, "error": err}, ensure_ascii=False), 1
         return f"local-seek: {err}", 1

@@ -115,8 +115,7 @@ class TestGeneralOrderPinning(unittest.TestCase):
         with patch.object(
                 general_pool, "_get_env",
                 side_effect=lambda name, default="": (
-                    "garbage" if name.endswith("LEAD") else "")), \
-                patch.object(general_pool, "_env_flag", return_value=False):
+                    "garbage" if name.endswith("LEAD") else "")):
             _order, pinned = general_pool.general_order()
         self.assertFalse(pinned)
 
@@ -124,8 +123,7 @@ class TestGeneralOrderPinning(unittest.TestCase):
         with patch.object(
                 general_pool, "_get_env",
                 side_effect=lambda name, default="": (
-                    "anysearch" if name.endswith("LEAD") else "")), \
-                patch.object(general_pool, "_env_flag", return_value=False):
+                    "anysearch" if name.endswith("LEAD") else "")):
             order, pinned = general_pool.general_order()
         self.assertTrue(pinned)
         self.assertEqual(order[0], "anysearch")

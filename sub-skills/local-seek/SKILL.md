@@ -84,14 +84,11 @@ git 联动等）自动生效，明细见 references/auto-behaviors.md。
 **文件轮转配额**（每文件 ≤8 行）；文件名场景用 **fzf FuzzyMatchV2** 评分。
 确定性不变：与 rg 发射序无关，并列分按 (路径,行号)。
 
-大树上的内容搜索可开 **FTS5 索引快路**：`ARGO_LOCAL_FTS=1`（默认关），
-首次对该目录先跑 `scripts/seek_fts.py rebuild <目录>` 预热，之后毫秒级返回；
-rg 永远兜底（索引未建成/带正则/零命中时自动回退）。明细见
-references/auto-behaviors.md。
+大树上的内容搜索走 Trigram 候选索引快路（只存三元组、不存正文，
+未命中自动回退 rg）。FTS5 快路已于 2026-12-09 下线，仅多跳内部复用。
 
 逃生门（默认行为已是最优，仅在回退/实验时用）：
 - `ARGO_SEEK_CONTENT_RERANK=0` 关闭内容重排，恢复 (路径,行号) 原序
-- `ARGO_SEEK_FRECENCY=1` 开启访问频次加成（实验项，默认关）
 - 排序质量用 `scripts/eval_rank.py` 评测（MRR/耗时，支持 --compare）
 
 ## 配置

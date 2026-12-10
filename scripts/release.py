@@ -62,12 +62,23 @@ def apply_rules(root: Path, old: str, new: str, dry: bool) -> list[str]:
         if not dry: path.write_text(text.replace(o, n), encoding="utf-8", newline="\n")
     return planned
 def ensure_whitelist(root: Path, old: str, new: str, dry: bool) -> str:
-    """package.json files 白名单补新发布说明（锚在旧版条目上）。"""
+    """package.json files 白名单：新版发布说明入包，旧版条目移出（文件留盘）。
+
+    2026-12-09 收窄包体：包内只带当前版本 RELEASE_NOTES，历史版本留仓库
+    查阅不进 npm 包（release_check.py 同口径）。
+    """
     rel = "package.json"; text = _read(root, rel); old_entry = f'    "docs/RELEASE_NOTES_v{old}.md",\n'; new_entry = f'    "docs/RELEASE_NOTES_v{new}.md",\n'
-    if new_entry in text: return f"{rel}: 白名单已含 v{new}，跳过"
-    if old_entry not in text: raise ReleaseError(f"{rel}: 找不到 v{old} 的发布说明条目，无法定位插入点")
-    if not dry: _write(root, rel, text.replace(old_entry, new_entry + old_entry, 1))
-    return f"{rel}: 白名单插入 docs/RELEASE_NOTES_v{new}.md"
+    if new_entry in text:
+        if not dry and old_entry in text: _write(root, rel, text.replace(old_entry, "", 1))
+        return f"{rel}: 白名单已含 v{new}，旧条目已移出"
+    if old_entry not in text:
+        # 无旧条目可锚（首次或已收窄）：插到 files 数组末尾的可定位锚点后。
+        anchor = '    "docs/CHANGELOG.md",\n'
+        if anchor not in text: raise ReleaseError(f"{rel}: 找不到白名单插入锚点")
+        if not dry: _write(root, rel, text.replace(anchor, anchor + new_entry, 1))
+        return f"{rel}: 白名单插入 docs/RELEASE_NOTES_v{new}.md"
+    if not dry: _write(root, rel, text.replace(old_entry, new_entry, 1))
+    return f"{rel}: 白名单插入 docs/RELEASE_NOTES_v{new}.md（旧版条目移出，文件留盘）"
 def ensure_notes(root: Path, new: str, dry: bool) -> str:
     """发布说明不存在时生成带 TODO 标记的双语骨架（附 git log 自动归类草稿）。"""
     rel = f"docs/RELEASE_NOTES_v{new}.md"; path = root / rel

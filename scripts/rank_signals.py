@@ -87,11 +87,14 @@ def title_stuffing_penalty(title: str, units: set[str]) -> float:
     hits = sum(1 for u in t_units_list if u in units)
     if hits <= len(units): return 1.0
     excess = hits / max(len(units), 1); return round(max(0.35, 1.0 - 0.30 * (excess - 1.0)), 4)
+def _relevance_and_penalty(query_units: set[str], title: str, snippet: str) -> tuple[float, float]:
+    """覆盖率分与堆砌惩罚一次算出：供 score_relevance 与 BM25 混合共用同一 penalty 实例。"""
+    if not query_units: return 0.5, 1.0
+    t_cov, s_cov = _coverage(query_units, title, snippet); raw = 0.65 * t_cov + 0.35 * s_cov
+    penalty = min(title_stuffing_penalty(title, query_units), stuffing_density_penalty(title, snippet, query_units)); return round(min(1.0, raw * penalty), 4), penalty
 def score_relevance(query_units: set[str], title: str, snippet: str) -> float:
     """相关性：查询单元在 title/snippet 的覆盖率 × 标题/密度堆砌惩罚。"""
-    if not query_units: return 0.5
-    t_cov, s_cov = _coverage(query_units, title, snippet); raw = 0.65 * t_cov + 0.35 * s_cov
-    penalty = min(title_stuffing_penalty(title, query_units), stuffing_density_penalty(title, snippet, query_units)); return round(min(1.0, raw * penalty), 4)
+    return _relevance_and_penalty(query_units, title, snippet)[0]
 _BM25_K1 = 1.5
 _BM25_B = 0.0
 _BM25F_TITLE_WEIGHT = 3.0
@@ -139,15 +142,14 @@ def bm25_relevance_scores(query: str, docs: list[tuple[str, str]], *, query_unit
     return [round(s / peak, 4) for s in raw]
 def apply_bm25_relevance(query: str, docs: list[tuple[str, str]], *, query_units: set[str] | None = None, weight: float = 0.6) -> list[float]:
     """把 BM25F 分与覆盖率分混合；BM25 侧同受堆砌惩罚与 Anchor Gate 约束。"""
-    q_units = set(query_units) if query_units is not None else set(_units_frozen((query or "").lower())); from_coverage = [score_relevance(q_units, t, s) for t, s in docs]
+    q_units = set(query_units) if query_units is not None else set(_units_frozen((query or "").lower())); scored = [_relevance_and_penalty(q_units, t, s) for t, s in docs]; from_coverage = [c for c, _p in scored]
     if weight <= 0: return from_coverage
     bm = bm25_relevance_scores(query, docs, query_units=q_units)
     if not any(b > 0 for b in bm): return from_coverage
     w = max(0.0, min(1.0, weight)); anchors = {u for u in q_units if not _is_low_specificity_unit(u)}
     out: list[float] = []
-    for (t, s), c, b in zip(docs, from_coverage, bm):
+    for (t, s), (c, pen), b in zip(docs, scored, bm):
         if b > 0:
-            pen = min(title_stuffing_penalty(t, q_units), stuffing_density_penalty(t, s, q_units))
             if anchors:
                 t_u = _units_frozen((t or "").lower()); s_u = _units_frozen((s or "").lower())
                 if not any(u in anchors for u in t_u) and not any(u in anchors for u in s_u): pen *= 0.25

@@ -280,47 +280,47 @@ See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHA
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 
-See [docs/RELEASE_NOTES_v2.24.0.md](docs/RELEASE_NOTES_v2.24.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.24.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
 
-See [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.23.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
 
-See [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.22.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
 
-See [docs/RELEASE_NOTES_v2.21.0.md](docs/RELEASE_NOTES_v2.21.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.21.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.20.0: **Reliability over expansion: zero new sources, honest reporting end to end** — 
 
-See [docs/RELEASE_NOTES_v2.20.0.md](docs/RELEASE_NOTES_v2.20.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.20.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.19.0: **What's New**:
 
-See [docs/RELEASE_NOTES_v2.19.0.md](docs/RELEASE_NOTES_v2.19.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.19.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.18.0: Agent Entrypoints + Unified Fetch Dispatch + Community PRs (#52–#55)
 
-See [docs/RELEASE_NOTES_v2.18.0.md](docs/RELEASE_NOTES_v2.18.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.18.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.17.0: Native Query Pushdown + Auth &amp; Evidence Hardening + Workbench Daily Hotspots
 
-See [docs/RELEASE_NOTES_v2.17.0.md](docs/RELEASE_NOTES_v2.17.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.17.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.16.0: Argo Workbench UI + Direct 4-Stage Pipeline + Sources &amp; Concurrency Hardening
 
-See [docs/RELEASE_NOTES_v2.16.0.md](docs/RELEASE_NOTES_v2.16.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.16.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.15.0: Zhihu Full Chain + Evidence Authority Passthrough + MCP Connector
 
-See [docs/RELEASE_NOTES_v2.15.0.md](docs/RELEASE_NOTES_v2.15.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.15.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.14.1: Architecture Slimming + MCP 3+1 Tools + Security Redaction
 
-See [docs/RELEASE_NOTES_v2.14.1.md](docs/RELEASE_NOTES_v2.14.1.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.14.1](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 </details>
 

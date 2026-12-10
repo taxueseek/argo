@@ -14,7 +14,7 @@ def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
     return out
 POLICY_STAMP_FILES: tuple[str, ...] = ("config.yaml", "scripts/route.py", "scripts/route_combo.py", "scripts/route_policy.py", "scripts/engine_families.py")
 _DEFAULT_POLICY_STAMP_FILES = POLICY_STAMP_FILES
-_POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD", "ARGO_GENERAL_FALLBACK_LEGACY", "ARGO_GENERAL_FALLBACK_STATIC")
+_POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD")
 _DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STAMP_TTL_S = 1.0
 _stamp_memo: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}

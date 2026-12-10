@@ -109,10 +109,8 @@ def check(root: Path) -> list[str]:
             files = []
     if notes not in files:
         problems.append(f"package.json files 白名单缺 {notes}（npm 包会缺发布说明）")
-    for path in sorted((root / "docs").glob("RELEASE_NOTES_v*.md")):
-        rel = f"docs/{path.name}"
-        if rel not in files:
-            problems.append(f"package.json files 白名单缺 {rel}（盘上有、包里没有）")
+    # 历史 RELEASE_NOTES 不再要求进 npm 包（2026-12-09 收窄包体）：文件留盘供
+    # 仓库查阅，包内只带当前版本发布说明（见 release.py ensure_whitelist）。
     return problems
 
 def main(argv: list[str] | None = None) -> int:

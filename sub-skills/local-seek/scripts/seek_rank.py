@@ -174,8 +174,7 @@ def rrf_scores(n_items: int, ranked_lists: list[tuple[list[int], float]], k: int
             fused[idx] += weight / (k + rank)
     return fused
 
-def rank_rows(rows: list[tuple[str, int, str]], raw_query: str,
-              boost_fn=None, *,
+def rank_rows(rows: list[tuple[str, int, str]], raw_query: str, *,
               graph_scores: dict[str, float] | None = None,
               use_rrf: bool = True) -> list[tuple[str, int, str]]:
     """BM25F 重排：返回相关度降序的新列表（并列分按 (路径, 行号) 升序）。"""
@@ -234,11 +233,6 @@ def rank_rows(rows: list[tuple[str, int, str]], raw_query: str,
         if m_def and f_tf["line"] and any(qt in f_tf["line"] for qt in q_eff):
             total += _DEF_BONUS; sym = (m_def.group(1) or m_def.group(2) or "").lower()
             if sym and any(qt in sym for qt in q_eff): total += _DEF_SYM_BONUS
-        if boost_fn is not None:
-            try:
-                total += boost_fn(fp)
-            except Exception:
-                pass  # 注入的加成失败不拖累打分本体
         scores.append(total)
     by_fp: dict[str, list[int]] = {}
     for idx, (fp, _ln, _txt) in enumerate(rows):

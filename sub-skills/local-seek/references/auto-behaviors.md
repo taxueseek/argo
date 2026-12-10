@@ -18,8 +18,6 @@
   逐字短语加成 + 文件级命中数先验；池子按文件轮转配额（每文件 ≤8 行）。
   `ARGO_SEEK_CONTENT_RERANK=0` 关闭。
 - **fzf V2 文件名评分**：驼峰/边界/gap 惩罚，DP 最优对齐（junegunn/fzf 口径）。
-- **FTS5 索引快路**：`ARGO_LOCAL_FTS=1` 后，无正则元字符的内容查询走
-  SQLite FTS5 倒排索引（unicode61 + CJK 逐字短语），只在索引过期（TTL 120s）
-  时付一次增量刷新（rg --files 清单 + 改动文件重读，预算 1.5s）。rg 永远
-  兜底：索引未建成/查询带正则/零命中语义见 seek_fts.py docstring。大树首次
-  建索引较慢，先跑 `python3 scripts/seek_fts.py rebuild <目录>` 预热。
+- **Trigram 候选索引**：无正则元字符的内容查询先走三元组候选粗筛
+  （只存三元组、不存正文），再实时逐行校验；索引未就绪或候选过多时回退 rg。
+  FTS5 快路已于 2026-12-09 下线（`seek_fts.py` 仅供多跳内部复用常量与 helper）。

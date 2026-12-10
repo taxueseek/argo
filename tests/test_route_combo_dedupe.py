@@ -105,27 +105,15 @@ class TestGeneralFallbackOrder(unittest.TestCase):
                          ("octen", "anysearch", "local_bing"))
 
     def test_general_fallback_preserves_order(self):
-        """静态臂：ORDER 与 GENERAL_FREE_FALLBACK 一致（默认已改为实测排序）。"""
-        import os
-        from unittest.mock import patch
+        """守恒约：兜底输出 ⊆ 启用集、local_search 殿后（STATIC/LEGACY 门已删）。"""
         enabled = {"anysearch", "octen", "local_bing", "local_search", "wikipedia"}
-        with patch.dict(os.environ, {"ARGO_GENERAL_FALLBACK_STATIC": "1"}):
-            combo = _general_fallback(enabled)
-        self.assertEqual(combo[:3], ["octen", "anysearch", "local_bing"])
+        combo = _general_fallback(enabled)
+        self.assertTrue(set(combo) <= enabled)
         self.assertEqual(combo[-1], "local_search")
 
     def test_missing_engines_are_filtered(self):
         combo = _general_fallback({"anysearch"})
         self.assertEqual(combo, ["anysearch"])
-
-    def test_legacy_switch_removes_octen(self):
-        import os
-        from unittest.mock import patch
-        with patch.dict(os.environ, {"ARGO_GENERAL_FALLBACK_LEGACY": "1"}):
-            combo = _general_fallback(
-                {"anysearch", "octen", "local_bing", "local_search"})
-        self.assertNotIn("octen", combo)
-        self.assertEqual(combo[:2], ["anysearch", "local_bing"])
 
 
 if __name__ == "__main__":

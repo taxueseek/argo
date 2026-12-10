@@ -39,8 +39,8 @@
 - `ARGO_RRF_WEIGHTED`：加权 RRF 融合。默认开；`=0` 作为逃生开关回退等权 RRF
 - `ARGO_LOOP_RERANK`：进程内双遍对比重排（Loop-Rerank + LoopCD）。默认开；`=0` 作为逃生开关回退 1-pass
 - `ARGO_SEMANTIC_EVIDENCE`：可选语义证据层。需配置 key
-- `ARGO_GENERAL_FALLBACK_STATIC` / `ARGO_GENERAL_FALLBACK_LEGACY`：静态兜底链。
-  用于逐位复现历史行为或固定 A/B 臂
+- `ARGO_GENERAL_FALLBACK_LEAD`：通用兜底链领队覆盖。指向池内引擎时钉住池序，
+  用于 A/B。STATIC/LEGACY 两门已删（2026-12-09），残留 env 被忽略
 - `ARGO_DAEMON`：search 自动拉起 daemon。显式 opt-in
 - `ARGO_NO_CACHE`：跳过缓存读取。仅改动调试用（与 `ARGO_ROUTE_CACHE` 不同：
   后者默认开，只在测试环境默认关，不是产品决定）
@@ -48,8 +48,8 @@
 - `ARGO_ALLOW_RECOMPUTE`：调度器执行子进程。**安全边界，非必要不动**
 - `ARGO_PIXIV_ALLOW_R18`：pixiv 放行 R-18 作品
 - `ARGO_SEEK_SUBPROCESS`：强制 `local_seek_adapter` 优先走子进程隔离调用 `local-seek`（默认优先进程内降尾延迟）
-- `ARGO_LOCAL_FTS`：local-seek 的 FTS5 持久倒排索引。默认关，opt-in——索引曾建到 963MB 后删除，未设时查询走 rg（0.6-0.7s/次）。开它是用磁盘换延迟，要 owner 拍板
-- `ARGO_SEEK_FRECENCY`：local-seek 频次新近度排序。默认关——local-seek 的排序契约是确定性，开启后同一查询两次结果次序会变
+- local-seek 的 FTS5 快路与频次排序已删（2026-12-09）：内容搜索走 Trigram → rg，
+  排序契约恒定确定性（`seek_fts` 仅供多跳复用常量与 helper）
 - `ARGO_SAUCENAO_API_KEY` / `ARGO_SERPAPI_API_KEY`：反搜图引擎，仅显式反搜时需要
 
 **已停用的引擎**：`docs/ENGINE_CATALOG.md` 的「已停用」清单（当前 8 个）。

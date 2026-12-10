@@ -62,7 +62,7 @@ class TestTransport(unittest.TestCase):
 
     def test_显式声明优先(self):
         with patch.object(se, "_config", return_value={"transport": "classify"}):
-            assert se._transport() == "classify"
+            assert se._transport() == se.DEFAULT_TRANSPORT
         with patch.object(se, "_config", return_value={"transport": "jev"}):
             assert se._transport() == "jev"
         with patch.object(se, "_config", return_value={"transport": "gemini"}):
@@ -88,7 +88,6 @@ class TestEndpointsAreSeparate(unittest.TestCase):
         with patch.object(se, "_config", return_value=cfg):
             assert se._jev_endpoint() == se.DEFAULT_JEV_ENDPOINT
             assert "typesafe.ai" in se._jev_endpoint()
-            assert se._endpoint() == "https://classifier.dev"
 
     def test_jev_端点可被_jev_endpoint_覆盖(self):
         with patch.object(se, "_config",

@@ -128,47 +128,47 @@ See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHA
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 
-See [docs/RELEASE_NOTES_v2.24.0.md](docs/RELEASE_NOTES_v2.24.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.24.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.23.0: Fetch scores the full page, and industry research shares one offline report.
 
-See [docs/RELEASE_NOTES_v2.23.0.md](docs/RELEASE_NOTES_v2.23.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.23.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.22.0: **Default in-process two-pass contrastive reranking, fail-closed content securit
 
-See [docs/RELEASE_NOTES_v2.22.0.md](docs/RELEASE_NOTES_v2.22.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.22.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.21.0: **Budget-bounded execution, domain-aware BM25 relevance, staged deep research, a
 
-See [docs/RELEASE_NOTES_v2.21.0.md](docs/RELEASE_NOTES_v2.21.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.21.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.20.0: **Reliability over expansion: zero new sources, honest reporting end to end** — 
 
-See [docs/RELEASE_NOTES_v2.20.0.md](docs/RELEASE_NOTES_v2.20.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.20.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.19.0: **What's New**:
 
-See [docs/RELEASE_NOTES_v2.19.0.md](docs/RELEASE_NOTES_v2.19.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [v2.19.0](docs/CHANGELOG.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.18.0: Entrada Agent + `fetch_dispatch` Unificado + PRs Comunitarios (#52–#55)
 
-Consulta [docs/RELEASE_NOTES_v2.18.0.md](docs/RELEASE_NOTES_v2.18.0.md) para más detalles.
+Consulta [v2.18.0](docs/CHANGELOG.md) para más detalles.
 
 ### v2.17.0: Pushdown Nativo + Autenticación y Evidencia + Tendencias Diarias en Workbench
 
-Consulta [docs/RELEASE_NOTES_v2.17.0.md](docs/RELEASE_NOTES_v2.17.0.md) para más detalles.
+Consulta [v2.17.0](docs/CHANGELOG.md) para más detalles.
 
 ### v2.16.0: Argo Workbench UI + Pipeline CLI de 4 Etapas + Fuentes y Concurrencia
 
-Consulta [docs/RELEASE_NOTES_v2.16.0.md](docs/RELEASE_NOTES_v2.16.0.md) para más detalles.
+Consulta [v2.16.0](docs/CHANGELOG.md) para más detalles.
 
 ### v2.15.0: Cadena completa de Zhihu + Transmisión de autoridad en evidencia + Conector MCP
 
-Consulta [docs/RELEASE_NOTES_v2.15.0.md](docs/RELEASE_NOTES_v2.15.0.md) para más detalles.
+Consulta [v2.15.0](docs/CHANGELOG.md) para más detalles.
 
 ### v2.14.1: Adelgazamiento de Arquitectura + Herramientas MCP 3+1 + Redacción de Seguridad
 
-Consulta [docs/RELEASE_NOTES_v2.14.1.md](docs/RELEASE_NOTES_v2.14.1.md) para más detalles.
+Consulta [v2.14.1](docs/CHANGELOG.md) para más detalles.
 
 </details>
 

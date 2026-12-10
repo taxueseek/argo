@@ -6,28 +6,10 @@ TESTS_DIR = Path(__file__).resolve().parent
 SCRIPTS = TESTS_DIR.parent / "scripts"
 if str(SCRIPTS) not in sys.path: sys.path.insert(0, str(SCRIPTS))
 import seek  # noqa: E402
-import seek_fts  # noqa: E402
 import seek_graph  # noqa: E402
 import seek_inspect  # noqa: E402
 import seek_rank  # noqa: E402
 class TestP0P1LocalSeek(unittest.TestCase):
-    def test_fts_identifier_expansion_and_bm25f(self):
-        with tempfile.TemporaryDirectory() as d:
-            core = Path(d) / "token_budget.py"
-            core.write_text("def computeTokenBudget(max_ctx):\n    return max_ctx\n", encoding="utf-8")
-            noise = Path(d) / "notes.md"; noise.write_text("Just a random note mentioning compute and token.\n", encoding="utf-8")
-            import os
-            orig_state = os.environ.get("ARGO_STATE_DIR"); orig_fts = os.environ.get("ARGO_LOCAL_FTS"); os.environ["ARGO_STATE_DIR"] = d; os.environ["ARGO_LOCAL_FTS"] = "1"
-            try:
-                info = seek_fts.refresh(d, force=True, budget_s=10.0); self.assertEqual(info["complete"], 1); hits = seek_fts.content_candidates("token budget", d); self.assertIsNotNone(hits); self.assertTrue(len(hits) >= 1)
-                self.assertEqual(Path(hits[0][0]).name, "token_budget.py")
-            finally:
-                if orig_state is None: os.environ.pop("ARGO_STATE_DIR", None)
-                else:
-                    os.environ["ARGO_STATE_DIR"] = orig_state
-                if orig_fts is None: os.environ.pop("ARGO_LOCAL_FTS", None)
-                else:
-                    os.environ["ARGO_LOCAL_FTS"] = orig_fts
     def test_ast_graph_pagerank_boosts_core_definition(self):
         with tempfile.TemporaryDirectory() as d:
             core = Path(d) / "core_engine.py"
