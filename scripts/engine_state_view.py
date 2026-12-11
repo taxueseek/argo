@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""engine_state_view.py — 六层引擎状态统一只读视图 + 衰减 Beta-Thompson 延迟效用。"""
+from __future__ import annotations
+
+import logging
+import random
+import time
+from dataclasses import dataclass
+from typing import Callable, Iterable
+
+import engine_states
+from except_sets import IO_BENIGN, SHAPE_BENIGN
+
+_LOG = logging.getLogger("unified_search")
+_REL_CACHE: dict[str, tuple[float, float]] = {}
+_REL_TTL_S = 30.0
+_REL_MAX = 256
+
+
+@dataclass(frozen=True)
+class EngineStateSnapshot:
+    engine: str
+    admissible: bool
+    block_reason: str = ""
+    reliability: float = 1.0
+    score: float = 0.5
+    samples: int = 0
+    p75_ms: float | None = None
+
+
+def invalidate_reliability_cache() -> None:
+    _REL_CACHE.clear()
+
+
+def breaker_reliability(engine: str) -> float:
+    """从熔断器读取引擎可靠度系数（带 30s 进程内缓存）。"""
+    now = time.time()
+    cached = _REL_CACHE.get(engine)
+    if cached and cached[1] > now:
+        return cached[0]
+    factor = 1.0
+    try:
+        from circuit_breaker import get_breaker
+        st = get_breaker().status(engine)
+        state = st.get("state")
+        if state == engine_states.BREAKER_DISABLED:
+            factor = 0.5
+        elif state == engine_states.BREAKER_OPEN:
+            factor = 0.7
+        elif state == engine_states.BREAKER_HALF_OPEN:
+            factor = 0.85
+        if int(st.get("failures") or 0) >= 5:
+            factor = min(factor, 0.8)
+        if st.get("suspected_stale"):
+            factor = min(factor, 0.7)
+    except (ImportError, OSError, ValueError, TypeError, AttributeError):
+        factor = 1.0
+    if len(_REL_CACHE) >= _REL_MAX:
+        expired = [k for k, v in _REL_CACHE.items() if v[1] <= now]
+        for k in expired:
+            _REL_CACHE.pop(k, None)
+        if len(_REL_CACHE) >= _REL_MAX:
+            _REL_CACHE.pop(next(iter(_REL_CACHE)), None)
+    _REL_CACHE[engine] = (factor, now + _REL_TTL_S)
+    return factor
+
+
+def latency_p75(engine: str, *, min_samples: int = 5) -> float | None:
+    """查询引擎历史 P75 延迟（ms），样本不足返回 None。"""
+    try:
+        from adaptive import get_learner
+        val = get_learner().latency_percentile(engine, p=0.75, min_samples=min_samples)
+        return float(val) if val is not None and val > 0 else None
+    except (ImportError, OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def posterior_utility(
+    prior: float,
+    score: float,
+    samples: int,
+    *,
+    p75_ms: float | None = None,
+    prior_strength: float = 3.0,
+    latency_lambda: float = 0.04,
+    explore: bool = False,
+    rng: random.Random | None = None,
+) -> float:
+    """Beta-Bernoulli 后验质量 × 延迟折扣效用。
+
+    - explore=False（默认）：后验均值，完全确定性，保障路由快照与回放稳定。
+    - explore=True：Beta(alpha, beta) Thompson Sampling 探索。
+    - p75_ms 有效时施加有界延迟折扣 1 / (1 + lambda * min(p75_ms, 10000) / 1000)。
+    """
+    n = max(0, int(samples or 0))
+    p = max(0.0, float(prior))
+    s = min(1.0, max(0.0, float(score)))
+    if explore:
+        p_unit = min(1.0, p)
+        alpha = max(1e-3, p_unit * prior_strength + s * n)
+        beta = max(1e-3, (1.0 - p_unit) * prior_strength + (1.0 - s) * n)
+        sampler = rng.betavariate if rng is not None else random.betavariate
+        quality = sampler(alpha, beta)
+    else:
+        quality = (p * prior_strength + s * n) / (prior_strength + n)
+    if p75_ms is not None and p75_ms > 0 and latency_lambda > 0:
+        capped_s = min(float(p75_ms), 10000.0) / 1000.0
+        quality = quality / (1.0 + latency_lambda * capped_s)
+    return quality
+
+
+def check_paid_gate(engine: str, *, mode: str, paid_candidates: frozenset[str], paid_enabled: bool) -> tuple[bool, str]:
+    """付费候选源的统一准入闸门（env/admission/quota/lifecycle 四层合一）。"""
+    if engine not in paid_candidates or mode in ("fast", "budget"):
+        return False, "mode_or_not_paid"
+    if not paid_enabled:
+        return False, "paid_disabled"
+    try:
+        from engine_env import is_engine_allowed_by_env, missing_env_for
+        if missing_env_for(engine):
+            return False, "missing_env"
+        if not is_engine_allowed_by_env(engine):
+            return False, "env_disabled"
+    except Exception as exc:
+        _LOG.debug("引擎 env 准入检查异常按禁止处理: %s", type(exc).__name__)
+        return False, "env_error"
+    try:
+        from engine_admission import is_blocked
+        if is_blocked(engine):
+            return False, "admission_blocked"
+    except Exception as exc:
+        _LOG.debug("引擎准入 is_blocked 检查异常按禁止处理: %s", type(exc).__name__)
+        return False, "admission_error"
+    try:
+        from quota import get_quota_manager
+        if get_quota_manager().is_hard_down(engine):
+            return False, "hard_down"
+    except Exception:
+        return False, "quota_error"
+    try:
+        from source_lifecycle import is_quarantined
+        if is_quarantined(engine):
+            return False, "quarantined"
+    except Exception:
+        pass
+    return True, ""
+
+
+def filter_usable_candidates(
+    candidates: Iterable[str],
+    *,
+    enabled: set[str],
+    mode: str = "auto",
+    paid_candidates: frozenset[str] = frozenset(),
+    paid_enabled: bool = True,
+) -> list[str]:
+    """统一收口配额耗尽、fast/budget 配额门禁与付费白名单准入。"""
+    out = list(candidates)
+    try:
+        from quota import get_quota_manager
+        qm = get_quota_manager()
+        try:
+            exhausted = qm.remote_exhausted_marks()
+            out = [e for e in out if e not in exhausted]
+        except IO_BENIGN + SHAPE_BENIGN:
+            pass
+        if mode in ("fast", "budget"):
+            out = [e for e in out if qm.is_available(e, mode=mode)]
+    except Exception as exc:
+        _LOG.debug("quota 可用性过滤跳过（fail-open）: %s", type(exc).__name__)
+    kept: list[str] = []
+    for eng in out:
+        if eng in enabled:
+            kept.append(eng)
+            continue
+        ok, _ = check_paid_gate(eng, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled)
+        if ok:
+            kept.append(eng)
+    return kept
+
+
+def snapshot_engine(
+    engine: str,
+    *,
+    enabled: set[str],
+    mode: str = "auto",
+    domain: str = "general_search",
+    lang: str = "",
+    purpose: str = "daily",
+    paid_candidates: frozenset[str] = frozenset(),
+    paid_enabled: bool = True,
+    score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None,
+) -> EngineStateSnapshot:
+    """返回单个引擎的六层统一只读快照（供路由与诊断复用）。"""
+    usable = filter_usable_candidates(
+        [engine], enabled=enabled, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled
+    )
+    admissible = bool(usable)
+    reason = ""
+    if not admissible and engine not in enabled:
+        _, reason = check_paid_gate(engine, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled)
+    elif not admissible:
+        reason = "quota_or_exhausted"
+    if score_fn is None:
+        try:
+            from adaptive import get_learner
+            score, samples = get_learner().get_score_with_samples(engine, domain, lang, purpose)
+        except Exception:
+            score, samples = 0.5, 0
+    else:
+        try:
+            score, samples = score_fn(engine, domain, lang, purpose)
+        except Exception:
+            score, samples = 0.5, 0
+    return EngineStateSnapshot(
+        engine=engine,
+        admissible=admissible,
+        block_reason=reason,
+        reliability=breaker_reliability(engine),
+        score=float(score),
+        samples=int(samples or 0),
+        p75_ms=latency_p75(engine),
+    )

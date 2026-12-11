@@ -170,7 +170,7 @@ class TestWibyParse(unittest.TestCase):
 
 class TestIndieRegistry(unittest.TestCase):
     def test_registered_in_builders(self):
-        from engines_builders import _build_marginalia_engine as bm, _build_wiby_engine as bw  # noqa: F401
+        from engines_builders_data import _build_marginalia_engine as bm, _build_wiby_engine as bw  # noqa: F401
         from engines import get_registry
         reg = get_registry()
         self.assertIn("marginalia", reg)

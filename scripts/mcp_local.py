@@ -43,12 +43,21 @@ def _local_read_preview(path: str, max_chars: int = 4000, line_start: int | None
 def _seek_py() -> str:
     from seek_locator import resolve_seek_py
     return resolve_seek_py()
+_STRUCTURAL_HINTS = ("裸except", "空catch", "装饰函数", "函数定义", "类定义", "bare except", "empty catch", "decorated function")
+def _resolve_seek_mode(raw_mode: Any, query: str) -> str:
+    m = str(raw_mode or "text").strip().lower()
+    if m in ("structural", "multihop"): return m
+    if m == "auto":
+        low = query.lower()
+        if any(h in low for h in _STRUCTURAL_HINTS): return "structural"
+    return "text"
 def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=None, clamp_int_fn=None, lazy_cached_fn=None) -> dict[str, Any]:
-    """argo_local_search 实现：本地文件搜索。"""
+    """argo_local_search 实现：本地文件搜索（支持 text/structural/multihop/auto）。"""
     query = str(arguments.get("query", "")).strip()
     def _local_err(msg: str) -> dict: return ok_fn({"query": query, "engine": "local_files", "count": 0, "results": [], "errors": [msg]}, pretty=pretty)
     if not query: return _local_err("query 不能为空")
     path = str(arguments.get("path", "~")); max_results = clamp_int_fn(arguments.get("max_results", 5), 5, 1, 20); exact = bool(arguments.get("exact", False))
+    seek_mode = _resolve_seek_mode(arguments.get("mode"), query)
     try:
         if lazy_cached_fn("local_seek")._is_broad_local_root(os.path.expanduser(path)): return _local_err("路径过宽（home / 根目录），扫全盘既慢又失准，已拒绝；请传具体目录")
     except Exception as e:
@@ -56,7 +65,7 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
     exp_path = os.path.realpath(os.path.expanduser(path))
     no_cache = os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
     m1, m2 = _dir_stamp(exp_path)
-    ckey = (query, exp_path, max_results, exact)
+    ckey = (query, exp_path, max_results, exact, seek_mode)
     if not no_cache:
         hit = _MCP_LOCAL_CACHE.get(ckey)
         if hit is not None and (time.monotonic() - hit[0]) < _MCP_LOCAL_CACHE_TTL_S and hit[1] == m1 and hit[2] == m2:
@@ -64,12 +73,14 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
     payload = None
     try:
         from local_seek import seek_query_payload
-        payload = seek_query_payload(query, os.path.expanduser(path), max_results, exact=exact, time_budget=15)
+        payload = seek_query_payload(query, os.path.expanduser(path), max_results, exact=exact, time_budget=15, mode=seek_mode)
     except Exception:
         payload = None
     if payload is None:
         seek_py = _seek_py(); cmd = [sys.executable, seek_py, query, "--path", path, "--json", "--max", str(max_results)]
         if exact: cmd.append("--exact")
+        if seek_mode == "structural": cmd.append("--structural")
+        elif seek_mode == "multihop": cmd.append("--multihop")
         try:
             runner = subprocess.run
             try:

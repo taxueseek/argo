@@ -215,8 +215,8 @@ def _load_seek_module(seek_py: str):
     spec = importlib.util.spec_from_file_location("argo_seek_impl", seek_py)
     if spec is None or spec.loader is None: return None
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); _SEEK_MODULE_CACHE[seek_py] = mod; return mod
-def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False, time_budget: float | None = None, warn: bool = False, echo: bool = True) -> dict[str, Any] | None:
-    """H2 公共入口：进程内调 seek.run_query 取 JSON payload。"""
+def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False, time_budget: float | None = None, warn: bool = False, echo: bool = True, mode: str = "text") -> dict[str, Any] | None:
+    """H2 公共入口：进程内调 seek.run_query 取 JSON payload（支持 text/structural/multihop）。"""
     from seek_locator import resolve_seek_py
     seek_py = resolve_seek_py()
     if not seek_py or not os.path.isfile(seek_py): return None
@@ -224,6 +224,8 @@ def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False,
     if mod is None: return None
     argv = [query, "--json", "--max", str(max(max_n, 1)), "--path", target]
     if exact: argv.append("--exact")
+    if mode == "structural": argv.append("--structural")
+    elif mode == "multihop": argv.append("--multihop")
     text, rc = mod.run_query(argv, time_budget=time_budget)
     if rc != 0:
         stripped = text.strip()

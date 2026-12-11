@@ -1,47 +1,9 @@
 #!/usr/bin/env python3
 """pipeline_stages.py — 搜索后处理 5 步管线的独立阶段实现与 O(1) SimHash。"""
 from __future__ import annotations
-import hashlib, re
 from dataclasses import dataclass, field
-from functools import lru_cache
 from typing import Any, Callable
-_SH_TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]{1,2}")
-@lru_cache(maxsize=2048)
-def simhash64(text: str) -> int:
-    """计算 64-bit SimHash 指纹（零外部依赖，适合 >=40 字符长文本 O(1) 汉明剪枝）。"""
-    low = (text or "").lower()
-    if not low: return 0
-    tokens: list[str] = []
-    pos = 0; n = len(low)
-    while pos < n:
-        ch = low[pos]
-        if "\u4e00" <= ch <= "\u9fff":
-            end = pos + 1
-            while end < n and "\u4e00" <= low[end] <= "\u9fff": end += 1
-            run = low[pos:end]
-            if len(run) == 1: tokens.append(run)
-            else:
-                for i in range(len(run) - 1): tokens.append(run[i:i + 2])
-            pos = end
-        elif ch.isalnum():
-            end = pos + 1
-            while end < n and low[end].isalnum(): end += 1
-            tokens.append(low[pos:end])
-            pos = end
-        else:
-            pos += 1
-    if not tokens: return 0
-    weights = [0] * 64
-    for tok in tokens:
-        h = int.from_bytes(hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest(), "little")
-        for bit in range(64):
-            if (h >> bit) & 1: weights[bit] += 1
-            else:
-                weights[bit] -= 1
-    fp = 0
-    for bit, w in enumerate(weights):
-        if w > 0: fp |= 1 << bit
-    return fp
+from text_fingerprint import simhash64  # noqa: F401 — 统一指纹原语（兼容原导入路径）
 @dataclass
 class FilterReport:
     """过滤阶段统一漏斗账。"""

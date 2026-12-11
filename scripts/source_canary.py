@@ -13,6 +13,7 @@ from engine_validate import check_contracts, run_health  # noqa: E402
 from source_lifecycle import (  # noqa: E402
     record_result,
     select_canary_engines,
+    select_quarantined_recovery_targets,
 )
 def collect_targets(cfg: dict[str, Any], *, tier: str, day: int, shards: int) -> list[str]:
     specs = {name: spec for name, spec in (cfg.get("engines") or {}).items() if isinstance(spec, dict)}
@@ -49,7 +50,10 @@ def maybe_run_background_canary(*, interval_s: float = 86400.0, timeout: float =
         return False
     def _worker() -> None:
         try:
-            cfg = load_config(include_local=False); day = date.today().timetuple().tm_yday; targets = collect_targets(cfg, tier="T0", day=day % 7, shards=7)
+            cfg = load_config(include_local=False); day = date.today().timetuple().tm_yday
+            targets = list(collect_targets(cfg, tier="T0", day=day % 7, shards=7))
+            for q_eng in select_quarantined_recovery_targets(max_targets=3):
+                if q_eng not in targets: targets.append(q_eng)
             if targets: run_canary(targets, timeout=timeout, strict=False)
         except (ImportError, OSError, RuntimeError, ValueError, TypeError):
             pass

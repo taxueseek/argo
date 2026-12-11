@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""semantic_evidence.py — 可选的语义证据层（三级阶梯降级，默认关闭）。"""
+"""semantic_evidence.py — 可选的语义证据层（三级阶梯降级，默认 auto：有 key 自动启用）。"""
 from __future__ import annotations
 import json
 import logging

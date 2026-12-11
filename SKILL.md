@@ -72,7 +72,7 @@ argo research "复杂问题" --json    # 取证包（扩词或多工作包 → d
 
 ### 图片检索
 
-网络图走 `search`（`image_search` 域自动命中）；本地素材走 `argo local-image`（Vision 索引/相似图/联络表；默认关，需 `ARGO_LOCAL_IMAGE=1`，见 `references/usage.md`）。反搜图（图→出处）：`argo search "<图片URL>" --engine saucenao|animetrace|google_lens|tracemoe`，不进自动路由，saucenao/google_lens 需 key。
+网络图走 `search`（`image_search` 域自动命中）；本地素材走 `argo local-image`（Vision 索引/相似图/联络表；macOS 就绪自动启，见 `references/usage.md`）。反搜图（图→出处）：`argo search "<图片URL>" --engine saucenao|animetrace|google_lens|tracemoe`，不进自动路由，saucenao/google_lens 需 key。
 
 ### 增强三工具
 

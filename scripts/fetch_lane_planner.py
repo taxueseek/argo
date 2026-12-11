@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""fetch_lane_planner.py — Host 级抓取车道记忆、阶梯并发对冲（Hedged Fetch）与登录墙提示。"""
+from __future__ import annotations
+
+import atexit
+import concurrent.futures
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import argo_paths as _paths
+from except_sets import IO_BENIGN
+
+LANE_MEMORY_TTL_S = 7 * 86400.0
+_MAX_HOSTS = 512
+_FLUSH_INTERVAL_S = 30.0
+_VALID_REMEMBERED_LANES = frozenset({"mobile", "md_variant", "tls_spoof", "jina"})
+
+_lock = threading.Lock()
+_mem: dict[str, tuple[str, float]] = {}
+_loaded_path: str | None = None
+_dirty = False
+_last_flush = 0.0
+_atexit_registered = False
+
+
+def _memory_path() -> Path:
+    return _paths.state_path("fetch-lane-memory.json")
+
+
+def _load_locked() -> None:
+    global _loaded_path, _mem
+    p = _memory_path()
+    p_str = str(p)
+    if _loaded_path == p_str:
+        return
+    _loaded_path = p_str
+    now = time.time()
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            _mem = {
+                str(h): (str(v[0]), float(v[1]))
+                for h, v in raw.items()
+                if isinstance(v, (list, tuple))
+                and len(v) == 2
+                and str(v[0]) in _VALID_REMEMBERED_LANES
+                and float(v[1]) > now
+            }
+            return
+    except (*IO_BENIGN, ValueError, TypeError):
+        pass
+    _mem = {}
+
+
+def flush_lane_memory() -> None:
+    global _dirty, _last_flush
+    with _lock:
+        if not _dirty:
+            return
+        snap = dict(_mem)
+        p = _memory_path()
+        _dirty = False
+        _last_flush = time.monotonic()
+    try:
+        now = time.time()
+        with _paths.file_lock(p):
+            merged: dict[str, list[Any]] = {}
+            if p.exists():
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for h, v in raw.items():
+                        if isinstance(v, list) and len(v) == 2 and float(v[1]) > now:
+                            merged[str(h)] = v
+            for h, (lane, exp) in snap.items():
+                if exp > now:
+                    merged[h] = [lane, exp]
+            _paths.atomic_write_json(p, merged, indent=None)
+    except (*IO_BENIGN, ValueError, TypeError):
+        pass
+
+
+def reset_lane_memory() -> None:
+    """清空进程内车道记忆缓存（供测试隔离使用）。"""
+    global _loaded_path, _dirty
+    with _lock:
+        _mem.clear()
+        _loaded_path = None
+        _dirty = False
+
+
+def best_lane(host: str) -> str | None:
+    """返回该 host 近 7 天内历史胜出车道；未命中或过期返回 None。"""
+    if not host:
+        return None
+    h = host.lower().strip()
+    with _lock:
+        _load_locked()
+        rec = _mem.get(h)
+        if rec is None:
+            return None
+        if rec[1] <= time.time():
+            _mem.pop(h, None)
+            return None
+        return rec[0]
+
+
+def remember_lane(host: str, lane: str) -> None:
+    """记住该 host 的胜出抓取车道（最多每 30s 写盘 + atexit 兜底）。"""
+    global _dirty, _atexit_registered
+    if not host or lane not in _VALID_REMEMBERED_LANES:
+        return
+    h = host.lower().strip()
+    with _lock:
+        _load_locked()
+        if len(_mem) >= _MAX_HOSTS and h not in _mem:
+            _mem.pop(next(iter(_mem)), None)
+        _mem[h] = (lane, time.time() + LANE_MEMORY_TTL_S)
+        _dirty = True
+        if not _atexit_registered:
+            atexit.register(flush_lane_memory)
+            _atexit_registered = True
+        need_flush = _last_flush == 0.0 or (time.monotonic() - _last_flush) >= _FLUSH_INTERVAL_S
+    if need_flush and not os.environ.get("PYTEST_CURRENT_TEST"):
+        flush_lane_memory()
+
+
+def forget_lane(host: str, lane: str | None = None) -> None:
+    """当已记忆车道失败时即时淘汰，防止陈旧策略拖慢后续抓取。"""
+    global _dirty
+    if not host:
+        return
+    h = host.lower().strip()
+    with _lock:
+        _load_locked()
+        cur = _mem.get(h)
+        if cur is not None and (lane is None or cur[0] == lane):
+            _mem.pop(h, None)
+            _dirty = True
+
+
+def race_hedged_lanes(
+    lanes: list[tuple[str, Callable[[], dict[str, Any] | None]]],
+    *,
+    is_winner: Callable[[dict[str, Any]], bool],
+    hedge_delay_s: float = 0.45,
+) -> tuple[str | None, dict[str, Any] | None, bool]:
+    """阶梯并发对冲执行备选抓取车道。
+
+    策略：
+    1. 单车道时在当前线程直接运行（零线程池开销）；
+    2. 多车道时先启动首车道；若其在 hedge_delay_s 内返回胜出结果或 stop_signal，
+       不触发后续车道（省连接与配额）；
+    3. 首车道失败或超时未回时，并发拉起剩余车道竞速，首个胜出者即刻返回并放弃慢车道。
+
+    返回 (winning_lane, result, hit_stop_signal)。
+    """
+    if not lanes:
+        return None, None, False
+    if len(lanes) == 1:
+        name, fn = lanes[0]
+        res = fn()
+        if isinstance(res, dict):
+            if res.get("stop_signal"):
+                return name, res, True
+            if is_winner(res):
+                return name, res, False
+        return None, None, False
+
+    pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=min(len(lanes), 3), thread_name_prefix="argo-fetch-hedge"
+    )
+    fut_to_lane: dict[concurrent.futures.Future, str] = {}
+    try:
+        first_name, first_fn = lanes[0]
+        first_fut = pool.submit(first_fn)
+        fut_to_lane[first_fut] = first_name
+
+        done, _ = concurrent.futures.wait([first_fut], timeout=max(0.0, hedge_delay_s))
+        if first_fut in done:
+            try:
+                res = first_fut.result()
+            except Exception:
+                res = None
+            if isinstance(res, dict):
+                if res.get("stop_signal"):
+                    return first_name, res, True
+                if is_winner(res):
+                    return first_name, res, False
+            fut_to_lane.pop(first_fut, None)
+
+        for name, fn in lanes[1:]:
+            fut_to_lane[pool.submit(fn)] = name
+
+        pending = set(fut_to_lane.keys())
+        stop_result: tuple[str, dict[str, Any]] | None = None
+        while pending:
+            done_set, pending = concurrent.futures.wait(
+                pending, return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for fut in done_set:
+                lane_name = fut_to_lane.get(fut, "")
+                try:
+                    res = fut.result()
+                except Exception:
+                    continue
+                if not isinstance(res, dict):
+                    continue
+                if res.get("stop_signal") and stop_result is None:
+                    stop_result = (lane_name, res)
+                    continue
+                if is_winner(res):
+                    for p in pending:
+                        p.cancel()
+                    return lane_name, res, False
+        if stop_result is not None:
+            return stop_result[0], stop_result[1], True
+        return None, None, False
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+_AUTH_WALL_MARKERS = ("401", "403", "unauthorized", "login required", "sign in", "请登录", "需要登录")
+
+
+def detect_auth_upgrade_hint(result: dict[str, Any]) -> bool:
+    """判断失败抓取是否命中登录墙，可由 argo auth / ego-search 登录态解锁。"""
+    if not isinstance(result, dict) or result.get("success"):
+        return False
+    status = result.get("status_code") or result.get("http_status")
+    if status in (401, 403):
+        return True
+    err = f"{result.get('error') or ''} {result.get('content') or ''[:300]}".lower()
+    return any(m in err for m in _AUTH_WALL_MARKERS)

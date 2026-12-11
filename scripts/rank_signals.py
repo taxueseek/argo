@@ -100,14 +100,18 @@ _BM25_B = 0.0
 _BM25F_TITLE_WEIGHT = 3.0
 _BM25F_SNIPPET_WEIGHT = 1.0
 _BM25_DEFAULT_DOMAINS = frozenset({"academic", "medical"})
-def relevance_bm25_enabled(domain: str | None = None) -> bool:
-    """按域默认 + 环境变量覆盖：显式 =1/=0 优先；未设时 academic/medical 开。"""
+_BM25_LONG_QUERY_DOMAINS = frozenset({"tech", "docs", "code", "english_tech", "programming"})
+_BM25_LONG_QUERY_MIN_UNITS = 4
+def relevance_bm25_enabled(domain: str | None = None, *, query_units: set[str] | None = None) -> bool:
+    """按域默认 + 环境变量覆盖：显式 =1/=0 优先；未设时 academic/medical 常开，tech/docs 长查询（>=4 单元）自启。"""
     try:
         raw = get_env("ARGO_RELEVANCE_BM25")
     except Exception:
         raw = os.environ.get("ARGO_RELEVANCE_BM25")
     if raw is not None and str(raw).strip() != "": return str(raw).strip().lower() not in ("0", "off", "no", "false", "disable", "disabled")
-    return (domain or "general").strip().lower() in _BM25_DEFAULT_DOMAINS
+    dom = (domain or "general").strip().lower()
+    if dom in _BM25_DEFAULT_DOMAINS: return True
+    return dom in _BM25_LONG_QUERY_DOMAINS and query_units is not None and len(query_units) >= _BM25_LONG_QUERY_MIN_UNITS
 def bm25_relevance_scores(query: str, docs: list[tuple[str, str]], *, query_units: set[str] | None = None) -> list[float]:
     """对一批文档算**零拷贝字段加权 BM25F 相关度**，归一化到 [0,1]。"""
     n_docs = len(docs)
@@ -158,9 +162,10 @@ def apply_bm25_relevance(query: str, docs: list[tuple[str, str]], *, query_units
     return out
 def ranking_relevance_scores(query: str, docs: list[tuple[str, str]], *, query_units: set[str] | None = None, domain: str = "general") -> list[float] | None:
     """精排相关性维度单一取值入口：BM25 关返回 None（回退覆盖率），"""
-    base = apply_bm25_relevance(query, docs, query_units=query_units) if relevance_bm25_enabled(domain) else None
+    q_units = query_units if query_units is not None else set(_units_frozen((query or "").lower()))
+    base = apply_bm25_relevance(query, docs, query_units=q_units) if relevance_bm25_enabled(domain, query_units=q_units) else None
     from loop_rerank import maybe_refine_scores
-    return maybe_refine_scores(query, docs, base, query_units, relevance_units, lambda qu, t, s: score_relevance(qu, t, s))
+    return maybe_refine_scores(query, docs, base, q_units, relevance_units, lambda qu, t, s: score_relevance(qu, t, s))
 COMPLETENESS_IDEAL_TITLE_CHARS = (8, 40)
 _STRUCTURE_MARK_RE = None
 _TITLE_SEP_RE = None

@@ -498,6 +498,26 @@ def run_wide_research(
         independence = cluster_sources(sources); annotate_source_independence(ledger, independence)
         caveats = [d for row in ledger for d in row.get("disagreements") or []][:12]
         unanswered = [g for row in ledger for g in row.get("gaps") or []][:12]
+        semantic_contradictions = 0
+        try:
+            import semantic_evidence as _sem
+            if _sem.enabled() and sources:
+                sem_items = [
+                    {"url": s["url"], "title": s.get("title") or "", "text": f"{s.get('claim') or ''} {s.get('excerpt') or ''}".strip()}
+                    for s in sources[:6]
+                    if (s.get("claim") or s.get("excerpt"))
+                ]
+                verdicts = _sem.assess_support(q, sem_items, allow_heuristic=False) if sem_items else None
+                if isinstance(verdicts, dict):
+                    for s in sources[:6]:
+                        v = verdicts.get(s["url"])
+                        if isinstance(v, dict) and v.get("contradicts"):
+                            semantic_contradictions += 1
+                            note = f"语义核验分歧（{s['key']}）：{s.get('title') or s['url']}"
+                            if note not in caveats and len(caveats) < 12:
+                                caveats.append(note)
+        except Exception:
+            pass
         completed_cnt = sum(1 for r in ledger if not r["error"])
         summary = f"围绕「{q}」完成 {completed_cnt}/{len(ledger)} 条并行轨道取证，归集 {len(sources)} 条信源（{independence['independent_cluster_count']} 个独立出处）。"
         answer_blocks: list[str] = []
@@ -522,7 +542,7 @@ def run_wide_research(
         report_text = render_report(q, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence)
         report_path = persist_report(target_dir, q, report_text) if (do_write and target_dir is not None) else None
         html_report_path = persist_html_report(report_path, q, report_text) if (write_html and report_path) else None
-        stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "semanticContradictions": semantic_contradictions, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
         payload: dict[str, Any] = {
             "question": q, "preset": preset_key or "custom", "run_dir": str(target_dir) if target_dir is not None else "",
             "delivery_mode": "pointer" if (pointer_only and report_path) else "inline",

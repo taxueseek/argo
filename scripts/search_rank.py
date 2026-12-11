@@ -73,22 +73,8 @@ def _evict_cache(cache: dict, now: float) -> None:
         for k in sorted_keys[:len(cache) - _MAX_CACHE_SIZE + 1]: del cache[k]
 _weight_cache: dict[tuple[str, str], tuple[float, float]] = {}
 def _single_reliability(engine: str) -> float:
-    now = time.time(); cached = _rel_factor_cache.get(engine)
-    if cached and cached[1] > now: return cached[0]
-    factor = 1.0
-    try:
-        from circuit_breaker import get_breaker
-        st = get_breaker().status(engine); state = st.get("state")
-        if state == engine_states.BREAKER_DISABLED: factor = 0.5
-        elif state == engine_states.BREAKER_OPEN: factor = 0.7
-        elif state == engine_states.BREAKER_HALF_OPEN:  # 半开探测中：轻降权
-            factor = 0.85
-        failures = int(st.get("failures") or 0)
-        if failures >= 5: factor = min(factor, 0.8)
-        if st.get("suspected_stale"): factor = min(factor, 0.7)
-    except Exception:
-        factor = 1.0
-    _evict_cache(_rel_factor_cache, now); _rel_factor_cache[engine] = (factor, now + _REL_FACTOR_TTL); return factor
+    from engine_state_view import breaker_reliability
+    return breaker_reliability(engine)
 def _engine_weight(source: str, lang: str | None = None) -> float:
     if not source: return 1.0
     ck = (str(source), lang or ""); now = time.time(); ent = _weight_cache.get(ck)
@@ -106,8 +92,10 @@ def _engine_weight(source: str, lang: str | None = None) -> float:
     if adjusted: _evict_cache(_weight_cache, now); _weight_cache[ck] = (out, now + _REL_FACTOR_TTL)
     return out
 def invalidate_engine_weight_cache() -> None:
-    """清空 _engine_weight 结果缓存。"""
+    """清空 _engine_weight 与熔断可靠度结果缓存。"""
     _weight_cache.clear()
+    from engine_state_view import invalidate_reliability_cache
+    invalidate_reliability_cache()
 def _rrf_weighted_default() -> bool:
     from engine_env import env_flag
     return env_flag("ARGO_RRF_WEIGHTED", default=True)
@@ -128,10 +116,8 @@ def _content_similarity(a: str, b: str) -> float:
         except Exception as e:
             import logging
             logging.getLogger("unified_search").debug(f"query 相似度计算跳过: {type(e).__name__}")
-    import re as _re
-    sa, sb = set(_re.findall(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+", a.lower())), set(_re.findall(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+", b.lower()))
-    if not sa or not sb: return 0.0
-    return len(sa & sb) / len(sa | sb) if sa | sb else 0.0
+    from text_fingerprint import jaccard_similarity
+    return jaccard_similarity(a, b)
 def _content_sig(r: dict[str, Any]) -> str: title = normalize_title_suffix(r.get("title", "") or ""); return f"{title} {r.get('snippet', '') or ''}".strip()
 def _url_data_key(url: str) -> tuple[str, str, str]:
     from urllib.parse import urlparse

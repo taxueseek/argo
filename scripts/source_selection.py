@@ -42,7 +42,9 @@ _NON_LATIN_LANG_BOOST: dict[str, float] = {"anysearch": 0.35, "local_bing": 0.40
 _LATIN_OR_CN_LANGS = frozenset({"zh", "en", "mixed", "other", ""})
 _INTENT_PRIOR_BOOST: dict[str, dict[str, float]] = {"news": {"anysearch": 0.08, "local_bing": 0.04}, "compare": {"parallel_free": 0.06, "tavily_free": 0.04, "uapi": 0.04}, "definition": {"parallel_free": 0.06, "tavily_free": 0.04, "uapi": 0.04}, "fact": {"parallel_free": 0.06, "tavily_free": 0.04}, "social": {"anysearch": 0.05}}
 _PRIOR_STRENGTH = 3.0
-def _shrunk_weight(prior: float, score: float, samples: int) -> float: n = max(0, int(samples or 0)); s = min(1.0, max(0.0, float(score))); return (float(prior) * _PRIOR_STRENGTH + s * n) / (_PRIOR_STRENGTH + n)
+def _shrunk_weight(prior: float, score: float, samples: int, *, p75_ms: float | None = None) -> float:
+    from engine_state_view import posterior_utility
+    return posterior_utility(prior, score, samples, p75_ms=p75_ms, prior_strength=_PRIOR_STRENGTH)
 def _prior_for(engine: str, lang: str, intents: list[str] | tuple[str, ...] | None = None) -> float:
     prior = GENERAL_PRIORS.get(engine, DEFAULT_PRIOR)
     if lang not in _LATIN_OR_CN_LANGS: prior += _NON_LATIN_LANG_BOOST.get(engine, 0.0)
@@ -55,19 +57,8 @@ def _is_research(mode: str, depth: str, context: str) -> bool:
     except Exception:
         return mode == "deep" or depth == "deep" or context == "research"
 def _usable(candidates: list[str], *, mode: str) -> list[str]:
-    out = list(candidates)
-    try:
-        from quota import get_quota_manager
-        qm = get_quota_manager()
-        try:
-            exhausted = qm.remote_exhausted_marks(); out = [e for e in out if e not in exhausted]
-        except IO_BENIGN + SHAPE_BENIGN:
-            pass
-        if mode in ("fast", "budget"): out = [e for e in out if qm.is_available(e, mode=mode)]
-    except Exception as e:
-        import logging
-        logging.getLogger("unified_search").debug(f"quota 可用性过滤跳过（fail-open）: {type(e).__name__}")
-    return out
+    from engine_state_view import filter_usable_candidates
+    return filter_usable_candidates(candidates, enabled=set(candidates), mode=mode)
 def _paid_search_enabled() -> bool:
     try:
         from engine_env import get_env
@@ -77,34 +68,9 @@ def _paid_search_enabled() -> bool:
         raw = os.environ.get("ARGO_PAID_SEARCH", "auto")
     return raw.strip().lower() not in ("off", "0", "false", "no")
 def _paid_candidate_allowed(engine: str, mode: str) -> bool:
-    if engine not in PAID_GENERAL_CANDIDATES or mode in ("fast", "budget"): return False
-    if not _paid_search_enabled(): return False
-    try:
-        from engine_env import missing_env_for
-        if missing_env_for(engine): return False
-    except Exception as e:
-        import logging
-        logging.getLogger("unified_search").debug(f"引擎 key 检查异常按禁止处理: {type(e).__name__}")
-        return False
-    try:
-        from engine_env import is_engine_allowed_by_env
-        if not is_engine_allowed_by_env(engine): return False
-    except Exception as e:
-        import logging
-        logging.getLogger("unified_search").debug(f"引擎 env 准入检查异常按禁止处理: {type(e).__name__}")
-        return False
-    try:
-        from engine_admission import is_blocked
-        if is_blocked(engine): return False
-    except Exception as e:
-        import logging
-        logging.getLogger("unified_search").debug(f"引擎准入 is_blocked 检查异常按禁止处理: {type(e).__name__}")
-        return False
-    try:
-        from quota import get_quota_manager
-        return not get_quota_manager().is_hard_down(engine)
-    except Exception:
-        return False
+    from engine_state_view import check_paid_gate
+    ok, _ = check_paid_gate(engine, mode=mode, paid_candidates=PAID_GENERAL_CANDIDATES, paid_enabled=_paid_search_enabled())
+    return ok
 def candidate_allowed(engine: str, enabled: set[str], mode: str) -> bool:
     """通用候选是否允许参与：enabled 成员，或预算内的白名单付费源。"""
     if engine in enabled: return True
@@ -115,10 +81,12 @@ def candidate_allowed(engine: str, enabled: set[str], mode: str) -> bool:
     except Exception:
         return True
 def rank_general_candidates(candidates: list[str], *, enabled: set[str], mode: str = "auto", depth: str = "fast", context: str = "search", lang: str = "", intents: list[str] | tuple[str, ...] | None = None, score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None) -> list[str]:
-    """按「先验收缩 × 用途 × (语言/意图分化)」排序通用候选源。"""
-    pool = _usable(candidates, mode=mode); pool = [e for e in pool if candidate_allowed(e, enabled, mode)]
+    """按「统一状态视图 × Beta 后验延迟效用 × (语言/意图分化)」排序通用候选源。"""
+    from engine_state_view import latency_p75
+    pool = [e for e in _usable(candidates, mode=mode) if candidate_allowed(e, enabled, mode)]
     if not pool: return []
     purpose = "research" if _is_research(mode, depth, context) else "daily"
+    custom_scorer = score_fn is not None
     if score_fn is None:
         def score_fn(engine: str, domain: str, q_lang: str, use: str) -> tuple[float, int]:
             from adaptive import get_learner
@@ -130,5 +98,6 @@ def rank_general_candidates(candidates: list[str], *, enabled: set[str], mode: s
             adaptive_score, samples = score_fn(engine, "general_search", lang, purpose)
         except Exception:
             adaptive_score, samples = 0.5, 0
-        weight = _shrunk_weight(prior, adaptive_score, samples); ranked.append((_tier(engine, lang), -weight, idx, engine))
+        p75 = None if custom_scorer else latency_p75(engine)
+        weight = _shrunk_weight(prior, adaptive_score, samples, p75_ms=p75); ranked.append((_tier(engine, lang), -weight, idx, engine))
     ranked.sort(); return [engine for _t, _w, _i, engine in ranked]

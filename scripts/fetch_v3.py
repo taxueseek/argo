@@ -21,6 +21,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import fetch_render_tinyfish as _render_tinyfish
 import fetch_jina as _fetch_jina
+import fetch_lane_planner as _lane_planner
 import engine_states
 from except_sets import IO_BENIGN, OPT_IMPORT, SHAPE_BENIGN  # 收窄词汇表（2026-11-13 裸吞收口）
 try:
@@ -889,63 +890,60 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled()
                  and (_mobile_first_host(url) or _identity_is_mobile(host)))
         result = None
+        remembered = None if (gated or need_html) else _lane_planner.best_lane(host)
+        if remembered == "tls_spoof" and _impersonate_enabled():
+            cand = _tls_spoof_fetch(url, max_chars, _level_timeout(timeout))
+            if cand.get("success") and not _needs_browser(cand):
+                cand["lane_memory_hit"] = "tls_spoof"; result = cand
+            elif cand.get("stop_signal"):
+                result = cand
+            else:
+                _lane_planner.forget_lane(host, "tls_spoof")
+        elif remembered == "jina" and _fetch_jina.enabled() and _is_public_host(host):
+            cand = _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout))
+            if cand is not None and cand.get("success") and not _needs_browser(cand):
+                cand["lane_memory_hit"] = "jina"; result = cand
+            else:
+                _lane_planner.forget_lane(host, "jina")
         if result is None:
             if gated:
                 result = _mobile_http_fetch(url, max_chars, timeout)
                 if result.get("success") and not _needs_browser(result):
-                    result["ua_profile"] = "mobile"; _identity_remember_mobile(host)
+                    result["ua_profile"] = "mobile"; _identity_remember_mobile(host); _lane_planner.remember_lane(host, "mobile")
             else:
-                result = _http_fetch(url, max_chars, timeout,
-                                     allow_markdown=not need_html)
+                result = _http_fetch(url, max_chars, timeout, allow_markdown=not need_html)
             if (result is not None and not gated and not need_html
                     and _md_variant_enabled() and _md_variant_wanted(result)):
                 md = _md_variant_fetch(url, max_chars, timeout)
                 if md is not None:
                     md["md_variant"] = True; md["http_fallback"] = True; result = md
+            if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):
+                l1_lanes: list[tuple[str, Any]] = []
+                if _mobile_branch_enabled() and not gated and result.get("fetch_method") != engine_states.FETCH_HTTP_MOBILE:
+                    l1_lanes.append(("mobile", lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout))))
+                if not gated and _impersonate_enabled():
+                    l1_lanes.append(("tls_spoof", lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout))))
+                if not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host):
+                    l1_lanes.append(("jina", lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout))))
+                win_lane, win_res, hit_stop = _lane_planner.race_hedged_lanes(
+                    l1_lanes, is_winner=lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r),
+                )
+                if hit_stop and win_res is not None:
+                    result = win_res
+                elif win_res is not None and win_lane is not None:
+                    win_res["http_fallback"] = True
+                    if win_lane == "mobile":
+                        win_res["ua_profile"] = "mobile"; _identity_remember_mobile(host)
+                    _lane_planner.remember_lane(host, win_lane); result = win_res
             if not result.get("stop_signal") and _budget_left() > 0:
-                if (_mobile_branch_enabled() and not gated
-                        and result.get("fetch_method") != engine_states.FETCH_HTTP_MOBILE
-                        and (not result.get("success")
-                             or _needs_browser(result))):
-                    mob = _mobile_http_fetch(url, max_chars,
-                                             _level_timeout(timeout))
-                    if (mob.get("success") and not mob.get("stop_signal")
-                            and not _needs_browser(mob)):
-                        mob["ua_profile"] = "mobile"; mob["http_fallback"] = True; result = mob; _identity_remember_mobile(host)
-            if not result.get("stop_signal") and _budget_left() > 0:
-                if (not gated and _impersonate_enabled()
-                        and (not result.get("success")
-                             or _needs_browser(result))):
-                    spoof = _tls_spoof_fetch(url, max_chars,
-                                             _level_timeout(timeout))
-                    if spoof.get("stop_signal"):
-                        result = spoof
-                    elif spoof.get("success"):
-                        spoof["http_fallback"] = True; result = spoof
-            if not result.get("stop_signal") and _budget_left() > 0:
-                if (not gated and not need_html and _fetch_jina.enabled()
-                        and _is_public_host(host)
-                        and (not result.get("success")
-                             or _needs_browser(result))):
-                    jina = _fetch_jina.fetch(
-                        url, max_chars, timeout=_level_timeout(timeout))
-                    if jina is not None and jina.get("success"):
-                        jina["http_fallback"] = True; result = jina
-            if not result.get("stop_signal") and _budget_left() > 0:
-                if (not gated and not need_html and _parallel_mcp_enabled()
-                        and _is_public_host(host)
-                        and (not result.get("success")
-                             or _needs_browser(result))):
-                    pm = _parallel_mcp_fetch(
-                        url, max_chars,
-                        timeout=min(_level_timeout(timeout), 25.0))
+                if (not gated and not need_html and _parallel_mcp_enabled() and _is_public_host(host)
+                        and (not result.get("success") or _needs_browser(result))):
+                    pm = _parallel_mcp_fetch(url, max_chars, timeout=min(_level_timeout(timeout), 25.0))
                     if pm.get("success") and not _needs_browser(pm):
                         pm["http_fallback"] = True; result = pm
             if not result.get("stop_signal") and _budget_left() > 0:
                 if not result.get("success"):
-                    wb = _wayback_fetch(url, max_chars,
-                                        timeout=_level_timeout(
-                                            min(timeout * 1.5, 12.0)))
+                    wb = _wayback_fetch(url, max_chars, timeout=_level_timeout(min(timeout * 1.5, 12.0)))
                     if wb.get("success"):
                         wb["http_fallback"] = True; result = wb
                 if use_browser_fallback and _needs_browser(result) and _budget_left() > 0:
@@ -972,6 +970,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
     result = _assess_quality(result)
     from fetch_quality import guard_empty_unknown_result
     result = guard_empty_unknown_result(result)
+    if not result.get("success") and not auth_profile and _lane_planner.detect_auth_upgrade_hint(result):
+        result["auth_upgrade_available"] = True
     if result.get("success") and result.get("html"):
         try:
             from article_meta import extract_article_meta

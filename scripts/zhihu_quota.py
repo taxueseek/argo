@@ -46,7 +46,26 @@ def fetch_quota(*, refresh: bool = False, timeout: float = 8.0) -> dict:
         api_id = str(row.get("APIID") or "")
         items.append({"api_id": api_id, "engine": API_TO_ENGINE.get(api_id, api_id), "name": row.get("APIName") or api_id, "total": row.get("TotalQuota"), "used": row.get("TotalUsed"), "remaining": row.get("RemainingQuota")})
     _save_cache(items)
+    _sync_quota_marks(items)
     return {"ok": True, "items": items, "cached": False}
+def _sync_quota_marks(items: list[dict]) -> None:
+    try:
+        from quota import get_quota_manager
+        qm = get_quota_manager()
+    except Exception:
+        return
+    for row in items:
+        eng = row.get("engine")
+        rem = row.get("remaining")
+        if not eng or rem is None: continue
+        try:
+            rem_val = int(rem)
+        except (TypeError, ValueError):
+            continue
+        if rem_val <= 0:
+            qm.mark_remote_exhausted(str(eng), reason="zhihu /api/v1/quota remaining=0", period="day")
+        else:
+            qm.clear_remote_exhausted(str(eng))
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="argo quota", description="知乎开放平台当日额度（官方 API）"); ap.add_argument("--json", action="store_true"); ap.add_argument("--refresh", action="store_true")
     args = ap.parse_args(argv); out = fetch_quota(refresh=args.refresh)

@@ -92,6 +92,17 @@ def filter_quarantined(engines: Iterable[str]) -> list[str]:
     except Exception:
         return names
     return [e for e in names if e not in bad]
+def select_quarantined_recovery_targets(*, max_targets: int = 3, cooldown_s: float = 3600.0, now: float | None = None) -> list[str]:
+    """挑选冷却期已满的隔离源做半开复测（按最早失败优先，最多 max_targets 个）。"""
+    if max_targets <= 0: return []
+    ts = time.time() if now is None else float(now)
+    rows = load_state()["engines"]
+    due: list[tuple[float, str]] = []
+    for name, row in rows.items():
+        if not isinstance(row, dict) or row.get("state") != "quarantined": continue
+        last_ts = float(row.get("last_failure") or row.get("quarantined_at") or 0.0)
+        if ts - last_ts >= cooldown_s: due.append((last_ts, name))
+    due.sort(); return [name for _, name in due[:max_targets]]
 def record_result(engine: str, ok: bool | None, reason: str = "") -> dict[str, Any]:
     """记录一次 canary：True 恢复，False 累计契约失败，None 表示跳过。"""
     if ok is not None and not isinstance(ok, bool): raise TypeError("ok must be bool or None")
