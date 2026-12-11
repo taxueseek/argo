@@ -339,6 +339,8 @@ def cmd_merge(args: argparse.Namespace) -> int:
             "cite_bind_path": cite_bind_path,
             "source_independence_path": independence_path,
             "cite_bind_verdicts": cite_bind["verdicts"] if cite_bind else None,
+            "citation_recall": cite_bind.get("citation_recall") if cite_bind else None,
+            "citation_precision": cite_bind.get("citation_precision") if cite_bind else None,
             "citations_for_review": (cite_bind["verdicts"]["needs_review"] if cite_bind else 0),
         }))
         return 1 if cite_bind and cite_bind["hard_failure"] else 0

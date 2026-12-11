@@ -188,6 +188,26 @@ def _anchor_issue(body: str, numeric: list[str], quoted: list[str], *, normalize
             return "quote_mismatch", f"引号内容「{_clip(quote, 60)}」未在来源 claim/excerpt 逐字出现"
     return None, ""
 
+def _citation_rates(counts: dict[str, int], supported: int, cited: int, effective: int) -> dict[str, Any]:
+    """ALCE 双率（派生于逐句判定）：
+
+    recall = 有机器可验锚点的论断句中，数字与引号锚点全部命中的比例
+      （auto_pass / (auto_pass + 硬失败句数)；悬空与伪造句均入分母且不入分子，
+      纯叙述句 needs_review 不入分母——它们没有可验锚点，
+      计入会把「无数字的正文」误判为低召回）。
+    precision = 全部引用出现中，落在通过句且来源实际可解析的占比
+      （effective / cited；悬空标记与未解析写法不计有效）。
+    无分母时为 None（不可计算），不得伪装成 0。"""
+    hard = counts.get("dangling", 0) + counts.get(VERDICT_UNSUPPORTED, 0) + counts.get("quote_mismatch", 0)
+    recall_den = counts.get("auto_pass", 0) + hard
+    return {
+        "citation_recall": round(counts.get("auto_pass", 0) / recall_den, 4) if recall_den else None,
+        "citation_precision": round(effective / cited, 4) if cited else None,
+        "supported_sentences": supported,
+        "cited_markers": cited,
+        "effective_citations": effective,
+    }
+
 def _store_finding(findings: list[dict[str, Any]], finding: dict[str, Any]) -> bool:
     """明细最多 40 条。超出后仍用硬失败替换样本里的软判定，避免样本全是通过句。"""
     if len(findings) < _MAX_FINDINGS:
@@ -209,6 +229,7 @@ def check_report(
     counts = {"auto_pass": 0, "needs_review": 0, VERDICT_UNSUPPORTED: 0,
               "dangling": 0, "quote_mismatch": 0}
     total = 0; truncated = False
+    cited_markers = 0; effective_citations = 0
     source_by_key: dict[str, dict[str, Any]] = {}
     for source in sources:
         k = str(source.get("key") or "").upper()
@@ -252,6 +273,9 @@ def check_report(
         if not hit and not numeric and not quoted:
             hit.append("needs_review"); reasons.append("纯叙述句无数字/引号锚点，需人工复核语义")
         verdict = max(hit, key=_VERDICT_RANK.__getitem__) if hit else "auto_pass"; counts[verdict] += 1
+        cited_markers += len(markers)
+        if verdict == "auto_pass":
+            effective_citations += len(resolved)
         finding = {
             "sentence": sentence,
             "marker": dangling[0] if dangling else (markers[0] if markers else unparsed[0]),
@@ -268,6 +292,7 @@ def check_report(
         "findings": findings,
         "hard_failure": hard > 0,
         "truncated": truncated,
+        **_citation_rates(counts, counts["auto_pass"], cited_markers, effective_citations),
     }
 
 def combine_reports(*results: dict[str, Any] | None) -> dict[str, Any]:
@@ -276,10 +301,14 @@ def combine_reports(*results: dict[str, Any] | None) -> dict[str, Any]:
               "dangling": 0, "quote_mismatch": 0}
     findings: list[dict[str, Any]] = []
     total = 0; truncated = False
+    cited_markers = 0; effective_citations = 0; supported_sentences = 0
     for result in results:
         if not result:
             continue
         total += int(result.get("total") or 0); verdicts = result.get("verdicts") or {}
+        cited_markers += int(result.get("cited_markers") or 0)
+        effective_citations += int(result.get("effective_citations") or 0)
+        supported_sentences += int(result.get("supported_sentences") or 0)
         for key in counts:
             counts[key] += int(verdicts.get(key) or 0)
         truncated = truncated or bool(result.get("truncated"))
@@ -293,6 +322,7 @@ def combine_reports(*results: dict[str, Any] | None) -> dict[str, Any]:
         "findings": findings,
         "hard_failure": hard > 0,
         "truncated": truncated,
+        **_citation_rates(counts, supported_sentences, cited_markers, effective_citations),
     }
 
 def load_sources(raw: str | Path | None, inline: str = "") -> list[dict[str, Any]]:

@@ -746,8 +746,12 @@ class TestSearchControl(unittest.TestCase):
         self.assertEqual(report["search_control"]["stop_reason"], "only_retellings")
         self.assertNotEqual(report["search_control"]["stop_reason"], "two_primary_agree")
         self.assertIn("only_retellings", self._warnings(report))
-        self.assertTrue(report["quality_gate_results"]["passed"])
-        self.assertEqual(report["quality_gate_results"]["conclusion_cap"], "medium")
+        # 覆盖判据改独立一手簇数（2026-12-12）：8 条转述无一手 → NOT_COVERED，
+        # 不再以条数冒充覆盖；uncovered_dimensions 失败封顶 low。
+        # 此前按条数判 COVERED 误放行 passed=true。
+        self.assertFalse(report["quality_gate_results"]["passed"])
+        self.assertEqual(report["quality_gate_results"]["conclusion_cap"], "low")
+        self.assertIn("uncovered_dimensions", self._failures(report))
         self.assertTrue(any(p["role"] == "counter" for p in report["work_packages"]))
 
     def test_no_stop_runs_counter_as_second_wave(self):

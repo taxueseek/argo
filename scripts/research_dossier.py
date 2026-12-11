@@ -17,7 +17,7 @@ try:
     from fact_align import align_facts
 except ImportError:  # pragma: no cover
     align_facts = None  # type: ignore
-_COVERAGE_OK_MIN = 3
+_COVERAGE_OK_MIN = 2
 _COVERAGE_PARTIAL_MIN = 1
 def detect_cross_references(results: list[dict[str, Any]], min_sources: int = 2, min_ngram_len: int = 3) -> list[dict[str, Any]]:
     """检测多个来源的交叉引用（n-gram 重叠）。"""
@@ -38,10 +38,48 @@ def detect_cross_references(results: list[dict[str, Any]], min_sources: int = 2,
         if len(domains) >= min_sources: cross_refs.append({"ngram": ngram, "source_count": len(domains), "domains": sorted(domains)})
     cross_refs.sort(key=lambda x: x["source_count"], reverse=True)
     return cross_refs[:10]
-def coverage_status(sr: dict[str, Any]) -> str:
-    results = sr.get("results") or []; n = len(results)
-    if n >= _COVERAGE_OK_MIN: return engine_states.COVERAGE_COVERED
-    if n >= _COVERAGE_PARTIAL_MIN: return engine_states.COVERAGE_PARTIAL
+def _primary_cluster_count(results: list[dict[str, Any]], source_grades: dict[str, Any] | None = None) -> int:
+    """独立一手簇数：先按一手判据（与 research_control.is_primary_result 同口径）
+    取一手集，再按正文独立性聚类数簇。同源转载到不同站只算一簇。
+
+    聚类器 cluster_sources 要求每行带 key 与 url 且文本 ≥40 字才走正文相似度；
+    本地取证摘要常短于此，故短文本退回 canonical URL 判同源（不同 URL 即不同簇，
+    宁可多算簇也不把独立短摘要误并）。空结果为 0。"""
+    if not results:
+        return 0
+    try:
+        from research_control import is_primary_result
+    except ImportError:
+        return len({r.get("url") for r in results if isinstance(r, dict) and r.get("url")})
+    primaries = [r for r in results if isinstance(r, dict) and is_primary_result(r, source_grades)]
+    usable = [r for r in primaries if r.get("url")]
+    if not usable:
+        return 0
+    rows = [{"key": f"P{i + 1}", "url": str(r.get("url")), "claim": str(r.get("snippet") or r.get("title") or ""), "excerpt": ""} for i, r in enumerate(usable)]
+    try:
+        from source_independence import cluster_sources
+        clustered = cluster_sources(rows)
+        # 聚类器对 <40 字文本的簇粒度仍可能把不同 URL 的短摘要误并（exact_text）；
+        # 用 canonical URL 数兜下界：簇数不低于 URL 去重数与 1 的较大者中的较小者——
+        # 若簇数 < URL 数且存在短文本，取 URL 数，避免短摘要素并伤覆盖。
+        url_count = len({canonical_url(str(r.get("url"))) for r in usable})
+        cluster_count = int(clustered.get("independent_cluster_count") or 0)
+        short = any(len(str(r.get("snippet") or r.get("title") or "")) < 40 for r in usable)
+        if short and cluster_count < url_count:
+            return url_count
+        return max(cluster_count, 1)
+    except Exception:
+        return len({canonical_url(str(r.get("url"))) for r in usable})
+
+def coverage_status(sr: dict[str, Any], source_grades: dict[str, Any] | None = None) -> str:
+    """覆盖三档：独立一手簇数 ≥2 → COVERED，=1 → PARTIAL，0 → NOT_COVERED。
+
+    与停止口径同源（两个不同一手即停），条数不再是判据；协议明文「链接条数
+    不是停止条件」就此与实现对齐。此前以结果条数 ≥3 判 COVERED。"""
+    results = sr.get("results") or []
+    clusters = _primary_cluster_count(results, source_grades)
+    if clusters >= _COVERAGE_OK_MIN: return engine_states.COVERAGE_COVERED
+    if clusters >= _COVERAGE_PARTIAL_MIN: return engine_states.COVERAGE_PARTIAL
     return engine_states.COVERAGE_NOT_COVERED
 def evidence_tier(source: str, source_grades: dict[str, Any] | None) -> str:
     if not source: return "unknown"
@@ -180,7 +218,8 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
     cross_refs = detect_cross_references(all_results); coverage_map = []
     for sr in sub_results:
         results = sr.get("results") or []; engines = {r.get("source") for r in results if r.get("source")}
-        cm_item: dict[str, Any] = {"dimension": sr.get("intent", ""), "sub_query": sr.get("sub_query") or sr.get("query") or "", "status": coverage_status(sr), "result_count": len(results), "engine_count": len(engines), "package_id": sr.get("package_id")}
+        if not isinstance(results, list): results = []
+        cm_item: dict[str, Any] = {"dimension": sr.get("intent", ""), "sub_query": sr.get("sub_query") or sr.get("query") or "", "status": coverage_status(sr, source_grades), "result_count": len(results), "primary_clusters": _primary_cluster_count(results, source_grades), "engine_count": len(engines), "package_id": sr.get("package_id")}
         raw_err = sr.get("error")
         if raw_err:
             err_txt = " ".join(str(raw_err).split())

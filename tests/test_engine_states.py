@@ -132,16 +132,26 @@ def test_numeric_penalty_set_drives_reorder():
 
 
 def test_coverage_vocabulary_stays_uppercase():
-    """coverage 值的大写是 dossier JSON 的既有 export 契约，不能为了整齐改小写。"""
+    """coverage 值的大写是 dossier JSON 的既有 export 契约，不能为了整齐改小写。
+
+    覆盖判据（2026-12-12 改）：独立一手簇数 ≥2 / =1 / 0，不再看结果条数。
+    is_primary_result 以来源名 tier 为主：arxiv 判一手，zhihu 判转述，
+    故 9 条 zhihu 不再冒充 COVERED，2 条 arxiv 即 COVERED。"""
     assert st.COVERAGE_STATUSES == {"COVERED", "PARTIAL", "NOT_COVERED"}
     import research_dossier
 
-    def _sr(n):
-        return {"results": [{"url": f"https://e{i}.com"} for i in range(n)]}
+    def _sr(n, source="arxiv"):
+        return {"results": [{"url": f"https://e{i}.com/{i}", "source": source, "snippet": f"摘要 {i} 号内容"} for i in range(n)]}
 
     assert research_dossier.coverage_status(_sr(9)) == st.COVERAGE_COVERED
+    assert research_dossier.coverage_status(_sr(2)) == st.COVERAGE_COVERED
     assert research_dossier.coverage_status(_sr(1)) == st.COVERAGE_PARTIAL
     assert research_dossier.coverage_status(_sr(0)) == st.COVERAGE_NOT_COVERED
+    # 条数多但无一手：不得判 COVERED（旧条数判据 9 条即 COVERED 的回归点）
+    assert research_dossier.coverage_status(_sr(9, source="zhihu")) == st.COVERAGE_NOT_COVERED
+    # 同一 URL 重复：只算一簇
+    dup = {"results": [{"url": "https://a.com/x", "source": "arxiv", "snippet": "同一篇摘要内容在这里出现"} for _ in range(3)]}
+    assert research_dossier.coverage_status(dup) == st.COVERAGE_PARTIAL
 
 
 def test_daemon_states_are_machine_readable():

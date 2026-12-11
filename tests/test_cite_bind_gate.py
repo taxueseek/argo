@@ -102,6 +102,32 @@ class TestCiteBind(unittest.TestCase):
         self.assertFalse(result["hard_failure"])
         self.assertEqual(result["total"], 1)
 
+    def test_alce_rates_derived_from_verdicts(self):
+        """引用召回与精准由逐句判定派生：recall 只数有锚点句，precision 只数过句引用。"""
+        # 两句全对：recall=1.0（2/2），precision=1.0（2/2 有效引用）
+        good = check_report("年报显示营收同比 +18% [S1]。规范称「规范要求 TLS 1.3 及以上」[S2]。", SOURCES)
+        self.assertEqual(good["citation_recall"], 1.0)
+        self.assertEqual(good["citation_precision"], 1.0)
+        self.assertEqual(good["supported_sentences"], 2)
+        self.assertEqual(good["cited_markers"], 2)
+        self.assertEqual(good["effective_citations"], 2)
+        # 一对一伪造：recall=1/2，precision=1/2（伪造句引用不计有效）
+        mixed = check_report("年报显示营收同比 +18% [S1]。年报显示营收同比 +99% [S1]。", SOURCES)
+        self.assertEqual(mixed["citation_recall"], 0.5)
+        self.assertEqual(mixed["citation_precision"], 0.5)
+        # 纯叙述句（needs_review）不入召回分母：只有叙述句时 recall 为 None
+        narrative = check_report("结论成立 [S1]。", SOURCES)
+        self.assertIsNone(narrative["citation_recall"])
+        self.assertEqual(narrative["citation_precision"], 0.0)
+        # 悬空标记：入召回分母不入分子（recall=0.0），precision 计 0
+        dangling = check_report("悬空结论 [S99]。", SOURCES)
+        self.assertEqual(dangling["citation_precision"], 0.0)
+        self.assertEqual(dangling["citation_recall"], 0.0)
+        # 无引用：两者皆 None
+        empty = check_report("没有引用的正文。", SOURCES)
+        self.assertIsNone(empty["citation_recall"])
+        self.assertIsNone(empty["citation_precision"])
+
     def test_findings_cap_does_not_drop_a_later_hard_failure(self):
         """明细上限只截样本。第 41 句悬空仍要计入 hard_failure，并出现在样本里。"""
         text = ("营收同比 +18% [S1]。" * 40) + "悬空结论 [S99]。"

@@ -59,6 +59,8 @@
 
 步数用尽且该包仍没有一手 URL：失败项 `budget_exhausted_no_primary`，`passed=false`，`conclusion_label` 为「未知」，并给出 `next_evidence_action`。默认 12 步、实际只搜了 1 步且未截断时，不算用尽。
 
+覆盖状态同样不以条数判：`status` 为独立一手簇数（≥2 COVERED、1 PARTIAL、0 NOT_COVERED，2026-12-12 起，同源转载只算一簇；见 `coverage_map[].primary_clusters`），条数多但无一手仍为 NOT_COVERED。
+
 阶段之间在下面四件事停止。链接条数不是停止条件。
 
 1. 两个不同主机的一手 URL 一致（都不是聚合或营销站，且没有 `stance=support` 与 `stance=contradict` 对冲）→ `search_control.stop_reason=two_primary_agree`
