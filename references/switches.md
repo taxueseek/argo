@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 152 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 153 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -61,7 +61,7 @@
 | `ARGO_SEEK_CONTENT_RERANK` | local-seek 池内内容重排（按查询词切分后的深行评分） | 默认开；=0 关闭并退回 (路径, 行号) 基准序 |
 | `ARGO_SEEK_GRAPH_PAGERANK` | local-seek 图排序（PageRank）加分 | 默认开；=0 关闭 |
 
-### API 密钥（值放 ~/.config/argo/env）（34）
+### API 密钥（值放 ~/.config/argo/env）（35）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -99,6 +99,7 @@
 | `ARGO_KEENABLE_API_KEY` | Keenable 通用网页搜索凭据（按 credits 计费） | 缺密钥=该源跳过或降级 |
 | `ARGO_SCIVERSE_API_TOKEN` | SciVerse 学术检索凭据（裸名 `SCIVERSE_API_TOKEN` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
+| `ARGO_NITTER_HOSTS` | x_nitter 引擎实例池覆盖（逗号分隔主机名） | 缺省=内置公开实例池；探活排序决定顺序 |
 
 ### 行为调参（42）
 

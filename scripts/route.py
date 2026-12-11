@@ -214,8 +214,14 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     _native = platform_native_engine(query) if domain.get("name") == "social" else None
     if _native and _native in enabled and engines_combo \
             and _native != engines_combo[0]:
+        # 原生源前置不缩短组合：加槽登记的新源（_VERTICAL_NEW_SOURCE）已
+        # 由策略层保底入列，按旧长度截断会把刚保底的源挤掉（x_nitter 实测）。
         _pre_len = len(engines_combo); engines_combo = [_native] + [e for e in engines_combo if e != _native]
-        engines_combo = engines_combo[:max(_pre_len, 1)]
+        _keep_new = [e for e in _VERTICAL_NEW_SOURCE.get(domain.get("name"), ()) if e in engines_combo]
+        _truncated = engines_combo[:max(_pre_len, 1)]
+        for _e in _keep_new:
+            if _e not in _truncated: _truncated.append(_e)
+        engines_combo = _truncated
     engines_combo, _strong = inject_strong_semantic(engines_combo, tfidf_best=tfidf_best, score=tfidf_best_score, is_catch_all=is_catch_all, enabled=enabled)
     if _strong: confidence = 0.9
     engines_combo = backfill_after_breaker(engines_combo, enabled, features=features, query=query, skip_aux=_pure_combo, refill_pool=pre_policy_pool)

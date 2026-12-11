@@ -3,7 +3,7 @@ from __future__ import annotations
 import re, subprocess, time
 import engine_states as st
 from except_sets import PROC_BENIGN, STATE_BENIGN
-X_ENGINES = frozenset({"twitter", "twitter_cli", "fxtwitter"})
+X_ENGINES = frozenset({"twitter", "twitter_cli", "fxtwitter", "x_nitter"})
 def is_x_request(engine, query, decision):
     if engine != "auto": return engine in X_ENGINES
     from route_domains import platform_native_engine
@@ -16,7 +16,7 @@ def _call(engine, query, n, timeout, since, until):
         from x_search import search_browser
         return search_browser(query, n, timeout)
     return handler(query, n, timeout=timeout, since=since, until=until)
-def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, timeout=20):
+def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, timeout=45):
     from engine_dispatch import classify_engine_outcome
     from engines_twitter_cli import parse_x_constraints, matches_x_constraints
     from time_utils import parse_time_value
@@ -25,20 +25,31 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
         if value and re.fullmatch(r"\d+\s*[dhw]|\d+", str(value), re.I): return parse_time_value(value)[0] or value
         return value
     since, until = bound(since), bound(until); attempts, errors, hits = [], [], []
+    # 含免登录腿时总截止至少 32s（探活+轮换+回退）；显式调用方更紧的
+    # timeout 仍受上限夹住，不无界放大。入口默认 10s 时 fxtwitter 秒败
+    # 后剩余会被夹死，故在此抬底到容纳一轮免登录腿。
+    _has_nitter = engine in ("auto", "x_nitter")
+    _floor = 32.0 if _has_nitter else 10.0
+    timeout = max(float(timeout or 0), min(_floor, 32.0)) if _has_nitter else timeout
     try:
         constraints = parse_x_constraints(query, since, until)
     except ValueError as exc:
         errors.append(f"X: invalid query window: {exc}")
         order = []
     else:
-        order = ((["twitter_cli", "fxtwitter", "twitter"] if constraints.strict else ["fxtwitter", "twitter_cli", "twitter"]) if engine == "auto" else [engine])
+        # x_nitter（Nitter 免登录）垫在 fxtwitter 之后、ego 登录态之前：
+        # fxtwitter 503 时先走免登录腿，不必等冷会话；严格约束查询
+        # （from:/时间窗）访客索引返空，免登录腿排在 twitter_cli 后兜底。
+        order = ((["twitter_cli", "fxtwitter", "x_nitter", "twitter"] if constraints.strict else ["fxtwitter", "x_nitter", "twitter_cli", "twitter"]) if engine == "auto" else [engine])
     for name in order:
         before = time.monotonic(); remaining = timeout - (before - start)
         if remaining <= 0:
             errors.append("X: search deadline exceeded")
             break
         try:
-            channel_timeout = (min(10, remaining) if name == "fxtwitter" and engine == "auto" else remaining); rows = _call(name, query, n, channel_timeout, since, until)
+            # fxtwitter 上限 10s 防拖尾；x_nitter 探活+轮换+回退需 ~18s，
+            # 给 20s 上限但不得越过整条 X 通道总截止（remaining 夹紧）。
+            channel_timeout = (min(10, remaining) if name == "fxtwitter" and engine == "auto" else min(20, remaining) if name == "x_nitter" and engine == "auto" else remaining); rows = _call(name, query, n, channel_timeout, since, until)
         except FileNotFoundError as exc:
             rows = [{"error": str(exc), "error_kind": st.PLUGIN_UNAVAILABLE}]
         except STATE_BENIGN + PROC_BENIGN as exc:

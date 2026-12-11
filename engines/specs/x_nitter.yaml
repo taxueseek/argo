@@ -1,0 +1,40 @@
+# X (Twitter) 关键词搜索（Nitter 公开实例，免登录免 Key）
+# 定位：补 Argo 免登录搜索腿的第三条腿——fxtwitter（FxEmbed HTTP）此刻 503、
+# twitter（ego-browser 登录态）冷会话空转 45s 时，本源以公开 Nitter 实例
+# 池（健康探针 + 查询分解 + 游标分页）提供不依赖登录态的 X 搜索。
+# 机制移植自 muse-xkit（MIT，https://github.com/Jonnyhlkw/muse-xkit）的
+# Nitter 腿，出口走 Argo 统一代理与 SSRF 校验；实例状态缓存于状态目录，
+# ARGO_NITTER_HOSTS 可覆盖实例池。实例为临时通道（上游 nitter 已归档），
+# 全灭时引擎返回空，由组合路由里 twitter/fxtwitter 兜底。
+#
+# 验证：
+#   python3 scripts/engine_validate.py --engine x_nitter --stage all --admit
+#   python3 scripts/search.py "OpenAI" --engine x_nitter --json
+
+engine_id: x_nitter
+type: cli
+enabled: true
+cost_tier: free
+label: X/Twitter (Nitter 免登录)
+# 本腿墙钟：探活（≤8s 并发）+ 轮换搜索，脚本内 deadline 默认 18s；
+# spec timeout 22s 给脚本预算留余量（桥接按调用方 timeout 杀进程）。
+# dispatch 快速模式另有 6s 夹紧走快速失败，深搜/显式调用才走满本预算。
+timeout: 22
+canary_query: OpenAI
+cmd:
+- python3
+- scripts/x_nitter_search.py
+search_args:
+- '{query}'
+- -n
+- '{n}'
+- --json
+env: {}
+allowed_env:
+- ARGO_NITTER_HOSTS
+requires: []
+desc: X/Twitter 关键词搜索（Nitter 公开实例轮换，免登录免 Key；探活缓存 + 多词分解 + 分页）
+family: social
+coverage:
+- social
+- english

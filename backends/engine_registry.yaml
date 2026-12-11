@@ -3775,6 +3775,18 @@ engines:
   recommended: false
   explicit_only: false
   desc: WoRMS 海洋物种权威命名（分类学标准，免认证）
+- name: x_nitter
+  tier: T1
+  type: cli
+  coverage:
+  - social
+  - english
+  latency_ms: 2000
+  cost: free
+  status: ok
+  recommended: true
+  explicit_only: false
+  desc: X/Twitter 关键词搜索（Nitter 公开实例轮换，免登录免 Key；探活缓存 + 多词分解 + 分页）
 - name: x_trending
   tier: T1
   type: cli

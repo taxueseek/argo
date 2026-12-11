@@ -3103,5 +3103,21 @@
       "air quality": 2.2
     },
     "boost_combos": {}
+  },
+  "x_nitter": {
+    "label": "X/Twitter (Nitter 免登录)",
+    "documents": [
+      "X/Twitter (Nitter 免登录) X/Twitter 关键词搜索（Nitter 公开实例轮换，免登录免 Key；探活缓存 + 多词分解 + 分页）",
+      "推特 X 上大家怎么说 推文 搜索 实时讨论 舆情",
+      "twitter tweet X trending viral discussion"
+    ],
+    "boost_keywords": {
+      "twitter": 2.0,
+      "tweet": 2.0,
+      "推特": 2.0,
+      "推文": 2.0,
+      "X 上": 1.5
+    },
+    "boost_combos": {}
   }
 }

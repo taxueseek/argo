@@ -85,6 +85,7 @@ _ENGINE_FAMILY_OVERRIDES: dict[str, str] = {
     "twitter": "social",
     "twitter_cli": "social",
     "fxtwitter": "social",
+    "x_nitter": "social",
     "xiaohongshu": "social",
     "bilibili": "social",
     "weibo": "social",

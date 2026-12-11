@@ -132,5 +132,6 @@ tests/test_usage_log_eval_isolation_gate.py
 tests/test_usage_log_skip_separation.py
 tests/test_usage_privacy_gate.py
 tests/test_variant_recall.py
+tests/test_x_nitter.py
 tests/test_zhihu_answer_body.py
 tests/test_zhihu_answer_lookup.py
