@@ -2,10 +2,11 @@
 """X (Twitter) 关键词搜索（Nitter 公开实例免登录通道，零 Key）。
 
 移植自 muse-xkit（MIT，https://github.com/Jonnyhlkw/muse-xkit）的 Nitter
-搜索腿机制：实例池健康探针 + 30 分钟缓存排序、Latest/Top 双页签、
-多词查询分解 + 全词覆盖打分、cursor 分页。不搬运其 FxEmbed/SearXNG/
-Grok/Weir 通道——Argo 已有 fxtwitter（FxEmbed HTTP）与 twitter
-（ego-browser 登录态）两腿，缺的只是免登录且不依赖单一上游的搜索腿。
+搜索方式：检查各公开站点的可用性并排序（结果缓存 30 分钟）、Latest/Top
+两个页签、多词查询拆分后按词覆盖打分、cursor 分页。不引入它的
+FxEmbed/SearXNG/Grok/Weir 通道——Argo 已有 fxtwitter（FxEmbed HTTP）
+和 twitter（ego-browser，需登录）两种搜索方式，只缺一种不用登录、
+也不只依赖单一站点的搜索方式。
 
 出口：经 net_proxy.open_url（Argo 统一代理调度），每跳过 url_safety
 SSRF 校验；重定向只允许 https 且同主机（与 http_curl 同口径）。
@@ -231,7 +232,7 @@ def _save_health(health: dict[str, Any]) -> None:
 
 
 def _probe_timeout(deadline: float) -> float:
-    """探活单次超时：预算内至多 8s（xkit 原为 4s；本机并发下 4s 误判率过高）。"""
+    """检查单个站点可用性时的超时设置：在剩余时间内至多 8 秒（原项目为 4 秒，本机并发检查时 4 秒误判率过高）。"""
     try:
         from engine_budget import clamp_timeout
         return max(1.0, min(8.0, clamp_timeout(8.0), max(0.5, deadline - time.time())))
@@ -258,7 +259,7 @@ def _ordered_hosts(deadline: float) -> list[str]:
         pt = _probe_timeout(deadline)
         try:
             from engine_budget import propagate
-            # propagate 绑预算截止时间到子线程；漏透传时探活被预算闸误杀（首次实测根因）。
+            # propagate 把截止时间传到子线程；不传时检查请求会被预算限制误判为失败（首次实测的原因）。
             probe = propagate(lambda h: _probe_instance(h, pt))
         except Exception:
             probe = lambda h: _probe_instance(h, pt)  # noqa: E731
@@ -420,34 +421,34 @@ def _page_timeout(deadline: float, cap: float = 12.0) -> float:
 
 
 def search_nitter(query: str, count: int = 10, budget_s: float = 18.0) -> tuple[list[dict[str, Any]], str, str]:
-    """免登录搜索：健康实例轮换直查 → 全空时短语/分解回退。
+    """免登录搜索：按站点可用性依次试查，全部无结果时再用短语或拆词回退。
 
-    返回 (posts, instance_host, mode)；全灭返回 ([], "", "")。
-    budget_s 是本腿墙钟上限（默认 18s；深搜可经 --budget 放宽到桥接上限）。
-    实例可用性分钟级漂移（mie 同词先后 24 条/超时），失败快速落下一腿，
-    不在单腿上死磕——Argo 多腿并行/串行兜底才是此腿的定位。
+    返回 (posts, instance_host, mode)；全部失败返回 ([], "", "")。
+    budget_s 是这次搜索最多可用多少秒（默认 18 秒；深度搜索可经 --budget 放宽）。
+    公开站点本身很不稳定，同一站点几分钟内可能从能返回结果变成超时；
+    本方式失败后由 Argo 的其他搜索方式继续尝试，不在这里长时间重试。
     """
-    # 预算起点须在偏好序（探活）之前：探活耗时算进本腿总预算，
-    # 否则首查总延迟 = 探活 + 搜索两段预算叠加（首次实测 90s+ 根因）。
+    # 时间上限必须在检查站点可用性之前就定好：检查耗时算进本次搜索的总时间，
+    # 否则首次查询会变成「检查一遍 + 搜索一遍」两段时间相加（实测超过 90 秒）。
     deadline = time.time() + max(5.0, budget_s)
     terms = _decompose_terms(query)
     multi = len(terms) >= 2
     ordered = _ordered_hosts(deadline)
     health = _load_health()
     live = [h for h in ordered if (health.get(h) or {}).get("status") in ("ok", "unknown", "empty")]
-    # 两轮轮换（探活状态是「刚才的提示」不是「搜索的判决」）：
-    # 第一轮试健康优先的前 4 个；全灭再按池序兜底试其余实例——
-    # 探活 GET / 的可达性与搜索端点可达性本就可能不一致（实测 mie 探活
-    # transport 但搜索 27 条）。每轮内失败即换实例，墙钟由 deadline 夹住。
-    # 每实例只试一次：整句空结果在同实例换 Top/分解多半仍空（实测整句直查
-    # 24 条 vs 分解 0 条——分解只救多词空格查询）。轮换预算花在换实例上，
-    # 不在单实例上重复烧。空结果不标 degraded（实例没死，是查询不对）。
+    # 候选顺序只表示「刚才检查的结果」，不能直接当作搜索一定能成功：
+    # 先试检查结果较好的前几个站点，仍失败再按原有顺序试其余站点。
+    # 首页能打开不代表搜索页也能打开（实测某站点首页检查超时，搜索却返回 27 条）。
+    # 每个候选站点失败后就换下一个，总时间由上面的上限控制。
+    # 同一站点不重复试整句：整句在同一站点换 Top 页或拆词查通常还是空；
+    # 拆词只对带空格的多词查询有效。把时间花在换站点上，不在同一站点反复查。
+    # 查询返回空不把站点标记为失效，因为那通常只是查询方式不对。
     candidates = list(dict.fromkeys(
         (live + [h for h in ordered if h not in live] + ordered[:2])[:6]))
-    # 单实例单发到此为止；transport（超时/连接失败）不立刻雪藏——同一实例
-    # 慢查询常是瞬时抖动，上轮探活 transport 的 mie 照样能出 25 条。
-    # 全部候选无果后，在候选序首个实例上补一次整句分解回退（多词/整句
-    # 中文查询访客索引返空的经典形态）；分解也在已有预算内，不新开预算。
+    # 上面的循环里每个站点只查一次整句。超时或连接失败时不立刻判定站点失效：
+    # 同一个站点只是这一次慢，下一词或下一分钟都可能恢复（实测上次超时、
+    # 这次返回 25 条）。全部站点都无结果后，再在原有时间上限内用短语或拆词
+    # 回退一次，不另外增加时间。
     seen_empty = 0
     for host in candidates:
         if time.time() > deadline:
@@ -463,9 +464,9 @@ def search_nitter(query: str, count: int = 10, budget_s: float = 18.0) -> tuple[
         if cls == "empty":
             seen_empty += 1
             continue
-    # 整句直查全空/全败时短语回退：轮换候选各试短语（实测「智能」3.8s 出 25 条，
-    # 「人工」12s 超时——同实例不同词延迟差 3 倍，逐实例试短语才稳）。
-    # 直查已证明实例可达（empty）或候选未试满预算时执行；预算内为止。
+    # 整句在所有候选站点上都查不到时，改用短语查询（实测「智能」3.8 秒返回 25 条，
+    # 「人工」12 秒超时——同一站点查不同词的速度能差 3 倍，所以要逐个站点试短语）。
+    # 只有还有剩余时间才做这一步；用完就停。
     if multi and time.time() < deadline:
         for host in candidates:
             posts, _full = _decomposed(host, query, count, deadline, _page_timeout(deadline))
@@ -510,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
         description="X (Twitter) 关键词搜索（Nitter 公开实例，免登录）")
     ap.add_argument("query", help="搜索词；多词查询访客索引返空时自动分解")
     ap.add_argument("-n", "--n", type=int, default=10, help="最多返回条数（默认 10）")
-    ap.add_argument("--budget", type=float, default=18.0, help="本腿墙钟上限秒（默认 18，深搜可放宽）")
+    ap.add_argument("--budget", type=float, default=18.0, help="这次搜索最多可用秒数（默认 18，深度搜索可放宽）")
     ap.add_argument("--json", action="store_true", help="JSON 数组输出（供引擎桥接）")
     args = ap.parse_args(argv)
     query = (args.query or "").strip()

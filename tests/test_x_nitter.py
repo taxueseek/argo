@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""test_x_nitter.py — X Nitter 免登录腿离线单元：解析、分解、短语、分类。
+"""test_x_nitter.py — X Nitter 免登录搜索的离线单元测试：解析、拆词、短语、分类。
 
-全部离线（伪造 HTML），不触网。联网可用性由 engine_validate 准入与
-scripts/x_nitter_search.py 手测覆盖；本文件只锁纯逻辑回归：
+全部离线（使用伪造的 HTML），不访问网络。联网是否可用由 engine_validate 准入和
+scripts/x_nitter_search.py 的手工测试覆盖；本文件只检查不依赖网络的纯逻辑：
 - _parse_nitter_search：handle 语法门、统计计数解析、文本清洗
 - _decompose_terms：算子丢弃、整句 2-gram、停用词
 - _short_phrases：整句取尾部话题段、单词不回退整句

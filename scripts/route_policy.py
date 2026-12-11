@@ -24,7 +24,7 @@ _VERTICAL_NEW_SOURCE: dict[str, tuple[str, ...]] = {
     "package_search": ("maven", "nuget"),
     "security_search": ("cisa_alerts",),
     "english_tech": ("eng_blogs",),
-    "social": ("x_nitter",),  # Nitter 免登录腿：fxtwitter 503 / ego 冷会话空转时的不依赖登录态兜底
+    "social": ("x_nitter",),  # Nitter 免登录搜索：fxtwitter 返回 503 或浏览器未登录时使用
 }
 _VERTICAL_KEEP: frozenset[str] = frozenset({"film_search", "sports_search", "geo_places", "org_entity", "media_search", "modal_card", "astro_space", "energy_grid", "transport_rt", "vehicle_data", "japan_law", "soil_agri", "species_search", "art_museum", "anime_encyclopedia", "book_search", "medical", "earth_science"})
 def _new_source_budget_extra(domain: dict[str, Any] | None, engines_combo: list[str], enabled: set[str], *, mode: str, depth: str, context: str, live_combo: list[str] | None = None) -> int:

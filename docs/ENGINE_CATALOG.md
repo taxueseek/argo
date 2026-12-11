@@ -288,7 +288,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `sspai` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community | 少数派搜索（中文效率/数码/软件文章，免认证） |
 | `v2ex` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community、域 social、域 v2ex_search | V2EX（中文技术社区，官方 API 候选池 + 本地相关性过滤） |
 | `weibo` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | 微博 |
-| `x_nitter` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（Nitter 公开实例轮换，免登录免 Key；探活缓存 + 多词分解 + 分页） |
+| `x_nitter` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（轮换使用公开 Nitter 站点，免登录、不用密钥；会检查站点可用性、拆分多词查询并分页返回） |
 | `reddit` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | Reddit |
 | `twitter` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（ego-browser 通道，原生布尔语法 from:/-is:retweet/lang:） |
 | `twitter_cli` | 需装后端工具 + 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | X 关键词只读搜索，按返回的作者及发布时间核验简单约束。 |

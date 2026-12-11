@@ -214,8 +214,9 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     _native = platform_native_engine(query) if domain.get("name") == "social" else None
     if _native and _native in enabled and engines_combo \
             and _native != engines_combo[0]:
-        # 原生源前置不缩短组合：加槽登记的新源（_VERTICAL_NEW_SOURCE）已
-        # 由策略层保底入列，按旧长度截断会把刚保底的源挤掉（x_nitter 实测）。
+        # 平台原生搜索排到前面时，不缩短后面的搜索方式列表：策略层已经为
+        # _VERTICAL_NEW_SOURCE 登记的新搜索方式保留了位置，按原长度截断会
+        # 把刚保留下来的搜索方式去掉（x_nitter 实测）。
         _pre_len = len(engines_combo); engines_combo = [_native] + [e for e in engines_combo if e != _native]
         _keep_new = [e for e in _VERTICAL_NEW_SOURCE.get(domain.get("name"), ()) if e in engines_combo]
         _truncated = engines_combo[:max(_pre_len, 1)]

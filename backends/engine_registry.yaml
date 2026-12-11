@@ -3786,7 +3786,7 @@ engines:
   status: ok
   recommended: true
   explicit_only: false
-  desc: X/Twitter 关键词搜索（Nitter 公开实例轮换，免登录免 Key；探活缓存 + 多词分解 + 分页）
+  desc: X/Twitter 关键词搜索（轮换使用公开 Nitter 站点，免登录、不用密钥；会检查站点可用性、拆分多词查询并分页返回）
 - name: x_trending
   tier: T1
   type: cli

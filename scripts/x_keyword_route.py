@@ -25,9 +25,9 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
         if value and re.fullmatch(r"\d+\s*[dhw]|\d+", str(value), re.I): return parse_time_value(value)[0] or value
         return value
     since, until = bound(since), bound(until); attempts, errors, hits = [], [], []
-    # 含免登录腿时总截止至少 32s（探活+轮换+回退）；显式调用方更紧的
-    # timeout 仍受上限夹住，不无界放大。入口默认 10s 时 fxtwitter 秒败
-    # 后剩余会被夹死，故在此抬底到容纳一轮免登录腿。
+    # 包含免登录搜索时，总时间至少给到 32 秒（检查站点 + 换站重试 + 回退查询）；
+    # 调用方如果明确要求更短，仍按其要求执行，不无限放大。入口默认只有 10 秒时，
+    # 第一种搜索很快失败后就没有时间试免登录搜索了，所以这里至少留出足够时间。
     _has_nitter = engine in ("auto", "x_nitter")
     _floor = 32.0 if _has_nitter else 10.0
     timeout = max(float(timeout or 0), min(_floor, 32.0)) if _has_nitter else timeout
@@ -37,9 +37,9 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
         errors.append(f"X: invalid query window: {exc}")
         order = []
     else:
-        # x_nitter（Nitter 免登录）垫在 fxtwitter 之后、ego 登录态之前：
-        # fxtwitter 503 时先走免登录腿，不必等冷会话；严格约束查询
-        # （from:/时间窗）访客索引返空，免登录腿排在 twitter_cli 后兜底。
+        # 顺序：先试 fxtwitter，失败再试 x_nitter（免登录），最后才试需要登录的
+        # ego 浏览器。fxtwitter 返回 503 时先走免登录搜索，不必等浏览器登录态；
+        # 带 from: 或时间窗这类严格条件时，免登录搜索通常查不到，排在后面即可。
         order = ((["twitter_cli", "fxtwitter", "x_nitter", "twitter"] if constraints.strict else ["fxtwitter", "x_nitter", "twitter_cli", "twitter"]) if engine == "auto" else [engine])
     for name in order:
         before = time.monotonic(); remaining = timeout - (before - start)
@@ -47,8 +47,8 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
             errors.append("X: search deadline exceeded")
             break
         try:
-            # fxtwitter 上限 10s 防拖尾；x_nitter 探活+轮换+回退需 ~18s，
-            # 给 20s 上限但不得越过整条 X 通道总截止（remaining 夹紧）。
+            # fxtwitter 最多等 10 秒，避免一直拖住后面的搜索；x_nitter 检查站点、
+            # 换站重试和回退查询共用同一段时间，上限 20 秒，但不能超过本次 X 搜索的总时间。
             channel_timeout = (min(10, remaining) if name == "fxtwitter" and engine == "auto" else min(20, remaining) if name == "x_nitter" and engine == "auto" else remaining); rows = _call(name, query, n, channel_timeout, since, until)
         except FileNotFoundError as exc:
             rows = [{"error": str(exc), "error_kind": st.PLUGIN_UNAVAILABLE}]

@@ -99,7 +99,7 @@
 | `ARGO_KEENABLE_API_KEY` | Keenable 通用网页搜索凭据（按 credits 计费） | 缺密钥=该源跳过或降级 |
 | `ARGO_SCIVERSE_API_TOKEN` | SciVerse 学术检索凭据（裸名 `SCIVERSE_API_TOKEN` 同样识别） | 缺密钥=该源跳过或降级 |
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
-| `ARGO_NITTER_HOSTS` | x_nitter 引擎实例池覆盖（逗号分隔主机名） | 缺省=内置公开实例池；探活排序决定顺序 |
+| `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
 ### 行为调参（42）
 

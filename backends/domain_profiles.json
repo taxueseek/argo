@@ -3107,7 +3107,7 @@
   "x_nitter": {
     "label": "X/Twitter (Nitter 免登录)",
     "documents": [
-      "X/Twitter (Nitter 免登录) X/Twitter 关键词搜索（Nitter 公开实例轮换，免登录免 Key；探活缓存 + 多词分解 + 分页）",
+      "X/Twitter (Nitter 免登录) X/Twitter 关键词搜索（轮换使用公开 Nitter 站点，免登录、不用密钥；会检查站点可用性、拆分多词查询并分页返回）",
       "推特 X 上大家怎么说 推文 搜索 实时讨论 舆情",
       "twitter tweet X trending viral discussion"
     ],
