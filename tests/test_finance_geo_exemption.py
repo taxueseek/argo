@@ -30,6 +30,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -145,3 +147,33 @@ class TestComboCachePolicyKey:
         import engine_families
         assert engine_families.is_finance_domain({"name": "sec_filings", "primary": "sec_edgar"})
         assert engine_families.is_finance_domain({"name": "custom_sec_domain", "primary": "sec_edgar"})
+
+
+class TestTravelListQueriesAreNotPlaceLookups:
+    """「巴黎 景点」「北京 地标」问的是旅游清单，不是地点方位（2026-12-12 实测）。
+
+    「景点/名胜/地标」此前是 geo_places 的触发词，中文查询一沾就被锁进
+    「OpenStreetMap + 维基」两个源：巴黎搜到「巴黎贝甜」门店，三明搜到日本
+    福井的「Sanmei」分行，巴黎地标搜到同名演员条目；同一问题用英文或日文
+    提问走通用搜索，结果全部正确。去掉这三个触发词后它们回到通用搜索，
+    真正的地点问题（在哪/位置/坐标/海拔）另有触发词，不受影响。
+    """
+
+    @pytest.mark.parametrize("query", ["巴黎 景点", "三明 景点", "东京 名胜", "京都 地标"])
+    def test_travel_list_words_do_not_trigger_geo(self, query):
+        from query_understanding import parse_geo
+
+        assert parse_geo(query) is None, query
+
+    def test_travel_list_query_leaves_the_place_domain(self):
+        for query in ("巴黎 景点", "北京 地标", "三明 景点"):
+            decision = route.route_query(query)
+            assert decision.get("domain") != "geo_places", query
+        combo = route.route_query("巴黎 景点").get("engines_combo") or []
+        assert "local_openstreetmap" not in combo
+
+    @pytest.mark.parametrize("query", ["埃菲尔铁塔 在哪里", "珠穆朗玛峰 海拔", "长江 入海口"])
+    def test_real_place_questions_still_use_the_place_domain(self, query):
+        decision = route.route_query(query)
+        assert decision.get("domain") == "geo_places", query
+        assert "local_openstreetmap" in (decision.get("engines_combo") or []), query
