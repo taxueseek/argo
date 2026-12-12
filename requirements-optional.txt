@@ -1,4 +1,4 @@
-# 可选依赖（缺失时主流程必须仍然可用；这九件在代码里全是函数内惰性导入）
+# 可选依赖（缺失时主流程必须仍然可用；各件在代码里全是函数内惰性导入）
 #
 # ⚠️ 本文件是**派生清单**，不是依赖真源。真源在 pyproject.toml 的
 #    [project.optional-dependencies].full；内容与它的对应关系由
@@ -17,9 +17,11 @@ brotli
 beautifulsoup4
 curl_cffi
 duckdb>=1.1.0
+numpy; sys_platform == 'darwin'
 pymupdf
 python-jobspy
 openpyxl
 pdfplumber
 pypdfium2
 rapidocr
+rapidfuzz>=3.0.0

@@ -48,7 +48,7 @@ DEV_HEADER = """# 开发与 CI 依赖（运行期不强制，这些只在测试/
 # 是因为 pip 用户装这份清单就是在装开发档；3.9 档请直接用 uv sync。
 """
 
-OPT_HEADER = """# 可选依赖（缺失时主流程必须仍然可用；这九件在代码里全是函数内惰性导入）
+OPT_HEADER = """# 可选依赖（缺失时主流程必须仍然可用；各件在代码里全是函数内惰性导入）
 #
 # ⚠️ 本文件是**派生清单**，不是依赖真源。真源在 pyproject.toml 的
 #    [project.optional-dependencies].full；内容与它的对应关系由
@@ -105,7 +105,7 @@ def generate_dev_txt(data: dict) -> str:
     lines.append("#                 轮换，补丁目标必须真实存在；缺件时这些用例会 skip（tests/_deps.py）")
     lines.append("#   bs4 / lxml —— HTML 引擎解析链，缺件时 keep 数归零，用例会红成「解析坏了」")
     lines.append("# 装在这里的原因：CI 的 unit 作业要跑的是**真实行为**，不是跳过版。")
-    lines.append("# 九件可选依赖全装的那档见 requirements-optional.txt 与 extras 作业。")
+    lines.append("# 可选依赖全装的那档见 requirements-optional.txt 与 extras 作业。")
     lines.extend(test_deps)
     lines.append("")
     return "\n".join(lines)
