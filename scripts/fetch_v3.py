@@ -20,6 +20,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import fetch_render_tinyfish as _render_tinyfish
+import fetch_crawl4ai as _fetch_crawl4ai
 import fetch_jina as _fetch_jina
 import fetch_lane_planner as _lane_planner
 import engine_states
@@ -174,6 +175,10 @@ def _looks_like_markdown(text: str) -> bool:
 def _tinyfish_enabled() -> bool:
     """tinyfish 免费渲染层开关（直连 api.fetch.tinyfish.ai，需 TINYFISH_API_KEY）："""
     return _render_tinyfish.enabled()
+
+def _crawl4ai_enabled() -> bool:
+    """Crawl4AI 云渲染层开关（api.crawl4ai.com，需 CRAWL4AI_API_KEY）："""
+    return _fetch_crawl4ai.enabled()
 
 def _md_variant_url(url: str) -> str | None:
     """返回可探测的 .md 变体 URL；不适合探测时返回 None。"""
@@ -676,6 +681,10 @@ def _parallel_mcp_fetch(url: str, max_chars: int = 8000,
 def _tinyfish_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict:
     """委托给 fetch_render_tinyfish.fetch（渲染层已拆为独立模块）。"""
     return _render_tinyfish.fetch(url, max_chars=max_chars, timeout=timeout)
+
+def _crawl4ai_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict:
+    """委托给 fetch_crawl4ai.fetch（云渲染层，第二级B）。"""
+    return _fetch_crawl4ai.fetch(url, max_chars=max_chars, timeout=timeout)
 from fetch_browser import browser_fetch as _browser_fetch
 
 def _assess_quality(result: dict) -> dict:
@@ -960,7 +969,13 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                         if tf.get("success") and len(
                                 (tf.get("content") or "").strip()) >= 100:
                             tf["http_fallback"] = True; result = tf
-                    if result.get("fetch_method") not in (_render_tinyfish.TINYFISH_METHOD, engine_states.FETCH_JSRUN_CHALLENGE):
+                    if result.get("fetch_method") not in (_render_tinyfish.TINYFISH_METHOD, engine_states.FETCH_JSRUN_CHALLENGE, engine_states.FETCH_CRAWL4AI) and _crawl4ai_enabled() and not need_html and _is_public_host(host) and _budget_left() >= 10.0:
+                        cf = _crawl4ai_fetch(url, max_chars,
+                                            _level_timeout(timeout))
+                        if cf.get("success") and len(
+                                (cf.get("content") or "").strip()) >= 100:
+                            cf["http_fallback"] = True; result = cf
+                    if result.get("fetch_method") not in (_render_tinyfish.TINYFISH_METHOD, engine_states.FETCH_JSRUN_CHALLENGE, engine_states.FETCH_CRAWL4AI):
                         browser_result = _browser_fetch(
                             url, max_chars, timeout=_level_timeout(15.0))
                         if browser_result.get("success") or not result.get("success"):

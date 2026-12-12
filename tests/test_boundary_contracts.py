@@ -94,6 +94,7 @@ def test_dispatch_keeps_error_rows_out_of_raw_results():
 def test_direct_credential_env_reads_stay_in_allowlist():
     allowed = {
         "scripts/fetch_render_tinyfish.py",
+        "scripts/fetch_crawl4ai.py",  # 云渲染直连层：无 key 不发请求（同 tinyfish 口径）
         "scripts/social_engines/zhihu_engine.py",
     }
     hits = []
