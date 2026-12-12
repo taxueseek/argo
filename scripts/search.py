@@ -389,7 +389,10 @@ def main():
     """CLI 入口：供 daemon 直接调用，避免每次 search 触发 runpy.run_module 重执行。"""
     from search_cli import main as _cli_main  # 反向导入放这里：CLI 依赖本模块，模块级会成环
     import search_cli as _cli_mod  # noqa: E402
-    _cli_mod._TRUE_IMPORT_T0 = _MODULE_T0; _cli_mod._TRUE_IMPORTS_DONE = _IMPORTS_DONE
+    # 常驻进程（daemon）只导入本模块一次，_MODULE_T0 停在进程启动那一刻；daemon 会在每次
+    # 请求前把起点拨好，这里只在没有起点时（一次性进程）才用导入时刻。
+    if _cli_mod._TRUE_IMPORT_T0 is None:
+        _cli_mod._TRUE_IMPORT_T0 = _MODULE_T0; _cli_mod._TRUE_IMPORTS_DONE = _IMPORTS_DONE
     return _cli_main()
 
 if __name__ == "__main__":

@@ -80,5 +80,93 @@ class TestDirectModuleEntryAlsoReportsImportTime(unittest.TestCase):
         )
 
 
+class TestResidentProcessReportsPerRequestTime(unittest.TestCase):
+    """daemon 只导入 search 一次：计时起点必须按请求重拨。
+
+    现象（2026-12-12 实测）：墙钟 51~84 ms 的缓存命中搜索，timing.process_ms
+    报 38883 ms，且逐次变大——那是 daemon 已运行的时长。SKILL.md 让人用
+    timing 排查慢查询，这个数字会把排查引向完全不存在的瓶颈。
+    """
+
+    def setUp(self):
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+
+    def test_daemon_reseeds_a_stale_clock(self):
+        import time
+        import types
+        import daemon as daemon_mod
+        import search_cli
+
+        stale = time.perf_counter() - 3600.0  # 一小时前导入的模块
+        seen: dict = {}
+        stub = types.ModuleType("search")
+        stub.main = lambda: seen.setdefault("t0", search_cli._TRUE_IMPORT_T0) or 0  # type: ignore[attr-defined]
+        old_module, old_t0, old_done = sys.modules.get("search"), search_cli._TRUE_IMPORT_T0, search_cli._TRUE_IMPORTS_DONE
+        try:
+            sys.modules["search"] = stub
+            search_cli._TRUE_IMPORT_T0 = stale; search_cli._TRUE_IMPORTS_DONE = stale
+            resp = daemon_mod._run_request({"script": "search", "args": []})
+        finally:
+            if old_module is None: sys.modules.pop("search", None)
+            else: sys.modules["search"] = old_module
+            search_cli._TRUE_IMPORT_T0, search_cli._TRUE_IMPORTS_DONE = old_t0, old_done
+        self.assertTrue(resp.get("ok"), resp.get("stderr"))
+        self.assertLess(time.perf_counter() - seen["t0"], 30.0, "daemon 没有重拨计时起点，process_ms 报的是进程运行时长")
+
+    def test_search_main_keeps_a_preset_clock(self):
+        import search as search_mod
+        import search_cli
+
+        sentinel, seen = 123.0, {}
+        old_main, old_t0, old_done = search_cli.main, search_cli._TRUE_IMPORT_T0, search_cli._TRUE_IMPORTS_DONE
+        try:
+            search_cli.main = lambda: seen.setdefault("t0", search_cli._TRUE_IMPORT_T0) or 0  # type: ignore[assignment]
+            search_cli._TRUE_IMPORT_T0 = sentinel; search_cli._TRUE_IMPORTS_DONE = sentinel
+            search_mod.main()
+        finally:
+            search_cli.main = old_main  # type: ignore[assignment]
+            search_cli._TRUE_IMPORT_T0, search_cli._TRUE_IMPORTS_DONE = old_t0, old_done
+        self.assertEqual(seen["t0"], sentinel, "search.main 覆盖了调用方拨好的计时起点")
+
+    def test_response_cache_replay_does_not_replay_first_timing(self):
+        """daemon 响应缓存回放的是首次请求的输出：耗时与缓存标记必须是本次的。"""
+        import json
+        import types
+        import daemon as daemon_mod
+
+        calls = {"n": 0}
+
+        def _main():
+            calls["n"] += 1
+            print(json.dumps({
+                "cached": False, "cache_level": "L?", "elapsed_ms": 40954.0,
+                "timing": {"process_ms": 40954.0, "overhead_ms": 39076.0, "import_ms": 9.0, "stages_ms": 1878.0,
+                           "stages": [{"stage": "route", "ms": 1878.0, "pct": 100.0}]},
+            }))
+            return 0
+
+        stub = types.ModuleType("search")
+        stub.main = _main  # type: ignore[attr-defined]
+        old_module = sys.modules.get("search")
+        try:
+            sys.modules["search"] = stub
+            first = daemon_mod._run_request({"script": "search", "args": ["q"]}, ckey=("timing-replay",))
+            second = daemon_mod._run_request({"script": "search", "args": ["q"]}, ckey=("timing-replay",))
+        finally:
+            if old_module is None:
+                sys.modules.pop("search", None)
+            else:
+                sys.modules["search"] = old_module
+        self.assertEqual(calls["n"], 1, "第二次请求没有走响应缓存，本测试没有测到回放")
+        self.assertEqual(json.loads(first["stdout"])["cached"], False)
+        again = json.loads(second["stdout"])
+        self.assertIs(again["cached"], True)
+        self.assertEqual(again["timing"]["stages"], [])
+        self.assertEqual(again["timing"]["process_ms"], second["took_ms"])
+        self.assertEqual(again["elapsed_ms"], round(second["took_ms"]), "回放把首次请求的 elapsed_ms 原样交了出去")
+        self.assertLess(again["timing"]["process_ms"], 1000.0, "回放把首次请求的耗时原样交了出去")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -219,7 +219,42 @@ def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "
         stamp = 0.0
     env_sig = tuple(sorted((k, str(v)) for k, v in e.items())); return (script, tuple(args), env_sig, stamp)
 _UNSET = object()
+def _replayed(hit: dict, t_req: float) -> dict:
+    """响应缓存回放：耗时与缓存标记写成本次调用的，不回放首次请求的数字。
+
+    回放的是首次请求的 stdout，其中 timing.process_ms 等是那一次的耗时、cached 是那一次的
+    标记。原样返回会让调用方把旧耗时当成这次的开销（实测 600ms 的请求回放成 41s）。
+    只处理单个 JSON 对象且带 timing 的输出；其余输出原样返回。
+    """
+    took = round((time.perf_counter() - t_req) * 1000.0, 2)
+    resp = dict(hit, took_ms=took)
+    text = hit.get("stdout") or ""
+    if '"timing"' not in text:
+        return resp
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return resp
+    timing = payload.get("timing") if isinstance(payload, dict) else None
+    if not isinstance(timing, dict):
+        return resp
+    for key in ("stages_ms", "import_ms"):
+        if key in timing: timing[key] = 0.0
+    if isinstance(timing.get("stages"), list): timing["stages"] = []
+    for key in ("overhead_ms", "process_ms", "elapsed_ms"):
+        if key in timing: timing[key] = took
+    if "elapsed_ms" in payload: payload["elapsed_ms"] = round(took)
+    payload["cached"] = True
+    if not payload.get("cache_level"): payload["cache_level"] = engine_states.CACHE_LEVEL_UNKNOWN
+    try:
+        from cli_io import dumps
+
+        resp["stdout"] = dumps(payload)
+    except Exception:
+        return dict(hit, took_ms=took)
+    return resp
 def _run_request(req: dict, ckey=_UNSET) -> dict:
+    _t_req = time.perf_counter()
     script = req.get("script"); module = RUNNABLE.get(script or ""); args = req.get("args") or []
     if module is None: return {"ok": False, "error": f"script 不在白名单: {script!r}"}
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args): return {"ok": False, "error": "args 必须是字符串列表"}
@@ -228,7 +263,7 @@ def _run_request(req: dict, ckey=_UNSET) -> dict:
     if ckey is not None:
         with _CACHE_LOCK:
             hit = _RESP_CACHE.get(ckey)
-        if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return dict(hit[1], took_ms=0.05)
+        if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return _replayed(hit[1], _t_req)
     if script == "seek":
         seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
         if seek_dir not in sys.path: sys.path.insert(0, seek_dir)
@@ -241,6 +276,11 @@ def _run_request(req: dict, ckey=_UNSET) -> dict:
             try:
                 import importlib
                 mod = importlib.import_module(module); main_fn = getattr(mod, "main", None)
+                if module == "search":
+                    # 搜索的「进程耗时」以 search_cli 的计时起点为准；模块在常驻进程里只导入一次，
+                    # 不重拨的话报出的是 daemon 已运行的时长。本次请求没有重新导入，导入耗时记 0。
+                    import search_cli as _cli  # noqa: E402
+                    _cli._TRUE_IMPORT_T0 = t0; _cli._TRUE_IMPORTS_DONE = t0
                 if callable(main_fn):
                     ret = main_fn()
                     if isinstance(ret, int): code = ret
@@ -343,7 +383,7 @@ class _Server:
                     hit = _RESP_CACHE.get(ckey)
                 if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S:
                     self.last_activity = time.monotonic()
-                    return dict(hit[1], took_ms=0.05)
+                    return _replayed(hit[1], time.perf_counter())
         if not _EXEC_LOCK.acquire(timeout=_EXEC_WAIT_S): return {"ok": False, "busy": True, "error": "daemon 正忙（客户端应回退冷路径）"}
         try:
             if self.stop_evt.is_set(): return {"ok": False, "error": "daemon 退役中（客户端应回退冷路径）"}
