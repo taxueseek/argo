@@ -180,6 +180,46 @@ def test_config_change_busts_cache(cache_on, counted_route, monkeypatch):
     assert len(counted_route) == 2
 
 
+def test_code_change_busts_cache(cache_on, counted_route, monkeypatch):
+    """源码变了（例如修了路由规则）旧决策必须作废。
+
+    2026-12-12 实测：「上海 美食」不再带地图源的修复提交后，同一条查询仍取用
+    一小时前存下的旧决策，修复形同没生效。
+    """
+    import route_cache
+    monkeypatch.setattr(route_cache, "_code_stamp", lambda: "aaaa")
+    route.route_query_cached("源码变更", mode="auto", depth="fast")
+    monkeypatch.setattr(route_cache, "_code_stamp", lambda: "bbbb")
+    again = route.route_query_cached("源码变更", mode="auto", depth="fast")
+    assert again.get("route_cached") is False
+    assert len(counted_route) == 2
+
+
+def test_code_stamp_follows_source_files(monkeypatch):
+    """源码指纹取自 scripts/*.py 的修改时间与大小，不读文件内容。"""
+    import os
+    import route_cache
+    monkeypatch.setattr(route_cache, "_CODE_STAMP_MEMO", None)
+    before = route_cache._code_stamp()
+    real_stat = os.stat
+
+    def bumped(path, *a, **k):
+        st = real_stat(path, *a, **k)
+        if str(path).endswith("route_cache.py"):
+            vals = list(st)
+            vals[8] += 1  # st_mtime
+            return os.stat_result(vals)
+        return st
+
+    monkeypatch.setattr(os, "stat", bumped)
+    monkeypatch.setattr(route_cache, "_CODE_STAMP_MEMO", None)
+    after = route_cache._code_stamp()
+    assert after != before
+    fp = route_cache._route_state_fingerprint()
+    if fp:
+        assert "code=" + after in fp
+
+
 def test_quota_exhausted_keeps_cache(cache_on, counted_route, monkeypatch):
     """额度耗尽不再破坏路由缓存（per-engine 层面已检查，无需全局失效）。"""
     import quota

@@ -8,6 +8,23 @@ _ROUTE_CACHE_TTL_S = 3600.0
 _ROUTE_CACHE_MAX_ENTRIES = 200
 _ROUTE_CACHE_MAX_BYTES = 409_600
 _READ_MEMO: tuple[tuple[int, int], dict[str, Any]] | None = None
+_CODE_STAMP_MEMO: tuple[float, str] | None = None
+_CODE_STAMP_TTL_S = 5.0
+def _code_stamp() -> str:
+    """源码指纹。路由决策的输入除了配置和查询，还有代码本身；缺了它，改完路由后
+    旧决策最长还会被取用一小时（2026-12-12「上海 美食」实测）。"""
+    global _CODE_STAMP_MEMO
+    now = time.monotonic()
+    if _CODE_STAMP_MEMO is not None and now - _CODE_STAMP_MEMO[0] < _CODE_STAMP_TTL_S: return _CODE_STAMP_MEMO[1]
+    import glob, hashlib
+    h = hashlib.sha1()
+    for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py"))):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        h.update(f"{os.path.basename(p)}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+    _CODE_STAMP_MEMO = (now, h.hexdigest()[:12]); return _CODE_STAMP_MEMO[1]
 def _route_cache_enabled() -> bool:
     try:
         from engine_env import env_flag
@@ -50,6 +67,7 @@ def _route_state_fingerprint() -> str:
         parts.append(f"bgt={budget_signature()!r}")
     except Exception:
         pass
+    parts.append("code=" + _code_stamp())
     return "|".join(parts)
 def _route_cache_key(query: str, engine_override: str, mode: str, depth: str, context: str, engines_boost: list[str] | None, fingerprint: str) -> str:
     import hashlib, json
