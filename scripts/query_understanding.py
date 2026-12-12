@@ -120,32 +120,20 @@ _GEO_TRIGGERS = re.compile(
     r"openstreetmap|nominatim|geonames)",
     re.I,
 )
-_CITY_DICT: tuple[str, ...] = (
-    "北京", "上海", "天津", "重庆", "广州", "深圳", "成都", "杭州", "武汉",
-    "西安", "南京", "郑州", "长沙", "沈阳", "青岛", "宁波", "东莞", "无锡",
-    "昆明", "大连", "厦门", "苏州", "合肥", "佛山", "福州", "哈尔滨", "济南",
-    "温州", "长春", "石家庄", "常州", "泉州", "南宁", "贵阳", "南昌", "南通",
-    "金华", "徐州", "太原", "嘉兴", "烟台", "惠州", "保定", "台州", "中山",
-    "绍兴", "乌鲁木齐", "潍坊", "兰州", "珠海", "扬州", "邯郸", "海口", "洛阳",
-    "临沂", "唐山", "汕头", "湖州", "盐城", "泰州", "镇江", "赣州", "廊坊",
-    "呼和浩特", "银川", "西宁", "拉萨", "三亚", "威海", "泰安", "淄博", "德州",
-    "岳阳", "衡阳", "襄阳", "宜昌", "荆州", "株洲", "湘潭", "常德", "桂林",
-    "柳州", "北海", "秦皇岛", "包头", "鞍山", "吉林", "大庆", "connecticut",
-    "绵阳", "南充", "宜宾", "遵义", "大理", "丽江", "咸阳", "宝鸡", "榆林",
-    "十堰", "九江", "上饶", "抚州", "漳州", "莆田", "龙岩", "宁德",
-)
-_CITY_SET = frozenset(c for c in _CITY_DICT if any("\u4e00" <= ch <= "\u9fff" for ch in c))
 
 def parse_geo(query: str) -> dict[str, Any] | None:
-    """解析地域意图。"""
+    """解析地域意图：只认方位/辖区触发词，城市名本身不算。
+
+    「上海 美食」「北京 天气」里的城市名只是限定范围，不是在问地点本身。
+    此前查询里出现约一百个国内城市名之一就会判为地域意图，把本地地图源
+    塞进搜索组合，占掉一个网页搜索源的位置；同样的意思写成「纽约 美食」
+    不受影响，因为纽约不在这份名单里（2026-12-12 实测）。这份城市名单提取
+    出的城市名没有其他代码使用，一并删除。
+    """
     trigger_m = _GEO_TRIGGERS.search(query)
-    city = None
-    for c in _CITY_SET:
-        if c in query:
-            city = c
-            break
-    if not trigger_m and not city: return None
-    return {"has_geo": True, "trigger": trigger_m.group(1) if trigger_m else None, "city": city}
+    if not trigger_m:
+        return None
+    return {"has_geo": True, "trigger": trigger_m.group(1)}
 _INTENT_PATTERNS: dict[str, re.Pattern] = {
     "compare": re.compile(
         r"\b(vs|versus|vergleich|unterschied|comparaison|différence|"

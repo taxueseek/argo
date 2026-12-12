@@ -59,10 +59,12 @@ class TestQueryUnderstanding(unittest.TestCase):
         self.assertTrue(geo["has_geo"])
         self.assertEqual(geo["trigger"], "附近")
 
-    def test_geo_city(self):
+    def test_geo_city_alone_is_not_geo_intent(self):
+        """城市名只限定范围，不是地域意图；带方位触发词时才算（2026-12-12）。"""
+        self.assertIsNone(parse_geo("北京 美食"))
         geo = parse_geo("北京周边亲子游")
         self.assertIsNotNone(geo)
-        self.assertEqual(geo["city"], "北京")
+        self.assertEqual(geo["trigger"], "周边")
 
     def test_geo_none(self):
         self.assertIsNone(parse_geo("Python 教程"))

@@ -177,3 +177,21 @@ class TestTravelListQueriesAreNotPlaceLookups:
         decision = route.route_query(query)
         assert decision.get("domain") == "geo_places", query
         assert "local_openstreetmap" in (decision.get("engines_combo") or []), query
+
+    @pytest.mark.parametrize("query", ["上海 美食", "北京 天气", "厦门 旅游攻略", "宁德 美食"])
+    def test_city_name_alone_does_not_inject_the_map_source(self, query):
+        """城市名只限定范围，不是地域意图（2026-12-12 实测）。
+
+        此前查询里出现国内城市名就把本地地图源塞进搜索组合，占掉一个网页
+        搜索源的位置：「上海 美食」= 元宝 + 地图，「纽约 美食」= 元宝 + 字节。
+        """
+        from query_understanding import parse_geo
+
+        assert parse_geo(query) is None, query
+        combo = route.route_query(query).get("engines_combo") or []
+        assert "local_openstreetmap" not in combo, query
+        assert len(combo) >= 2, combo
+
+    @pytest.mark.parametrize("query", ["北京 附近的火锅店", "上海 周边亲子游", "三明市 在哪里"])
+    def test_nearby_or_place_intent_still_injects_the_map_source(self, query):
+        assert "local_openstreetmap" in (route.route_query(query).get("engines_combo") or []), query
