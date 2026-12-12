@@ -48,7 +48,7 @@ HARD_LIMIT = 1000
 #（2026-11-08 前说明文字两周从 10.6k 字涨到 14.3k 字，清单本身成了流水账）。
 GRANDFATHERED: dict[str, tuple[int, str]] = {
     "scripts/engines_builders_cn.py": (1010, "中文源构建器（瘦身收紧）"),
-    "scripts/fetch_v3.py": (1137, "抓取降级链集中编排（瘦身收紧）"),
+    "scripts/fetch_v3.py": (1152, "抓取降级链集中编排；2026-12-12 接入 Crawl4AI 云渲染车道净增 15 行（fetch_crawl4ai.py 已独立成模块，本文件仅编排接线）"),
 }
 
 
