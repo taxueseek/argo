@@ -37,6 +37,9 @@ import {
 import {
   registerArgoWorkbench,
 } from './workbench.js'
+import {
+  installWebSearchRouteDecorator,
+} from './route-guard.js'
 let Schema
 try {
   /** @type {any} */
@@ -157,51 +160,6 @@ function readHostCredentials(ctx) {
 }
 function runEffect(ctx, fn) { if (typeof ctx?.effect !== 'function') return undefined; return ctx.effect(fn) }
 const asString = (value, fallback = '') => typeof value === 'string' ? value.trim() : fallback
-const DEEPSEEK_MODEL_ROUTES = new Set(['deepseek-official', 'deepseek-account'])
-export function capWebSearchSources(result, maxResults) {
-  if (!result || !Array.isArray(result.sources)) return result; if (typeof maxResults !== 'number' || !Number.isFinite(maxResults) || maxResults < 0) return result; if (result.sources.length <= maxResults) return result
-  return {
-    ...result,
-    sources: result.sources.slice(0, maxResults),
-    truncated: true,
-  }
-}
-function readConfiguredSearchProvider(web) {
-  try {
-    const raw = typeof web?.config?.searchProvider?.get === 'function'
-      ? web.config.searchProvider.get()
-      : web?.config?.searchProvider
-    const configured = typeof raw === 'string' && raw !== '' ? raw : web?.searchProviderEnv; return typeof configured === 'string' && configured !== '' ? configured : undefined
-  } catch { return undefined }
-}
-export function installWebSearchRouteDecorator(ctx, web, config, runArgoSearch) {
-  if (!web || typeof web.search !== 'function') return undefined; const shouldRouteToArgo = (llmProvider) =>
-    config.searchProviderEnabled !== false
-    && readConfiguredSearchProvider(web) === undefined
-    && !DEEPSEEK_MODEL_ROUTES.has(llmProvider)
-  const hadOwnSearch = Object.prototype.hasOwnProperty.call(web, 'search'); const rawOrigSearch = web.search
-  const wrappedSearch = async (request, signal) => {
-    if (shouldRouteToArgo(request?.llmProvider)) { return capWebSearchSources(await runArgoSearch(request, signal), request?.maxResults) }
-    return rawOrigSearch.call(web, request, signal)
-  }
-  web.search = wrappedSearch; const hasSearchReady = typeof web.searchReady === 'function'; const hadOwnSearchReady = hasSearchReady && Object.prototype.hasOwnProperty.call(web, 'searchReady')
-  const rawOrigSearchReady = hasSearchReady ? web.searchReady : undefined; let wrappedSearchReady
-  if (hasSearchReady) {
-    wrappedSearchReady = async (llmProvider) => { if (shouldRouteToArgo(llmProvider)) return true; return rawOrigSearchReady.call(web, llmProvider) }
-    web.searchReady = wrappedSearchReady
-  }
-  const restore = () => {
-    if (web.search === wrappedSearch) {
-      if (hadOwnSearch) web.search = rawOrigSearch
-      else delete web.search
-    }
-    if (hasSearchReady && web.searchReady === wrappedSearchReady) {
-      if (hadOwnSearchReady) web.searchReady = rawOrigSearchReady
-      else delete web.searchReady
-    }
-  }
-  runEffect(ctx, () => restore); return restore
-}
 const _envResolverImpl = async (options, config) => resolveArgoEnv(config, options)
 setEnvResolver(_envResolverImpl)
 export function apply(ctx, providedConfig = {}) {
