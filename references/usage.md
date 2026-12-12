@@ -15,7 +15,7 @@
 | `argo clarify` | 意图消歧（歧义检测+意图分类+路由建议） |
 | `argo fetch` | 单页正文抓取（六级降级链，`--full` 全文存档） |
 | `argo crawl` | 站点爬取（sitemap/BFS 多页；`--question` 问题驱动自适应停机） |
-| `argo extract` | 结构化提取（表格/Meta/JSON-LD） |
+| `argo extract` | 结构化提取（表格/Meta/JSON-LD；`--schema-file` 手动 schema、`--describe` LLM 生成并按 host 缓存自动套用） |
 | `argo article` | 公众号文章全文（标题/正文/图片） |
 | `argo wx` | 微信文章多级降级抓取（HTTP→CDP→搜狗兜底，仅 mp.weixin.qq.com 链接） |
 | `argo screenshot` | 网页截图（`--full-page`/`--output`） |

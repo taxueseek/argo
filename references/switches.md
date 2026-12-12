@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 156 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 157 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -149,11 +149,12 @@
 | `ARGO_UV_BOOTSTRAP_TIMEOUT_MS` | `bin/argo.js` 通过 `uv` 创建虚拟环境与安装 `core` 依赖的超时（毫秒） | 默认 45000；超时后回落兼容环境并写入 24h 冷却 |
 | `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
 
-### 路径与数据位置（14）
+### 路径与数据位置（15）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
 | `ARGO_ARCHIVE_ROOT` | 研究与搜索完整候选归档根目录 | 默认 `<工作区>/docs/research/archive/` 或 `<工作区>/research/archive/`；旧 `数据/argo-search-archive/` 存在时优先兼容 |
+| `ARGO_EXTRACTORS_DIR` | schema 驱动抽取缓存目录（按 host 一个 YAML，与 engines 同根） | 默认 `~/.config/argo/engines/extractors/`（`ARGO_USER_ENGINES_DIR` 同级），测试隔离常用 |
 | `ARGO_RESEARCH_ROOT` | 研究笔记归档根目录（`argo note`） | 默认与归档同一基目录（`docs/research/` 或 `research/`）；与 `ARGO_ARCHIVE_ROOT` 同设时两者索引合并检索 |
 | `ARGO_CLIENTS_PATH` | MCP 客户端配置声明文件路径覆盖 | 默认 mcp/clients.yaml |
 | `ARGO_FULLTEXT_DIR` | 网页全文抓取持久化存档目录 | 默认 <状态目录>/fulltext/ |
