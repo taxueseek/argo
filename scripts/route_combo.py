@@ -342,5 +342,8 @@ def breaker_filter(combo: list[str], enabled: set[str], empty: tuple[str, ...] =
 _GENERAL_ENGINES = frozenset({"anysearch", "byted", "bocha", "octen", "local_search", "zhihu", "wechat_sogou", "uapi", "tavily", "brave", "bocha_ai", "google_scholar", "arxiv", "wikipedia"})
 def inject_strong_semantic(combo: list[str], *, tfidf_best: str | None, score: float, is_catch_all: bool, enabled: set[str]) -> tuple[list[str], bool]:
     """TF-IDF 强匹配时把推荐引擎前置（v2.7.10）。返回 (combo, 是否注入)。"""
-    if not (tfidf_best and score >= 0.6 and not is_catch_all and tfidf_best not in combo and tfidf_best not in _GENERAL_ENGINES and tfidf_best in enabled): return combo, False
+    if not (tfidf_best and score >= 0.6 and not is_catch_all and tfidf_best not in _GENERAL_ENGINES and tfidf_best in enabled): return combo, False
+    # 推荐源已在组合里但不在首位（域声明的顺序把它排在后面）时同样前置；此前直接跳过，
+    # 决策原因写着「TF-IDF→X」而首引擎是别的源。
+    if tfidf_best in combo and combo[0] == tfidf_best: return combo, False
     return [tfidf_best] + [e for e in combo if e != tfidf_best], True

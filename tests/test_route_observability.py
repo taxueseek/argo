@@ -192,5 +192,32 @@ class TestUnknownEngineIsReported(unittest.TestCase):
                          f"同名警告重复了 {len(records)} 条；噪声会淹掉真信号")
 
 
+class TestStrongSemanticHoistsExistingEngine(unittest.TestCase):
+    """强语义匹配到的源已在组合里但不在首位时，同样前置（2026-12-12）。"""
+
+    def _inject(self, combo, **kw):
+        from route_combo import inject_strong_semantic
+        args = {"tfidf_best": "open_meteo", "score": 0.73, "is_catch_all": False,
+                "enabled": {"open_meteo", "weather_cn", "weather"}}
+        args.update(kw)
+        return inject_strong_semantic(combo, **args)
+
+    def test_engine_already_in_combo_is_hoisted(self):
+        combo, strong = self._inject(["weather_cn", "weather", "open_meteo"])
+        self.assertTrue(strong)
+        self.assertEqual(combo, ["open_meteo", "weather_cn", "weather"])
+
+    def test_unchanged_when_already_first(self):
+        combo, strong = self._inject(["open_meteo", "weather_cn"])
+        self.assertFalse(strong)
+        self.assertEqual(combo, ["open_meteo", "weather_cn"])
+
+    def test_not_hoisted_below_threshold_or_not_enabled(self):
+        self.assertEqual(self._inject(["weather_cn", "open_meteo"], score=0.5),
+                         (["weather_cn", "open_meteo"], False))
+        self.assertEqual(self._inject(["weather_cn", "open_meteo"], enabled={"weather_cn"}),
+                         (["weather_cn", "open_meteo"], False))
+
+
 if __name__ == "__main__":
     unittest.main()
