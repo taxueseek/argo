@@ -14,7 +14,7 @@
 | `argo evidence` | 可信度评估（选拔×吸收两维） |
 | `argo clarify` | 意图消歧（歧义检测+意图分类+路由建议） |
 | `argo fetch` | 单页正文抓取（六级降级链，`--full` 全文存档） |
-| `argo crawl` | 站点爬取（sitemap/BFS 多页） |
+| `argo crawl` | 站点爬取（sitemap/BFS 多页；`--question` 问题驱动自适应停机） |
 | `argo extract` | 结构化提取（表格/Meta/JSON-LD） |
 | `argo article` | 公众号文章全文（标题/正文/图片） |
 | `argo wx` | 微信文章多级降级抓取（HTTP→CDP→搜狗兜底，仅 mp.weixin.qq.com 链接） |
@@ -44,6 +44,8 @@
 | `argo seek` | 本机文件与代码三层检索（rg/fd/mdfind/FTS5，见「local-seek」节） |
 | `argo table` | 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB，见「argo table」节） |
 | `argo ego-search` | 登录态专业搜索（默认关，见「ego-search」节） |
+
+**crawl 自适应停机**（`--question`/`--query` 非空时启用）：按批计算新增信息增益（新页数 + 新独特正文块数，原文块跨页哈希去重，不拿聚焦交付文本判停）。达标即停：累积独特块 ≥ 20 → `stopped_reason=covered`；连续 2 批零增益 → `no_gain`；跑满 `--max-pages` → `max_pages`；队列耗尽 → `exhausted`。输出恒带 `stopped_reason`，启用自适应时另带 `covered_blocks`/`covered_goal`。无 `--query` 时不启用增益判定，输出形状与旧版一致（仅统一加 `stopped_reason`）。
 
 ## argo doctor — 源健康度审计（2026-11-10）
 
@@ -382,6 +384,7 @@ argo fetch "https://example.com/post" --json --include-links    # 附带正文�
   argo fetch "https://example.com/long" --offset 20000 --limit 5000   # 翻页读指定区间
   ```
   存档只在**确实发生截断**时写入，超上限（单档 8MB / 共 300 份）自动淘汰最旧的；`ARGO_FULLTEXT=0` 关闭
+- **正文双轨交付**（`ARGO_FETCH_DUAL_TRACK`，默认开）：除 `content` 主轨（原文裁剪版）外，另给 `content_fit` 净化轨（去掉目录/样板块后的结构净化版，全文不裁剪）与 `fit_length`，超 2000 字时另存 `fit_full_text_path`（与正文存档独立 kind、互不覆盖）。无可净化块时省略双轨字段；`content_fit` 从安全门交付文本派生，不绕过内容安全引擎。`--focus` 仍按查询选块，与双轨正交（可叠加：先净化、再聚焦）
 - **降级触发**：HTTP 失败 / 内容 < 50 字符 / 检测到 CF 挑战 / 检测到 JS shell
 - **Wayback 回退**：失败或空内容自动查最新快照（`fetch_method=wayback` + `snapshot_url`/`snapshot_ts`）
 - **内容安全引擎**：抓取内容先过注入检测再交给 Agent——多语种中英日韩俄阿希泰模式（指令覆盖/角色操纵/系统提示泄露/越狱/数据外泄/身份冒充/凭证收集/XSS）+ 编码归一化（零宽字符/RTL/Unicode 同形字/base64/URL 编码）+ 语义意图分析 + 风险评分 + 目标脱敏。其中**凭证收集**（`credential_harvesting`）针对「请提交这些字段」式间接指令：命中 attestation 框架术语、本地敏感路径（`~/.claude`、`~/.ssh` 等）或敏感环境变量名；敏感路径类弱证据需与收集动作词共现才隔离，避免误杀配置文档。输出 `content_security.content_clean / risk_score / threat_count / threat_types / redactions / content_lang`。**风险门禁**（v2.9.8，默认开）：`risk_score ≥ ARGO_CONTENT_RISK_THRESHOLD`（默认 0.5）的正文被隔离——用清洗后正文替换原始正文、标 `content_quarantined`、`content_ok=false`，且不进证据分；开关 `ARGO_CONTENT_RISK_GATE=0` 应急放行。

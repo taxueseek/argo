@@ -56,6 +56,7 @@ tests/test_envsync_anysearch_0907.py
 tests/test_explicit_only_gate.py
 tests/test_feed_engine.py
 tests/test_fetch_contract_gate.py
+tests/test_fetch_dual_track_and_crawl_adaptive.py
 tests/test_fetch_zhihu_answer.py
 tests/test_finance_geo_exemption.py
 tests/test_followup_fixes.py

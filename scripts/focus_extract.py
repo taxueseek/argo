@@ -274,6 +274,23 @@ def apply_focus(result: dict, query: str, top_k: int = 5, max_chars: int | None 
     return result
 
 
+def fit_content(content: str) -> str:
+    """无查询净化轨：去掉目录块与重复样板块，保留其余全部块与原文顺序。
+
+    与 focus_extract 分工：focus 按查询选块（语义裁剪），fit 只做结构净化
+    （目录/导航/重复页眉这类与查询无关的噪声）——两件事正交，不互相代劳。
+    没有可去的块时原样返回（调用方据此省略双轨字段）。"""
+    if not content or not content.strip(): return content
+    blocks = _split_blocks(content)
+    if len(blocks) <= 1: return content
+    excluded = _boilerplate_blocks(blocks)
+    excluded |= {i for i, b in enumerate(blocks) if _is_toc_block(b)}
+    if not excluded: return content
+    kept = [b for i, b in enumerate(blocks) if i not in excluded]
+    if not kept: return content
+    return "\n\n".join(kept)
+
+
 if __name__ == "__main__":
     # 简单测试：构造超过 2000 字符的文本
     block = """

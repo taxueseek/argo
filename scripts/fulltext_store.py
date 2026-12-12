@@ -7,7 +7,7 @@ from engine_env import env_flag
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_FILES = 300
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
-_EXT = {"md": "md", "text": "txt", "html": "html"}
+_EXT = {"md": "md", "text": "txt", "html": "html", "fit": "txt"}
 def enabled() -> bool:
     """全文存档开关：ARGO_FULLTEXT=0 关闭，默认开启。"""
     return env_flag("ARGO_FULLTEXT")
@@ -125,8 +125,19 @@ def slice_text(text: str, max_chars: int | None) -> str:
     if not text: return ""
     if max_chars is None or max_chars <= 0: return text
     return text[:max_chars]
+def dual_track_enabled() -> bool:
+    """正文双轨开关：ARGO_FETCH_DUAL_TRACK=0 关闭，默认开启（同 jina/tinyfish 口径）。"""
+    return env_flag("ARGO_FETCH_DUAL_TRACK")
+
+
 def finalize_delivery(url: str, result: dict, max_chars: int | None, *, display_threshold: int = 2000) -> dict:
-    """单一交付与存档收口点：统一安全裁剪、长度契约与 >2000 字/截断自动存档（幂等）。"""
+    """单一交付与存档收口点：统一安全裁剪、长度契约与 >2000 字/截断自动存档（幂等）。
+
+    双轨合同（2026-12-12）：content 是交付轨（原文裁剪版）；content_fit 是
+    净化轨（去掉目录/样板块后的结构净化版，全文不裁剪、单独存档）。两轨
+    派生关系：先过 gate_delivery 安全门得到交付文本，fit 从交付文本派生；
+    fit 与 content 相同（无可去块）时省略 content_fit/fit_length 等字段。
+    """
     if not isinstance(result, dict) or not result.get("success"): return result
     raw = result.get("content")
     if not isinstance(raw, str) or not raw: return result
@@ -138,4 +149,21 @@ def finalize_delivery(url: str, result: dict, max_chars: int | None, *, display_
             if path: result["full_text_path"] = path
         except Exception:
             pass
+    if dual_track_enabled() and "content_fit" not in result:
+        try:
+            from focus_extract import fit_content
+            gated = gate_delivery(raw)
+            fit = fit_content(gated) if isinstance(gated, str) and gated else ""
+            if fit and fit != gated:
+                result["content_fit"] = fit
+                result["fit_length"] = len(fit)
+                if len(fit) > display_threshold:
+                    try:
+                        # 独立 kind "fit"：与正文存档各一份、互不覆盖（key 按 kind|url 哈希）
+                        fpath = save(url, fit, "fit")
+                        if fpath: result["fit_full_text_path"] = fpath
+                    except Exception:
+                        pass
+        except Exception:
+            pass  # 净化失败不影响主轨交付（双轨是增益字段，不是合同前置）
     return result

@@ -24,6 +24,19 @@ def _focus(content: str, query: str) -> str:
         return focus_extract(content, query, top_k=5)
     except Exception:
         return content
+# 自适应停机（方案三）：--query 非空时启用；每批算新增信息增益（新页数 + 新独特
+# 正文块数）。连续 _NO_GAIN_STREAK 批增益为 0 → no_gain；累积独特块达标 → covered。
+# 无 --query 时不启用，输出形状与旧版逐位一致（加 stopped_reason 仅为统一合同）。
+_NO_GAIN_STREAK = 2
+_COVERED_BLOCKS = 20
+def _block_hashes(text: str) -> set[str]:
+    """按空行切块、规范化空白后哈希；块集合是跨页判重的最小单位。"""
+    try:
+        from focus_extract import _split_blocks
+        blocks = _split_blocks(text or "")
+    except Exception:
+        blocks = [ln for ln in (text or "").splitlines() if ln.strip()]
+    return {_content_hash(b) for b in blocks if b.strip()}
 def _shape_page(result: dict, url: str, depth: int, max_chars: int, query: str) -> dict | None:
     content = result.get("content") or ""
     if not content: return None
@@ -54,6 +67,12 @@ def _crawl(url: str, max_pages: int, max_depth: int, timeout: int, strategy: str
     pages: list[dict] = []
     seen_hashes: set[str] = set()
     visited: set[str] = set()
+    # 自适应停机状态（仅 query 非空时生效；见 _NO_GAIN_STREAK/_COVERED_BLOCKS）
+    adaptive = bool((query or "").strip())
+    covered_goal = _COVERED_BLOCKS
+    seen_blocks: set[str] = set()
+    no_gain_streak = 0
+    stopped_reason = "exhausted"
     if strategy == "sitemap":
         seeds = _sitemap_seeds(url, timeout, gate, stats)
         queue = deque((seed, 0) for seed in seeds[:max_pages * 2])
@@ -69,6 +88,8 @@ def _crawl(url: str, max_pages: int, max_depth: int, timeout: int, strategy: str
             if candidate in visited: continue
             visited.add(candidate); batch.append((candidate, depth))
         if not batch: break
+        batch_new_pages = 0
+        batch_new_blocks: set[str] = set()
         for candidate, depth, result in _fetch_batch(batch, timeout, gate, stats):
             if not result.get("success"): stats["fetch_failed"] += 1; continue
             html = result.get("html") or ""
@@ -77,13 +98,36 @@ def _crawl(url: str, max_pages: int, max_depth: int, timeout: int, strategy: str
             if page is None: stats["non_html"] += 1; continue
             if page["hash"] in seen_hashes: stats["duplicate"] += 1
             else:
-                seen_hashes.add(page["hash"]); pages.append(page)
+                seen_hashes.add(page["hash"]); pages.append(page); batch_new_pages += 1
+            # 信息增益按原文块计（focused 交付文本会丢块，不能拿它判停）
+            if adaptive:
+                _bh = _block_hashes(result.get("content") or "")
+                batch_new_blocks |= (_bh - seen_blocks)
+                seen_blocks |= _bh
             if len(pages) >= max_pages: break
             if depth >= max_depth: continue
             for link in extract_links(html, candidate)[:_PER_PAGE_LINKS]:
                 link = strip_session_params(link)
                 if link not in visited: queue.append((link, depth + 1))
-    return {"url": url, "pages": pages, "total": len(pages), "skipped": stats, "elapsed_ms": int((time.monotonic() - t0) * 1000)}
+        if len(pages) >= max_pages:
+            stopped_reason = "max_pages"; break
+        if adaptive:
+            if len(seen_blocks) >= covered_goal:
+                stopped_reason = "covered"; break
+            gain = batch_new_pages + len(batch_new_blocks)
+            if gain <= 0:
+                no_gain_streak += 1
+                if no_gain_streak >= _NO_GAIN_STREAK:
+                    stopped_reason = "no_gain"; break
+            else:
+                no_gain_streak = 0
+    out = {"url": url, "pages": pages, "total": len(pages), "skipped": stats, "elapsed_ms": int((time.monotonic() - t0) * 1000)}
+    # 统一合同：始终带 stopped_reason；adaptive 时再带覆盖进度（无 query 时省略增益字段）
+    out["stopped_reason"] = stopped_reason
+    if adaptive:
+        out["covered_blocks"] = len(seen_blocks)
+        out["covered_goal"] = covered_goal
+    return out
 def _sitemap_seeds(url: str, timeout: int, gate: HostGate, stats: dict) -> list[str]:
     sitemap_url = url.rstrip("/") + "/sitemap.xml"
     try:
@@ -102,11 +146,12 @@ def crawl_bfs(url: str, max_pages: int = 10, max_depth: int = 2, timeout: int = 
 if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser(); p.add_argument('url'); p.add_argument('--strategy', default='bfs', choices=['sitemap', 'bfs']); p.add_argument('--max-pages', type=int, default=10); p.add_argument('--max-depth', type=int, default=2)
-    p.add_argument('--query', default='', help='BM25 聚焦：每页只回与查询相关的段落'); p.add_argument('--scope', default='auto', choices=['auto', 'path', 'domain'], help='auto=起始目录（叶子页上提一层）/ path=严格前缀 / domain=整站')
+    p.add_argument('--query', default='', help='BM25 聚焦：每页只回与查询相关的段落'); p.add_argument('--question', default='', help='问题驱动自适应停机：非空时同 --query 并启用信息增益停机（covered/no_gain），stopped_reason 标注终止原因'); p.add_argument('--scope', default='auto', choices=['auto', 'path', 'domain'], help='auto=起始目录（叶子页上提一层）/ path=严格前缀 / domain=整站')
     p.add_argument('--max-chars', type=int, default=_DEFAULT_MAX_CHARS, help='每页交付字符数，0=不截断'); p.add_argument('--full', action='store_true', help='等价于 --max-chars 0')
     p.add_argument('--interval', type=float, default=1.0, help='同一主机两次请求的最小间隔（秒），默认 1'); p.add_argument('--json', action='store_true', help='输出完整 JSON（默认为 2000 字符截断预览）'); args = p.parse_args(); max_chars = 0 if args.full else args.max_chars
-    if args.strategy == 'sitemap': r = crawl_sitemap(args.url, args.max_pages, query=args.query, scope=args.scope, max_chars=max_chars, interval=args.interval)
+    _q = args.question or args.query
+    if args.strategy == 'sitemap': r = crawl_sitemap(args.url, args.max_pages, query=_q, scope=args.scope, max_chars=max_chars, interval=args.interval)
     else:
-        r = crawl_bfs(args.url, args.max_pages, args.max_depth, query=args.query, scope=args.scope, max_chars=max_chars, interval=args.interval)
+        r = crawl_bfs(args.url, args.max_pages, args.max_depth, query=_q, scope=args.scope, max_chars=max_chars, interval=args.interval)
     out = dumps(r)
     print(out if args.json else out[:2000])
