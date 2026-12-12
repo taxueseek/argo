@@ -856,6 +856,22 @@ test('apply: unknown native tool name fails loudly', () => {
   assert.throws(() => apply(ctx, { nativeTools: ['argo_nope'] }), /unknown native tool/)
 })
 
+test('apply: unknown argoEnv switch warns and skips instead of failing activation', () => {
+  // 回归 2026-12-12：profile 里残留已退役开关 ARGO_TFIDF_RERANK 曾打挂整个
+  // 插件激活。未知键只告警跳过；格式损坏仍 fail-fast。
+  const { ctx, registered } = makeCtx()
+  const warns = []
+  const origWarn = console.warn
+  console.warn = (...args) => { warns.push(args.join(' ')) }
+  try {
+    apply(ctx, { argoEnv: ['ARGO_TFIDF_RERANK=1', 'ARGO_NO_CACHE=1'] })
+  } finally { console.warn = origWarn }
+  assert.ok(registered.map(t => t.name).includes('wide_research'), '未知开关不阻断激活')
+  assert.ok(warns.some(w => w.includes('argoEnv key "ARGO_TFIDF_RERANK"')), '未知开关须告警点名')
+  assert.ok(!warns.some(w => w.includes('argoEnv key "ARGO_NO_CACHE"')), '合法开关不告警（避开告警内 Known 列表误判）')
+  assert.throws(() => apply(makeCtx().ctx, { argoEnv: ['not-a-key-value'] }), /must be KEY=VALUE/)
+})
+
 test('apply: disables the auto-form lazily and never reads ctx.settings directly', () => {
   // cordis 的 ctx 是 Proxy：未 inject 就访问 ctx.settings 会抛
   // `cannot get property "settings" without inject`（可选链救不了 getter

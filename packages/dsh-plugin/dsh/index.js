@@ -7,6 +7,7 @@ import {
   buildChildToolFilters,
   ARGO_ENV_SPECS,
   ARGO_ENV_NAMES,
+  collectUnknownArgoEnvKeys,
   parseArgoEnvLine,
   resolveArgoEnv,
   setHostCredentials,
@@ -181,9 +182,11 @@ export function apply(ctx, providedConfig = {}) {
     if (parsed === null) {
       throw new Error(`argo-dsh: argoEnv entry "${entry}" must be KEY=VALUE with a POSIX-style key`)
     }
-    if (!ARGO_ENV_NAMES.has(parsed.name)) {
-      throw new Error(`argo-dsh: argoEnv key "${parsed.name}" is not a known argo switch. Known: ${[...ARGO_ENV_NAMES].join(', ')}`)
-    }
+  }
+  // 未知开关只告警并跳过（argoEnvOverlay 同样跳过）：退役开关的历史残留不得
+  // 打挂整个插件激活。格式损坏仍在上一段 fail-fast。见 specs.js collectUnknownArgoEnvKeys。
+  for (const name of collectUnknownArgoEnvKeys(config)) {
+    console.warn(`[argo-dsh] argoEnv key "${name}" is not a known argo switch and will be ignored. Known: ${[...ARGO_ENV_NAMES].join(', ')}`)
   }
   const hostCredentials = readHostCredentials(ctx); setHostCredentials(hostCredentials); setActiveConfig(config)
   runEffect(ctx, () => () => { disposeSharedMcp(); setHostCredentials(undefined); setActiveConfig(DEFAULTS) })

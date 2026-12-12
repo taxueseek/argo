@@ -58,6 +58,17 @@ export function parseArgoEnvLine(line) {
   if (!CREDENTIAL_REF_PATTERN.test(name)) return null
   return { name, value }
 }
+// 未知开关（含已退役开关的历史残留）只告警跳过，不抛错：profile 配置里一行
+// 失效键不得打挂整个插件激活（2026-12-12 实测：ARGO_TFIDF_RERANK 残留导致
+// wide-research 长期未激活）。格式损坏（parsed === null）仍由 apply fail-fast。
+export function collectUnknownArgoEnvKeys(config = activeConfig) {
+  const unknown = []
+  for (const entry of asStringArray(config?.argoEnv, 64)) {
+    const parsed = parseArgoEnvLine(entry)
+    if (parsed !== null && !ARGO_ENV_NAMES.has(parsed.name) && !unknown.includes(parsed.name)) unknown.push(parsed.name)
+  }
+  return unknown
+}
 export function argoEnvOverlay(config = activeConfig) {
   const overlay = {}
   for (const entry of asStringArray(config?.argoEnv, 64)) { const parsed = parseArgoEnvLine(entry); if (parsed === null || !ARGO_ENV_NAMES.has(parsed.name)) continue; overlay[parsed.name] = parsed.value }
