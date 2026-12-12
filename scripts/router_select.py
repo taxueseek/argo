@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import math
 import os
@@ -24,6 +25,22 @@ from typing import Any, Callable, Iterable, Sequence
 import engine_states
 
 _LOG = logging.getLogger("unified_search.router_select")
+
+# 一次 build_views 期间读取失败的状态层。各层读取失败的兜底值都是「放行」
+# （配额读不到 = 没有源耗尽，熔断读不到 = 全部可路由），shadow 模式下只影响对比记录，
+# on 模式下却会把没过门禁的源排到前面，所以 on 模式遇到读取失败直接放弃本次重排。
+_FAILED_READS: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("router_select_failed_reads", default=None)
+
+
+class StateReadError(RuntimeError):
+    """on 模式下有状态层读取失败：新顺序不可信，调用方保持原顺序。"""
+
+
+def _note_failed_read(layer: str) -> None:
+    bucket = _FAILED_READS.get()
+    if bucket is not None:
+        bucket.add(layer)
+
 
 # 硬门禁原因：前四个复用 CLI 展示词表（engine_states），其余是本层新增的拒绝原因。
 GATE_LANG_MISMATCH = "lang_mismatch"
@@ -147,6 +164,7 @@ def _missing_env(engine: str, spec: dict[str, Any]) -> tuple[str, ...]:
 
         return tuple(str(x) for x in (missing_env_for(engine, spec) or ()))
     except Exception:
+        _note_failed_read("env")
         return ()
 
 
@@ -156,6 +174,7 @@ def _env_allowed(engine: str) -> bool:
 
         return bool(is_engine_allowed_by_env(engine))
     except Exception:
+        _note_failed_read("env")
         return True
 
 
@@ -168,6 +187,7 @@ def _dep_status(spec: dict[str, Any]) -> tuple[bool, tuple[str, ...]]:
         status = requires_status(spec)
         return bool(status.get("dep_ready", True)), tuple(str(x) for x in (status.get("missing_deps") or ()))
     except Exception:
+        _note_failed_read("deps")
         return True, ()
 
 
@@ -180,6 +200,7 @@ def _breaker_status(engine: str) -> tuple[bool, str]:
         routable = engine_states.is_breaker_routable(state) and int(status.get("cooldown_remain") or 0) <= 0
         return routable, state
     except Exception:
+        _note_failed_read("breaker")
         return True, engine_states.BREAKER_CLOSED
 
 
@@ -193,15 +214,18 @@ def _quota_state() -> tuple[set[str], set[str]]:
         try:
             exhausted = set((manager.remote_exhausted_marks() or {}).keys())
         except Exception:
+            _note_failed_read("quota")
             exhausted = set()
         hard: set[str] = set()
         bulk = getattr(manager, "hard_down_engines", None)
         try:
             hard = set(bulk() or ()) if callable(bulk) else set()
         except Exception:
+            _note_failed_read("hard_down")
             hard = set()
         return exhausted, hard
     except Exception:
+        _note_failed_read("quota")
         return set(), set()
 
 
@@ -211,6 +235,7 @@ def _family(engine: str, spec: dict[str, Any]) -> str:
 
         return str(family_of(engine, spec) or "web_general")
     except Exception:
+        _note_failed_read("family")
         return str(spec.get("family") or "web_general")
 
 
@@ -222,6 +247,7 @@ def _lang_allowed(engine: str, lang: str, spec: dict[str, Any]) -> bool:
 
         return bool(lang_allows(engine, lang, spec))
     except Exception:
+        _note_failed_read("lang")
         return True
 
 
@@ -231,10 +257,53 @@ def _cost_factor(engine: str) -> float:
 
         return float(get_cost_factor(engine))
     except Exception:
+        _note_failed_read("cost")
         return 1.0
 
 
 def build_views(
+    engines: Iterable[str],
+    *,
+    specs: dict[str, dict[str, Any]] | None = None,
+    enabled: set[str] | None = None,
+    mode: str = "auto",
+    lang: str = "",
+    domain: str = "general_search",
+    purpose: str = "daily",
+    prior_fn: Callable[[str], float] | None = None,
+    score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None,
+    strict: bool = False,
+) -> list[SourceView]:
+    """把引擎名单收成只读视图；顺序与输入一致，重复项保留一次。
+
+    strict=True（on 模式的重排路径）时，任一状态层读取失败即抛 StateReadError。
+    """
+    token = _FAILED_READS.set(set())
+    try:
+        views = _build_views(
+            engines,
+            specs=specs,
+            enabled=enabled,
+            mode=mode,
+            lang=lang,
+            domain=domain,
+            purpose=purpose,
+            prior_fn=prior_fn,
+            score_fn=score_fn,
+        )
+        failed = set(_FAILED_READS.get() or ())
+    finally:
+        _FAILED_READS.reset(token)
+    if failed:
+        detail = ",".join(sorted(failed))
+        if strict:
+            _LOG.warning("选源代数：状态读取失败（%s），本次保持原顺序", detail)
+            raise StateReadError(f"状态读取失败：{detail}")
+        _LOG.debug("选源代数：状态读取失败（%s），按兜底值继续", detail)
+    return views
+
+
+def _build_views(
     engines: Iterable[str],
     *,
     specs: dict[str, dict[str, Any]] | None = None,
@@ -265,6 +334,7 @@ def build_views(
 
         quarantined = quarantined_engines()
     except Exception:
+        _note_failed_read("quarantine")
         quarantined = set()
     views: list[SourceView] = []
     for engine in names:
@@ -292,12 +362,14 @@ def build_views(
 
                 score, samples = get_learner().get_score_with_samples(engine, domain, lang, purpose)
             except Exception:
+                _note_failed_read("score")
                 score, samples = 0.5, 0
         prior = 0.5
         if prior_fn is not None:
             try:
                 prior = float(prior_fn(engine))
             except Exception:
+                _note_failed_read("prior")
                 prior = 0.5
         views.append(
             SourceView(
@@ -435,7 +507,7 @@ def final_order(
     if len(names) <= 1:
         return SelectionResult(order=tuple(names))
     seed_list = tuple(seeds) if seeds else (names[0],)
-    views = build_views(names, enabled=set(names), mode=mode, lang=lang, domain=domain)
+    views = build_views(names, enabled=set(names), mode=mode, lang=lang, domain=domain, strict=(router_mode() == "on"))
     return select_order(views, seeds=seed_list)
 
 
@@ -468,6 +540,58 @@ def record_shadow(
         return bool(emit("router_shadow", payload))
     except Exception:
         return False
+
+
+def shadow_summary(n: int = 500, max_domains: int = 12) -> dict:
+    """汇总最近的影子对比记录，回答「切换 on 之前新旧顺序差多少」。
+
+    只读 router_shadow 日志（引擎名与差异，不含查询词）。记录按采样率写入，
+    samples 是采样后的条数，不是路由总次数。
+    """
+    try:
+        from usage_log import tail
+
+        rows = [r for r in tail("router_shadow", n) if isinstance(r, dict) and "same" in r]
+    except Exception:
+        rows = []
+    total = len(rows)
+
+    def _rate(key: str) -> float | None:
+        if not total:
+            return None
+        return round(sum(1 for r in rows if r.get(key)) / total, 3)
+
+    by_domain: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        name = str(row.get("domain") or "")
+        bucket = by_domain.setdefault(name, {"samples": 0, "same": 0, "lead_changed": 0})
+        bucket["samples"] += 1
+        bucket["same"] += 1 if row.get("same") else 0
+        bucket["lead_changed"] += 1 if row.get("lead_changed") else 0
+    ordered = sorted(by_domain.items(), key=lambda kv: (-kv[1]["samples"], kv[0]))[:max_domains]
+    for bucket in by_domain.values():
+        bucket["same_rate"] = round(bucket["same"] / bucket["samples"], 3)
+    differing = [r for r in rows if not r.get("same")][-5:]
+    return {
+        "mode": router_mode(),
+        "sample_rate": _shadow_sample_rate(),
+        "samples": total,
+        "same_rate": _rate("same"),
+        "same_set_rate": _rate("same_set"),
+        "lead_changed_rate": _rate("lead_changed"),
+        "by_domain": {name: by_domain[name] for name, _ in ordered},
+        "last_differences": [
+            {
+                "ts": r.get("ts"),
+                "domain": r.get("domain"),
+                "mode": r.get("mode"),
+                "lang": r.get("lang"),
+                "legacy": r.get("legacy"),
+                "candidate": r.get("candidate"),
+            }
+            for r in differing
+        ],
+    }
 
 
 def _reorder_pinned(names: Sequence[str], *, mode: str, lang: str, domain: str) -> tuple[str, ...]:

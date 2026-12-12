@@ -36,7 +36,7 @@
 | `argo settings` | 本地设置页 + 配置写回（页面/`list` 看透视；`--edit` 表单页导出变更 JSON → `apply` 写回；`set` 值走 stdin 不进 history、`unset` 清除含裸名行） |
 | `argo ui` | `argo settings` 的同义别名（issue #44 承诺的唤起词） |
 | `argo daemon` | 常驻进程管理（search 自动走 UDS 快路径，见「argo daemon」节） |
-| `argo stats` | 使用日志与反馈状态（本地使用日志只读出口） |
+| `argo stats` | 使用日志与反馈状态（本地使用日志只读出口）；`argo stats router-shadow` 单看新旧选源顺序的影子对比汇总 |
 | `argo budget` | 按引擎的月度预算（原生币种；list/set/unset） |
 | `argo quota` | 知乎开放平台当日额度（官方 API，不消耗业务额度） |
 | `argo doctor` | 源健康度审计（基于使用日志给出去留建议；`--days`/`--json`） |
@@ -835,6 +835,7 @@ argo quota --refresh  # 跳过 10 分钟缓存
 ```bash
 argo stats          # 汇总：命中率/平均时延/引擎频次/救援率 + 最近 5 条
 argo stats -n 200   # 回看窗口加大
+argo stats router-shadow   # 新旧选源顺序：一致率、首位变化率、按领域分组与最近差异（切换 ARGO_ROUTER_V2=on 之前看）
 ARGO_USAGE_LOG=0    # 整体关闭（写入侧静默失败，关闭零风险）
 ```
 

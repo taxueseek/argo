@@ -121,6 +121,54 @@ class TestModeAndShadow:
         assert record["lead_changed"] is True
         assert record["added"] == [] and record["removed"] == []
 
+    def test_shadow_summary_rates_and_domains(self, monkeypatch):
+        """对比记录只写不读就没有切换依据：汇总给出一致率、首位变化率与按领域分组。"""
+        import usage_log
+
+        rows = [
+            {"domain": "news", "same": True, "same_set": True, "lead_changed": False},
+            {"domain": "news", "same": False, "same_set": True, "lead_changed": True,
+             "legacy": ["a", "b"], "candidate": ["b", "a"]},
+            {"ts": "t3", "domain": "general_search", "same": False, "same_set": False, "lead_changed": True},
+            {"unrelated": 1},
+        ]
+        monkeypatch.setattr(usage_log, "tail", lambda stream, n=10: rows if stream == "router_shadow" else [])
+        monkeypatch.setenv("ARGO_ROUTER_SHADOW_SAMPLE_RATE", "4")
+        out = router_select.shadow_summary(500)
+        assert out["samples"] == 3
+        assert out["sample_rate"] == 4
+        assert out["mode"] == "shadow"
+        assert out["same_rate"] == round(1 / 3, 3)
+        assert out["lead_changed_rate"] == round(2 / 3, 3)
+        assert out["by_domain"]["news"] == {"samples": 2, "same": 1, "lead_changed": 1, "same_rate": 0.5}
+        assert list(out["by_domain"])[0] == "news"
+        last = out["last_differences"][-1]
+        assert set(last) == {"ts", "domain", "mode", "lang", "legacy", "candidate"}
+        assert last["legacy"] is None and out["last_differences"][0]["legacy"] == ["a", "b"]
+
+    def test_on_mode_keeps_legacy_order_when_a_state_layer_cannot_be_read(self, monkeypatch):
+        """各状态层读不到时的兜底值都是放行；on 模式带着兜底值排序会把没过门禁的源排到前面。"""
+        import circuit_breaker
+
+        def broken_get_breaker():
+            raise RuntimeError("breaker store unreadable")
+
+        monkeypatch.setattr(circuit_breaker, "get_breaker", broken_get_breaker)
+        monkeypatch.setenv("ARGO_ROUTER_V2", "on")
+        try:
+            router_select.final_order(["a", "b"], mode="auto", seeds=("a",))
+        except router_select.StateReadError:
+            pass
+        else:
+            raise AssertionError("on 模式下状态层读取失败仍给出了新顺序")
+        decision = {"engines_combo": ["a", "b"], "engines": ["a", "b"], "engine": "a",
+                    "features": {"primary_lang": "en"}, "domain": "general_search"}
+        kept = router_select.maybe_reorder_final(decision, request_mode="auto", engine_override="auto")
+        assert kept is decision and "engines_order_v2" not in kept
+        # shadow 模式只做对比记录，读不到熔断状态时照常给出候选顺序
+        monkeypatch.setenv("ARGO_ROUTER_V2", "shadow")
+        assert router_select.final_order(["a", "b"], mode="auto", seeds=("a",)).order == ("a", "b")
+
     def test_on_mode_writes_order_and_shadow_does_not(self, monkeypatch):
         monkeypatch.setattr(
             router_select, "final_order",

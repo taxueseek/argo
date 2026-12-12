@@ -25,9 +25,16 @@ def _health_summary() -> dict:
         return engine_health.summary()
     except Exception as e:
         return {"error": f"{type(e).__name__}: {e}"}
+def _router_shadow_summary(n: int) -> dict:
+    try:
+        from router_select import shadow_summary
+
+        return shadow_summary(n)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
 def build_report(n: int) -> dict:
-    return {"data_dir": str(usage_log.stream_dir()), "privacy": "本地使用日志 JSONL，仅本机不外发；ARGO_USAGE_LOG=0 可整体关闭", "query": _query_summary(n), "recovery": _stream_summary("recovery", n), "route": _stream_summary("route", n), "merge": _stream_summary("merge", n), "engine_health": _health_summary(), "hints": ["流量回放/审计：argo search --archive（完整候选归档）", "引擎健康：argo stats 的 engine_health 段 / scripts/engine_health.py --json", "复活被 auth/破位停用的引擎：argo engine revive <name>", "关闭日志：ARGO_USAGE_LOG=0"]}
+    return {"data_dir": str(usage_log.stream_dir()), "privacy": "本地使用日志 JSONL，仅本机不外发；ARGO_USAGE_LOG=0 可整体关闭", "query": _query_summary(n), "recovery": _stream_summary("recovery", n), "route": _stream_summary("route", n), "merge": _stream_summary("merge", n), "engine_health": _health_summary(), "router_shadow": _router_shadow_summary(n), "hints": ["流量回放/审计：argo search --archive（完整候选归档）", "引擎健康：argo stats 的 engine_health 段 / scripts/engine_health.py --json", "复活被 auth/破位停用的引擎：argo engine revive <name>", "新旧选源顺序差异：argo stats router-shadow（切 ARGO_ROUTER_V2=on 之前看）", "关闭日志：ARGO_USAGE_LOG=0"]}
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="argo stats", description="使用日志与反馈状态（本地使用日志只读出口）"); ap.add_argument("-n", type=int, default=50, help="回看最近 N 条（默认 50）"); ap.add_argument("--json", action="store_true", help="JSON 输出")
-    args = ap.parse_args(argv); report = build_report(max(1, min(args.n, 500))); out = dumps(report); print(out if args.json else out); return 0
+    ap = argparse.ArgumentParser(prog="argo stats", description="使用日志与反馈状态（本地使用日志只读出口）"); ap.add_argument("section", nargs="?", choices=["router-shadow"], help="只输出某一段：router-shadow = 新旧选源顺序的影子对比汇总"); ap.add_argument("-n", type=int, default=50, help="回看最近 N 条（默认 50）"); ap.add_argument("--json", action="store_true", help="JSON 输出")
+    args = ap.parse_args(argv); n = max(1, min(args.n, 500)); report = _router_shadow_summary(n) if args.section == "router-shadow" else build_report(n); out = dumps(report); print(out if args.json else out); return 0
 if __name__ == "__main__": sys.exit(main())
