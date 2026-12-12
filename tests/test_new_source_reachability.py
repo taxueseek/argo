@@ -225,7 +225,19 @@ class TestProbeActuallyRoutesToNewSource:
         # 2026-11-11：eng_blogs 接入 english_tech（位次 3）。探针用本域新补的
         # 英文架构博客 pattern，稳定落域并选出聚合源。
         "english_tech": ("engineering blog architecture",),
+        # 2026-12-11（8b84c78）：x_nitter 接入 social（位次 7，加槽扩容）。
+        # 探针用本域 pattern 主词「社区讨论」，稳定落域；平台原生信号会先选
+        # fxtwitter，这里只验证加槽把 x_nitter 带进组合。
+        "social": ("社区讨论 口碑",),
     }
+
+    @pytest.fixture(autouse=True)
+    def _ignore_local_admission(self, monkeypatch):
+        """路由探针只看「查询 → 域 → combo」这一段；本机准入黑名单（某次探活
+        失败留下的 blocked）不该让这道门变红。准入本身由 engine_admission 的
+        用例覆盖。"""
+        import engine_admission
+        monkeypatch.setattr(engine_admission, "is_blocked", lambda *a, **k: False)
 
     @pytest.mark.parametrize("domain", sorted(NEW_SOURCES))
     def test_probe_lands_in_domain_and_selects_new_source(self, domain):

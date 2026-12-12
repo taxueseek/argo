@@ -46,8 +46,8 @@ def extract_jsonld(html):
         except Exception: pass  # 非 JSON 的 ld+json 块跳过；裸 except 会连 Ctrl-C 一起吞
     return results
 def _load_schema_file(path: str) -> dict:
-    import yaml
-    doc = yaml.safe_load(open(path, encoding='utf-8')) or {}
+    from yaml_load import load as yaml_load
+    doc = yaml_load(path) or {}
     if not isinstance(doc, dict) or not isinstance(doc.get('fields'), list) or not doc.get('fields'):
         raise ValueError(f'schema 文件无效（需含 fields 列表）：{path}')
     return doc

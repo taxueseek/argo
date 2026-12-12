@@ -13,6 +13,7 @@
 |-----------|------|-----------|
 | 新增或改搜索源 | `engines/specs/*.yaml`（唯一真源）+ `docs/ADDING_NEW_ENGINE.md` | `python3 scripts/sync_backends.py && python3 scripts/sync_backends.py --check` → `python3 -m pytest tests/ -q` |
 | 改路由（域/语言/引擎组合） | `references/engines.md` + `scripts/route_domains.py` 文件头 | `tools/eval/matrix_search_eval.py --offline` → `pytest tests/test_route_*.py` |
+| 改选源（谁进组合/顺序） | `references/architecture.md` 的选源代数节 + `scripts/router_select.py` | `pytest tests/test_plan_a_selector_algebra.py tests/test_source_selection_1026.py` |
 | 改排序或融合 | `references/architecture.md` 的量化公式节 | `tools/eval/replay_eval.py --check` → `pytest tests/test_ranking_*.py` |
 | 改状态词表（25+ 台状态机） | `scripts/engine_states.py` 文件头 | `pytest tests/test_engine_states.py tests/test_state_registry.py tests/test_state_literal_drift.py` |
 | 改 SKILL.md / 常驻文档 | `references/operations.md` 工程纪律节 | `pytest tests/test_context_budget.py tests/test_usage_doc_gates.py` |
@@ -21,7 +22,7 @@
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose` |
-| 提交前自检 | — | `bash scripts/pre-commit`（120 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（121 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `python3 -m pytest tests/ -q`（2026-12-04 实测约 7 分钟，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
 | 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——120 条 4 片并行实测 ~18s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
@@ -38,6 +39,8 @@
 - `ARGO_LOCAL_IMAGE`：本地图片检索。需要 macOS + swiftc + numpy
 - `ARGO_RRF_WEIGHTED`：加权 RRF 融合。默认开；`=0` 作为逃生开关回退等权 RRF
 - `ARGO_LOOP_RERANK`：进程内双遍对比重排（Loop-Rerank + LoopCD）。默认开；`=0` 作为逃生开关回退 1-pass
+- `ARGO_ROUTER_V2`：选源代数模式。默认 `shadow`（只记录新旧顺序差异）；`on` 才应用新顺序，`off` 关闭
+- `ARGO_SELECT_UCB`：低样本源的确定性 UCB 奖励。默认 0（关闭）
 - `ARGO_SEMANTIC_EVIDENCE`：可选语义证据层。需配置 key
 - `ARGO_GENERAL_FALLBACK_LEAD`：通用兜底链领队覆盖。指向池内引擎时钉住池序，
   用于 A/B。STATIC/LEGACY 两门已删（2026-12-09），残留 env 被忽略

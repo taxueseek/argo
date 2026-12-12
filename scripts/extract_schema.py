@@ -57,8 +57,8 @@ def load_schema(url: str) -> dict | None:
     if not path.is_file():
         return None
     try:
-        import yaml
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        from yaml_load import load as yaml_load
+        data = yaml_load(path) or {}
     except Exception:
         return None
     if not isinstance(data, dict) or data.get("disabled"):
@@ -91,8 +91,9 @@ def record_outcome(url: str, hit: bool) -> None:
     if not path.is_file():
         return
     try:
+        from yaml_load import load as yaml_load
         import yaml
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml_load(path) or {}
         if not isinstance(data, dict):
             return
         if hit:

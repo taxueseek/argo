@@ -7,7 +7,7 @@ from cache_guard import (attempt_cache_write, is_state_failure_outcome)
 from time_utils import is_time_capable
 from budget import over_budget_error
 from dispatch_result import DispatchResult, summarize_dispatch
-from query_signals import (cumulative_sufficient, results_sufficient, query_coverage_ok)
+from query_signals import (cumulative_sufficient, query_coverage_ok)
 from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classify_error_status, is_retryable_failure, record_attempts)
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
 from search_outcome import normalize_engine_rows
@@ -299,9 +299,14 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if _now() + grace > _deadline: grace = max(0.0, _deadline - _now())
         def _wave1_stop(eng: str, goods: list[dict[str, Any]]) -> bool:
             if no_early or not goods: return False
-            return (results_sufficient(goods, mode=mode, min_results=early_min, query=query) or cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query))
+            from stop_control import search_decision
+            if search_decision(goods, mode=mode, min_results=early_min, query=query).action == "stop": return True
+            return cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query)
         race_wait = grace + min(net_timeout + 2, max(0.1, _deadline - _now() - grace))
-        if _run_engines_bounded(to_run[:2], race_wait, stop=None if no_early else _wave1_stop, stagger_s=grace, tail_grace_s=straggler_grace_s): early_stopped = True
+        # no_early（域声明不早停，如 social）时尾部宽限不适用：它按「已有交付即可
+        # 收尾」设计，套在 no_early 上会在第二个源返回后截断第一个，直接违背
+        # 域名契约。2026-12 全量回归实测：slow primary 永远收不到。
+        if _run_engines_bounded(to_run[:2], race_wait, stop=None if no_early else _wave1_stop, stagger_s=grace, tail_grace_s=0.0 if no_early else straggler_grace_s): early_stopped = True
         rest = to_run[2:]
         if (not early_stopped and rest and not (budget_s is not None and _now() >= _deadline)):
             w2_wait = min(net_timeout + 2, max(0.1, _deadline - _now()))
@@ -314,7 +319,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if to_run:
             def _serial_stop(eng: str, goods: list[dict[str, Any]]) -> bool:
                 if not allow_early or no_early or not goods: return False
-                if results_sufficient(goods, mode=mode, min_results=early_min, query=query): return True
+                from stop_control import search_decision
+                if search_decision(goods, mode=mode, min_results=early_min, query=query).action == "stop": return True
                 return early_min is None and query_coverage_ok(goods, query)
             stagger = max(0.0, serial_stagger_s)
             if stagger <= primary_grace_s: stagger = _adaptive_grace(to_run[0], stagger)

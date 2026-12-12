@@ -47,13 +47,34 @@ def _runtime_status(engine_id: str, adaptive_scores: dict[str, float] | None = N
         except Exception:
             pass
     return out
+def _state_view(engine_id: str, spec: dict[str, Any], config_enabled: bool) -> dict[str, Any] | None:
+    """单引擎六层视图 + 选源硬门禁原因（只读诊断，不改变运行状态）。"""
+    try:
+        from engine_state_view import snapshot_engine
+        snapshot = snapshot_engine(engine_id, enabled={engine_id} if config_enabled else set(), mode="auto", domain="general_search")
+        out: dict[str, Any] = {
+            "admissible": bool(snapshot.admissible),
+            "block_reason": snapshot.block_reason,
+            "reliability": round(float(snapshot.reliability), 4),
+            "score": round(float(snapshot.score), 4),
+            "samples": int(snapshot.samples),
+            "p75_ms": snapshot.p75_ms,
+        }
+        try:
+            from router_select import gate_reason_for
+            out["gate_reason"] = gate_reason_for(engine_id, spec=spec, mode="auto")
+        except Exception:
+            out["gate_reason"] = None
+        return out
+    except Exception:
+        return None
 def _quota_exhausted_marks() -> dict[str, dict[str, Any]]:
     try:
         from quota import get_quota_manager
         return get_quota_manager().remote_exhausted_marks()
     except Exception:
         return {}
-def engine_detail(engine_id: str, spec: dict[str, Any] | None = None, tiers: dict[str, list[str]] | None = None, adaptive_scores: dict[str, float] | None = None, quota_marks: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+def engine_detail(engine_id: str, spec: dict[str, Any] | None = None, tiers: dict[str, list[str]] | None = None, adaptive_scores: dict[str, float] | None = None, quota_marks: dict[str, dict[str, Any]] | None = None, include_state_view: bool = False) -> dict[str, Any]:
     known = True
     if spec is None: specs = _all_engine_specs(); known = engine_id in specs; spec = specs.get(engine_id) or {}
     tiers = tiers if tiers is not None else get_cost_tiers(); env = env_status_for(engine_id, spec); deps = requires_status(spec); adm = load_admission(engine_id)
@@ -100,6 +121,7 @@ def engine_detail(engine_id: str, spec: dict[str, Any] | None = None, tiers: dic
         "dep_fixes": deps["dep_fixes"],
         "admission": {"admitted_at": (adm or {}).get("admitted_at"), "stages_passed": (adm or {}).get("stages_passed") or [], "quality_score": (adm or {}).get("quality_score"), "avg_latency_ms": (adm or {}).get("avg_latency_ms"), "reason": (adm or {}).get("reason") or ""} if adm else None,
         "runtime": _runtime_status(engine_id, adaptive_scores, spec),
+        **({"state_view": _state_view(engine_id, spec, config_enabled)} if include_state_view else {}),
     }
 def compact_engine_row(row: dict[str, Any]) -> dict[str, Any]:
     """全量清单的瘦身投影：剥掉嵌套转储（runtime/admission），留判定面。"""
@@ -116,13 +138,13 @@ def compact_engine_table(rows: list[dict[str, Any]]) -> dict[str, Any]:
     cols: list[list[Any]] = []
     for r in rows: slim = compact_engine_row(r); cols.append([slim.get(f) for f in COMPACT_FIELDS])
     return {"fields": list(COMPACT_FIELDS), "rows": cols}
-def list_engines_detail(*, routable_only: bool = False, include_disabled: bool = True, engines: Iterable[str] | None = None, include_local: bool = True) -> list[dict[str, Any]]:
+def list_engines_detail(*, routable_only: bool = False, include_disabled: bool = True, engines: Iterable[str] | None = None, include_local: bool = True, include_state_view: bool = False) -> list[dict[str, Any]]:
     """引擎详细状态行。"""
     wanted = set(engines) if engines else None; cfg = load_config(include_local=include_local); tiers = get_cost_tiers(cfg); specs = _all_engine_specs(cfg)
     adaptive_scores = _adaptive_scores_snapshot(); quota_marks = _quota_exhausted_marks(); rows = []
     for name in sorted(specs.keys()):
         if wanted is not None and name not in wanted: continue
-        row = engine_detail(name, specs[name], tiers, adaptive_scores, quota_marks)
+        row = engine_detail(name, specs[name], tiers, adaptive_scores, quota_marks, include_state_view=include_state_view)
         if not include_disabled and not row["enabled"]: continue
         if routable_only and not row["routable"]: continue
         rows.append(row)
@@ -144,11 +166,11 @@ def format_engines_table(rows: list[dict[str, Any]]) -> str:
     lines.append(f"\n总计 {len(rows)} · routable={sum(1 for r in rows if r['routable'])}"); return "\n".join(lines)
 def _cli() -> None:
     import argparse
-    parser = argparse.ArgumentParser(description="Argo 引擎状态"); parser.add_argument("--json", action="store_true"); parser.add_argument("--routable-only", action="store_true"); parser.add_argument("--engine", help="只看单个引擎")
+    parser = argparse.ArgumentParser(description="Argo 引擎状态"); parser.add_argument("--json", action="store_true"); parser.add_argument("--routable-only", action="store_true"); parser.add_argument("--engine", help="只看单个引擎"); parser.add_argument("--state-view", action="store_true", help="单引擎附加六层状态视图与选源硬门禁原因")
     args = parser.parse_args()
-    if args.engine: rows = [engine_detail(args.engine)]
+    if args.engine: rows = [engine_detail(args.engine, include_state_view=args.state_view)]
     else:
-        rows = list_engines_detail(routable_only=args.routable_only)
+        rows = list_engines_detail(routable_only=args.routable_only, include_state_view=args.state_view)
     if args.json: print(dumps(rows if len(rows) != 1 else rows[0]))
     else:
         print(format_engines_table(rows))

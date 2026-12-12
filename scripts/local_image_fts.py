@@ -114,9 +114,10 @@ def build_contact_sheet(
     thumb_cache: str | Path | None = None,
 ) -> dict[str, Any]:
     """把候选图拼成一张联络表，返回 {path, count, index} 供模型读取。"""
-    from PIL import Image, ImageDraw
     items = [it for it in items if it.get("path")]
     if not items: return {"path": None, "count": 0, "index": {}}
+    # 空输入不该要求 Pillow：没装 Pillow 时返回空表即可，调用方只关心有没有图。
+    from PIL import Image, ImageDraw
     cell = max(80, int(cell)); cols = max(1, int(cols)); pad, lab_h = 4, (16 if label else 0); rows = (len(items) + cols - 1) // cols; W = cols * (cell + pad) + pad
     H = rows * (cell + pad + lab_h) + pad; sheet = Image.new("RGB", (W, H), (245, 245, 245)); draw = ImageDraw.Draw(sheet)
     index: dict[str, str] = {}

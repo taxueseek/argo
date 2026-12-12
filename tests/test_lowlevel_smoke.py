@@ -175,6 +175,23 @@ class TestMinhashEarlyStop:
 
     @staticmethod
     def _rows(n: int, dup_every: int = 3) -> list[dict]:
+        # 每篇用一组互不重叠的英文字母词元（含 i 的 36 进制），保证 minhash /
+        # rapidfuzz 都不会把它们判成近重复。旧数据只有数字不同（「正文 N」重复
+        # 8 次），token_set_ratio 恒为 1——装上 rapidfuzz 后整批被判重复，
+        # max_keep 提前停的断言随之失效（全量实测 9 != 10）。
+        alphabet = "abcdefghijklmnopqrstuvwxyz"
+
+        def _unique_words(i: int) -> str:
+            digits = []
+            v = i
+            while True:
+                digits.append(alphabet[v % 26])
+                v //= 26
+                if v == 0:
+                    break
+            stem = "".join(reversed(digits))
+            return " ".join(f"w{stem}{suffix}" for suffix in ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot"))
+
         rows: list[dict] = []
         for i in range(n):
             if rows and i % dup_every == 0:
@@ -184,8 +201,8 @@ class TestMinhashEarlyStop:
                              "url": f"https://mirror{i}.example.com/p/{i}",
                              "source": "m", "score": 0.5})
             else:
-                rows.append({"title": f"独立标题 {i} 唯一的措辞",
-                             "snippet": f"完全不同的正文 {i} " * 8,
+                rows.append({"title": f"distinct headline {i} {_unique_words(i)}",
+                             "snippet": (_unique_words(i) + " ") * 8,
                              "url": f"https://site{i}.example.com/p/{i}",
                              "source": "s", "score": 0.9 - i * 0.001})
         return rows

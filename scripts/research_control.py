@@ -189,11 +189,15 @@ def package_outcome(package: dict[str, Any], executed: list[dict[str, Any]], tru
 def skipped_outcome(package: dict[str, Any], reason: str) -> dict[str, Any]:
     return {"id": package.get("id") or "", "search_budget": int(package.get("search_budget") or SEARCH_BUDGET_DEFAULT), "steps_used": 0, "truncated": False, "exhausted": False, "has_primary": False, "execution": "skipped", "skip_reason": reason, "conclusion_label": "", "next_evidence_action": ""}
 def decide_stop(results: list[dict[str, Any]], ran_outcomes: list[dict[str, Any]], source_grades: dict[str, Any] | None = None) -> str:
-    """三条停止条件。空字符串表示继续下一阶段。链接条数不是条件。"""
-    if independent_primaries_agree(results, source_grades): return "two_primary_agree"
-    if any(o.get("exhausted") and not o.get("has_primary") for o in ran_outcomes): return "budget_exhausted"
-    if only_retellings(results, source_grades): return "only_retellings"
-    return ""
+    """三条停止条件。空字符串表示继续下一阶段。链接条数不是条件。
+
+    判据与原因词表已收口到 stop_control.research_decision；本函数保留为
+    研究执行器的稳定接口，行为与原实现逐条一致。
+    """
+    from stop_control import research_decision
+
+    decision = research_decision(results, ran_outcomes, source_grades)
+    return decision.reason if decision.action == "stop" else ""
 def apply_search_control_gates(dossier: dict[str, Any], failures: list[dict[str, Any]], warnings: list[dict[str, Any]]) -> None:
     packages = [p for p in (dossier.get("work_packages") or []) if isinstance(p, dict)]; missing = missing_counter_ids(packages)
     if missing: failures.append({"id": "missing_counterevidence", "detail": "显式比较问题缺少后置反证包: " + ", ".join(missing), "package_ids": missing})

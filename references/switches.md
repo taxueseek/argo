@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 157 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 161 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -102,7 +102,7 @@
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 | `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
-### 行为调参（42）
+### 行为调参（46）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -140,6 +140,10 @@
 | `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`tools/eval/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
 | `ARGO_LOOP_RERANK` | 进程内双遍对比重排（Loop-Rerank + LoopCD，`scripts/loop_rerank.py`） | 默认开；=0 关闭退回 1-pass（BEIR 285 条 qrels 实测 6/6 组 nDCG@10 正增益，general 最高 +3.70 pts，academic 在 BM25 之上再涨 +2.08 pts，额外开销 < 1 ms/q） |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |
+| `ARGO_ROUTER_V2` | 选源代数模式：SourceView → 硬门禁 → 效用 → 家族 MMR（`scripts/router_select.py`） | 默认 `shadow`：按采样率记录新旧顺序差异，不改变结果；`on` 应用新顺序；`off` 关闭 |
+| `ARGO_ROUTER_SHADOW_SAMPLE_RATE` | 选源代数影子对比采样率分母 | 默认 20（即 1/20 路由采样才构建对比视图） |
+| `ARGO_ROUTER_MMR_LAMBDA` | 家族感知 MMR 的多样性惩罚系数 | 默认 0.15；0=只按效用排序，不惩罚同族重复 |
+| `ARGO_SELECT_UCB` | 低样本源的确定性 UCB 奖励（只对样本 <3 的源生效） | 默认 0（关闭）；>0 时用于防止新源永远进不了组合 |
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |
 | `ARGO_TOOL_CALL_COALESCE` | MCP 工具并发单飞合并（single-flight）开关 | 默认 1（同一毫秒内相同请求合并执行）；=0 关闭 |

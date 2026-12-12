@@ -25,6 +25,8 @@ argo/
 │   ├── route_policy.py   # 预算截断与保留策略（谁必须留下）
 │   ├── route_cache.py    # 路由决策缓存（存储层）
 │   ├── route_log.py      # 路由决策采样落本地日志（旁路，失败静默；「遥测」已正名为本地使用日志）
+│   ├── router_select.py  # 选源代数（SourceView → 硬门禁 → 效用 → 家族 MMR；默认影子）
+│   ├── stop_control.py   # 停止/继续判据唯一决策表（搜索/研究/爬取共用原因词表）
 │   ├── tfidf_router.py   # TF-IDF 语义路由
 │   ├── engine_families.py # 能力族分类（16 族，MECE）
 │   ├── engines.py        # 引擎适配层（_BUILDERS）
@@ -130,6 +132,23 @@ final        = 0.35·selection + 0.30·absorption + 0.15·freshness + 0.10·engi
 | SERP/跳转链 | 0.10 | 百度搜索结果页 |
 
 完整交叉验证：`python3 scripts/evidence.py --stdin --json`。
+
+## 选源代数（默认影子）
+
+`scripts/router_select.py` 把选源收成一次视图和一次排序：
+
+1. `SourceView`：enabled、密钥、依赖、配额、熔断、隔离、语言、能力族、覆盖、成本、P75、自适应分与样本数；
+2. `gate_reason`：硬门禁按固定顺序返回第一个拒绝原因，词表与 `engine_states` 的 CLI 展示词共用；
+3. `utility`：复用 `engine_state_view.posterior_utility`（Beta 后验 × 延迟折扣），低样本可选确定性 UCB；
+4. `select_order`：家族感知 MMR，`score(e) − λ·max(sim(e, chosen))`；同族相似度为 1，异族按覆盖词 Jaccard。
+
+接入方式是路由收尾钩子 `maybe_reorder_final`：
+
+- `ARGO_ROUTER_V2=shadow`（默认）：按 `ARGO_ROUTER_SHADOW_SAMPLE_RATE` 采样，只写 `router_shadow` 日志（引擎名与差异，不含查询词），不改变结果；
+- `ARGO_ROUTER_V2=on`：把新顺序写回 `engines_combo`/`engines`/`engine`，不增删成员；
+- `ARGO_ROUTER_V2=off`：完全跳过。
+
+停止判据集中在 `scripts/stop_control.py`：研究、爬取与搜索只负责收集增量，原因词由同一张表给出；`research_control.decide_stop` 仍是原接口，行为与旧实现一致。
 
 ## 成本感知路由
 

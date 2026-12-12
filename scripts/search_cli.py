@@ -155,7 +155,7 @@ def main():
         if args.detail:
             try:
                 from engine_status import (list_engines_detail, compact_engine_row, compact_engine_table, format_engines_table)
-                rows = list_engines_detail(routable_only=args.routable_only, engines=_wanted)
+                rows = list_engines_detail(routable_only=args.routable_only, engines=_wanted, include_state_view=bool(_wanted))
                 if not _wanted: rows = [compact_engine_row(r) for r in rows]
                 if not _wanted and not args.list_all and args.json_output: _emit_json(_summarize_engine_rows(rows)); return
                 if not _wanted and not args.list_all: _emit_text(_format_engine_summary(_summarize_engine_rows(rows))); return

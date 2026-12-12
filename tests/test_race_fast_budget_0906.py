@@ -58,9 +58,12 @@ class _AllowAllBreaker:
 
 
 def _good(tag: str) -> list:
+    # 每个结果带 tag+i 唯一词元：标题/摘要只差一个词时，rapidfuzz 会把不同引擎
+    # 的结果判成近重复并在去重阶段整批丢掉（2026-12 实测 slow 结果全灭）。
     return [
-        {"title": f"{QUERY} result {tag} {i}",
-         "snippet": f"relevant snippet about {QUERY} variant {i}",
+        {"title": f"{QUERY} result {tag}{i}alpha",
+         "snippet": f"{tag}{i}bravo {tag}{i}charlie {tag}{i}delta "
+                    f"relevant snippet about {QUERY}",
          "url": f"https://example.com/{tag}/{i}"}
         for i in range(3)
     ]

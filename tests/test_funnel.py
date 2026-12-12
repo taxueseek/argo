@@ -42,10 +42,12 @@ class _Backend:
 
 
 def _doc(engine: str, slug: str) -> dict:
+    # 正文用中文并带上查询词「漏斗测试」：结果语言门会按查询语言评估噪声，
+    # 纯英文假数据会被判 noise 后整批丢弃（2026-12 全量实测 filtered 2≠4）。
     return {
-        "title": f"distinct document {slug}",
+        "title": f"漏斗测试 文档 {slug}",
         "url": f"https://example.invalid/{engine}/{slug}",
-        "snippet": f"unique corpus {slug}",
+        "snippet": f"漏斗测试 独立语料 {slug}",
         "source": engine,
     }
 
@@ -80,7 +82,7 @@ def _run(backend, engines, n=5, query=None):
     跳过那两个引擎，returned 变 0）。test_full.py 用时间戳做唯一词是同一个原因。
     """
     from cache import SearchCache
-    query = query or f"漏斗测试-{time.time_ns()}"
+    query = query or f"funnel test {time.time_ns()}"
     return search.execute_search(query, _decision(engines), n, 20, "fast",
                                  SearchCache(), True)
 

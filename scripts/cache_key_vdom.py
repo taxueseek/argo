@@ -14,6 +14,29 @@ def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
     return out
 POLICY_STAMP_FILES: tuple[str, ...] = ("config.yaml", "scripts/route.py", "scripts/route_combo.py", "scripts/route_policy.py", "scripts/engine_families.py")
 _DEFAULT_POLICY_STAMP_FILES = POLICY_STAMP_FILES
+# 路由/排序/停止判定的决策模块。新增这类模块必须同时进这里；门禁
+# tests/test_plan_a_selector_algebra.py 会检查 route*.py 自动覆盖，并钉住本表。
+_POLICY_STAMP_DECISION_MODULES: tuple[str, ...] = (
+    "scripts/engine_dispatch.py",
+    "scripts/engine_policy.py",
+    "scripts/engine_state_view.py",
+    "scripts/general_pool.py",
+    "scripts/intent_router.py",
+    "scripts/loop_rerank.py",
+    "scripts/paid_policy.py",
+    "scripts/pipeline_stages.py",
+    "scripts/plan.py",
+    "scripts/query_signals.py",
+    "scripts/rank_signals.py",
+    "scripts/router_select.py",
+    "scripts/search_entry.py",
+    "scripts/search_output.py",
+    "scripts/search_pipeline.py",
+    "scripts/search_rank.py",
+    "scripts/source_selection.py",
+    "scripts/stop_control.py",
+    "scripts/text_fingerprint.py",
+)
 _POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD")
 _DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STAMP_TTL_S = 1.0
@@ -22,6 +45,28 @@ _stamp_memo: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
 def clear_policy_stamp_cache() -> None:
     """清空策略指纹内存缓存（供测试或配置热更新调用）。"""
     _stamp_memo.clear()
+
+def policy_stamp_files(root: str | None = None) -> tuple[str, ...]:
+    """策略指纹覆盖的决策文件。
+
+    默认由生成式清单给出：``config.yaml`` + 全部 ``scripts/route*.py``
+    + 登记的决策模块。这样新增路由模块不必再手改常量；测试可把
+    ``POLICY_STAMP_FILES`` 换成绝对路径白名单，走原有覆盖语义。
+    """
+    if POLICY_STAMP_FILES is not _DEFAULT_POLICY_STAMP_FILES:
+        return POLICY_STAMP_FILES
+    base = root or _DEFAULT_ROOT
+    files: list[str] = ["config.yaml"]
+    try:
+        for name in sorted(os.listdir(os.path.join(base, "scripts"))):
+            if name.startswith("route") and name.endswith(".py"):
+                files.append(f"scripts/{name}")
+    except OSError:
+        pass
+    for rel in _POLICY_STAMP_DECISION_MODULES:
+        if rel not in files:
+            files.append(rel)
+    return tuple(files)
 
 def combo_policy_stamp(root: str | None = None) -> str:
     """策略内容指纹（12 位 sha256）；取不到任何文件时返回空串=不加该维度。"""
@@ -35,7 +80,7 @@ def combo_policy_stamp(root: str | None = None) -> str:
             return cached[1]
     import hashlib
     h = hashlib.sha256(); hit = False
-    for rel in POLICY_STAMP_FILES:
+    for rel in policy_stamp_files(root):
         p = os.path.join(base, rel)
         try:
             st = os.stat(p)

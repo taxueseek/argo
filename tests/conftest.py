@@ -179,10 +179,20 @@ def _isolate_adaptive_and_breaker(tmp_path_factory, monkeypatch):
     _old_breaker = circuit_breaker._breaker
     circuit_breaker._breaker = circuit_breaker.CircuitBreaker(
         state_path=str(state_dir / "circuit_breaker.json"))
+    # 熔断可靠度在 engine_state_view 还有一层 30s 进程缓存（search_rank 的
+    # _single_reliability 已委托给它，见 v2.25 的三链路收口）。不清这层时，
+    # test_failure_evidence 的 test_healthy_factor_1（字母序先跑）会把
+    # eng→1.0 留给 test_suspected_stale_factor_07，后者只清了 search_rank
+    # 的旧字典，结果全文件跑红、单跑绿。与上面同一理由：进程级状态每用例复位。
+    _view = sys.modules.get("engine_state_view")
+    if _view is not None:
+        _view.invalidate_reliability_cache()
     yield
     adaptive._learner = None
     route_combo._adaptive_learner = route_combo._UNRESOLVED
     circuit_breaker._breaker = _old_breaker
+    if _view is not None:
+        _view.invalidate_reliability_cache()
 
 
 @pytest.fixture(autouse=True)

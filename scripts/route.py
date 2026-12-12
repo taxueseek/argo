@@ -293,6 +293,12 @@ def route_query(query: str, engine_override: str = "auto", mode: str = "auto", d
     """路由决策主函数。"""
     start = time.perf_counter()
     def _done(**kw: Any) -> dict[str, Any]:
+        try:
+            from router_select import maybe_reorder_final
+            kw = maybe_reorder_final(kw, request_mode=mode, engine_override=engine_override)
+        except Exception as _exc:  # 选源代数是增强层，失败必须保持原决策
+            import logging
+            logging.getLogger("unified_search.route").debug(f"router_select 跳过: {type(_exc).__name__}")
         base = {"elapsed_ms": round((time.perf_counter() - start) * 1000, 3), "engine_request": (engine_override or "auto")}
         base.update(kw); sample_route(base, kw); return base
     _bangs = resolve_bangs(query)

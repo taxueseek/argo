@@ -112,15 +112,20 @@ def _crawl(url: str, max_pages: int, max_depth: int, timeout: int, strategy: str
         if len(pages) >= max_pages:
             stopped_reason = "max_pages"; break
         if adaptive:
-            if len(seen_blocks) >= covered_goal:
-                stopped_reason = "covered"; break
-            gain = batch_new_pages + len(batch_new_blocks)
-            if gain <= 0:
-                no_gain_streak += 1
-                if no_gain_streak >= _NO_GAIN_STREAK:
-                    stopped_reason = "no_gain"; break
-            else:
-                no_gain_streak = 0
+            from stop_control import crawl_decision
+            decision = crawl_decision(
+                pages=len(pages),
+                max_pages=max_pages,
+                adaptive=True,
+                covered_blocks=len(seen_blocks),
+                covered_goal=covered_goal,
+                gain=batch_new_pages + len(batch_new_blocks),
+                no_gain_streak=no_gain_streak,
+                stall_limit=_NO_GAIN_STREAK,
+            )
+            no_gain_streak = decision.streak
+            if decision.action == "stop":
+                stopped_reason = decision.reason; break
     out = {"url": url, "pages": pages, "total": len(pages), "skipped": stats, "elapsed_ms": int((time.monotonic() - t0) * 1000)}
     # 统一合同：始终带 stopped_reason；adaptive 时再带覆盖进度（无 query 时省略增益字段）
     out["stopped_reason"] = stopped_reason

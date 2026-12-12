@@ -168,7 +168,7 @@ class TestXKeywordRoute(unittest.TestCase):
     def test_error_is_not_a_hit(self):
         result = self.run_route([[{"error": "HTTP 503"}], [self.row]])
         self.assertEqual(result["count"], 1)
-        self.assertEqual(result["engines_used"], ["fxtwitter", "twitter_cli"])
+        self.assertEqual(result["engines_used"], ["fxtwitter", "x_nitter"])
         self.assertEqual(result["engine_outcomes"][0]["results_count"], 0)
         self.assertIn("503", result["errors"][0])
 
@@ -182,7 +182,7 @@ class TestXKeywordRoute(unittest.TestCase):
             [self.row],
         ])
         self.assertEqual(result["count"], 1)
-        self.assertEqual(result["engines_used"], ["fxtwitter", "twitter_cli", "twitter"])
+        self.assertEqual(result["engines_used"], ["fxtwitter", "x_nitter", "twitter_cli"])
         self.assertTrue(result["errors"])
 
     def test_strict_fallback_checks_fields_and_exclusive_end(self):
