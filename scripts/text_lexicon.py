@@ -20,9 +20,6 @@ def _load() -> dict[str, frozenset[str]]:
         return out
     except Exception:
         return dict(_FALLBACK)
-def reload_lexicon() -> None:
-    """清缓存（换 ARGO_TEXT_LEXICON 后或测试中调用）。"""
-    _load.cache_clear()
 def geo_keywords() -> frozenset[str]:
     """地域词（城市/省份/国家）。"""
     return _load()["geo_keywords"]

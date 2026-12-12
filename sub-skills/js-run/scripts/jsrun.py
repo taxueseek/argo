@@ -72,9 +72,6 @@ class JsRun:
         except Exception as e:
             self._tainted = True
             raise RuntimeError(f"js-run 执行失败: {e}") from e
-    def eval_raw(self, source: str):
-        """不经 JSON 包装的原始求值（拿标量用）。"""
-        return self._ctx.eval(source)
     def advance(self, ms: int) -> int:
         """推进逻辑时间 ms 毫秒，返回触发的定时器回调数。"""
         return self._ctx.eval(f"__jsrun__.advance({int(ms)})")

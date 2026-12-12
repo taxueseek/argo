@@ -272,15 +272,6 @@ def _ordered_hosts(deadline: float) -> list[str]:
     return sorted(hosts, key=lambda h: (rank.get((health.get(h) or {}).get("status"), 2), hosts.index(h)))
 
 
-def _mark_degraded(host: str, status: str) -> None:
-    try:
-        health = _load_health()
-        health[host] = {"status": status, "ts": time.time()}
-        _save_health(health)
-    except Exception:
-        pass
-
-
 def _cursor_of(html_text: str) -> str | None:
     # 真实页结构：<div class="show-more"><a class="... " href="...cursor=...">
     # class 后允许其他属性（xkit/scrape 共用同一截取口径）。

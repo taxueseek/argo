@@ -111,14 +111,6 @@ class EngineRegistry:
                 pass
         except Exception as e:
             logger.warning(f"保存健康状态失败: {e}")
-    def reload_if_changed(self) -> bool:
-        """如果 YAML 文件发生变更则热重载，返回是否重载。"""
-        try:
-            cfg_mtime = self.config_path.stat().st_mtime; parse_mtime = self.parse_maps_path.stat().st_mtime
-        except OSError:
-            return False
-        if cfg_mtime != self._config_mtime or parse_mtime != self._parse_mtime: self._load(); return True
-        return False
     def force_reload(self) -> None:
         """强制重载所有配置。"""
         self._load()
@@ -172,9 +164,6 @@ class EngineRegistry:
         for k, v in extra.items():
             if k not in ("last_checked", "available", "consecutive_failures"): record[k] = v
         if persist: self._save_health()
-    def bulk_update_availability(self, updates: dict[str, dict[str, Any]]) -> None:
-        """批量更新可用状态。"""
-        for name, data in updates.items(): self.update_availability(name, data.get("available", False), **data)
     def is_available(self, name: str) -> bool:
         self._sync_health_path(); eng = self.get_engine(name)
         if eng is not None: return bool(eng.get("available", True))
