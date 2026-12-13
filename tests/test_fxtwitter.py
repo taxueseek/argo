@@ -219,7 +219,7 @@ class TestXKeywordRoute(unittest.TestCase):
         for raw in (None, "not JSON", '{}', '{"code": 503, "results": []}',
                     '{"results": [{"error": "broken"}]}'):
             with patch("engines_base._http_get_raw", return_value=raw):
-                self.assertIn("error", handler("topic")[0])
+                out = handler("topic"); self.assertEqual(out["items"], []); self.assertIn("error", out["errors"][0])
         with patch("engines_base._http_get_raw", return_value='{"results": []}'):
             self.assertEqual(handler("topic"), [])
 

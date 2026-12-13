@@ -3,6 +3,7 @@ from __future__ import annotations
 import re, subprocess, time
 import engine_states as st
 from except_sets import PROC_BENIGN, STATE_BENIGN
+from search_outcome import is_search_outcome, make_error_outcome
 X_ENGINES = frozenset({"twitter", "twitter_cli", "fxtwitter", "x_nitter"})
 def is_x_request(engine, query, decision):
     if engine != "auto": return engine in X_ENGINES
@@ -49,14 +50,21 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
         try:
             # fxtwitter 最多等 10 秒，避免一直拖住后面的搜索；x_nitter 检查站点、
             # 换站重试和回退查询共用同一段时间，上限 20 秒，但不能超过本次 X 搜索的总时间。
-            channel_timeout = (min(10, remaining) if name == "fxtwitter" and engine == "auto" else min(20, remaining) if name == "x_nitter" and engine == "auto" else remaining); rows = _call(name, query, n, channel_timeout, since, until)
+            channel_timeout = (min(10, remaining) if name == "fxtwitter" and engine == "auto" else min(20, remaining) if name == "x_nitter" and engine == "auto" else remaining); raw_rows = _call(name, query, n, channel_timeout, since, until)
         except FileNotFoundError as exc:
-            rows = [{"error": str(exc), "error_kind": st.PLUGIN_UNAVAILABLE}]
+            raw_rows = make_error_outcome(name, str(exc), source=name, error_kind=st.PLUGIN_UNAVAILABLE)
         except STATE_BENIGN + PROC_BENIGN as exc:
-            rows = ([{"error": f"{name}: {type(exc).__name__}"}] if isinstance(exc, subprocess.TimeoutExpired) else [{"error": str(exc)}])
-        checked = []
-        for row in rows:
-            if "error" in row: checked.append(row); continue
+            err_msg = f"{name}: {type(exc).__name__}" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+            raw_rows = make_error_outcome(name, err_msg, source=name)
+        if is_search_outcome(raw_rows):
+            err_rows = list(raw_rows["errors"])
+            item_rows = list(raw_rows["items"])
+        else:
+            err_rows = [r for r in (raw_rows or []) if isinstance(r, dict) and "error" in r]
+            item_rows = [r for r in (raw_rows or []) if isinstance(r, dict) and "error" not in r]
+        rows = item_rows + err_rows
+        checked = list(err_rows)
+        for row in item_rows:
             if not row.get("url"):
                 checked.append({"error": "response row has no post URL"})
                 continue

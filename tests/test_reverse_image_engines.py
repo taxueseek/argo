@@ -47,14 +47,14 @@ class TestImageUrlGate(unittest.TestCase):
         for name in ("saucenao", "animetrace"):
             eng = engines._BUILDERS[name](_spec(name))
             out = eng("哲学是什么", n=3)
-            self.assertEqual(len(out), 1)
-            self.assertIn("公网图片 URL", out[0]["error"])
-            self.assertEqual(out[0]["source"], name)
+            self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1)
+            self.assertIn("公网图片 URL", out["errors"][0]["error"])
+            self.assertEqual(out["errors"][0]["source"], name)
 
     def test_missing_local_file_reports_error(self):
         eng = engines._BUILDERS["animetrace"](_spec("animetrace"))
         out = eng("C:/no/such/dir/pic.png", n=3)
-        self.assertIn("读不到本地图片", out[0]["error"])
+        self.assertIn("读不到本地图片", out["errors"][0]["error"])
 
 
 class TestLocalImageInput(unittest.TestCase):
@@ -157,8 +157,8 @@ class TestLocalImageInput(unittest.TestCase):
         with patch("engines_builders_reverse_image.get_env", return_value="k"), \
              patch("engines_builders_reverse_image.http_open", return_value=_Ctx()):
             out = eng(self.jpg.as_uri(), n=3)
-        self.assertEqual(len(out), 1)
-        self.assertIn("Invalid image format", out[0]["error"])
+        self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1)
+        self.assertIn("Invalid image format", out["errors"][0]["error"])
 
     def test_google_lens_refuses_image_over_500kb(self):
         big = Path(self._tmp.name) / "big.jpg"
@@ -166,7 +166,7 @@ class TestLocalImageInput(unittest.TestCase):
         eng = engines._BUILDERS["google_lens"](_spec("google_lens"))
         with patch("engines_builders_reverse_image.get_env", return_value="k"):
             out = eng(big.as_uri(), n=3)
-        self.assertIn("500KB", out[0]["error"])
+        self.assertIn("500KB", out["errors"][0]["error"])
 
     def test_google_lens_refuses_mime_serpapi_cannot_take(self):
         gif = Path(self._tmp.name) / "pic.gif"
@@ -174,7 +174,7 @@ class TestLocalImageInput(unittest.TestCase):
         eng = engines._BUILDERS["google_lens"](_spec("google_lens"))
         with patch("engines_builders_reverse_image.get_env", return_value="k"):
             out = eng(gif.as_uri(), n=3)
-        self.assertIn("JPEG/PNG/WebP", out[0]["error"])
+        self.assertIn("JPEG/PNG/WebP", out["errors"][0]["error"])
 
     def test_saucenao_upload_shrinks_big_local_image(self):
         try:
@@ -201,7 +201,7 @@ class TestLocalImageInput(unittest.TestCase):
     def test_non_image_file_is_refused(self):
         eng = engines._BUILDERS["animetrace"](_spec("animetrace"))
         out = eng(self.txt.as_uri(), n=3)
-        self.assertIn("不是可识别的图片", out[0]["error"])
+        self.assertIn("不是可识别的图片", out["errors"][0]["error"])
 
     def test_local_roots_restrict_readable_dirs(self):
         other = Path(self._tmp.name) / "allowed"
@@ -209,10 +209,10 @@ class TestLocalImageInput(unittest.TestCase):
         eng = engines._BUILDERS["animetrace"](_spec("animetrace"))
         with patch.dict(os.environ, {"ARGO_IMAGE_LOCAL_ROOTS": str(other)}):
             out = eng(self.jpg.as_uri(), n=3)
-        self.assertIn("ARGO_IMAGE_LOCAL_ROOTS", out[0]["error"])
+        self.assertIn("ARGO_IMAGE_LOCAL_ROOTS", out["errors"][0]["error"])
         with patch.dict(os.environ, {"ARGO_IMAGE_LOCAL_ROOTS": str(self.jpg.parent)}):
             out = eng(self.txt.as_uri(), n=3)  # 目录放行，内容仍要过图片校验
-        self.assertIn("不是可识别的图片", out[0]["error"])
+        self.assertIn("不是可识别的图片", out["errors"][0]["error"])
 
 
 class TestSaucenao(unittest.TestCase):
@@ -220,8 +220,8 @@ class TestSaucenao(unittest.TestCase):
         eng = engines._BUILDERS["saucenao"](_spec("saucenao"))
         with patch("engines_builders_reverse_image.get_env", return_value=""):
             out = eng(_IMG, n=3)
-        self.assertIn("ARGO_SAUCENAO_API_KEY", out[0]["error"])
-        self.assertIn("匿名档", out[0]["error"])
+        self.assertIn("ARGO_SAUCENAO_API_KEY", out["errors"][0]["error"])
+        self.assertIn("匿名档", out["errors"][0]["error"])
 
     def test_results_carry_pixiv_source_and_similarity(self):
         payload = {
@@ -255,8 +255,8 @@ class TestSaucenao(unittest.TestCase):
              patch("engines_builders_reverse_image._http_get_raw",
                    return_value=json.dumps(payload)):
             out = eng(_IMG, n=3)
-        self.assertIn("status -1", out[0]["error"])
-        self.assertIn("匿名档", out[0]["error"])
+        self.assertIn("status -1", out["errors"][0]["error"])
+        self.assertIn("匿名档", out["errors"][0]["error"])
 
     def test_request_carries_filter_and_dedupe_params(self):
         captured = {}
@@ -315,9 +315,9 @@ class TestAnimetrace(unittest.TestCase):
         eng = engines._BUILDERS["animetrace"](_spec("animetrace"))
         with patch("engines_builders_reverse_image.http_open", side_effect=err):
             out = eng(_IMG, n=3)
-        self.assertIn("HTTP 429", out[0]["error"])
-        self.assertIn("17737", out[0]["error"])
-        self.assertIn("频率限制", out[0]["error"])
+        self.assertIn("HTTP 429", out["errors"][0]["error"])
+        self.assertIn("17737", out["errors"][0]["error"])
+        self.assertIn("频率限制", out["errors"][0]["error"])
 
 
 class TestGoogleLens(unittest.TestCase):
@@ -325,7 +325,7 @@ class TestGoogleLens(unittest.TestCase):
         eng = engines._BUILDERS["google_lens"](_spec("google_lens"))
         with patch("engines_builders_reverse_image.get_env", return_value=""):
             out = eng(_IMG, n=3)
-        self.assertIn("ARGO_SERPAPI_API_KEY", out[0]["error"])
+        self.assertIn("ARGO_SERPAPI_API_KEY", out["errors"][0]["error"])
 
     def test_three_buckets_are_labelled_and_ordered(self):
         payload = {
@@ -399,8 +399,8 @@ class TestGoogleLens(unittest.TestCase):
         with patch("engines_builders_reverse_image.get_env", return_value="k"), \
              patch("engines_builders_reverse_image.http_open", return_value=_Ctx()):
             out = eng(_IMG, n=3)
-        self.assertEqual(len(out), 1)
-        self.assertIn("Invalid API key", out[0]["error"])
+        self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1)
+        self.assertIn("Invalid API key", out["errors"][0]["error"])
 
 
 class TestTracemoe(unittest.TestCase):
@@ -439,8 +439,8 @@ class TestTracemoe(unittest.TestCase):
     def test_local_image_rejected_with_readable_error(self):
         eng = engines._BUILDERS["tracemoe"](_spec("tracemoe"))
         out = eng("C:/no/such/dir/pic.png", n=3)
-        self.assertIn("只收公网图片 URL", out[0]["error"])
-        self.assertEqual(out[0]["source"], "tracemoe")
+        self.assertIn("只收公网图片 URL", out["errors"][0]["error"])
+        self.assertEqual(out["errors"][0]["source"], "tracemoe")
 
     def test_upstream_error_surfaces_as_error_entry(self):
         payload = {"error": "Failed to fetch image", "quota": 100, "quotaUsed": 2}
@@ -448,9 +448,9 @@ class TestTracemoe(unittest.TestCase):
         with patch("engines_builders_reverse_image._tracemoe_get",
                    return_value=json.dumps(payload)):
             out = eng(_IMG, n=3)
-        self.assertEqual(len(out), 1)
-        self.assertIn("Failed to fetch image", out[0]["error"])
-        self.assertEqual(out[0]["source"], "tracemoe")
+        self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1)
+        self.assertIn("Failed to fetch image", out["errors"][0]["error"])
+        self.assertEqual(out["errors"][0]["source"], "tracemoe")
 
     def test_low_similarity_filtered(self):
         payload = {

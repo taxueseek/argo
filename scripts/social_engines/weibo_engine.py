@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """微博搜索引擎"""
+from search_outcome import make_error_outcome
 import json, urllib.parse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from net_proxy import http_get  # noqa: E402
@@ -11,7 +12,7 @@ def search(query: str, n: int = 5) -> list[dict]:
     try:
         body, _ = http_get(url, headers, timeout=10, max_retries=2); data = json.loads(body.decode("utf-8")); return _parse_weibo_response(data, n)
     except Exception as e:
-        return [{"error": f"weibo {type(e).__name__}: {e}", "source": "weibo"}]
+        return make_error_outcome("weibo", f"weibo {type(e).__name__}: {e}", source="weibo")
 def _parse_weibo_response(data: dict, n: int) -> list[dict]:
     results = []
     for card in data.get("data", {}).get("cards", []):

@@ -354,8 +354,8 @@ def test_app_auth_error_is_visible_and_does_not_fall_back_to_web(monkeypatch):
     results = pixiv._build_pixiv_engine(_SPEC)("初音ミク", 5)
     assert len(calls) == 1
     assert calls[0].startswith(pixiv._APP_API)
-    assert results[0]["source"] == "pixiv"
-    assert "认证或权限不足" in results[0]["error"]
+    assert results["items"] == [] and results["errors"][0]["source"] == "pixiv"
+    assert "认证或权限不足" in results["errors"][0]["error"]
 
 
 def test_oauth_success_uses_refresh_grant_and_never_returns_tokens(monkeypatch):
@@ -495,16 +495,16 @@ def test_artist_name_is_resolved_then_listed(monkeypatch):
 def test_unknown_artist_name_is_an_actionable_error(monkeypatch):
     routes = [("/v1/search/user", {"user_previews": []})]
     _, results = _run_artist(monkeypatch, routes, "画师:查无此人", n=5)
-    assert len(results) == 1
-    assert "没有找到匹配的画师：查无此人" in results[0]["error"]
+    assert results["items"] == [] and len(results["errors"]) == 1
+    assert "没有找到匹配的画师：查无此人" in results["errors"][0]["error"]
 
 
 def test_artist_mode_requires_login_on_anonymous_channel(monkeypatch):
     monkeypatch.setattr(pixiv, "get_env", lambda name, default="": default)
     monkeypatch.delenv(_R18_ENV, raising=False)
     results = pixiv._build_pixiv_engine(_SPEC)("user:29456671", 5)
-    assert len(results) == 1
-    assert "登录凭证" in results[0]["error"]
+    assert results["items"] == [] and len(results["errors"]) == 1
+    assert "登录凭证" in results["errors"][0]["error"]
 
 
 def test_artist_works_filter_r18_by_default(monkeypatch):
@@ -576,6 +576,6 @@ def test_artist_works_keep_only_items_matching_tag_filters(monkeypatch):
 def test_artist_tag_filter_reports_missing_tags(monkeypatch):
     routes = [("/v1/user/illusts", {"illusts": [_app_item("151792368")]})]
     _, results = _run_artist(monkeypatch, routes, "user:29456671 白タイツ", n=5)
-    assert len(results) == 1
-    assert "没有同时带这些标签的条目" in results[0]["error"]
-    assert "白タイツ" in results[0]["error"]
+    assert results["items"] == [] and len(results["errors"]) == 1
+    assert "没有同时带这些标签的条目" in results["errors"][0]["error"]
+    assert "白タイツ" in results["errors"][0]["error"]

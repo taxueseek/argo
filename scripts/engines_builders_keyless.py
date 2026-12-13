@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """免 key（keyless）通道构建器：官方匿名额度源。"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, re, urllib.request
 from typing import Any
 from engines_base import http_open, safe_search
@@ -32,11 +33,11 @@ def _build_keenable_free_engine(spec: dict[str, Any]) -> Any:
         try:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: raw = resp.read().decode("utf-8", "replace")
         except Exception as e:
-            return [{"error": f"keenable_free mcp: {type(e).__name__}: {e}", "source": "keenable_free"}]
+            return make_error_outcome("keenable_free", f"keenable_free mcp: {type(e).__name__}: {e}", source="keenable_free")
         data = _parse_mcp_wire(raw)
-        if not isinstance(data, dict): return [{"error": "keenable_free: 响应不是可解析的 MCP 应答", "source": "keenable_free"}]
+        if not isinstance(data, dict): return make_error_outcome("keenable_free", "keenable_free: 响应不是可解析的 MCP 应答", source="keenable_free")
         mcp_err = _mcp_error_of(data)
-        if mcp_err: return [{"error": mcp_err, "source": "keenable_free"}]
+        if mcp_err: return make_error_outcome("keenable_free", mcp_err, source="keenable_free")
         content = ((data.get("result") or {}).get("content") or []); text = "".join(str(b.get("text") or "") for b in content if isinstance(b, dict))
         if not text.strip(): return []
         out: list[dict[str, Any]] = []

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """专用构建器：开放数据 / 包索引 / 金融工具 / Octen"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, logging, os, re, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 from html import unescape as _unescape
@@ -267,7 +268,7 @@ def _build_qweather_engine(spec: dict[str, Any]) -> Any:
         to = _timeout or timeout; key = get_env(["ARGO_QWEATHER_KEY", "QWEATHER_KEY"])
         if not key:
             logger.warning("QWEATHER_KEY 未设置，跳过和风天气")
-            return [{"error": "QWEATHER_KEY 未设置", "source": "qweather"}]
+            return make_error_outcome("qweather", "QWEATHER_KEY 未设置", source="qweather")
         city = re.sub(r"(天气|预报|气温|温度|今天|明天|实时|怎么样|多少度)", "", query or "").strip(); city = city or query.strip()
         geo_url = f"https://geoapi.qweather.com/v2/city/lookup?location={up.quote(city)}&key={key}"
         req = urllib.request.Request(geo_url, headers={"User-Agent": UA})

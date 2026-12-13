@@ -105,7 +105,7 @@ def test_valid_empty_and_malformed_or_failed_are_distinct(invoke):
     for stdout, rc in [(b'{}', 0), (b'[]', 0), (b'{"ok": false}', 0), (b'sensitive upstream message', 1),
                        (b'invalid', 0), (response({}).stdout, 0)]:
         fn, _ = invoke(SimpleNamespace(stdout=stdout, returncode=rc))
-        err = fn('test')[0]
+        out = fn('test'); assert out['items'] == []; err = out['errors'][0]
         assert err['error_kind'] == 'error' and 'sensitive' not in str(err)
     fn, _ = invoke(response())
     assert fn('test') == []
@@ -116,4 +116,4 @@ def test_missing_binary_or_credentials_skips_spawn(monkeypatch):
     monkeypatch.setattr(x, 'build_child_env', lambda *a, **kw: {})
     for path in (None, sys.executable):
         monkeypatch.setattr(x.shutil, 'which', lambda _: path)
-        assert x._build_twitter_cli_engine(SPEC)('test')[0]['error_kind'] == 'unavailable'
+        assert x._build_twitter_cli_engine(SPEC)('test')['errors'][0]['error_kind'] == 'unavailable'

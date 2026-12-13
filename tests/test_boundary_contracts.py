@@ -106,3 +106,34 @@ def test_direct_credential_env_reads_stay_in_allowlist():
                 if any(token in name for token in ("KEY", "TOKEN", "SECRET", "PASSWORD", "COOKIE")):
                     hits.append((path.relative_to(ROOT).as_posix(), name))
     assert {path for path, _ in hits} <= allowed, hits
+
+
+def test_no_error_placeholder_list_returns_in_engines():
+    """AST 门禁：引擎代码禁止把错误伪装成列表项 `return [{"error": ...}]`。"""
+    import ast
+    offenders: list[str] = []
+    for path in sorted((ROOT / "scripts").rglob("*.py")):
+        if path.name == "watch.py":
+            continue
+        src = path.read_text(encoding="utf-8", errors="ignore")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.List) and len(node.elts) == 1 and isinstance(node.elts[0], ast.Dict):
+                keys = [k.value for k in node.elts[0].keys if isinstance(k, ast.Constant)]
+                if "error" in keys:
+                    offenders.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    assert offenders == [], f"发现历史错误占位返回反模式，请改用 make_error_outcome: {offenders}"
+
+
+def test_honest_header_ok_empty_partial_error_and_truncated():
+    """诚实交付头：确定性区分 ok / empty / partial / error 与 truncated。"""
+    from search_output import derive_honest_header
+
+    assert derive_honest_header({"count": 3, "status": "completed", "errors": [], "funnel": {"filtered": 3, "kept": 3}}) == ("ok", False)
+    assert derive_honest_header({"count": 3, "status": "completed", "errors": [], "funnel": {"filtered": 8, "kept": 3}}) == ("ok", True)
+    assert derive_honest_header({"count": 2, "status": "completed", "early_stopped": True, "errors": []}) == ("ok", True)
+    assert derive_honest_header({"count": 2, "status": "partial", "errors": []}) == ("partial", False)
+    assert derive_honest_header({"count": 1, "status": "completed", "errors": ["bocha: HTTP 403"]}) == ("partial", False)
+    assert derive_honest_header({"count": 0, "status": "completed", "errors": []}) == ("empty", False)
+    assert derive_honest_header({"count": 0, "status": "completed", "errors": ["exa: timeout"]}) == ("error", False)
+    assert derive_honest_header({"count": 0, "status": "completed", "failures": [{"engine": "exa"}]}) == ("error", False)

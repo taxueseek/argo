@@ -107,16 +107,17 @@ class TestAnysearchBuilder(unittest.TestCase):
             with patch.object(source_lifecycle, "_state_path", return_value=state_file):
                 source_lifecycle.reset_state()
                 res1 = _engine_with(drifted)
-                self.assertEqual(len(res1), 1)
-                self.assertIn("parse_drift", res1[0].get("error", ""))
-                self.assertEqual(res1[0].get("source"), "anysearch")
+                self.assertEqual(res1["items"], [])
+                self.assertEqual(len(res1["errors"]), 1)
+                self.assertIn("parse_drift", res1["errors"][0].get("error", ""))
+                self.assertEqual(res1["errors"][0].get("source"), "anysearch")
                 st1 = source_lifecycle.lifecycle_status("anysearch")
                 self.assertEqual(st1["failures"], 1)
                 self.assertEqual(st1["state"], "active")
 
                 # 连续 2 次漂移自动触发隔离
                 res2 = _engine_with(drifted)
-                self.assertIn("parse_drift", res2[0].get("error", ""))
+                self.assertIn("parse_drift", res2["errors"][0].get("error", ""))
                 st2 = source_lifecycle.lifecycle_status("anysearch")
                 self.assertEqual(st2["failures"], 2)
                 self.assertEqual(st2["state"], "quarantined")
@@ -132,8 +133,9 @@ class TestAnysearchBuilder(unittest.TestCase):
             with patch.object(source_lifecycle, "_state_path", return_value=state_file):
                 source_lifecycle.reset_state()
                 res = _engine_with(long_body)
-                self.assertEqual(len(res), 1)
-                self.assertIn("parse_drift", res[0].get("error", ""))
+                self.assertEqual(res["items"], [])
+                self.assertEqual(len(res["errors"]), 1)
+                self.assertIn("parse_drift", res["errors"][0].get("error", ""))
                 self.assertEqual(source_lifecycle.lifecycle_status("anysearch")["failures"], 1)
 
     def test_legitimate_empty_result_does_not_trigger_parse_drift(self):

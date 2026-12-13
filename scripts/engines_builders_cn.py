@@ -3,7 +3,7 @@
 from __future__ import annotations
 import json, logging, os, re, time, urllib.error, urllib.parse, urllib.request
 from typing import Any
-from engine_env import get_env
+from engine_env import get_env; from search_outcome import make_error_outcome
 from engine_budget import sleep as _budget_sleep  # 引擎内退避吃调用方预算，越过即截断
 from engines_base import safe_search, _run, _resolve, _get_path, _coerce_field, _http_get_raw, http_open, rank_score, UA
 logger = logging.getLogger("unified_search.engines")
@@ -527,13 +527,13 @@ def _build_zhihu_global_engine(spec: dict[str, Any]) -> Any:
         try:
             with http_open(urllib.request.Request(url, headers=headers), timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
-            return [{"error": f"zhihu_global API HTTP {e.code}", "source": "zhihu_global"}]
+            return make_error_outcome("zhihu_global", f"zhihu_global API HTTP {e.code}", source="zhihu_global")
         except Exception as e:
             logger.warning(f"zhihu_global 失败: {e}")
-            return [{"error": f"zhihu_global {type(e).__name__}: {e}", "source": "zhihu_global"}]
+            return make_error_outcome("zhihu_global", f"zhihu_global {type(e).__name__}: {e}", source="zhihu_global")
         if data.get("Code") not in (0, None):
             logger.warning(f"zhihu_global 返回码异常: {data.get('Code')} {data.get('Message')}")
-            return [{"error": f"zhihu_global Code={data.get('Code')} " f"{str(data.get('Message') or '')[:100]}", "source": "zhihu_global"}]
+            return make_error_outcome("zhihu_global", f"zhihu_global Code={data.get('Code')} " f"{str(data.get('Message') or '')[:100]}", source="zhihu_global")
         items = (data.get("Data") or {}).get("Items") or []; results = []
         for _rk3, item in enumerate(items[:n]):
             title = (item.get("Title") or "").strip()
@@ -577,13 +577,13 @@ def _build_zhihu_user_engine(spec: dict[str, Any]) -> Any:
         try:
             with http_open(urllib.request.Request(url, headers=headers), timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
-            return [{"error": f"zhihu_user API HTTP {e.code}", "source": "zhihu_user"}]
+            return make_error_outcome("zhihu_user", f"zhihu_user API HTTP {e.code}", source="zhihu_user")
         except Exception as e:
             logger.warning(f"zhihu_user 失败: {e}")
-            return [{"error": f"zhihu_user {type(e).__name__}: {e}", "source": "zhihu_user"}]
+            return make_error_outcome("zhihu_user", f"zhihu_user {type(e).__name__}: {e}", source="zhihu_user")
         if data.get("Code") not in (0, None):
             logger.warning(f"zhihu_user 返回码异常: {data.get('Code')} {data.get('Message')}")
-            return [{"error": f"zhihu_user Code={data.get('Code')} " f"{str(data.get('Message') or '')[:100]}", "source": "zhihu_user"}]
+            return make_error_outcome("zhihu_user", f"zhihu_user Code={data.get('Code')} " f"{str(data.get('Message') or '')[:100]}", source="zhihu_user")
         items = (data.get("Data") or {}).get("Items") or []; leftover_kw = re.sub(r"[\s，,。？?的]+", " ", leftover).strip(); keywords = [w for w in leftover_kw.split() if len(w) >= 2]
         results: list[dict[str, Any]] = []
         for item in items[:n]:
@@ -615,8 +615,8 @@ def _bocha_http_error(exc: Exception, source: str) -> list[dict[str, Any]]:
             detail = exc.read().decode("utf-8", errors="replace")[:200]
         except Exception:
             detail = ""
-        return [{"error": f"HTTP {exc.code}: {detail}" if detail else f"HTTP {exc.code}", "source": source}]
-    return [{"error": f"{type(exc).__name__}: {str(exc)[:160]}", "source": source}]
+        return make_error_outcome(source, f"HTTP {exc.code}: {detail}" if detail else f"HTTP {exc.code}", source=source)
+    return make_error_outcome(source, f"{type(exc).__name__}: {str(exc)[:160]}", source=source)
 def _bocha_key() -> str: return get_env(["ARGO_BOCHA_API_KEY", "BOCHA_API_KEY"])
 def _bocha_web_item(item: dict[str, Any]) -> dict[str, Any]:
     return {"title": str(item.get("name") or item.get("title") or "")[:200], "url": str(item.get("url") or ""), "snippet": str(item.get("summary") or item.get("snippet") or item.get("description") or "")[:300], "source": "bocha", "score": 0.7, "date": item.get("datePublished") or "", "site_name": item.get("siteName") or ""}
@@ -625,7 +625,7 @@ def _build_bocha_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; key = _bocha_key()
-        if not key: return [{"error": "BOCHA_API_KEY 未设置", "source": "bocha"}]
+        if not key: return make_error_outcome("bocha", "BOCHA_API_KEY 未设置", source="bocha")
         body = {"query": query or "", "summary": True, "freshness": _bocha_freshness(query), "count": max(1, min(int(n or 5), 50))}
         req = urllib.request.Request("https://api.bochaai.com/v1/web-search", data=json.dumps(body).encode("utf-8"), headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
@@ -639,7 +639,7 @@ def _build_bocha_ai_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; key = _bocha_key()
-        if not key: return [{"error": "BOCHA_API_KEY 未设置", "source": "bocha_ai"}]
+        if not key: return make_error_outcome("bocha_ai", "BOCHA_API_KEY 未设置", source="bocha_ai")
         body = {"query": query or "", "freshness": _bocha_freshness(query), "count": max(1, min(int(n or 5), 50)), "answer": False, "stream": False}
         req = urllib.request.Request("https://api.bochaai.com/v1/ai-search", data=json.dumps(body).encode("utf-8"), headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:

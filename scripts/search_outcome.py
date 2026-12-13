@@ -6,12 +6,13 @@ class SearchOutcome(TypedDict):
     items: list[dict[str, Any]]
     errors: list[dict[str, Any]]
     warnings: list[str]
-def make_error_outcome(engine: str, error: str, *, source: str | None = None, warnings: list[str] | None = None) -> SearchOutcome:
+def make_error_outcome(engine: str, error: str, *, source: str | None = None, error_kind: str | None = None, warnings: list[str] | None = None) -> SearchOutcome:
     """构造结构化错误结果，替代历史 ``[{"error": ...}]`` 反模式。"""
     msg = str(error or "").strip()
     if not msg: raise ValueError(f"engine {engine!r} error message must be non-empty")
     entry: dict[str, Any] = {"engine": engine, "error": msg}
     if source: entry["source"] = str(source)
+    if error_kind: entry["error_kind"] = str(error_kind)
     return {"items": [], "errors": [entry], "warnings": list(warnings or [])}
 def is_search_outcome(obj: Any) -> bool:
     """判断对象是否已符合 SearchOutcome 结构。"""
@@ -30,6 +31,7 @@ def normalize_engine_rows(engine: str, rows: Any) -> SearchOutcome:
             if not msg: raise ValueError(f"engine {engine!r} returned an empty error entry")
             entry: dict[str, Any] = {"engine": str(err.get("engine") or engine), "error": msg}
             if err.get("source"): entry["source"] = str(err["source"])
+            if err.get("error_kind"): entry["error_kind"] = str(err["error_kind"])
             errors.append(entry)
         return {"items": items, "errors": errors, "warnings": [str(w) for w in rows["warnings"]]}
     if not isinstance(rows, list): raise TypeError(f"engine {engine!r} output must be a list or SearchOutcome")
@@ -42,6 +44,7 @@ def normalize_engine_rows(engine: str, rows: Any) -> SearchOutcome:
             if not error: raise ValueError(f"engine {engine!r} returned an empty error row")
             item: dict[str, Any] = {"engine": engine, "error": error}
             if row.get("source"): item["source"] = str(row["source"])
+            if row.get("error_kind"): item["error_kind"] = str(row["error_kind"])
             errors.append(item); continue
         item = dict(row); item.setdefault("_engine", engine); items.append(item)
     return {"items": items, "errors": errors, "warnings": warnings}

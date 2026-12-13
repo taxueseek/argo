@@ -162,35 +162,35 @@ class TestKeylessHonestFailure:
 
     def test_http_failure_returns_error_item(self):
         rs = self._run(None, raise_exc=urllib.error.URLError("connection refused"))
-        assert len(rs) == 1 and "error" in rs[0]
-        assert rs[0]["source"] == "exa"
-        assert "url" not in rs[0]
+        assert rs["items"] == [] and len(rs["errors"]) == 1 and "error" in rs["errors"][0]
+        assert rs["errors"][0]["source"] == "exa"
+        assert "url" not in rs["errors"][0]
 
     def test_mcp_iserror_returns_error_item(self):
         raw = json.dumps({"jsonrpc": "2.0", "id": 1,
                           "result": {"isError": True,
                                      "content": [{"text": "rate limited"}]}})
         rs = self._run(raw)
-        assert len(rs) == 1 and "error" in rs[0]
+        assert rs["items"] == [] and len(rs["errors"]) == 1 and "error" in rs["errors"][0]
 
     def test_jsonrpc_error_returns_error_item(self):
         raw = json.dumps({"jsonrpc": "2.0", "id": 1,
                           "error": {"code": -32000, "message": "too many requests"}})
         rs = self._run(raw)
-        assert len(rs) == 1 and "error" in rs[0]
+        assert rs["items"] == [] and len(rs["errors"]) == 1 and "error" in rs["errors"][0]
 
     def test_missing_result_returns_error_item(self):
         raw = json.dumps({"jsonrpc": "2.0", "id": 1, "note": "no result"})
         rs = self._run(raw)
-        assert len(rs) == 1 and "error" in rs[0]
+        assert rs["items"] == [] and len(rs["errors"]) == 1 and "error" in rs["errors"][0]
 
     def test_unparseable_body_returns_error_item(self):
         rs = self._run("<html>maintenance</html>")
-        assert len(rs) == 1 and "error" in rs[0]
+        assert rs["items"] == [] and len(rs["errors"]) == 1 and "error" in rs["errors"][0]
 
     def test_empty_body_returns_error_item(self):
         rs = self._run("")
-        assert len(rs) == 1 and "error" in rs[0]
+        assert rs["items"] == [] and len(rs["errors"]) == 1 and "error" in rs["errors"][0]
 
 
 class TestTextBlockParser:

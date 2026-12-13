@@ -173,9 +173,8 @@ class TestHttpEnvelopeError(unittest.TestCase):
             "Result": {"WebResults": []},
         }, ensure_ascii=False)
         out = _parse_http_payload(raw, "", "byted", 3, self.BYTED_MAP, {})
-        self.assertEqual(len(out), 1, "封套错误必须返回 error item")
-        self.assertIn("error", out[0])
-        self.assertIn("10406", out[0]["error"])
+        self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1, "封套错误必须返回 SearchOutcome errors")
+        self.assertIn("10406", out["errors"][0]["error"])
 
     def test_healthy_payload_unaffected(self):
         import json

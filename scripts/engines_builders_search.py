@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """专用构建器：通用搜索 API（parallel.ai / you.com）——按官方文档保持一致"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, os, re, sys, urllib.request
 from typing import Any
 from engines_base import safe_search, http_open, mcp_error_of as _mcp_error_of
@@ -17,7 +18,7 @@ def _build_parallel_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, depth: str = "fast", **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; key = _parallel_key()
-        if not key: return [{"error": "PARALLEL_API_KEY 未设置", "source": "parallel"}]
+        if not key: return make_error_outcome("parallel", "PARALLEL_API_KEY 未设置", source="parallel")
         limit = max(1, int(n or 5))
         try:
             from query_variants import generate_query_variations
@@ -76,7 +77,7 @@ def _build_parallel_free_engine(spec: dict[str, Any]) -> Any:
         mcp_err = _mcp_error_of(data, source="parallel_free")
         if mcp_err:
             logger.warning(f"parallel_free 上游错误: {mcp_err}")
-            return [{"error": mcp_err, "source": "parallel_free"}]
+            return make_error_outcome("parallel_free", mcp_err, source="parallel_free")
         inner: dict[str, Any] = {}
         for block in (data.get("result", {}).get("content") or []):
             text = block.get("text", "") if isinstance(block, dict) else str(block)
@@ -106,7 +107,7 @@ def _build_seltz_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         key = _seltz_key()
-        if not key: return [{"error": "SELTZ_API_KEY 未设置", "source": "seltz"}]
+        if not key: return make_error_outcome("seltz", "SELTZ_API_KEY 未设置", source="seltz")
         to = _timeout or timeout; limit = max(1, int(n or 5))
         body: dict[str, Any] = {"query": query, "max_results": min(limit, 10)}
         if scope: body["scope"] = scope
@@ -146,7 +147,7 @@ def _build_you_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; key = _you_key()
-        if not key: return [{"error": "YDC_API_KEY 未设置", "source": "you"}]
+        if not key: return make_error_outcome("you", "YDC_API_KEY 未设置", source="you")
         body: dict[str, Any] = {"query": query, "count": max(1, int(n or 5))}
         from query_operators import compile_provider_params, is_evergreen_tech_query
         _y_hints = compile_provider_params("you", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until")); freshness = "" if is_evergreen_tech_query(query) else _you_freshness(query)

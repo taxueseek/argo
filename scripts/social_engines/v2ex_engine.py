@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """V2EX 社区搜索引擎（公开网页，零密钥）"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, re, urllib.parse
 from typing import Any
 import os, sys
@@ -14,7 +15,7 @@ def search(query: str, n: int = 5) -> list[dict[str, Any]]:
         body, _ = http_get(url, {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"})
         html = body.decode("utf-8", "replace")
     except Exception as e:
-        return [{"error": f"v2ex {type(e).__name__}: {e}", "source": "v2ex"}]
+        return make_error_outcome("v2ex", f"v2ex {type(e).__name__}: {e}", source="v2ex")
     results: list[dict[str, Any]] = []
     topic_re = re.compile(r'<a[^>]*href="(/t/\d+)[^"]*"[^>]*>(.*?)</a>', re.DOTALL); seen = set()
     for m in topic_re.finditer(html):

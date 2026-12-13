@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """专用构建器：反向图片搜索（SauceNAO / AnimeTrace / Google Lens）"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import base64, io, json, os, re, stat, urllib.error, urllib.parse, urllib.request
 from typing import Any
 from engines_base import _http_get_raw, http_open, rank_score, safe_search
@@ -15,7 +16,7 @@ def _clamp_for_budget(timeout: float, engine: str = "reverse_image") -> float:
     except ImportError:  # pragma: no cover - 模块缺失时不阻断取数
         return timeout
     return clamp_timeout(timeout, engine)
-def _image_input_error(engine: str, query: str) -> list[dict[str, Any]]: return [{"error": "反搜图引擎要喂公网图片 URL 或本地图片路径作为查询，" f"收到的是「{(query or '')[:50]}」", "source": engine}]
+def _image_input_error(engine: str, query: str) -> list[dict[str, Any]]: return make_error_outcome(engine, "反搜图引擎要喂公网图片 URL 或本地图片路径作为查询，" f"收到的是「{(query or '')[:50]}」", source=engine)
 def _local_image_path(query: str) -> str | None:
     q = (query or "").strip()
     if not _LOCAL_REF_RE.match(q): return None
@@ -122,7 +123,7 @@ def _build_saucenao_engine(spec: dict[str, Any]) -> Any:
         q = (query or "").strip(); is_local = _local_image_path(q) is not None
         if not is_local and not _IMAGE_URL_RE.match(q): return _image_input_error("saucenao", q)
         key = get_env(["ARGO_SAUCENAO_API_KEY", "SAUCENAO_API_KEY"])
-        if not key: return [{"error": "缺 ARGO_SAUCENAO_API_KEY" "（匿名档已不允许 API 调用；saucenao.com 免费注册 150 次/日）", "source": "saucenao"}]
+        if not key: return make_error_outcome("saucenao", "缺 ARGO_SAUCENAO_API_KEY" "（匿名档已不允许 API 调用；saucenao.com 免费注册 150 次/日）", source="saucenao")
         params: list[tuple[str, str]] = [("testmode", "0"), ("numres", str(min(max(int(n), 1), res_cap))), ("output_type", "2"), ("hide", str(hide)), ("dedupe", str(dedupe)), ("minsim", str(min_sim)), ("api_key", key)]
         dbs = spec.get("dbs")
         if isinstance(dbs, (list, tuple)) and dbs: params.extend(("dbs[]", str(i)) for i in dbs)
@@ -130,11 +131,11 @@ def _build_saucenao_engine(spec: dict[str, Any]) -> Any:
             params.append(("db", str(spec.get("db", 999) or 999)))
         if is_local:
             loaded = _load_local_image(q)
-            if isinstance(loaded, dict): return [loaded]
+            if isinstance(loaded, dict): return make_error_outcome(loaded.get("source") or "saucenao", loaded["error"], source=loaded.get("source") or "saucenao")
             data, filename, mime = loaded; shrunk = _shrink_image_bytes(data)
             if shrunk: data = shrunk; mime = "image/jpeg"; filename = f"{os.path.splitext(filename)[0]}.jpg"
             raw, post_err = _saucenao_post_file(params, data, filename, mime, float(_timeout or timeout), spec.get("_name", ""))
-            if post_err: return [{"error": post_err, "source": "saucenao"}]
+            if post_err: return make_error_outcome("saucenao", post_err, source="saucenao")
         else:
             params.append(("url", q)); url = f"{_SAUCENAO_ENDPOINT}?{urllib.parse.urlencode(params)}"
             raw = _http_get_raw(url, {"Accept": "application/json", "Referer": "https://saucenao.com/"}, _timeout or timeout, engine=spec.get("_name", ""), tls_profiles=["chrome", "safari"])
@@ -152,7 +153,7 @@ def _build_saucenao_engine(spec: dict[str, Any]) -> Any:
                 status = 0
         if status:
             msg = str(header.get("message") or "").strip(); hint = _SAUCENAO_STATUS_HINT.get(status, ""); detail = " · ".join(b for b in (f"status {status}", msg, hint) if b)
-            return [{"error": detail, "source": "saucenao"}]
+            return make_error_outcome("saucenao", detail, source="saucenao")
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
         for item in payload.get("results") or []:
@@ -231,23 +232,23 @@ def _build_google_lens_engine(spec: dict[str, Any]) -> Any:
         q = (query or "").strip(); is_local = _local_image_path(q) is not None
         if not is_local and not _IMAGE_URL_RE.match(q): return _image_input_error("google_lens", q)
         key = get_env(["ARGO_SERPAPI_API_KEY", "SERPAPI_API_KEY"])
-        if not key: return [{"error": "缺 ARGO_SERPAPI_API_KEY" "（serpapi.com 注册后免费 250 次/月）", "source": "google_lens"}]
+        if not key: return make_error_outcome("google_lens", "缺 ARGO_SERPAPI_API_KEY" "（serpapi.com 注册后免费 250 次/月）", source="google_lens")
         params = {"engine": "google_lens", "type": search_type, "api_key": key}
         if hl: params["hl"] = hl
         if country: params["country"] = country
         if is_local:
             loaded = _load_local_image(q)
-            if isinstance(loaded, dict): loaded["source"] = "google_lens"; return [loaded]
+            if isinstance(loaded, dict): return make_error_outcome("google_lens", loaded["error"], source="google_lens")
             data, filename, mime = loaded
-            if mime not in _SERPAPI_IMAGE_MIMES: return [{"error": "SerpAPI 图片上传只收 JPEG/PNG/WebP，" f"这张是 {mime}；请先另存为 JPEG", "source": "google_lens"}]
+            if mime not in _SERPAPI_IMAGE_MIMES: return make_error_outcome("google_lens", "SerpAPI 图片上传只收 JPEG/PNG/WebP，" f"这张是 {mime}；请先另存为 JPEG", source="google_lens")
             stem = os.path.splitext(filename)[0]
             for side in (1024, 768, 512):
                 if len(data) <= _SERPAPI_IMAGE_MAX_BYTES: break
                 shrunk = _shrink_image_bytes(data, side)
                 if shrunk: data, mime = shrunk, "image/jpeg"; filename = f"{stem}.jpg"
-            if len(data) > _SERPAPI_IMAGE_MAX_BYTES: return [{"error": f"SerpAPI 图片上限 500KB，这张仍有 " f"{len(data) // 1024}KB；请先压缩后再搜", "source": "google_lens"}]
+            if len(data) > _SERPAPI_IMAGE_MAX_BYTES: return make_error_outcome("google_lens", f"SerpAPI 图片上限 500KB，这张仍有 " f"{len(data) // 1024}KB；请先压缩后再搜", source="google_lens")
             image_id, up_err = _serpapi_upload_image(data, filename, mime, key, float(_timeout or timeout), spec.get("_name", ""))
-            if up_err: return [up_err]
+            if up_err: return make_error_outcome(up_err.get("source") or "google_lens", up_err["error"], source=up_err.get("source") or "google_lens")
             params["image_id"] = image_id
         else:
             params["url"] = q
@@ -261,7 +262,7 @@ def _build_google_lens_engine(spec: dict[str, Any]) -> Any:
                 payload = e.read().decode("utf-8", errors="replace")[:400]
             except OSError:
                 payload = ""
-            return [_google_lens_error(e.code, payload)]
+            err = _google_lens_error(e.code, payload); return make_error_outcome(err["source"], err["error"], source=err["source"])
         except (urllib.error.URLError, TimeoutError, OSError):
             return []
         try:
@@ -269,7 +270,7 @@ def _build_google_lens_engine(spec: dict[str, Any]) -> Any:
         except (json.JSONDecodeError, ValueError):
             return []
         if not isinstance(payload, dict): return []
-        if payload.get("error"): return [_google_lens_error(0, raw)]
+        if payload.get("error"): err = _google_lens_error(0, raw); return make_error_outcome(err["source"], err["error"], source=err["source"])
         cap = min(max(int(n), 1), res_cap)
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -319,7 +320,7 @@ def _build_animetrace_engine(spec: dict[str, Any]) -> Any:
         body: dict[str, Any] = {}
         if is_local:
             loaded = _load_local_image(q)
-            if isinstance(loaded, dict): return [loaded]
+            if isinstance(loaded, dict): return make_error_outcome(loaded.get("source") or "saucenao", loaded["error"], source=loaded.get("source") or "saucenao")
             body["base64"] = _image_to_base64(loaded[0])
         else:
             body["url"] = q
@@ -334,7 +335,7 @@ def _build_animetrace_engine(spec: dict[str, Any]) -> Any:
                 payload = e.read().decode("utf-8", errors="replace")[:400]
             except OSError:
                 payload = ""
-            return [_animetrace_error(e.code, payload)]
+            err = _animetrace_error(e.code, payload); return make_error_outcome(err["source"], err["error"], source=err["source"])
         except (urllib.error.URLError, TimeoutError, OSError):
             return []
         try:
@@ -343,7 +344,7 @@ def _build_animetrace_engine(spec: dict[str, Any]) -> Any:
             return []
         if not isinstance(payload, dict): return []
         code = payload.get("code")
-        if code not in (0, None): return [_animetrace_error(0, raw)]
+        if code not in (0, None): err = _animetrace_error(0, raw); return make_error_outcome(err["source"], err["error"], source=err["source"])
         trace_id = str(payload.get("trace_id") or "")
         results: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -417,7 +418,7 @@ def _build_tracemoe_engine(spec: dict[str, Any]) -> Any:
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         q = (query or "").strip(); is_local = _local_image_path(q) is not None
         if not is_local and not _IMAGE_URL_RE.match(q): return _image_input_error("tracemoe", q)
-        if is_local: return [{"error": "trace.moe 只收公网图片 URL，不支持本地图片上传；" f"收到本地路径「{q}」", "source": "tracemoe"}]
+        if is_local: return make_error_outcome("tracemoe", "trace.moe 只收公网图片 URL，不支持本地图片上传；" f"收到本地路径「{q}」", source="tracemoe")
         raw = _tracemoe_get(q, float(_timeout or timeout), spec.get("_name", ""))
         if raw is None: return []
         try:
@@ -425,7 +426,7 @@ def _build_tracemoe_engine(spec: dict[str, Any]) -> Any:
         except (json.JSONDecodeError, ValueError):
             return []
         if not isinstance(payload, dict): return []
-        if payload.get("error"): return [_tracemoe_error(raw)]
+        if payload.get("error"): err = _tracemoe_error(raw); return make_error_outcome(err["source"], err["error"], source=err["source"])
         results: list[dict[str, Any]] = []
         seen: set[int] = set()
         for item in payload.get("result") or []:

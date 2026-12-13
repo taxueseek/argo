@@ -162,8 +162,8 @@ class TestEnvFileHotRead(unittest.TestCase):
                           "Data": None})
         out = _parse_http_payload(raw, "", "zhihu", 3,
                                   {"items": "Data.Items", "item_title": "Title"}, {})
-        self.assertEqual(len(out), 1)
-        self.assertIn("20001", out[0]["error"])
+        self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1)
+        self.assertIn("20001", out["errors"][0]["error"])
         # Code=0 成功封套不得误判
         ok_raw = json.dumps({"Code": 0, "Message": "success",
                              "Data": {"Items": [{"Title": "t", "Url": "https://x"}]}})

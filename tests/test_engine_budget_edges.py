@@ -154,7 +154,7 @@ def test_twitter_cli_respects_engine_budget(monkeypatch):
     with eb.bind_budget(0.05):
         out = fn("python", n=3)
     assert not seen_timeouts, "预算耗尽时不应再拉起 twitter-cli 子进程"
-    assert out and "timed out" in out[0].get("error", "")
+    assert out["items"] == [] and out["errors"] and "timed out" in out["errors"][0].get("error", "")
 
 
 def test_mcp_stdio_close_reaps_process_and_closes_pipes():

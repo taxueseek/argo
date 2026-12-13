@@ -279,8 +279,8 @@ class TestZhihuGlobalUtilization(unittest.TestCase):
                         side_effect=urllib.error.HTTPError(
                             "u", 401, "Unauthorized", {}, None)):
             res = engines.search("测试查询", "zhihu_global", n=5, timeout=5)
-        self.assertTrue(res and isinstance(res[0], dict) and "error" in res[0],
-                        f"HTTP 401 应产生 error item: {res}")
+        self.assertTrue(isinstance(res, dict) and res.get("items") == [] and res.get("errors"),
+                        f"HTTP 401 应产生 SearchOutcome errors: {res}")
 
 
 class TestZhihuUserEngine(unittest.TestCase):
@@ -328,8 +328,8 @@ class TestZhihuUserEngine(unittest.TestCase):
                         side_effect=urllib.error.HTTPError(
                             "u", 401, "Unauthorized", {}, None)):
             res = engines.search("我的回答", "zhihu_user", n=5, timeout=5)
-        self.assertTrue(res and isinstance(res[0], dict) and "error" in res[0],
-                        f"HTTP 401 应产生 error item: {res}")
+        self.assertTrue(isinstance(res, dict) and res.get("items") == [] and res.get("errors"),
+                        f"HTTP 401 应产生 SearchOutcome errors: {res}")
 
 
 if __name__ == "__main__":

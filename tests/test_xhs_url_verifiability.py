@@ -132,7 +132,7 @@ class TestSubprocessCliInvocation:
 
         monkeypatch.setattr(xe.subprocess, "run", lambda *a, **kw: FakeProc())
         rs = xe.search("哲学", n=2)
-        assert len(rs) == 1
-        assert "not_authenticated" in rs[0].get("error", "")
-        assert rs[0].get("source") == "xiaohongshu"
+        assert rs["items"] == [] and len(rs["errors"]) == 1
+        assert "not_authenticated" in rs["errors"][0].get("error", "")
+        assert rs["errors"][0].get("source") == "xiaohongshu"
 

@@ -118,6 +118,7 @@ def compact_for_yaml(agent_payload: dict[str, Any]) -> dict[str, Any]:
         if k == "facets" and not has_local and same_web: continue
         if k == "login_hint" and isinstance(v, dict) and not v.get("needs_login"): continue
         if k == "status" and v == "completed": continue
+        if k == "truncated" and v is False: continue
         if k == "fetch_required" and v is False: continue
         if k == "local_seek_skipped" and not has_local and not agent_payload.get("local_seek_skip_reason"): continue
         if k in ("engine", "engines") and has_engines_used: continue
@@ -151,5 +152,9 @@ def build_search_schema() -> dict[str, Any]:
         "output_modes": {"--yaml": "Agent 推荐：紧凑 YAML + 无损去重（比 --agent 省约 60% Token）", "--agent": "等价于 --json --fields agent（向后兼容 JSON 管道）", "--json --envelope": "全量溯源视图（含 candidates/sources/coverage）"},
         "key_flags": {"-n": "结果数（建议 <=10）", "--mode": ["fast", "auto", "deep", "budget"], "--intent": ["news", "academic", "social", "image-reverse", "calc"], "--verify [N]": "抓取 top-N 正文并回填证据分", "--numverify [N]": "比对摘要数字与原文一致性", "--since / --until": "时间窗过滤（如 7d / 2026-08-01）", "--no-cache": "跳过缓存强制实时查询"},
         "mutex_rules": ["--yaml 与 --json / --envelope / --fields full 互斥", "--agent 与 --envelope / --fields full 互斥"],
+        "honest_contract": {
+            "outcome": ["ok", "empty", "partial", "error"],
+            "truncated": "bool (true when results were capped by -n or early_stopped; omitted in --yaml when false)",
+        },
         "result_fields": ["title", "url", "snippet", "source", "score", "published_at", "fetch_suggested", "upstream"],
     }

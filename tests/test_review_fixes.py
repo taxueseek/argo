@@ -131,8 +131,8 @@ class TestEnvelopeSuccessCode200(unittest.TestCase):
                           "Data": None})
         out = _parse_http_payload(raw, "", "zhihu", 3,
                                   {"items": "Data.Items", "item_title": "Title"}, {})
-        self.assertEqual(len(out), 1)
-        self.assertIn("20001", out[0]["error"])
+        self.assertEqual(out["items"], []); self.assertEqual(len(out["errors"]), 1)
+        self.assertIn("20001", out["errors"][0]["error"])
 
 
 class TestRouteDomainFingerprint(unittest.TestCase):

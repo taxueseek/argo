@@ -103,7 +103,7 @@ def _slim_verify_with(v: Any) -> dict[str, Any] | None:
     if n: out["result_count"] = n
     return out or None
 def _strip_for_agent(payload: dict[str, Any]) -> dict[str, Any]:
-    keep_top = ("query", "engine", "engines", "engines_used", "domain", "count", "mode", "depth", "status", "fetch_required", "evidence_loop", "errors", "login_hint", "funnel", "limitations", "recovery", "time_filter_warning", "warnings", "timing", "meta", "failures", "content_trust", "local_results", "web_results", "local_seek_skipped", "local_seek_skip_reason", "facets", "verify", "evidence_reorder", "numverify", "numeric_reorder", "verify_with", "intent_resolution", "next_actions")
+    keep_top = ("query", "engine", "engines", "engines_used", "domain", "count", "mode", "depth", "status", "outcome", "truncated", "fetch_required", "evidence_loop", "errors", "login_hint", "funnel", "limitations", "recovery", "time_filter_warning", "warnings", "timing", "meta", "failures", "content_trust", "local_results", "web_results", "local_seek_skipped", "local_seek_skip_reason", "facets", "verify", "evidence_reorder", "numverify", "numeric_reorder", "verify_with", "intent_resolution", "next_actions")
     out: dict[str, Any] = {k: payload[k] for k in keep_top if payload.get(k) is not None}
     for _key, _slim in (("verify", _slim_verify), ("evidence_reorder", _slim_reorder), ("numverify", _slim_numverify), ("verify_with", _slim_verify_with)):
         if payload.get(_key) is not None:
@@ -400,4 +400,30 @@ def shape_response(ctx: _ShapeContext, result: dict[str, Any]) -> dict[str, Any]
         if warns: result.setdefault("warnings", []).extend(warns)
     except OPT_IMPORT + SHAPE_BENIGN:
         pass
+    outcome, truncated = derive_honest_header(result)
+    result["outcome"] = outcome
+    result["truncated"] = truncated
     return result
+def derive_honest_header(result: dict[str, Any]) -> tuple[str, bool]:
+    """统一诚实交付头：(outcome, truncated)。
+
+    outcome 取值严格四选一：
+    - ok: 有结果且无降级/错误
+    - partial: 有结果但存在部分引擎失败/错误或 status == "partial"
+    - empty: 零结果且无错误
+    - error: 零结果且存在错误/失败
+    """
+    count = int(result.get("count") if result.get("count") is not None else len(result.get("results") or []))
+    has_err = bool(result.get("errors") or result.get("failures"))
+    st = str(result.get("status") or "")
+    if count > 0:
+        outcome = "partial" if (st == "partial" or has_err) else "ok"
+    else:
+        outcome = "error" if (has_err or st == "error") else "empty"
+    funnel = result.get("funnel") if isinstance(result.get("funnel"), dict) else {}
+    kept = funnel.get("kept")
+    filtered = funnel.get("filtered")
+    deduped = funnel.get("deduped")
+    capped_by_n = (isinstance(kept, int) and ((isinstance(filtered, int) and filtered > kept) or (isinstance(deduped, int) and deduped > kept)))
+    truncated = bool(result.get("early_stopped") or capped_by_n)
+    return outcome, truncated

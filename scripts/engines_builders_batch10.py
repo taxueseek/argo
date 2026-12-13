@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """批次十构建器：知乎开放平台引擎簇（zhihu_global / zhihu / zhihu_questions / zhihu_kb）。"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, re, sys, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 from typing import Any
@@ -61,7 +62,7 @@ def _build_zhihu_global_engine(spec: dict[str, Any]) -> Any:
         if filter_expr: params["Filter"] = filter_expr
         url = "https://developer.zhihu.com/api/v1/content/global_search?" + urllib.parse.urlencode(params)
         data, err = _zhihu_http_json(url, secret, "zhihu_global", to, spec.get("_name", "zhihu_global"))
-        if err: return [err]
+        if err: return make_error_outcome(err.get("source") or "zhihu", err["error"], source=err.get("source") or "zhihu")
         items = ((data or {}).get("Data") or {}).get("Items") or []
         results: list[dict[str, Any]] = []
         for rk, item in enumerate(items[:n]):
@@ -99,7 +100,7 @@ def _build_zhihu_questions_engine(spec: dict[str, Any]) -> Any:
             params = urllib.parse.urlencode({"QuestionUrl": clean_qurl, "Limit": str(max(1, min(int(n or 5), 50))), "Offset": "0"})
             url = f"https://developer.zhihu.com/api/v1/content/question_answers?{params}"
             data, err = _zhihu_http_json(url, secret, "zhihu_questions", to, spec.get("_name", "zhihu_questions"))
-            if err: return [err]
+            if err: return make_error_outcome(err.get("source") or "zhihu", err["error"], source=err.get("source") or "zhihu")
             items = ((data or {}).get("Data") or {}).get("Items") or []
             results: list[dict[str, Any]] = []
             for rk, item in enumerate(items[:n]):
@@ -113,7 +114,7 @@ def _build_zhihu_questions_engine(spec: dict[str, Any]) -> Any:
         rec_params: dict[str, str] = {"Count": str(count), "Query": q}
         url = ("https://developer.zhihu.com/api/v1/user/question_recommendations?" + urllib.parse.urlencode(rec_params))
         data, err = _zhihu_http_json(url, secret, "zhihu_questions", to, spec.get("_name", "zhihu_questions"))
-        if err: return [err]
+        if err: return make_error_outcome(err.get("source") or "zhihu", err["error"], source=err.get("source") or "zhihu")
         items = ((data or {}).get("Data") or {}).get("Items") or []; results = []
         for rk, item in enumerate(items[:n]):
             if not isinstance(item, dict): continue
@@ -150,7 +151,7 @@ def _build_zhihu_kb_engine(spec: dict[str, Any]) -> Any:
             scope_arg = (m_list.group(1) or "").strip().lower(); scope = scope_arg if scope_arg in ("all", "created", "subscribed") else "all"
             url = f"https://developer.zhihu.com/api/v1/knowledge/bases?Scope={scope}"
             data, err = _zhihu_http_json(url, secret, "zhihu_kb", to, spec.get("_name", "zhihu_kb"))
-            if err: return [err]
+            if err: return make_error_outcome(err.get("source") or "zhihu", err["error"], source=err.get("source") or "zhihu")
             items = ((data or {}).get("Data") or {}).get("Items") or []
             results: list[dict[str, Any]] = []
             for rk, item in enumerate(items[:n]):
@@ -166,7 +167,7 @@ def _build_zhihu_kb_engine(spec: dict[str, Any]) -> Any:
         if scopes: body["RecallScopes"] = scopes
         if base_ids: body["KnowledgeBaseIDs"] = base_ids
         data, err = _zhihu_http_json("https://developer.zhihu.com/api/v1/knowledge/search", secret, "zhihu_kb", to, spec.get("_name", "zhihu_kb"), method="POST", body=body)
-        if err: return [err]
+        if err: return make_error_outcome(err.get("source") or "zhihu", err["error"], source=err.get("source") or "zhihu")
         items = ((data or {}).get("Data") or {}).get("Items") or []; results = []
         for rk, item in enumerate(items[:n]):
             if not isinstance(item, dict): continue

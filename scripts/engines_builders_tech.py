@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """专用构建器：技术社区 / 文档 / AI 搜索"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -56,15 +57,15 @@ def _exa_mcp_keyless(query: str, n: int, to: float, spec: dict[str, Any]) -> lis
         with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: raw = resp.read().decode("utf-8", "replace")
     except Exception as e:
         logger.warning(f"exa 匿名 MCP 通道失败: {e}")
-        return [{"error": f"exa mcp: {type(e).__name__}: {e}", "source": "exa"}]
+        return make_error_outcome("exa", f"exa mcp: {type(e).__name__}: {e}", source="exa")
     data = _parse_mcp_wire(raw)
-    if not isinstance(data, dict): return [{"error": "exa mcp: 响应不是可解析的 MCP 应答（SSE/JSON 均失败）", "source": "exa"}]
+    if not isinstance(data, dict): return make_error_outcome("exa", "exa mcp: 响应不是可解析的 MCP 应答（SSE/JSON 均失败）", source="exa")
     mcp_err = _mcp_error_of(data)
     if mcp_err:
         logger.warning(f"exa 匿名 MCP 上游错误: {mcp_err}")
-        return [{"error": mcp_err, "source": "exa"}]
+        return make_error_outcome("exa", mcp_err, source="exa")
     result = data.get("result")
-    if not isinstance(result, dict): return [{"error": "exa mcp: 响应缺少 result 字段（非 tools/call 应答）", "source": "exa"}]
+    if not isinstance(result, dict): return make_error_outcome("exa", "exa mcp: 响应缺少 result 字段（非 tools/call 应答）", source="exa")
     text = "".join(str(c.get("text", "")) for c in (result.get("content") or []) if isinstance(c, dict)); results = []
     for i, blk in enumerate(_parse_exa_text_blocks(text)[:max(1, n)]):
         url = blk.get("url", ""); title = (blk.get("title") or url).strip()
@@ -131,7 +132,7 @@ def _build_anysearch_engine(spec: dict[str, Any]) -> Any:
         mcp_err = _mcp_error_of(data)
         if mcp_err:
             logger.warning(f"anysearch 上游错误: {mcp_err}")
-            return [{"error": mcp_err, "source": "anysearch"}]
+            return make_error_outcome("anysearch", mcp_err, source="anysearch")
         content = data.get("result", {}).get("content", []) or []; records = [(i.get("text", "") if isinstance(i, dict) else str(i)) for i in content]; joined = "".join(records).lower()
         has_result_blocks = any("### " in t for t in records)
         if (not has_result_blocks) and any(k in joined for k in ("quota", "exhausted", "recharge", "rate limit", "429", "daily_free_quota")):
@@ -162,7 +163,7 @@ def _build_anysearch_engine(spec: dict[str, Any]) -> Any:
                     source_lifecycle.record_result("anysearch", False, "parse_drift: markdown format mismatch")
                 except ImportError:
                     pass
-                return [{"error": "parse_drift: anysearch markdown format mismatch", "source": "anysearch"}]
+                return make_error_outcome("anysearch", "parse_drift: anysearch markdown format mismatch", source="anysearch")
         return results
     return _engine
 _SOGOU_RESOLVE_TIMEOUT_CAP = 3.5    # 单条解析请求超时封顶（秒）

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """知乎搜索引擎（知乎开放平台 zhihu_search API）"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, math, os, re, time, urllib.error, urllib.parse
 from typing import Any
 import sys as _sys
@@ -99,10 +100,10 @@ def search(query: str, n: int = 5, expand_questions: bool = True, *, _secret_ove
     try:
         body, _ = http_get(url, headers, timeout=_timeout); data = json.loads(body.decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
-        return [{"error": f"zhihu API HTTP {e.code}", "source": "zhihu"}]
+        return make_error_outcome("zhihu", f"zhihu API HTTP {e.code}", source="zhihu")
     except Exception as e:
-        return [{"error": f"zhihu API {type(e).__name__}: {e}", "source": "zhihu"}]
-    if data.get("Code") not in (0, None): return [zhihu_error_item("zhihu", data.get("Code"), data.get("Message"))]
+        return make_error_outcome("zhihu", f"zhihu API {type(e).__name__}: {e}", source="zhihu")
+    if data.get("Code") not in (0, None): err = zhihu_error_item("zhihu", data.get("Code"), data.get("Message")); return make_error_outcome("zhihu", err["error"], source="zhihu")
     candidates: list[dict[str, Any]] = []
     items = (data.get("Data") or {}).get("Items") or []; expanded_count = 0
     max_expand = 2  # 一次搜索最多下钻展开前 2 个纯问题，平衡配额与延迟

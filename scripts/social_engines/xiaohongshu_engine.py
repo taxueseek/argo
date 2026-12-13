@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """小红书搜索引擎"""
+from search_outcome import make_error_outcome
 import json, os, subprocess
 _DEFAULT_TIMEOUT = 8
 def _subprocess_timeout() -> int:
@@ -31,9 +32,9 @@ def search(query: str, n: int = 5) -> list[dict]:
         if result.returncode == 0 and result.stdout.strip(): return _parse_xhs_output(result.stdout, n)
         if result.returncode != 0:
             err_msg = (result.stdout or result.stderr or "").strip()
-            if "not_authenticated" in err_msg or "NoCookieError" in err_msg: return [{"error": "xhs not_authenticated (run `xhs login --qrcode`)", "source": "xiaohongshu"}]
+            if "not_authenticated" in err_msg or "NoCookieError" in err_msg: return make_error_outcome("xiaohongshu", "xhs not_authenticated (run `xhs login --qrcode`)", source="xiaohongshu")
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        return [{"error": f"xhs CLI {type(e).__name__}", "source": "xiaohongshu"}]
+        return make_error_outcome("xiaohongshu", f"xhs CLI {type(e).__name__}", source="xiaohongshu")
     return []
 def _parse_xhs_output(raw: str, n: int) -> list[dict]:
     results = []

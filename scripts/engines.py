@@ -436,11 +436,18 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
             _budget = contextlib.nullcontext()
         with _budget: results = _call_engine(fn, query, eff_n, call_to, depth, mode, kwargs, engine)
         elapsed = time.time() - t0
+        from search_outcome import is_search_outcome
+        if is_search_outcome(results):
+            for r in results["items"]:
+                if isinstance(r, dict):
+                    r["_engine"] = engine; r["_elapsed"] = round(elapsed, 3)
+            return results
         if results and isinstance(results, list):
             for r in results:
                 if isinstance(r, dict) and "error" not in r:
                     r["_engine"] = engine; r["_elapsed"] = round(elapsed, 3)
-        return results if isinstance(results, list) else []
+        from search_outcome import is_search_outcome
+        return results if (isinstance(results, list) or is_search_outcome(results)) else []
     def _call_engine(fn, query, eff_n, call_to, depth, mode, kwargs, engine) -> list[dict[str, Any]]:
         try:
             results = fn(query, eff_n, call_to, depth=depth, mode=mode, **kwargs)
@@ -461,7 +468,8 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
             else:
                 logger.error(f"引擎 {engine} 异常: {type(e).__name__}: {e}")
                 results = []
-        return results if isinstance(results, list) else []
+        from search_outcome import is_search_outcome
+        return results if (isinstance(results, list) or is_search_outcome(results)) else []
     try:
         results = engine_coalescer().run(key, _execute)
     except Exception:

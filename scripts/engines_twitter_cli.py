@@ -1,5 +1,6 @@
 """Read-only X keyword search using the twitter-cli 0.8.5 JSON contract."""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import json, re, shutil, subprocess, time
 from dataclasses import dataclass
 from datetime import date, datetime, time as day_time, timedelta, timezone
@@ -63,7 +64,7 @@ def _args(binary, c, count):
         if day <= date.max - pad: args += ["--until", (day + pad).isoformat()]
     if c.query: args += ["--", c.query]
     return args
-def _error(message, kind="error"): return [{"source": "twitter_cli", "error": message, "error_kind": kind}]
+def _error(message, kind="error"): return make_error_outcome("twitter_cli", message, source="twitter_cli", error_kind=kind)
 def _build_twitter_cli_engine(spec):
     def search(query, n=5, timeout=None, *, since=None, until=None, **kwargs):
         deadline = time.monotonic() + (spec.get("timeout", 20) if timeout is None else timeout)

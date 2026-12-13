@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pixiv 公开作品检索：关键词搜索与画师作品列表，匿名 Web 与 OAuth App API 双通道。"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import hashlib, json, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ _ACCESS_TOKEN_TTL = 3000.0
 _ACCESS_TOKEN_EARLY_REFRESH = 120.0
 _token_lock = threading.Lock()
 _token_cache: dict[str, Any] = {"refresh_token": "", "access_token": "", "expires_at": 0.0}
-def _error(message: str, engine: str) -> list[dict[str, Any]]: return [{"error": message, "source": engine}]
+def _error(message: str, engine: str) -> list[dict[str, Any]]: return make_error_outcome(engine, message, source=engine)
 _SEARCH_TARGETS = {"partial_match_for_tags": "s_tag", "exact_match_for_tags": "s_tag_full", "title_and_caption": "s_tc"}
 def _search_target(spec: dict[str, Any], kwargs: dict[str, Any]) -> str: target = str(kwargs.get("search_target") or spec.get("search_target") or "partial_match_for_tags"); return target if target in _SEARCH_TARGETS else "partial_match_for_tags"
 def _search_url(query: str, *, order: str, target: str) -> str:

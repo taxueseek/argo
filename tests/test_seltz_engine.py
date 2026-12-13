@@ -69,8 +69,9 @@ class TestSeltzBuilder(unittest.TestCase):
     def test_missing_key_reports_error_not_silent(self):
         """未配 key：显式错误项，让状态层与用户看到原因。"""
         results = _engine_with([{"url": "https://x", "content": "c"}], keyed=False)
-        self.assertEqual(len(results), 1)
-        self.assertIn("SELTZ_API_KEY", results[0].get("error", ""))
+        self.assertEqual(results["items"], [])
+        self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("SELTZ_API_KEY", results["errors"][0].get("error", ""))
 
     def test_slices_to_n(self):
         results = _engine_with([

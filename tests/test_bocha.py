@@ -102,9 +102,10 @@ class TestBochaWebEngine(unittest.TestCase):
         from unittest.mock import patch as _patch
         with _patch("engine_env._envfile_load", return_value={}):
             results = self.builder("测试", 3)
-        self.assertEqual(len(results), 1)
-        self.assertIn("error", results[0])
-        self.assertEqual(results[0]["source"], "bocha")
+        self.assertEqual(results["items"], [])
+        self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("error", results["errors"][0])
+        self.assertEqual(results["errors"][0]["source"], "bocha")
 
     def test_web_search_payload_uses_dynamic_freshness(self):
         """时效敏感查询应使用 oneDay 而非静态 oneYear。"""
@@ -182,9 +183,10 @@ class TestBochaAiEngine(unittest.TestCase):
         from unittest.mock import patch as _patch
         with _patch("engine_env._envfile_load", return_value={}):
             results = self.builder("测试", 3)
-        self.assertEqual(len(results), 1)
-        self.assertIn("error", results[0])
-        self.assertEqual(results[0]["source"], "bocha_ai")
+        self.assertEqual(results["items"], [])
+        self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("error", results["errors"][0])
+        self.assertEqual(results["errors"][0]["source"], "bocha_ai")
 
 
 class TestFreshness(unittest.TestCase):
@@ -238,11 +240,11 @@ class TestBochaHttpErrorVisible(unittest.TestCase):
         eng = _build_bocha_engine({"timeout": 3})
         with patch("urllib.request.urlopen", _boom):
             results = eng("今日金价", 3)   # 不抛异常
-        self.assertEqual(len(results), 1)
-        self.assertIn("403", results[0]["error"])
-        # 不污染结果集：错误记录不带 url/title，融合与去重只看 goods
-        self.assertNotIn("url", results[0])
-        self.assertNotIn("title", results[0])
+        self.assertEqual(results["items"], []); self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("403", results["errors"][0]["error"])
+        # 不污染结果集：错误记录与 items 彻底隔离
+        self.assertNotIn("url", results["errors"][0])
+        self.assertNotIn("title", results["errors"][0])
 
     def test_ai_403_returns_empty(self):
         import urllib.error
@@ -255,8 +257,8 @@ class TestBochaHttpErrorVisible(unittest.TestCase):
         eng = _build_bocha_ai_engine({"timeout": 3})
         with patch("urllib.request.urlopen", _boom):
             results = eng("今日金价", 3)
-        self.assertEqual(len(results), 1)
-        self.assertIn("403", results[0]["error"])
+        self.assertEqual(results["items"], []); self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("403", results["errors"][0]["error"])
 
     def test_quota_message_is_classified_not_auth(self):
         """套餐额度不足 → quota-exhausted（不是 auth：重登录改不了套餐）。"""

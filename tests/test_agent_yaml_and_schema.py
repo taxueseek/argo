@@ -223,3 +223,25 @@ def test_classify_source_tier_and_yaml_boilerplate_stripping():
     assert kept["login_hint"]["needs_login"] is True
     assert kept["funnel"]["serp_dropped"] == 1
     assert "suggested" not in kept["evidence_loop"]
+
+
+def test_yaml_preserves_honest_header_and_schema_declares_contract():
+    base = {
+        "query": "rust borrow checker",
+        "count": 2,
+        "status": "completed",
+        "outcome": "ok",
+        "truncated": False,
+        "results": [{"title": "Rust Book", "url": "https://doc.rust-lang.org/book/"}],
+    }
+    compacted_ok = agent_output.compact_for_yaml(base)
+    assert compacted_ok["outcome"] == "ok"
+    assert "truncated" not in compacted_ok
+
+    compacted_trunc = agent_output.compact_for_yaml(dict(base, outcome="partial", truncated=True))
+    assert compacted_trunc["outcome"] == "partial"
+    assert compacted_trunc["truncated"] is True
+
+    schema = agent_output.build_search_schema()
+    assert schema["honest_contract"]["outcome"] == ["ok", "empty", "partial", "error"]
+    assert "truncated" in schema["honest_contract"]

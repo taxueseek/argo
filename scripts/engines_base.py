@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """engines_base — 公共工具 + cli/http/html 构建器 + 通用解析。"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import functools
 import html as _htmllib
 import io, json, math, os, re, subprocess, sys, threading
@@ -218,7 +219,7 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
             }
             raw = _http_get_raw(full_url, resolved_headers, to, engine=eng)
             if raw is None:
-                if eng == "fxtwitter": return [{"source": eng, "error": "FxTwitter HTTP request failed"}]
+                if eng == "fxtwitter": return make_error_outcome(eng, "FxTwitter HTTP request failed", source=eng)
                 return []
             return _parse_http_payload(raw, fmt, eng, n, output_map, spec)
         else:
@@ -361,14 +362,14 @@ def _parse_http_payload(raw: str, fmt: str, eng: str, n: int, output_map: dict, 
         data = json.loads(raw)
     except (json.JSONDecodeError, ValueError):
         _get_logger().warning(f"HTTP 引擎解析失败: {eng} 非 JSON/XML 响应")
-        if eng == "fxtwitter": return [{"source": eng, "error": "FxTwitter returned invalid JSON"}]
+        if eng == "fxtwitter": return make_error_outcome(eng, "FxTwitter returned invalid JSON", source=eng)
         return []
-    if eng == "fxtwitter" and (not isinstance(data, dict) or data.get("code", 200) != 200 or not isinstance(data.get("results"), list)): return [{"source": eng, "error": "FxTwitter returned an unsuccessful or invalid search envelope"}]
-    if eng == "fxtwitter" and any(not isinstance(item, dict) or not item.get("url") or "error" in item for item in data["results"]): return [{"source": eng, "error": "FxTwitter returned an invalid post row"}]
+    if eng == "fxtwitter" and (not isinstance(data, dict) or data.get("code", 200) != 200 or not isinstance(data.get("results"), list)): return make_error_outcome(eng, "FxTwitter returned an unsuccessful or invalid search envelope", source=eng)
+    if eng == "fxtwitter" and any(not isinstance(item, dict) or not item.get("url") or "error" in item for item in data["results"]): return make_error_outcome(eng, "FxTwitter returned an invalid post row", source=eng)
     env_err = _envelope_error(data)
     if env_err:
         _get_logger().warning(f"HTTP 引擎业务错误: {eng} {env_err[:120]}")
-        return [{"error": f"{eng} {env_err}", "source": eng}]
+        return make_error_outcome(eng, f"{eng} {env_err}", source=eng)
     limit = max(1, int(n or 5))
     try:
         from engines_parsers import resolve as _resolve_parsers

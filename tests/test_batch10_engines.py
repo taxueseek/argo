@@ -101,8 +101,9 @@ class TestZhihuGlobalV2(unittest.TestCase):
         with patch.object(b10, "get_env", lambda names: "secret"), \
              patch.object(b10, "http_open", fn):
             out = self._engine()("argo", n=5)
-        self.assertIn("error", out[0])
-        self.assertIn("时钟", out[0]["error"])
+        self.assertEqual(out["items"], [])
+        self.assertIn("error", out["errors"][0])
+        self.assertIn("时钟", out["errors"][0]["error"])
 
     def test_http_error_exposed(self):
         err = urllib.error.HTTPError("https://developer.zhihu.com/x", 401,
@@ -110,7 +111,8 @@ class TestZhihuGlobalV2(unittest.TestCase):
         with patch.object(b10, "get_env", lambda names: "secret"), \
              patch.object(b10, "http_open", _fake_http_open(err)):
             out = self._engine()("argo", n=5)
-        self.assertIn("HTTP 401", out[0]["error"])
+        self.assertEqual(out["items"], [])
+        self.assertIn("HTTP 401", out["errors"][0]["error"])
 
 
 if __name__ == "__main__":

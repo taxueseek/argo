@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reddit 搜索引擎"""
+from search_outcome import make_error_outcome
 import html as _html
 import json, re, subprocess, urllib.parse
 import xml.etree.ElementTree as ET
@@ -16,7 +17,7 @@ def search_reddit_api(query: str, n: int = 5) -> list[dict]:
         body, _ = http_get(url, {"User-Agent": UA}, timeout=10)
         return _parse_reddit_rss(body, n)
     except Exception as e:
-        return [{"error": f"reddit {type(e).__name__}: {e}", "source": "reddit"}]
+        return make_error_outcome("reddit", f"reddit {type(e).__name__}: {e}", source="reddit")
 def _parse_reddit_rss(body: bytes, n: int) -> list[dict]:
     root = ET.fromstring(body.decode("utf-8", errors="replace")); results = []
     for entry in root.findall("atom:entry", _ATOM_NS)[:n]:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """B站搜索引擎"""
 from __future__ import annotations
+from search_outcome import make_error_outcome
 import html, json, os, re, sys, urllib.parse
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -59,7 +60,7 @@ def search(query: str, n: int = 5, min_duration=None, max_duration=None) -> list
             seen.add(url_key); results.append(item)
         if len(results) >= n: break
     if results: return results[:n]
-    if last_error is not None: return [{"error": f"bilibili {type(last_error).__name__}: {last_error}", "source": "bilibili"}]
+    if last_error is not None: return make_error_outcome("bilibili", f"bilibili {type(last_error).__name__}: {last_error}", source="bilibili")
     return []
 def _parse_bilibili_response(data: dict, n: int, min_duration=None, max_duration=None) -> list[dict]:
     results = []; data_data = data.get("data", {})

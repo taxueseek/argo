@@ -10,7 +10,7 @@ from dispatch_result import DispatchResult, summarize_dispatch
 from query_signals import (cumulative_sufficient, query_coverage_ok)
 from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classify_error_status, is_retryable_failure, record_attempts)
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
-from search_outcome import normalize_engine_rows
+from search_outcome import make_error_outcome, normalize_engine_rows
 import engine_states as _s
 _CONTRIBUTING_STATUS = _s.CONTRIBUTING_OUTCOMES
 _BREAKER_FAIL_KIND = dict(_s.OUTCOME_TO_BREAKER_KIND)
@@ -188,7 +188,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         try:
             raw_res = _exec_engine(eng, eff_timeout=eff_to)
         except Exception as e:
-            raw_res = [{"error": str(e), "source": eng}]
+            raw_res = make_error_outcome(eng, str(e), source=eng)
         normalized = normalize_engine_rows(eng, raw_res); res = normalized["items"] + normalized["errors"]; lat = int((_now() - t_eng) * 1000)
         for r in normalized["items"]: r.setdefault("_engine", eng); r.setdefault("_elapsed", lat / 1000.0)
         outcome = classify_outcome(eng, res, lat)
@@ -240,8 +240,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             try:
                 holder["r"] = _run_one(eng)
             except Exception as exc:
-                normalized = normalize_engine_rows(eng, [{"error": str(exc), "source": eng}])
-                outcome = classify_outcome(eng, normalized["items"] + normalized["errors"], 0); outcome["errors"] = normalized["errors"]; holder["r"] = (eng, normalized["items"], outcome, 0)
+                normalized = make_error_outcome(eng, str(exc), source=eng)
+                outcome = classify_outcome(eng, normalized["errors"], 0); outcome["errors"] = normalized["errors"]; holder["r"] = (eng, normalized["items"], outcome, 0)
             finally:
                 if done_evt is not None: done_evt.set()
         t = threading.Thread(target=_work, daemon=True); t.start(); return holder, t
@@ -258,8 +258,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             if th.is_alive():
                 if status == _s.OUTCOME_CANCELLED: abandoned_ms.append(lat_ms); stranded.append((eng, holder, _now)); _ingest(eng, [], classify_outcome(eng, [], lat_ms, _s.OUTCOME_CANCELLED), lat_ms)
                 else:
-                    normalized = normalize_engine_rows(eng, [{"error": _s.OUTCOME_TIMEOUT, "source": eng}])
-                    outcome = classify_outcome(eng, normalized["items"] + normalized["errors"], lat_ms, _s.OUTCOME_TIMEOUT); outcome["errors"] = normalized["errors"]; _ingest(eng, normalized["items"], outcome, lat_ms)
+                    normalized = make_error_outcome(eng, _s.OUTCOME_TIMEOUT, source=eng)
+                    outcome = classify_outcome(eng, normalized["errors"], lat_ms, _s.OUTCOME_TIMEOUT); outcome["errors"] = normalized["errors"]; _ingest(eng, normalized["items"], outcome, lat_ms)
             else:
                 _ingest_holder(holder)
     def _run_engines_bounded(engs: list[str], wait_s: float, stop: Callable[[str, list[dict[str, Any]]], bool] | None = None, stagger_s: float = 0.0, start_before_s: float | None = None, tail_grace_s: float = 0.0) -> bool:

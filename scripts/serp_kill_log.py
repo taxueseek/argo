@@ -8,7 +8,7 @@ _LOCK = threading.Lock()
 _KILLS: list[dict[str, Any]] = []
 def serp_guard_apply(engine_name: str, query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """守卫接线：命中引擎且整页判垃圾 → 记账后返回 []（诚实空语义不变）。"""
-    if not results or engine_name not in SERP_GUARD_ENGINES: return results
+    if not results or not isinstance(results, list) or engine_name not in SERP_GUARD_ENGINES: return results
     try:
         from serp_guard import is_junk_serp
     except ImportError:
