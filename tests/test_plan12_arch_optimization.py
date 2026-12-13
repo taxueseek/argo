@@ -187,3 +187,90 @@ def test_wide_research_wires_semantic_contradictions(monkeypatch):
     )
     assert out["stats"]["semanticContradictions"] == 1
     assert any("语义核验分歧" in c for c in out["caveats"])
+
+
+def test_fetch_lane_planner_l2_l3_jump_and_cost_order(tmp_path, monkeypatch):
+    """方案二：L2/L3 声明式车道按成本排序，且 Host 记忆可直跳已胜出 L2/L3 车道并省去前置调用。"""
+    import fetch_lane_planner as flp
+
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    flp.reset_lane_memory()
+
+    calls: list[str] = []
+
+    def _mk(name: str, ok: bool = True):
+        def _fn():
+            calls.append(name)
+            return {"success": ok, "content": "x" * 200 if ok else "", "fetch_method": name}
+        return _fn
+
+    specs = [
+        flp.LaneSpec("tinyfish", 2, 0.80, _mk("tinyfish", ok=True)),
+        flp.LaneSpec("crawl4ai", 2, 0.50, _mk("crawl4ai", ok=True), min_budget_s=5.0),
+        flp.LaneSpec("browser", 3, 1.00, _mk("browser", ok=True)),
+    ]
+    win, res = flp.run_cost_ordered_lanes(
+        "spa.example.com", specs, budget_left=lambda: 30.0,
+        default_is_winner=lambda r: bool(r.get("success")) and len(r.get("content", "")) >= 100,
+    )
+    assert win == "crawl4ai"
+    assert calls == ["crawl4ai"]
+    assert flp.best_lane("spa.example.com") == "crawl4ai"
+
+    # 第二次直接命中记忆快路径
+    calls.clear()
+    specs_map = {s.name: s for s in specs}
+    hit_lane, hit_res = flp.try_remembered_lane(
+        "spa.example.com", specs_map, budget_left=lambda: 30.0,
+        default_is_winner=lambda r: bool(r.get("success")),
+    )
+    assert hit_lane == "crawl4ai"
+    assert hit_res is not None and hit_res.get("lane_memory_hit") == "crawl4ai"
+    assert calls == ["crawl4ai"]
+
+
+def test_fetch_v3_opportunistic_cached_schema_attach(tmp_path, monkeypatch, allow_fake_hosts):
+    """方案二：fetch_v3 抓到同 Host 已缓存 extract_schema 页面时自动挂 structured。"""
+    import extract_schema
+    import fetch_v3
+
+    monkeypatch.setenv("ARGO_EXTRACTORS_DIR", str(tmp_path))
+    url = "https://shop.example.com/item/42"
+    extract_schema.save_schema(url, {"fields": [{"name": "price", "selector": ".price", "attr": "text"}]})
+    monkeypatch.setattr(fetch_v3, "_http_fetch", lambda *a, **kw: {
+        "url": url,
+        "title": "Widget",
+        "content": "A great widget with plenty of descriptive text " * 10,
+        "html": "<html><body><span class='price'>$99</span></body></html>",
+        "length": 460,
+        "success": True,
+        "fetch_method": "http",
+    })
+    monkeypatch.setattr("robots_guard.robots_blocked", lambda *a, **kw: False)
+    out = fetch_v3.fetch_v3(url, skip_cache=True)
+    assert out["success"] is True
+    assert out.get("structured") == {"price": "$99"}
+
+
+def test_router_select_protects_domain_primary_seed():
+    """方案二：语义注入源领先时，选源代数仍保护领域 primary 不被 MMR 挤出前二。"""
+    import router_select
+
+    reordered = router_select._reorder_pinned(
+        ["figshare", "datacite", "zenodo", "kaggle", "hf_datasets"],
+        mode="auto",
+        lang="zh",
+        domain="dataset_search",
+    )
+    assert reordered[0] == "figshare"
+    assert "datacite" in reordered[:2]
+
+
+def test_bm25_long_query_activated_for_finance_and_legal(monkeypatch):
+    """方案二：finance / legal 领域长查询（>=4 单元）自动启用 BM25F。"""
+    import rank_signals
+
+    monkeypatch.delenv("ARGO_RELEVANCE_BM25", raising=False)
+    assert rank_signals.relevance_bm25_enabled("finance", query_units={"a", "b", "c", "d"}) is True
+    assert rank_signals.relevance_bm25_enabled("legal", query_units={"a", "b", "c", "d"}) is True
+    assert rank_signals.relevance_bm25_enabled("finance", query_units={"a", "b"}) is False

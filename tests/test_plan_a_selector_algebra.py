@@ -84,8 +84,8 @@ class TestUtilityAndMMR:
 
 class TestModeAndShadow:
     def test_router_mode_values(self, monkeypatch):
-        for raw, expected in (("", "shadow"), ("on", "on"), ("1", "on"), ("true", "on"),
-                              ("off", "off"), ("0", "off"), ("weird", "shadow")):
+        for raw, expected in (("", "on"), ("on", "on"), ("1", "on"), ("true", "on"),
+                              ("shadow", "shadow"), ("off", "off"), ("0", "off"), ("weird", "on")):
             if raw:
                 monkeypatch.setenv("ARGO_ROUTER_V2", raw)
             else:
@@ -93,7 +93,7 @@ class TestModeAndShadow:
             assert router_select.router_mode() == expected
 
     def test_shadow_sampling_interval(self, monkeypatch):
-        monkeypatch.delenv("ARGO_ROUTER_V2", raising=False)
+        monkeypatch.setenv("ARGO_ROUTER_V2", "shadow")
         monkeypatch.setenv("ARGO_ROUTER_SHADOW_SAMPLE_RATE", "3")
         monkeypatch.setattr(router_select, "_shadow_counter", 0)
         assert [router_select.should_sample_shadow() for _ in range(3)] == [False, False, True]
@@ -133,6 +133,7 @@ class TestModeAndShadow:
             {"unrelated": 1},
         ]
         monkeypatch.setattr(usage_log, "tail", lambda stream, n=10: rows if stream == "router_shadow" else [])
+        monkeypatch.setenv("ARGO_ROUTER_V2", "shadow")
         monkeypatch.setenv("ARGO_ROUTER_SHADOW_SAMPLE_RATE", "4")
         out = router_select.shadow_summary(500)
         assert out["samples"] == 3

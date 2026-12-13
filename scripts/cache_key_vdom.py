@@ -42,10 +42,6 @@ _DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STAMP_TTL_S = 1.0
 _stamp_memo: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
 
-def clear_policy_stamp_cache() -> None:
-    """清空策略指纹内存缓存（供测试或配置热更新调用）。"""
-    _stamp_memo.clear()
-
 def policy_stamp_files(root: str | None = None) -> tuple[str, ...]:
     """策略指纹覆盖的决策文件。
 

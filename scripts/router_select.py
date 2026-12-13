@@ -5,8 +5,8 @@
 
 - 纯计算，无网络。状态读取全部惰性导入，失败按「可用」降级（fail-open）。
 - 排序确定性：相同输入得到相同顺序，不使用随机数；低样本探索用确定性 UCB。
-- 默认只做影子对比（``ARGO_ROUTER_V2=shadow``），不改变线上组合；
-  ``ARGO_ROUTER_V2=on`` 才把新顺序写回路由决策，``=off`` 完全关闭。
+- 默认启用（``ARGO_ROUTER_V2=on``）把选源代数顺序写回路由决策；
+  ``ARGO_ROUTER_V2=shadow`` 退回只记影子差异，``=off`` 完全关闭。
 - 影子日志只记引擎名与差异，不记查询词；写盘走 usage_log 的既有脱敏与轮转。
 
 历史位置：`route_combo._get_engines_combo` 里的过滤是「按段落写 if」，
@@ -63,7 +63,7 @@ GATE_REASONS = frozenset(
 
 _DEFAULT_ROUTER_SHADOW_SAMPLE_RATE = 20
 _ROUTER_MMR_LAMBDA = 0.15
-_SELECT_UCB = 0.0
+_SELECT_UCB = 0.10
 _DEAD_FLOOR = 0.15
 _FAST_COST_FLOOR = 0.85
 
@@ -103,13 +103,13 @@ class SelectionResult:
 
 
 def router_mode() -> str:
-    """解析 ``ARGO_ROUTER_V2``：on / shadow / off，默认 shadow。"""
+    """解析 ``ARGO_ROUTER_V2``：on / shadow / off，默认 on。"""
     raw = os.environ.get("ARGO_ROUTER_V2", "").strip().lower()
-    if raw in ("1", "on", "true", "yes", "apply"):
-        return "on"
     if raw in ("0", "off", "false", "no", "disable", "disabled"):
         return "off"
-    return "shadow"
+    if raw == "shadow":
+        return "shadow"
+    return "on"
 
 
 def _shadow_sample_rate() -> int:
@@ -594,6 +594,20 @@ def shadow_summary(n: int = 500, max_domains: int = 12) -> dict:
     }
 
 
+def _domain_primary(domain: str) -> str | None:
+    if not domain or domain == "general_search":
+        return None
+    try:
+        from config import get_domains
+        for cfg in get_domains() or ():
+            if isinstance(cfg, dict) and cfg.get("name") == domain:
+                prim = cfg.get("primary")
+                return str(prim) if prim else None
+    except Exception:
+        return None
+    return None
+
+
 def _reorder_pinned(names: Sequence[str], *, mode: str, lang: str, domain: str) -> tuple[str, ...]:
     """只重排非 local_ 源，local_* 保持原位置（本机检索的顺序语义不变）。"""
     pinned = [name.startswith("local_") for name in names]
@@ -601,7 +615,11 @@ def _reorder_pinned(names: Sequence[str], *, mode: str, lang: str, domain: str) 
     if len(movable) <= 1:
         return tuple(names)
     lead = names[0] if names[0] in movable else movable[0]
-    result = final_order(movable, mode=mode, lang=lang, domain=domain, seeds=(lead,))
+    seeds: list[str] = [lead]
+    dom_primary = _domain_primary(domain)
+    if dom_primary and dom_primary in movable and dom_primary not in seeds:
+        seeds.append(dom_primary)
+    result = final_order(movable, mode=mode, lang=lang, domain=domain, seeds=tuple(seeds))
     queue = iter(result.order)
     return tuple(name if is_pinned else next(queue) for name, is_pinned in zip(names, pinned))
 

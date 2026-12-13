@@ -8,6 +8,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -17,7 +18,21 @@ from except_sets import IO_BENIGN
 LANE_MEMORY_TTL_S = 7 * 86400.0
 _MAX_HOSTS = 512
 _FLUSH_INTERVAL_S = 30.0
-_VALID_REMEMBERED_LANES = frozenset({"mobile", "md_variant", "tls_spoof", "jina"})
+_VALID_REMEMBERED_LANES = frozenset({
+    "mobile", "md_variant", "tls_spoof", "jina", "tinyfish", "crawl4ai", "browser",
+})
+
+
+@dataclass(frozen=True)
+class LaneSpec:
+    """声明式抓取车道规格：统一 L1/L2/L3 的成本、预算门禁与胜出判据。"""
+
+    name: str
+    tier: int
+    cost: float
+    fn: Callable[[], dict[str, Any] | None]
+    min_budget_s: float = 0.0
+    is_winner: Callable[[dict[str, Any]], bool] | None = None
 
 _lock = threading.Lock()
 _mem: dict[str, tuple[str, float]] = {}
@@ -221,6 +236,86 @@ def race_hedged_lanes(
         return None, None, False
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def try_remembered_lane(
+    host: str,
+    specs_by_name: dict[str, LaneSpec],
+    *,
+    budget_left: Callable[[], float],
+    default_is_winner: Callable[[dict[str, Any]], bool],
+) -> tuple[str | None, dict[str, Any] | None]:
+    """若 host 命中历史胜出车道（含 L1/L2/L3），直接跳级尝试；失败即时淘汰。"""
+    lane_name = best_lane(host)
+    if not lane_name or lane_name not in specs_by_name:
+        return None, None
+    spec = specs_by_name[lane_name]
+    left = budget_left()
+    if left <= 0 or (spec.min_budget_s > 0 and left < spec.min_budget_s):
+        return None, None
+    cand = spec.fn()
+    check = spec.is_winner or default_is_winner
+    if isinstance(cand, dict):
+        if cand.get("stop_signal"):
+            return lane_name, cand
+        if check(cand):
+            cand["lane_memory_hit"] = lane_name
+            return lane_name, cand
+    forget_lane(host, lane_name)
+    return None, None
+
+
+def run_cost_ordered_lanes(
+    host: str,
+    specs: list[LaneSpec],
+    *,
+    budget_left: Callable[[], float],
+    default_is_winner: Callable[[dict[str, Any]], bool],
+    skip_lane: str | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """按 (tier, cost) 升序执行降级车道，首个胜出者即写入 Host 记忆并返回。"""
+    ordered = sorted(
+        (s for s in specs if s.name != skip_lane),
+        key=lambda s: (s.tier, s.cost),
+    )
+    fallback_last: tuple[str, dict[str, Any]] | None = None
+    for spec in ordered:
+        left = budget_left()
+        if left <= 0:
+            break
+        if spec.min_budget_s > 0 and left < spec.min_budget_s:
+            continue
+        cand = spec.fn()
+        if not isinstance(cand, dict):
+            continue
+        if cand.get("stop_signal"):
+            return spec.name, cand
+        check = spec.is_winner or default_is_winner
+        if check(cand):
+            remember_lane(host, spec.name)
+            return spec.name, cand
+        fallback_last = (spec.name, cand)
+    if fallback_last is not None:
+        return fallback_last[0], fallback_last[1]
+    return None, None
+
+
+def attach_cached_schema(url: str, result: dict[str, Any]) -> None:
+    """命中同 Host 已缓存 extract_schema 时，零网络开销自动挂载 structured 字段。"""
+    if not result.get("success") or not result.get("html"):
+        return
+    try:
+        import extract_schema as _ext_schema
+        cached_schema = _ext_schema.load_schema(url)
+        if not cached_schema:
+            return
+        structured = _ext_schema.apply_schema(result["html"], cached_schema)
+        hit = _ext_schema.schema_hit(structured)
+        _ext_schema.record_outcome(url, hit)
+        if hit:
+            result["structured"] = structured
+    except (ImportError, KeyError, TypeError, ValueError, AttributeError):
+        pass
 
 
 _AUTH_WALL_MARKERS = ("401", "403", "unauthorized", "login required", "sign in", "请登录", "需要登录")

@@ -376,10 +376,11 @@ def _identity_flush() -> None:
         pass
 
 def _identity_remember_mobile(host: str) -> None:
-    """记录「该 host 移动端身份成功过」，最多每 30s 写盘 + atexit 兜底。"""
+    """记录「该 host 移动端身份成功过」；生产统一落盘到 fetch_lane_planner，测试 patch 路径时保持兼容。"""
     global _identity_dirty, _identity_atexit_registered
     if not host:
         return
+    _lane_planner.remember_lane(host, "mobile")
     with _identity_lock:
         _identity_load_locked()
         if len(_identity_mem) >= 512:
@@ -387,16 +388,22 @@ def _identity_remember_mobile(host: str) -> None:
         _identity_mem[host] = time.time() + _IDENTITY_TTL; _identity_dirty = True
         if not _identity_atexit_registered:
             atexit.register(_identity_flush); _identity_atexit_registered = True
-        need_flush = _identity_last_flush == 0.0 or (time.monotonic() - _identity_last_flush) >= _IDENTITY_FLUSH_INTERVAL
+        need_flush = (
+            (globals().get("_IDENTITY_PATH") is not None or bool(os.environ.get("ARGO_IDENTITY_MEMORY")))
+            and (_identity_last_flush == 0.0 or (time.monotonic() - _identity_last_flush) >= _IDENTITY_FLUSH_INTERVAL)
+        )
     if need_flush:
         _identity_flush()
 
 def _identity_is_mobile(host: str) -> bool:
-    """该 host 近 24h 内移动身份是否成功过。"""
+    """该 host 近 24h/7d 内移动身份是否成功过（兼容 _identity_mem 与统一车道记忆）。"""
     if not host:
         return False
     with _identity_lock:
-        _identity_load_locked(); return _identity_mem.get(host, 0) > time.time()
+        _identity_load_locked()
+        if _identity_mem.get(host, 0) > time.time():
+            return True
+    return _lane_planner.best_lane(host) == "mobile"
 
 def _mobile_http_fetch(url: str, max_chars: int = 8000,
                        timeout: float = 8.0) -> dict:
@@ -896,29 +903,21 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             if deadline_s <= 0:
                 return requested
             return min(requested, max(_budget_left(), 1.0))
-        host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled()
-                 and (_mobile_first_host(url) or _identity_is_mobile(host)))
-        result = None
-        remembered = None if (gated or need_html) else _lane_planner.best_lane(host)
-        if remembered == "tls_spoof" and _impersonate_enabled():
-            cand = _tls_spoof_fetch(url, max_chars, _level_timeout(timeout))
-            if cand.get("success") and not _needs_browser(cand):
-                cand["lane_memory_hit"] = "tls_spoof"; result = cand
-            elif cand.get("stop_signal"):
-                result = cand
-            else:
-                _lane_planner.forget_lane(host, "tls_spoof")
-        elif remembered == "jina" and _fetch_jina.enabled() and _is_public_host(host):
-            cand = _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout))
-            if cand is not None and cand.get("success") and not _needs_browser(cand):
-                cand["lane_memory_hit"] = "jina"; result = cand
-            else:
-                _lane_planner.forget_lane(host, "jina")
+        host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled() and (_mobile_first_host(url) or _identity_is_mobile(host)))
+        result = None; _is_clean_win = lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r); _is_cloud_win = lambda r: bool(r.get("success")) and len((r.get("content") or "").strip()) >= 100
+        _lane_specs: dict[str, _lane_planner.LaneSpec] = {}
+        if not gated and _impersonate_enabled(): _lane_specs["tls_spoof"] = _lane_planner.LaneSpec("tls_spoof", 1, 0.05, lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)))
+        if not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host): _lane_specs["jina"] = _lane_planner.LaneSpec("jina", 1, 0.15, lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)))
+        if use_browser_fallback and not need_html and _tinyfish_enabled(): _lane_specs["tinyfish"] = _lane_planner.LaneSpec("tinyfish", 2, 0.80, lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_cloud_win)
+        if use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host): _lane_specs["crawl4ai"] = _lane_planner.LaneSpec("crawl4ai", 2, 0.50, lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), min_budget_s=10.0, is_winner=_is_cloud_win)
+        if use_browser_fallback: _lane_specs["browser"] = _lane_planner.LaneSpec("browser", 3, 1.00, lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0)), is_winner=lambda r: bool(r.get("success")))
+        _tried_mem_lane = None
+        if not gated and not need_html: _tried_mem_lane, result = _lane_planner.try_remembered_lane(host, _lane_specs, budget_left=_budget_left, default_is_winner=_is_clean_win)
         if result is None:
             if gated:
                 result = _mobile_http_fetch(url, max_chars, timeout)
                 if result.get("success") and not _needs_browser(result):
-                    result["ua_profile"] = "mobile"; _identity_remember_mobile(host); _lane_planner.remember_lane(host, "mobile")
+                    result["ua_profile"] = "mobile"; _identity_remember_mobile(host)
             else:
                 result = _http_fetch(url, max_chars, timeout, allow_markdown=not need_html)
             if (result is not None and not gated and not need_html
@@ -930,12 +929,11 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 l1_lanes: list[tuple[str, Any]] = []
                 if _mobile_branch_enabled() and not gated and result.get("fetch_method") != engine_states.FETCH_HTTP_MOBILE:
                     l1_lanes.append(("mobile", lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout))))
-                if not gated and _impersonate_enabled():
-                    l1_lanes.append(("tls_spoof", lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout))))
-                if not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host):
-                    l1_lanes.append(("jina", lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout))))
+                for _lname in ("tls_spoof", "jina"):
+                    if _lname in _lane_specs and _lname != _tried_mem_lane:
+                        l1_lanes.append((_lname, _lane_specs[_lname].fn))
                 win_lane, win_res, hit_stop = _lane_planner.race_hedged_lanes(
-                    l1_lanes, is_winner=lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r),
+                    l1_lanes, is_winner=_is_clean_win,
                 )
                 if hit_stop and win_res is not None:
                     result = win_res
@@ -943,7 +941,9 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                     win_res["http_fallback"] = True
                     if win_lane == "mobile":
                         win_res["ua_profile"] = "mobile"; _identity_remember_mobile(host)
-                    _lane_planner.remember_lane(host, win_lane); result = win_res
+                    else:
+                        _lane_planner.remember_lane(host, win_lane)
+                    result = win_res
             if not result.get("stop_signal") and _budget_left() > 0:
                 if (not gated and not need_html and _parallel_mcp_enabled() and _is_public_host(host)
                         and (not result.get("success") or _needs_browser(result))):
@@ -963,23 +963,14 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                             _level_timeout(min(timeout, 5.0)), backoff_budget_s=_bo)
                         if jr.get("success"):
                             jr["http_fallback"] = True; result = jr
-                    if result.get("fetch_method") != engine_states.FETCH_JSRUN_CHALLENGE and _tinyfish_enabled() and not need_html:
-                        tf = _tinyfish_fetch(url, max_chars,
-                                            _level_timeout(timeout))
-                        if tf.get("success") and len(
-                                (tf.get("content") or "").strip()) >= 100:
-                            tf["http_fallback"] = True; result = tf
-                    if result.get("fetch_method") not in (_render_tinyfish.TINYFISH_METHOD, engine_states.FETCH_JSRUN_CHALLENGE, engine_states.FETCH_CRAWL4AI) and _crawl4ai_enabled() and not need_html and _is_public_host(host) and _budget_left() >= 10.0:
-                        cf = _crawl4ai_fetch(url, max_chars,
-                                            _level_timeout(timeout))
-                        if cf.get("success") and len(
-                                (cf.get("content") or "").strip()) >= 100:
-                            cf["http_fallback"] = True; result = cf
-                    if result.get("fetch_method") not in (_render_tinyfish.TINYFISH_METHOD, engine_states.FETCH_JSRUN_CHALLENGE, engine_states.FETCH_CRAWL4AI):
-                        browser_result = _browser_fetch(
-                            url, max_chars, timeout=_level_timeout(15.0))
-                        if browser_result.get("success") or not result.get("success"):
-                            browser_result["http_fallback"] = True; result = browser_result
+                    if result.get("fetch_method") != engine_states.FETCH_JSRUN_CHALLENGE:
+                        l23_specs = [s for s in _lane_specs.values() if s.tier >= 2]
+                        _l23_name, _l23_res = _lane_planner.run_cost_ordered_lanes(
+                            host, l23_specs, budget_left=_budget_left,
+                            default_is_winner=_is_cloud_win, skip_lane=_tried_mem_lane,
+                        )
+                        if _l23_res is not None and (_l23_res.get("success") or not result.get("success")):
+                            _l23_res["http_fallback"] = True; result = _l23_res
         if deadline_hit["flag"]:
             result["deadline_exhausted"] = True
     result = _assess_quality(result)
@@ -994,6 +985,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 result.setdefault(_mk, _mv)
         except OPT_IMPORT + SHAPE_BENIGN:
             pass
+        _lane_planner.attach_cached_schema(url, result)
     if not skip_cache and result.get("success"):
         try:
             from cache import SearchCache, FETCH_DEFAULT_TTL, FETCH_EVIDENCE_KEY

@@ -413,17 +413,30 @@ class _Server:
         _atomic_write(_pid_path(), f"{os.getpid()}\n"); _atomic_write(_pointer_path(), sp + "\n")
         def _on_term(_sig, _frm) -> None: self.stop_evt.set()
         signal.signal(signal.SIGTERM, _on_term); signal.signal(signal.SIGINT, _on_term)
+        def _run_idle_maintenance() -> None:
+            try:
+                from source_canary import maybe_run_background_canary
+                maybe_run_background_canary()
+            except (ImportError, OSError, RuntimeError):
+                pass
+            try:
+                import zhihu_quota
+                if zhihu_quota._secret():
+                    zhihu_quota.fetch_quota(refresh=False, timeout=5.0)
+            except (ImportError, OSError, RuntimeError):
+                pass
+            try:
+                from fetch_lane_planner import flush_lane_memory
+                flush_lane_memory()
+            except (ImportError, OSError, RuntimeError):
+                pass
         def _watchdog() -> None:
-            canary_checked = False
+            idle_maint_done = False
             while not self.stop_evt.wait(5.0):
                 idle_s = time.monotonic() - self.last_activity
-                if not canary_checked and self.active == 0 and idle_s > 60.0:
-                    canary_checked = True
-                    try:
-                        from source_canary import maybe_run_background_canary
-                        maybe_run_background_canary()
-                    except (ImportError, OSError, RuntimeError):
-                        pass
+                if not idle_maint_done and self.active == 0 and idle_s > 60.0:
+                    idle_maint_done = True
+                    _run_idle_maintenance()
                 if self.idle_exit_s > 0 and self.active == 0 and idle_s > self.idle_exit_s:
                     print(f"[daemon] 空闲 {self.idle_exit_s:.0f}s，自杀退出", flush=True)
                     self.stop_evt.set()

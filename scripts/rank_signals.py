@@ -100,7 +100,7 @@ _BM25_B = 0.0
 _BM25F_TITLE_WEIGHT = 3.0
 _BM25F_SNIPPET_WEIGHT = 1.0
 _BM25_DEFAULT_DOMAINS = frozenset({"academic", "medical"})
-_BM25_LONG_QUERY_DOMAINS = frozenset({"tech", "docs", "code", "english_tech", "programming"})
+_BM25_LONG_QUERY_DOMAINS = frozenset({"tech", "docs", "code", "english_tech", "programming", "finance", "legal"})
 _BM25_LONG_QUERY_MIN_UNITS = 4
 def relevance_bm25_enabled(domain: str | None = None, *, query_units: set[str] | None = None) -> bool:
     """按域默认 + 环境变量覆盖：显式 =1/=0 优先；未设时 academic/medical 常开，tech/docs 长查询（>=4 单元）自启。"""

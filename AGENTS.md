@@ -39,8 +39,8 @@
 - `ARGO_LOCAL_IMAGE`：本地图片检索。需要 macOS + swiftc + numpy
 - `ARGO_RRF_WEIGHTED`：加权 RRF 融合。默认开；`=0` 作为逃生开关回退等权 RRF
 - `ARGO_LOOP_RERANK`：进程内双遍对比重排（Loop-Rerank + LoopCD）。默认开；`=0` 作为逃生开关回退 1-pass
-- `ARGO_ROUTER_V2`：选源代数模式。默认 `shadow`（只记录新旧顺序差异）；`on` 才应用新顺序，`off` 关闭
-- `ARGO_SELECT_UCB`：低样本源的确定性 UCB 奖励。默认 0（关闭）
+- `ARGO_ROUTER_V2`：选源代数模式。默认 `on`（应用选源代数排序）；`shadow` 只记录新旧顺序差异，`off` 关闭
+- `ARGO_SELECT_UCB`：低样本源的确定性 UCB 奖励。默认 0.10（冷启动探索，=0 关闭）
 - `ARGO_SEMANTIC_EVIDENCE`：可选语义证据层。需配置 key
 - `ARGO_GENERAL_FALLBACK_LEAD`：通用兜底链领队覆盖。指向池内引擎时钉住池序，
   用于 A/B。STATIC/LEGACY 两门已删（2026-12-09），残留 env 被忽略

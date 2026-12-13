@@ -144,8 +144,8 @@ final        = 0.35·selection + 0.30·absorption + 0.15·freshness + 0.10·engi
 
 接入方式是路由收尾钩子 `maybe_reorder_final`：
 
-- `ARGO_ROUTER_V2=shadow`（默认）：按 `ARGO_ROUTER_SHADOW_SAMPLE_RATE` 采样，只写 `router_shadow` 日志（引擎名与差异，不含查询词），不改变结果；汇总看 `argo stats router-shadow`；
-- `ARGO_ROUTER_V2=on`：把新顺序写回 `engines_combo`/`engines`/`engine`，不增删成员；任一状态层（密钥、依赖、配额、熔断、隔离等）读取失败时放弃本次重排并记一条告警，因为各层的兜底值都是「放行」，带着兜底值排序会把没过门禁的源排到前面；
+- `ARGO_ROUTER_V2=on`（默认）：把新顺序写回 `engines_combo`/`engines`/`engine`，不增删成员；任一状态层（密钥、依赖、配额、熔断、隔离等）读取失败时放弃本次重排并记一条告警，因为各层的兜底值都是「放行」，带着兜底值排序会把没过门禁的源排到前面；
+- `ARGO_ROUTER_V2=shadow`：按 `ARGO_ROUTER_SHADOW_SAMPLE_RATE` 采样，只写 `router_shadow` 日志（引擎名与差异，不含查询词），不改变结果；汇总看 `argo stats router-shadow`；
 - `ARGO_ROUTER_V2=off`：完全跳过。
 
 停止判据集中在 `scripts/stop_control.py`：研究、爬取与搜索只负责收集增量，原因词由同一张表给出；`research_control.decide_stop` 仍是原接口，行为与旧实现一致。

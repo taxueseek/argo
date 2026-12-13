@@ -245,6 +245,22 @@ def _restore_argo_module_identity():
             sys.modules[name] = mod
 
 
+@pytest.fixture(autouse=True)
+def _isolate_fetch_lane_memory():
+    """Host 级抓取车道记忆是进程级可变状态：每用例清空，防止前序用例胜出的车道短路后续用例。"""
+    try:
+        import fetch_lane_planner
+        fetch_lane_planner.reset_lane_memory()
+    except ImportError:
+        pass
+    yield
+    try:
+        import fetch_lane_planner
+        fetch_lane_planner.reset_lane_memory()
+    except ImportError:
+        pass
+
+
 @pytest.fixture
 def allow_fake_hosts(monkeypatch):
     """让「假域名」不再真的走 DNS：`docs.example.com` 这类地址在本地可能被
