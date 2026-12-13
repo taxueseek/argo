@@ -27,7 +27,7 @@
   <a href="https://glama.ai/mcp/servers/taxueseek/argo"><img alt="taxueseek/argo MCP server" src="https://glama.ai/mcp/servers/taxueseek/argo/badges/score.svg"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.25.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.26.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -238,6 +238,7 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 
 | Version | Highlights |
 | :--- | :--- |
+| **v2.26.0** | Smarter default source routing with cold-start exploration, full-tie |
 | **v2.25.0** | Faster concurrent MCP and daemon paths, deterministic parallel wide- |
 | **v2.24.0** | Faster cached calls, quarantined sources stay out of auto-routing. |
 | **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
@@ -254,9 +255,11 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 | **v2.13.0** | Documentation consolidation, 22-state-machine SSOT, dispatch tail grace |
 
 <details>
-<summary>v2.25.0 Release Summary &amp; Capability Snapshot</summary>
+<summary>v2.26.0 Release Summary &amp; Capability Snapshot</summary>
 
-### Capabilities (v2.25.0)
+### Capabilities (v2.26.0)
+
+v2.26.0 promotes unified source selection to default `on` (`ARGO_ROUTER_V2=on`, `ARGO_SELECT_UCB=0.10` for cold-start exploration, plus `argo stats router-shadow` and route-cache auto-invalidation), adds login-free X/Twitter search via `x_nitter`, integrates Crawl4AI cloud rendering (`CRAWL4AI_API_KEY`, `ARGO_FETCH_CRAWL4AI`) with cost-ordered L1–L3 host lane memory (repeat SPA fetch: 171.3 ms / 3 lanes -> 64.6 ms / 1 lane), introduces dual-track `content_fit` delivery (`ARGO_FETCH_DUAL_TRACK`), adaptive information-gain crawl stopping, host-cached schema-driven extraction (`argo extract --schema-file`/`--describe` and automatic `structured` attachment on `fetch`), sentence-level citation recall/precision and independent primary-cluster coverage in research reports, default daemon auto-start (`ARGO_DAEMON`) with `argo runtime` diagnostics and idle self-healing, `finance`/`legal` long-query BM25 relevance, and DSH `0.3.0-rc.1` compatibility.
 
 v2.25.0 adds concurrent 8-worker MCP `tools/call` multiplexing (6 concurrent 120 ms calls: >=720 ms serial -> 126.4 ms, 5.70x) with in-flight draining on reload and isolated per-request timeouts in the DSH plugin, deterministic parallel `argo wide-research run` and MCP `argo_research(mode="wide")` across four built-in presets (`industry`, `tech`, `academic`, `general`) with DSH `execution_mode="fast"`, live keyless Open-Meteo air-quality cards and 5-item DOI citation graphs, a zero-dependency cross-platform local candidate index with directory/file freshness checks and automatic ripgrep fallback, MCP `tools/call` allowlist enforcement, bulk quota routing with magnitude-unit numeric verification, and Windows cross-platform fixes (Issues #64, #66, #67, #68 and PRs #65, #69, #70, #71; thanks @OMSociety).
 
@@ -274,9 +277,13 @@ v2.19.0 delivers Agent-native compact YAML output (`argo search --yaml`, reducin
 
 v2.18.0 unifies Agent-first entrypoints, specialized URL fetching, and community social-retrieval upgrades: adds `--agent` and `--intent` routing (`intent_router.py`), unified URL dispatch (`fetch_dispatch.py` for WeChat, X tweets, arXiv papers, and PDFs), modular `local-seek` (`--outline` spans and `--symbol-body` one-hop reads) wired directly into Argo Workbench (`/argo/api/local-inspect` and `/argo/api/note-study`), L2 change-aware test selection (`affected_tests.py`), and four community PRs from `@OMSociety` (#52/#53/#54/#55: exact Zhihu answer fetch with `--answer-offset`, verified X keyword routing &amp; single-tweet FxTwitter fallback bringing total sources to 314, agent-tier image metadata retention, and DSH lock directory initialization).
 
+### v2.26.0: Smarter default source routing with cold-start exploration, full-tier host-aware
+
+See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
 ### v2.25.0: Faster concurrent MCP and daemon paths, deterministic parallel wide-research wit
 
-See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 

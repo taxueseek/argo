@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.25.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.26.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 
 | 버전 | 주요 업데이트 |
 | :--- | :--- |
+| **v2.26.0** | Smarter default source routing with cold-start exploration, full-tie |
 | **v2.25.0** | Faster concurrent MCP and daemon paths, deterministic parallel wide- |
 | **v2.24.0** | Faster cached calls, quarantined sources stay out of auto-routing. |
 | **v2.23.0** | Fetch scores the full page, and industry research shares one offline |
@@ -102,9 +103,11 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 | **v2.13.0** | 문서 통합, 22개 상태 머신 SSOT, 디스패치 테일 유예 |
 
 <details>
-<summary>v2.25.0 릴리스 요약 및 기능 개요</summary>
+<summary>v2.26.0 릴리스 요약 및 기능 개요</summary>
 
-### 현재 기능 개요 (v2.25.0)
+### 현재 기능 개요 (v2.26.0)
+
+v2.26.0 은 통합 소스 선택을 기본 활성화(`ARGO_ROUTER_V2=on`, 콜드 스타트 탐색 `ARGO_SELECT_UCB=0.10`, `argo stats router-shadow`, 라우트 캐시 자동 무효화)하고, 로그인 없는 X/Twitter 검색 `x_nitter`, Crawl4AI 클라우드 렌더링(`CRAWL4AI_API_KEY`, `ARGO_FETCH_CRAWL4AI`)과 비용 기반 L1–L3 호스트 레인 기억(SPA 재수집 171.3 ms / 3회 → 64.6 ms / 1회), 본문 듀얼 트랙 `content_fit`(`ARGO_FETCH_DUAL_TRACK`), 정보 이득 기반 크롤링 적응형 중단, 호스트 캐시 스키마 추출(`argo extract --schema-file`/`--describe` 및 `fetch` 자동 첨부), 연구 보고서의 인용 재현율·정밀도 및 독립 1차 클러스터 커버리지 판정, 데몬 기본 자동 실행(`ARGO_DAEMON`)과 `argo runtime` 진단, `finance`/`legal` 장문 쿼리 BM25 관련도, DSH `0.3.0-rc.1` 호환을 추가했습니다.
 
 v2.25.0 은 MCP `tools/call` 을 8스레드 병렬 멀티플렉싱으로 업그레이드하고(실측 6병렬 120 ms 호출 >=720 ms → 126.4 ms, 5.70x) 재시작 전 진행 중 요청 비우기 및 DSH 플러그인 단일 타임아웃 격리를 적용했습니다. 4종 프리셋(`industry`, `tech`, `academic`, `general`)을 지원하는 결정론적 병렬 `argo wide-research run`·MCP `argo_research(mode="wide")`·DSH `execution_mode="fast"`, 키 없는 Open-Meteo 대기질 실측 카드와 5건 구성 DOI 인용 그래프, 파일 신선도 검증과 ripgrep 자동 폴백을 갖춘 크로스플랫폼 희소 후보 로컬 인덱스, MCP `tools/call` 허용 목록 강제, 일괄 쿼터 라우팅 및 통화 단위 환산, Windows 크로스플랫폼 수정을 반영했습니다(Issue #64·#66·#67·#68, PR #65·#69·#70·#71; @OMSociety 께 감사드립니다).
 
@@ -122,9 +125,13 @@ v2.19.0에서는 Agent용 압축 YAML 출력(`argo search --yaml`, 크기 39.8%�
 
 v2.18.0에서는 Agent 우선 진입점, 전용 URL 수집 및 커뮤니티 소셜 검색 기능을 통합 강화했습니다. `--agent` 스위치와 `--intent` 라우팅(`intent_router.py`), WeChat·X·arXiv·PDF 통합 분기(`fetch_dispatch.py`), `local-seek`의 `--outline` 범위 및 `--symbol-body` 심볼 원문 직독과 Workbench 직결(`local-inspect`·`note-study`), L2 변경 감지 테스트 선택(`affected_tests.py`)을 도입했습니다. 또한 `@OMSociety`의 커뮤니티 PR 4건(#52/#53/#54/#55: Zhihu 지정 답변 본문 및 페이징 요약 수집, X 키워드 검증 라우팅과 단건 FxTwitter 폴백(313→314), agent 출력 이미지 메타데이터 유지, DSH 상태 락 디렉터리 초기화 수정)을 원작자 서명과 함께 반영했습니다.
 
+### v2.26.0: Smarter default source routing with cold-start exploration, full-tier host-aware
+
+See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
 ### v2.25.0: Faster concurrent MCP and daemon paths, deterministic parallel wide-research wit
 
-See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 
