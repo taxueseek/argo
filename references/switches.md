@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 161 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 162 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -102,7 +102,7 @@
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 | `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
-### 行为调参（46）
+### 行为调参（47）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -125,6 +125,7 @@
 | `ARGO_ADMISSION_TTL_S` | 引擎准入缓存 TTL（秒） | 默认 1s，控制熔断与探针状态在进程间的同步延迟 |
 | `ARGO_DAEMON` | 允许 search 在 daemon 不在位时自动后台拉起 | 默认开（未设即自启）；=0/false/no/off 关闭。`argo daemon start` 手动启动的实例不受此开关影响；`ARGO_NO_DAEMON=1` 优先 |
 | `ARGO_DAEMON_TIMEOUT` | daemon 快路径客户端等待上限（秒） | 默认 120；deep 长查询可调大 |
+| `ARGO_UI_LANG` | 设置页界面语言（`zh`/`en`/`ja`/`ko`/`es`） | 缺省依次取 `ui-lang.txt`、系统语言（`LANG`/`LC_*`）、`zh`；`ARGO_UI_LANG` 本身优先。`argo settings --lang <code>` 可单次覆盖。C/POSIX 回落 `zh`，故未设置时中文默认不变 |
 | `ARGO_FETCH_DEADLINE_S` | 网页抓取全降级链总墙钟时间上限（秒） | 默认 60s |
 | `ARGO_VERIFY_BUDGET_S` | `--verify` 全局墙钟预算（秒） | 默认 5：到点未回的 URL 进 `pending`，已回的照常回填；0=关闭（逐 URL 8s 降级链照旧）。2026-10-22 实测最坏 9.7s→≤5.5s |
 | `ARGO_DEDUP_FUZZY` | minhash 近似命中带内的 rapidfuzz 模糊近重复复核 | 默认开；=0 关；未装 rapidfuzz 时自动回退纯 minhash |

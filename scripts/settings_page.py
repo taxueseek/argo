@@ -40,6 +40,352 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import argo_paths  # noqa: E402
 import env_store  # noqa: E402
 
+# ── 设置页语言（五语，与五语 README 同口径）──────────────────────────────
+# 解析优先级：ARGO_UI_LANG 环境变量 > 状态目录 ui-lang.txt > 系统语言
+# （LANG/LANGUAGE/平台 locale）> zh。历史行为是恒中文；无任何指定且系统
+# 不是 C/POSIX 时按系统语言走，C/POSIX 回落 zh，故默认输出不变。
+# 注意只在函数内读 env（导入期绑定 env 会被 env_binding 门禁拦截）。
+_SUPPORTED_LANGS = ("zh", "en", "ja", "ko", "es")
+_LANG_HTML = {"zh": "zh-CN", "en": "en", "ja": "ja", "ko": "ko", "es": "es"}
+_UI_STRINGS: dict[str, dict[str, str]] = {
+    "zh": {
+    "settings": "设置",
+    "edit": "编辑",
+    "readonly": "只读透视",
+    "generated_at": "生成于",
+    "intro": "本页由 {cmd} 生成本地单文件，不含任何密钥明文；修改配置请编辑 config.yaml 与密钥 env 文件（见下表 env_file_in_use 行）。",
+    "counts_title": "收录与可用",
+    "counts": "引擎收录 <b>{total}</b> 个，当前可路由 <b class=\"ok\">{routable}</b> 个（密钥齐全、依赖就位、未被熔断/禁用）。",
+    "paths_title": "路径真相（支持类问题的第一问）",
+    "keys_title": "密钥状态（声明了 required_env 的引擎）",
+    "col_engine": "引擎",
+    "col_env": "环境变量",
+    "integr_title": "接入片段",
+    "copy_mcp": "复制 MCP JSON",
+    "copied": "已复制",
+    "manual_copy": "手动复制：",
+    "col_purpose": "用途",
+    "col_command": "命令",
+    "integr_note": "MCP entry 放进各客户端配置即可；command 指向 {launcher} 启动器，密钥在启动时注入，多客户端共享同一份 envfile。",
+    "switches_title": "常用开关现值",
+    "col_var": "变量",
+    "col_desc": "说明",
+    "col_value": "现值",
+    "no_registry": "（未读到引擎注册表，请检查 config.yaml 是否可解析）",
+    "edit_intro": "填完点「导出变更 JSON」→ 终端执行 {apply} 写回。本页不含任何现值明文；导出的 JSON 含新值明文，apply 成功后请删除该文件。",
+    "edit_keys_title": "引擎密钥（掩码现值 + 新值 + 清除）",
+    "col_new": "新值",
+    "col_clear": "清除",
+    "placeholder_keep": "留空 = 不改动",
+    "clear": "清除",
+    "custom_title": "自定义变量（可选）",
+    "col_action": "动作",
+    "col_name": "变量名",
+    "col_value2": "值",
+    "new_var": "新增",
+    "ph_name": "变量名",
+    "ph_value": "值（留空 = 跳过）",
+    "export_btn": "导出变更 JSON",
+    "no_changes": "没有填写任何变更",
+    "exported": "已导出 {n} 项变更；复制备用见弹窗",
+    "export_prompt": "变更 JSON（已触发下载，也可复制）：",
+    "missing": "缺失",
+    "unconfigured_opt": "未配置(可选)",
+    "default_val": "（默认）",
+    "add_switch_desc": "设置页界面语言（zh/en/ja/ko/es；留空按系统语言，C/POSIX 回落 zh）"
+},
+    "en": {
+    "settings": "Settings",
+    "edit": "Edit",
+    "readonly": "read-only view",
+    "generated_at": "Generated at",
+    "intro": "Generated locally by {cmd} as a single file; contains no plaintext secrets. Edit config.yaml and the secrets env file to change settings (see env_file_in_use below).",
+    "counts_title": "Catalog & availability",
+    "counts": "<b>{total}</b> engines cataloged, <b class=\"ok\">{routable}</b> currently routable (keys present, deps ready, not circuit-broken/disabled).",
+    "paths_title": "Path truth (first question for support)",
+    "keys_title": "Key status (engines declaring required_env)",
+    "col_engine": "Engine",
+    "col_env": "Environment variable",
+    "integr_title": "Integration snippets",
+    "copy_mcp": "Copy MCP JSON",
+    "copied": "Copied",
+    "manual_copy": "Copy manually:",
+    "col_purpose": "Purpose",
+    "col_command": "Command",
+    "integr_note": "Put the MCP entry in each client's config; command points to the {launcher} launcher, keys are injected at startup, and all clients share one envfile.",
+    "switches_title": "Common switches (current values)",
+    "col_var": "Variable",
+    "col_desc": "Description",
+    "col_value": "Current value",
+    "no_registry": "(Engine registry not loaded; check that config.yaml parses.)",
+    "edit_intro": "After filling in, click \"Export changes JSON\" -> run {apply} in a terminal to write back. This page holds no current plaintext values; the exported JSON contains new plaintext values - delete it after a successful apply.",
+    "edit_keys_title": "Engine keys (masked current + new value + clear)",
+    "col_new": "New value",
+    "col_clear": "Clear",
+    "placeholder_keep": "Leave empty = unchanged",
+    "clear": "Clear",
+    "custom_title": "Custom variables (optional)",
+    "col_action": "Action",
+    "col_name": "Name",
+    "col_value2": "Value",
+    "new_var": "New",
+    "ph_name": "Name",
+    "ph_value": "Value (empty = skip)",
+    "export_btn": "Export changes JSON",
+    "no_changes": "No changes entered",
+    "exported": "Exported {n} change(s); see the dialog to copy",
+    "export_prompt": "Changes JSON (download triggered; copy here too):",
+    "missing": "Missing",
+    "unconfigured_opt": "Not set (optional)",
+    "default_val": "(default)",
+    "add_switch_desc": "Settings page UI language (zh/en/ja/ko/es; empty = system language, C/POSIX falls back to zh)"
+},
+
+    "ja": {
+    "settings": "設定",
+    "edit": "編集",
+    "readonly": "閲覧専用ビュー",
+    "generated_at": "生成日時",
+    "intro": "このページは {cmd} がローカル単一ファイルとして生成します。秘密情報の平文は含まれません。設定変更は config.yaml と秘密 env ファイルを編集してください（下表の env_file_in_use 行を参照）。",
+    "counts_title": "収録と可用性",
+    "counts": "エンジン収録 <b>{total}</b> 件、現在ルーティング可能 <b class=\"ok\">{routable}</b> 件（キー完備・依存解決済み・サーキットブレーカー/無効化なし）。",
+    "paths_title": "パス真相（サポート時の第一確認）",
+    "keys_title": "キー状態（required_env を宣言したエンジン）",
+    "col_engine": "エンジン",
+    "col_env": "環境変数",
+    "integr_title": "統合スニペット",
+    "copy_mcp": "MCP JSON をコピー",
+    "copied": "コピー済み",
+    "manual_copy": "手動コピー：",
+    "col_purpose": "用途",
+    "col_command": "コマンド",
+    "integr_note": "MCP エントリを各クライアント設定に入れてください。command は {launcher} ランチャーを指し、キーは起動時に注入され、全クライアントが同一 envfile を共有します。",
+    "switches_title": "常用スイッチの現在値",
+    "col_var": "変数",
+    "col_desc": "説明",
+    "col_value": "現在値",
+    "no_registry": "（エンジンレジストリを読み込めませんでした。config.yaml が解析可能か確認してください）",
+    "edit_intro": "入力後に「変更 JSON をエクスポート」をクリック → ターミナルで {apply} を実行して書き戻してください。このページに現在の平文値は含まれません。エクスポートした JSON には新しい平文値が含まれます。適用成功後は削除してください。",
+    "edit_keys_title": "エンジンキー（マスク済み現在値 + 新値 + 削除）",
+    "col_new": "新値",
+    "col_clear": "削除",
+    "placeholder_keep": "空欄 = 変更なし",
+    "clear": "削除",
+    "custom_title": "カスタム変数（任意）",
+    "col_action": "アクション",
+    "col_name": "変数名",
+    "col_value2": "値",
+    "new_var": "新規",
+    "ph_name": "変数名",
+    "ph_value": "値（空欄 = スキップ）",
+    "export_btn": "変更 JSON をエクスポート",
+    "no_changes": "変更が入力されていません",
+    "exported": "{n} 件の変更をエクスポートしました。コピー用にダイアログを確認してください",
+    "export_prompt": "変更 JSON（ダウンロード済み。こちらからもコピー可）：",
+    "missing": "未設定",
+    "unconfigured_opt": "未設定（任意）",
+    "default_val": "（デフォルト）",
+    "add_switch_desc": "設定ページの UI 言語（zh/en/ja/ko/es。空欄はシステム言語。C/POSIX は zh にフォールバック）"
+},
+    "ko": {
+    "settings": "설정",
+    "edit": "편집",
+    "readonly": "읽기 전용 뷰",
+    "generated_at": "생성 시각",
+    "intro": "이 페이지는 {cmd}가 로컬 단일 파일로 생성하며 비밀 평문은 포함되지 않습니다. 설정 변경은 config.yaml과 비밀 env 파일을 편집하세요(아래 표의 env_file_in_use 행 참조).",
+    "counts_title": "수록 및 가용성",
+    "counts": "엔진 수록 <b>{total}</b>개, 현재 라우팅 가능 <b class=\"ok\">{routable}</b>개(키 완비·의존성 준비·서킷 브레이커/비활성화 없음).",
+    "paths_title": "경로 실체(지원 문의 시 첫 확인)",
+    "keys_title": "키 상태(required_env를 선언한 엔진)",
+    "col_engine": "엔진",
+    "col_env": "환경 변수",
+    "integr_title": "통합 스니펫",
+    "copy_mcp": "MCP JSON 복사",
+    "copied": "복사됨",
+    "manual_copy": "수동 복사:",
+    "col_purpose": "용도",
+    "col_command": "명령",
+    "integr_note": "MCP 항목을 각 클라이언트 설정에 넣으세요. command는 {launcher} 런처를 가리키며 키는 시작 시 주입되고 모든 클라이언트가 동일한 envfile을 공유합니다.",
+    "switches_title": "자주 쓰는 스위치 현재 값",
+    "col_var": "변수",
+    "col_desc": "설명",
+    "col_value": "현재 값",
+    "no_registry": "(엔진 레지스트리를 읽지 못했습니다. config.yaml이 파싱 가능한지 확인하세요)",
+    "edit_intro": "입력 후 「변경 JSON 내보내기」를 클릭 → 터미널에서 {apply}를 실행해 기록하세요. 이 페이지에는 현재 평문 값이 없습니다. 내보낸 JSON에는 새 평문 값이 포함되므로 적용 성공 후 삭제하세요.",
+    "edit_keys_title": "엔진 키(마스킹된 현재 값 + 새 값 + 지우기)",
+    "col_new": "새 값",
+    "col_clear": "지우기",
+    "placeholder_keep": "비움 = 변경 없음",
+    "clear": "지우기",
+    "custom_title": "사용자 지정 변수(선택)",
+    "col_action": "동작",
+    "col_name": "변수명",
+    "col_value2": "값",
+    "new_var": "신규",
+    "ph_name": "변수명",
+    "ph_value": "값(비움 = 건너뜀)",
+    "export_btn": "변경 JSON 내보내기",
+    "no_changes": "입력된 변경이 없습니다",
+    "exported": "변경 {n}건을 내보냈습니다. 복사하려면 대화상자를 확인하세요",
+    "export_prompt": "변경 JSON(다운로드됨; 여기서도 복사 가능):",
+    "missing": "없음",
+    "unconfigured_opt": "미설정(선택)",
+    "default_val": "(기본값)",
+    "add_switch_desc": "설정 페이지 UI 언어(zh/en/ja/ko/es. 비우면 시스템 언어, C/POSIX는 zh로 폴백)"
+},
+    "es": {
+    "settings": "Ajustes",
+    "edit": "Editar",
+    "readonly": "vista de solo lectura",
+    "generated_at": "Generado el",
+    "intro": "Esta página la genera {cmd} como un único archivo local; no contiene secretos en texto plano. Para cambiar la configuración, edita config.yaml y el archivo env de secretos (consulta la fila env_file_in_use de abajo).",
+    "counts_title": "Catálogo y disponibilidad",
+    "counts": "<b>{total}</b> motores catalogados, <b class=\"ok\">{routable}</b> enrutables actualmente (claves completas, dependencias listas, sin cortocircuito/inhabilitación).",
+    "paths_title": "Verdad de rutas (primera comprobación en soporte)",
+    "keys_title": "Estado de claves (motores que declaran required_env)",
+    "col_engine": "Motor",
+    "col_env": "Variable de entorno",
+    "integr_title": "Fragmentos de integración",
+    "copy_mcp": "Copiar JSON de MCP",
+    "copied": "Copiado",
+    "manual_copy": "Copia manual:",
+    "col_purpose": "Finalidad",
+    "col_command": "Comando",
+    "integr_note": "Pon la entrada MCP en la configuración de cada cliente; command apunta al lanzador {launcher}, las claves se inyectan al iniciar y todos los clientes comparten el mismo envfile.",
+    "switches_title": "Interruptores frecuentes (valores actuales)",
+    "col_var": "Variable",
+    "col_desc": "Descripción",
+    "col_value": "Valor actual",
+    "no_registry": "(No se cargó el registro de motores; comprueba que config.yaml se pueda analizar.)",
+    "edit_intro": "Al terminar, haz clic en «Exportar JSON de cambios» → ejecuta {apply} en una terminal para escribir. Esta página no contiene ningún valor actual en texto plano; el JSON exportado contiene los nuevos valores en texto plano — elimínalo tras aplicar con éxito.",
+    "edit_keys_title": "Claves de motores (valor actual enmascarado + nuevo valor + borrar)",
+    "col_new": "Nuevo valor",
+    "col_clear": "Borrar",
+    "placeholder_keep": "Vacío = sin cambios",
+    "clear": "Borrar",
+    "custom_title": "Variables personalizadas (opcional)",
+    "col_action": "Acción",
+    "col_name": "Nombre",
+    "col_value2": "Valor",
+    "new_var": "Nueva",
+    "ph_name": "Nombre",
+    "ph_value": "Valor (vacío = omitir)",
+    "export_btn": "Exportar JSON de cambios",
+    "no_changes": "No has introducido cambios",
+    "exported": "Se exportaron {n} cambio(s); consulta el diálogo para copiar",
+    "export_prompt": "JSON de cambios (descarga iniciada; también puedes copiar aquí):",
+    "missing": "Falta",
+    "unconfigured_opt": "Sin configurar (opcional)",
+    "default_val": "(predeterminado)",
+    "add_switch_desc": "Idioma de la interfaz de ajustes (zh/en/ja/ko/es; vacío = idioma del sistema, C/POSIX vuelve a zh)"
+},
+}
+
+
+
+_SWITCH_DESCS: dict[str, dict[str, str]] = {
+    "zh": {
+        "ARGO_USAGE_LOG": "使用日志总账（stats / badcase 账本的数据源）",
+        "ARGO_ADAPTIVE_GRACE": "对冲宽限窗自适应收窄（0 关闭，回固定窗）",
+        "ARGO_FETCH_MOBILE": "移动 UA 分流（0 关闭）",
+        "ARGO_ROUTE_CACHE": "路由决策缓存",
+        "ARGO_NO_CACHE": "禁用全部结果缓存（调试用）",
+        "ARGO_FETCH_DEADLINE_S": "单次 fetch 总耗时上限（秒，0 关闭）",
+        "ARGO_UI_LANG": "设置页界面语言（zh/en/ja/ko/es；留空按系统语言，C/POSIX 回落 zh）",
+    },
+    "en": {
+        "ARGO_USAGE_LOG": "Usage log ledger (data source for stats / badcase)",
+        "ARGO_ADAPTIVE_GRACE": "Adaptive hedge-grace narrowing (0 = off, fixed window)",
+        "ARGO_FETCH_MOBILE": "Mobile UA split (0 = off)",
+        "ARGO_ROUTE_CACHE": "Routing decision cache",
+        "ARGO_NO_CACHE": "Disable all result caches (debug)",
+        "ARGO_FETCH_DEADLINE_S": "Per-fetch total deadline in seconds (0 = off)",
+        "ARGO_UI_LANG": "Settings UI language (zh/en/ja/ko/es; empty = system language, C/POSIX falls back to zh)",
+    },
+    "ja": {
+        "ARGO_USAGE_LOG": "使用ログ台帳（stats / badcase のデータ源）",
+        "ARGO_ADAPTIVE_GRACE": "ヘッジ猶予窓の適応的狭窄（0 = オフ、固定窓）",
+        "ARGO_FETCH_MOBILE": "モバイル UA 分岐（0 = オフ）",
+        "ARGO_ROUTE_CACHE": "ルーティング決定キャッシュ",
+        "ARGO_NO_CACHE": "全結果キャッシュ無効化（デバッグ用）",
+        "ARGO_FETCH_DEADLINE_S": "fetch 1 回あたりの総上限（秒、0 = オフ）",
+        "ARGO_UI_LANG": "設定ページ UI 言語（zh/en/ja/ko/es。空欄はシステム言語。C/POSIX は zh にフォールバック）",
+    },
+    "ko": {
+        "ARGO_USAGE_LOG": "사용 로그 원장(stats / badcase 데이터 소스)",
+        "ARGO_ADAPTIVE_GRACE": "헤지 유예 창 적응형 축소(0 = 끔, 고정 창)",
+        "ARGO_FETCH_MOBILE": "모바일 UA 분기(0 = 끔)",
+        "ARGO_ROUTE_CACHE": "라우팅 결정 캐시",
+        "ARGO_NO_CACHE": "모든 결과 캐시 비활성화(디버그용)",
+        "ARGO_FETCH_DEADLINE_S": "fetch 1회 총 시간 상한(초, 0 = 끔)",
+        "ARGO_UI_LANG": "설정 페이지 UI 언어(zh/en/ja/ko/es. 비우면 시스템 언어, C/POSIX는 zh로 폴백)",
+    },
+    "es": {
+        "ARGO_USAGE_LOG": "Libro de registro de uso (fuente de datos de stats / badcase)",
+        "ARGO_ADAPTIVE_GRACE": "Estrechamiento adaptativo de la ventana de gracia (0 = desactivado, ventana fija)",
+        "ARGO_FETCH_MOBILE": "Desvío por UA móvil (0 = desactivado)",
+        "ARGO_ROUTE_CACHE": "Caché de decisiones de enrutamiento",
+        "ARGO_NO_CACHE": "Desactivar todas las cachés de resultados (depuración)",
+        "ARGO_FETCH_DEADLINE_S": "Límite total por fetch en segundos (0 = desactivado)",
+        "ARGO_UI_LANG": "Idioma de la interfaz de ajustes (zh/en/ja/ko/es; vacío = idioma del sistema, C/POSIX vuelve a zh)",
+    },
+}
+_CLI_LABELS: dict[str, dict[str, str]] = {
+    "zh": {"搜索": "搜索", "抓正文": "抓正文", "公众号文章": "公众号文章", "本设置页": "本设置页"},
+    "en": {"搜索": "Search", "抓正文": "Fetch body", "公众号文章": "WeChat article", "本设置页": "This settings page"},
+    "ja": {"搜索": "検索", "抓正文": "本文取得", "公众号文章": "WeChat 記事", "本设置页": "この設定ページ"},
+    "ko": {"搜索": "검색", "抓正文": "본문 가져오기", "公众号文章": "WeChat 기사", "本设置页": "이 설정 페이지"},
+    "es": {"搜索": "Buscar", "抓正文": "Obtener texto", "公众号文章": "Artículo de WeChat", "本设置页": "Esta página de ajustes"},
+}
+
+
+def _switch_desc(s: dict[str, Any], strings: dict[str, str], lang_code: str) -> str:
+    table = _SWITCH_DESCS.get(lang_code) or {}
+    return table.get(s["name"], s["desc"])
+
+
+def _normalize_lang(raw: str) -> str | None:
+    """把 zh_CN.UTF-8 / en-US / ja_JP / ko_KR / es_ES 等归一到支持键。"""
+    s = (raw or "").strip().lower().replace("-", "_")
+    if not s or s in ("c", "posix"):
+        return None
+    primary = s.split("_", 1)[0].split(".", 1)[0]
+    if primary in ("zh", "cn"):
+        return "zh"
+    return primary if primary in _SUPPORTED_LANGS else None
+
+
+def resolve_ui_lang() -> str:
+    """设置页语言：ARGO_UI_LANG > ui-lang.txt > 系统语言 > zh。"""
+    env_lang = _normalize_lang(os.environ.get("ARGO_UI_LANG", ""))
+    if env_lang:
+        return env_lang
+    try:
+        lang_file = argo_paths.state_path("ui-lang.txt")
+        file_lang = _normalize_lang(lang_file.read_text(encoding="utf-8").strip())
+        if file_lang:
+            return file_lang
+    except (OSError, UnicodeDecodeError):
+        pass
+    for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        sys_lang = _normalize_lang(os.environ.get(var, ""))
+        if sys_lang:
+            return sys_lang
+    try:
+        import locale as _locale
+
+        sys_lang = _normalize_lang(_locale.getlocale()[0] or "")
+        if sys_lang:
+            return sys_lang
+    except (ValueError, TypeError):
+        pass
+    return "zh"
+
+
+def _strings(lang: str) -> dict[str, str]:
+    return _UI_STRINGS.get(lang) or _UI_STRINGS["zh"]
+
+
 # 常用开关的展示清单（名 → 一句话说明）。只列有行为语义的，凑数的不进。
 _KNOWN_SWITCHES = [
     ("ARGO_USAGE_LOG", "使用日志总账（stats / badcase 账本的数据源）"),
@@ -48,6 +394,7 @@ _KNOWN_SWITCHES = [
     ("ARGO_ROUTE_CACHE", "路由决策缓存"),
     ("ARGO_NO_CACHE", "禁用全部结果缓存（调试用）"),
     ("ARGO_FETCH_DEADLINE_S", "单次 fetch 总耗时上限（秒，0 关闭）"),
+    ("ARGO_UI_LANG", "设置页界面语言（zh/en/ja/ko/es；留空按系统语言，C/POSIX 回落 zh）"),
 ]
 
 # 核心全局与管线服务凭据（非单个引擎独占）
@@ -105,9 +452,12 @@ def _effective_env(key: str) -> str:
         return os.environ.get(key) or ""
 
 
-def collect() -> dict[str, Any]:
+def collect(lang: str | None = None) -> dict[str, Any]:
     """汇总设置页数据。任何一块失败都降级为占位说明，不拖垮整页。"""
+    ui_lang = lang if lang in _SUPPORTED_LANGS else resolve_ui_lang()
     data: dict[str, Any] = {
+        "lang": ui_lang,
+        "strings": _strings(ui_lang),
         "version": _version(),
         "generated_at": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"),
         "paths": {},
@@ -196,7 +546,7 @@ def collect() -> dict[str, Any]:
 
     data["switches"] = [
         {"name": name, "desc": desc,
-         "value": _effective_env(name) or "（默认）"}
+         "value": _effective_env(name) or "__DEFAULT__"}
         for name, desc in _KNOWN_SWITCHES
     ]
     try:
@@ -225,23 +575,35 @@ _CSS = """
 """
 
 
+def _status_text(status: str, strings: dict[str, str]) -> str:
+    """状态文案本地化：collect 产出的三类中文状态在此翻译。"""
+    if status == "缺失":
+        return strings.get("missing", status)
+    if status == "未配置(可选)":
+        return strings.get("unconfigured_opt", status)
+    if status == "__DEFAULT__":
+        return strings.get("default_val", status)
+    return status
+
+
 def render_html(data: dict[str, Any]) -> str:
     """渲染单文件 HTML。所有动态值经 html.escape；本函数是唯一的拼接口。"""
+    strings = data.get("strings") or _strings(data.get("lang") or resolve_ui_lang())
+    lang_code = data.get("lang") or "zh"
     e = html.escape
     key_rows = "".join(
         "<tr><td>{eng}</td><td>{envs}</td></tr>".format(
             eng=e(r["engine"]),
             envs="、".join(
-                f"<code>{e(v['name'])}</code> {e(v['status'])}"
+                f"<code>{e(v['name'])}</code> {e(_status_text(v['status'], strings))}"
                 for v in r["envs"]))
         for r in data.get("key_rows", []))
     if not key_rows:
-        key_rows = ('<tr><td colspan="2">（未读到引擎注册表，'
-                    "请检查 config.yaml 是否可解析）</td></tr>")
+        key_rows = f'<tr><td colspan="2">{e(strings["no_registry"])}</td></tr>'
 
     switches = "".join(
         f"<tr><td><code>{e(s['name'])}</code></td>"
-        f"<td>{e(s['desc'])}</td><td>{e(s['value'])}</td></tr>"
+        f"<td>{e(_switch_desc(s, strings, lang_code))}</td><td>{e(_status_text(s['value'], strings))}</td></tr>"
         for s in data.get("switches", []))
 
     mcp_json = json.dumps({
@@ -250,8 +612,9 @@ def render_html(data: dict[str, Any]) -> str:
             "args": [],
             "env": {"PYTHONIOENCODING": "utf-8"},
         }}}, ensure_ascii=False, indent=2)
+    _cli_labels = _CLI_LABELS.get(lang_code) or {}
     cli_rows = "".join(
-        f"<tr><td>{e(label)}</td><td><code>{e(cmd)}</code></td></tr>"
+        f"<tr><td>{e(_cli_labels.get(label, label))}</td><td><code>{e(cmd)}</code></td></tr>"
         for label, cmd in _CLI_EXAMPLES)
 
     paths = data.get("paths") or {}
@@ -260,42 +623,38 @@ def render_html(data: dict[str, Any]) -> str:
         for k, v in sorted(paths.items()))
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<title>Argo 设置 · {e(data.get('version', ''))}</title>
+<html lang="{_LANG_HTML.get(lang_code, 'zh-CN')}"><head><meta charset="utf-8">
+<title>Argo {e(strings['settings'])} · {e(data.get('version', ''))}</title>
 <style>{_CSS}</style></head><body>
-<h1>Argo 设置 <span class="muted">v{e(data.get('version', ''))} · 只读透视 ·
-生成于 {e(data.get('generated_at', ''))}</span></h1>
-<p class="muted">本页由 <code>argo settings</code> 生成本地单文件，不含任何密钥明文；
-修改配置请编辑 config.yaml 与密钥 env 文件（见下表 env_file_in_use 行）。</p>
+<h1>Argo {e(strings['settings'])} <span class="muted">v{e(data.get('version', ''))} · {e(strings['readonly'])} ·
+{e(strings['generated_at'])} {e(data.get('generated_at', ''))}</span></h1>
+<p class="muted">{e(strings['intro'].format(cmd='argo settings'))}</p>
 
-<h2>收录与可用</h2>
-<p>引擎收录 <b>{data.get('engine_counts', {}).get('total', 0)}</b> 个，
-当前可路由 <b class="ok">{data.get('engine_counts', {}).get('routable', 0)}</b> 个
-（密钥齐全、依赖就位、未被熔断/禁用）。</p>
+<h2>{e(strings['counts_title'])}</h2>
+<p>{strings['counts'].format(total=data.get('engine_counts', {}).get('total', 0), routable=data.get('engine_counts', {}).get('routable', 0))}</p>
 
-<h2>路径真相（支持类问题的第一问）</h2>
+<h2>{e(strings['paths_title'])}</h2>
 <table>{path_rows}</table>
 
-<h2>密钥状态（声明了 required_env 的引擎）</h2>
-<table><tr><th>引擎</th><th>环境变量</th></tr>{key_rows}</table>
+<h2>{e(strings['keys_title'])}</h2>
+<table><tr><th>{e(strings['col_engine'])}</th><th>{e(strings['col_env'])}</th></tr>{key_rows}</table>
 
-<h2>接入片段</h2>
-<p><button class="btn" onclick="cp(this)">复制 MCP JSON</button></p>
+<h2>{e(strings['integr_title'])}</h2>
+<p><button class="btn" onclick="cp(this)">{e(strings['copy_mcp'])}</button></p>
 <pre id="mcpjson" style="display:none">{e(mcp_json)}</pre>
-<table><tr><th>用途</th><th>命令</th></tr>{cli_rows}</table>
-<p class="muted">MCP entry 放进各客户端配置即可；command 指向
-<code>mcp_launch.sh</code> 启动器，密钥在启动时注入，多客户端共享同一份 envfile。</p>
+<table><tr><th>{e(strings['col_purpose'])}</th><th>{e(strings['col_command'])}</th></tr>{cli_rows}</table>
+<p class="muted">{e(strings['integr_note'].format(launcher='mcp_launch.sh'))}</p>
 
-<h2>常用开关现值</h2>
-<table><tr><th>变量</th><th>说明</th><th>现值</th></tr>{switches}</table>
+<h2>{e(strings['switches_title'])}</h2>
+<table><tr><th>{e(strings['col_var'])}</th><th>{e(strings['col_desc'])}</th><th>{e(strings['col_value'])}</th></tr>{switches}</table>
 
 <script>
 function cp(btn){{
   var t=document.getElementById('mcpjson').textContent;
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject())
-   .then(function(){{btn.textContent='已复制';}})
-   .catch(function(){{window.prompt('手动复制：',t);}});
-  setTimeout(function(){{btn.textContent='复制 MCP JSON';}},1500);
+   .then(function(){{btn.textContent={strings['copied']!r};}})
+   .catch(function(){{window.prompt({strings['manual_copy']!r},t);}});
+  setTimeout(function(){{btn.textContent={strings['copy_mcp']!r};}},1500);
 }}
 </script>
 </body></html>"""
@@ -306,52 +665,52 @@ def render_edit_html(data: dict[str, Any]) -> str:
     「掩码现值 + 新值输入 + 清除勾选」，页内导出变更 JSON 交给
     `argo settings apply` 写回——写回通道仍只有 env_store 一条，页面自身
     无服务、无鉴权、不携带任何现值明文。"""
+    strings = data.get("strings") or _strings(data.get("lang") or resolve_ui_lang())
+    lang_code = data.get("lang") or "zh"
     e = html.escape
     form_rows = "".join(
         "<tr><td>{eng}</td><td><code>{var}</code> {st}</td>"
         "<td><input type=\"password\" data-env=\"{var}\" "
-        "placeholder=\"留空 = 不改动\"></td>"
+        "placeholder=\"{ph}\"></td>"
         "<td>{unset_box}</td></tr>".format(
             eng=e(r["engine"]),
-            var=e(v["name"]), st=e(v["status"]),
+            var=e(v["name"]), st=e(_status_text(v["status"], strings)),
+            ph=e(strings["placeholder_keep"]),
             unset_box=(f'<label><input type="checkbox" data-unset="{e(v["name"])}">'
-                       "清除</label>" if "已配置" in v["status"] else ""))
+                       f"{e(strings['clear'])}</label>" if ("已配置" in v["status"] or v["status"] not in (strings.get("missing", "缺失"), "缺失")) else ""))
         for r in data.get("key_rows", []) for v in r["envs"])
     if not form_rows:
-        form_rows = ('<tr><td colspan="4">（未读到引擎注册表，'
-                     "请检查 config.yaml 是否可解析）</td></tr>")
+        form_rows = f'<tr><td colspan="4">{e(strings["no_registry"])}</td></tr>'
 
     # 自定义新增变量行：不在 required_env 清单里的键也能加（预留 3 行）
     new_rows = "".join(
-        f'<tr><td>新增</td>'
-        f'<td><input type="text" data-newname placeholder="变量名"></td>'
-        f'<td><input type="password" data-newvalue placeholder="值（留空 = 跳过）"></td>'
+        f'<tr><td>{e(strings["new_var"])}</td>'
+        f'<td><input type="text" data-newname placeholder="{e(strings["ph_name"])}"></td>'
+        f'<td><input type="password" data-newvalue placeholder="{e(strings["ph_value"])}"></td>'
         f'<td></td></tr>'
         for _ in range(3))
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<title>Argo 设置 · 编辑 · {e(data.get('version', ''))}</title>
+<html lang="{_LANG_HTML.get(lang_code, 'zh-CN')}"><head><meta charset="utf-8">
+<title>Argo {e(strings['settings'])} · {e(strings['edit'])} · {e(data.get('version', ''))}</title>
 <style>{_CSS}</style></head><body>
-<h1>Argo 设置 · 编辑 <span class="muted">v{e(data.get('version', ''))} ·
-生成于 {e(data.get('generated_at', ''))}</span></h1>
-<p class="muted">填完点「导出变更 JSON」→ 终端执行
-<code>argo settings apply 变更.json</code> 写回。本页不含任何现值明文；
-导出的 JSON 含新值明文，apply 成功后请删除该文件。</p>
+<h1>Argo {e(strings['settings'])} · {e(strings['edit'])} <span class="muted">v{e(data.get('version', ''))} ·
+{e(strings['generated_at'])} {e(data.get('generated_at', ''))}</span></h1>
+<p class="muted">{e(strings['edit_intro'].format(apply='argo settings apply'))}</p>
 
-<h2>引擎密钥（掩码现值 + 新值 + 清除）</h2>
+<h2>{e(strings['edit_keys_title'])}</h2>
 <table>
-<tr><th>引擎</th><th>变量</th><th>新值</th><th>清除</th></tr>
+<tr><th>{e(strings['col_engine'])}</th><th>{e(strings['col_var'])}</th><th>{e(strings['col_new'])}</th><th>{e(strings['col_clear'])}</th></tr>
 {form_rows}
 </table>
 
-<h2>自定义变量（可选）</h2>
+<h2>{e(strings['custom_title'])}</h2>
 <table>
-<tr><th>动作</th><th>变量名</th><th>值</th><th></th></tr>
+<tr><th>{e(strings['col_action'])}</th><th>{e(strings['col_name'])}</th><th>{e(strings['col_value2'])}</th><th></th></tr>
 {new_rows}
 </table>
 
-<p><button class="btn" onclick="exportChanges()">导出变更 JSON</button>
+<p><button class="btn" onclick="exportChanges()">{e(strings['export_btn'])}</button>
 <span class="muted" id="summary"></span></p>
 
 <script>
@@ -370,7 +729,7 @@ function exportChanges(){{
     if (name && val) {{ out.sets[name] = val; n++; }}
   }});
   if (!n) {{ document.getElementById('summary').textContent =
-    '没有填写任何变更'; return; }}
+    {strings['no_changes']!r}; return; }}
   var s = JSON.stringify(out, null, 2);
   var blob = new Blob([s], {{type: 'application/json'}});
   var a = document.createElement('a');
@@ -378,8 +737,8 @@ function exportChanges(){{
   a.download = 'argo-settings-changes.json';
   a.click();
   document.getElementById('summary').textContent =
-    '已导出 ' + n + ' 项变更；复制备用见弹窗';
-  window.prompt('变更 JSON（已触发下载，也可复制）：', s);
+    {strings['exported'].replace('{n}', '')!r} + n + {strings['exported'].split('{n}')[1]!r};
+  window.prompt({strings['export_prompt']!r}, s);
 }}
 </script>
 </body></html>"""
@@ -387,7 +746,7 @@ function exportChanges(){{
 
 def _run_page(args) -> int:
     """默认行为：生成设置页（--edit 为编辑表单版，其余只读透视）。"""
-    data = collect()
+    data = collect(lang=getattr(args, "lang", None))
     page = render_edit_html(data) if args.edit else render_html(data)
 
     if args.out:
@@ -534,6 +893,9 @@ def main() -> int:
                     help="只生成不打开浏览器")
     ap.add_argument("--edit", action="store_true",
                     help="生成编辑表单页（导出变更 JSON 后用 apply 写回）")
+    ap.add_argument("--lang", default=None, choices=list(_SUPPORTED_LANGS),
+                    help="设置页语言（zh/en/ja/ko/es；缺省按 ARGO_UI_LANG / "
+                         "ui-lang.txt / 系统语言解析）")
     sub = ap.add_subparsers(dest="cmd")
 
     sub.add_parser("list", help="纯文本透视：密钥状态 + 开关现值（不生成页面）")

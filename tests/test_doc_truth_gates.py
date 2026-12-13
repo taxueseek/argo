@@ -93,3 +93,38 @@ def test_subskill_versions_match_repo():
             f"{skill_md.relative_to(ROOT)} 正文残留历史版本字符串 {bad}，"
             f"应统一为 v{ver} 或删去版本号"
         )
+
+
+def test_settings_ui_lang_resolution_and_render():
+    """设置页语言：优先级 env > 文件 > 系统 > zh，五语渲染无中文泄漏（2026-12-13）。"""
+    import os
+
+    import settings_page as sp
+
+    # 归一化
+    assert sp._normalize_lang("en_US.UTF-8") == "en"
+    assert sp._normalize_lang("ja-JP") == "ja"
+    assert sp._normalize_lang("C") is None
+    assert sp._normalize_lang("fr_FR") is None
+
+    data = sp.collect()
+    for lang in ("en", "ja", "ko", "es"):
+        d2 = dict(data)
+        d2["lang"] = lang
+        d2["strings"] = sp._strings(lang)
+        page = sp.render_html(d2)
+        assert f'lang="{sp._LANG_HTML[lang]}"' in page
+        assert sp._strings(lang)["settings"] in page
+        assert "本设置页" not in page
+        assert "使用日志总账" not in page
+
+    # 默认（本测试进程 LANG 未设为支持语言时）必须回落 zh，保持历史行为
+    saved = {k: os.environ.pop(k, None) for k in ("ARGO_UI_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG")}
+    try:
+        assert sp.resolve_ui_lang() == "zh"
+        os.environ["ARGO_UI_LANG"] = "en-US"
+        assert sp.resolve_ui_lang() == "en"
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v

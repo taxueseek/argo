@@ -33,7 +33,7 @@
 | `argo cite` | DOI 引用条目（四格式） |
 | `argo mcp` | 多客户端 MCP 注入/诊断/还原 |
 | `argo paths` | 路径自省与状态目录自检 |
-| `argo settings` | 本地设置页 + 配置写回（页面/`list` 看透视；`--edit` 表单页导出变更 JSON → `apply` 写回；`set` 值走 stdin 不进 history、`unset` 清除含裸名行） |
+| `argo settings` | 本地设置页 + 配置写回（页面/`list` 看透视；`--edit` 表单页导出变更 JSON → `apply` 写回；`--lang zh\|en\|ja\|ko\|es` 指定页面语言，缺省按 `ARGO_UI_LANG`/`ui-lang.txt`/系统语言解析，C/POSIX 回落中文；`set` 值走 stdin 不进 history、`unset` 清除含裸名行） |
 | `argo ui` | `argo settings` 的同义别名（issue #44 承诺的唤起词） |
 | `argo daemon` | 常驻进程管理（search 自动走 UDS 快路径，见「argo daemon」节） |
 | `argo stats` | 使用日志与反馈状态（本地使用日志只读出口）；`argo stats router-shadow` 单看新旧选源顺序的影子对比汇总 |

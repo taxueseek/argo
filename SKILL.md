@@ -43,6 +43,13 @@ python3 scripts/research.py "complex question" --json  # Evidence pack (query ex
 
 By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Industry/multi-track work uses `argo-wide-research` (`--preset industry`); single-track work uses `argo research` (read `references/research-protocol.md` first). Archive conclusions with `argo note study|explore|list`.
 
+**Images**: web images route via `search` (`image_search` domain); local assets via `argo local-image` (off by default, `ARGO_LOCAL_IMAGE=1`); reverse image via `argo search "<url>" --engine saucenao|animetrace|google_lens|tracemoe` (off auto-routing).
+
+## Multilingual Rules
+
+- **Routing**: search across languages by topic and primary-source geography instead of defaulting to one language (regional news, filings, docs, and scholarship in their native language alongside global sources).
+- **Output**: reply in the user's language unless asked otherwise, preserving original titles, key quotes, and primary URLs.
+
 ## Core Commands
 
 ### search — Unified Search
