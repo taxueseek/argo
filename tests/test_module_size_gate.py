@@ -47,7 +47,7 @@ HARD_LIMIT = 1000
 # `git log -p -- tests/test_module_size_gate.py` 查，不再堆在这里
 #（2026-11-08 前说明文字两周从 10.6k 字涨到 14.3k 字，清单本身成了流水账）。
 GRANDFATHERED: dict[str, tuple[int, str]] = {
-    "scripts/engines_builders_cn.py": (1010, "中文源构建器（瘦身收紧）"),
+    "scripts/engines_builders_cn.py": (978, "中文源构建器（瘦身收紧；2026-12-13 删除未登记的知乎构建器副本 32 行）"),
     "scripts/fetch_v3.py": (1144, "抓取降级链集中编排；2026-12-13 方案二收口声明式 LaneSpec 表与车道规划器，净减 8 行"),
 }
 

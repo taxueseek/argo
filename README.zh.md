@@ -74,7 +74,7 @@
   ```
 - **DeepSeek Harness（DSH）插件**：
   ```bash
-  dsh plugin --profile web add argo-search
+  dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"
   ```
 
 <details>

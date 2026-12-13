@@ -144,10 +144,11 @@ def main():
         import logging
         logging.disable(logging.WARNING)
     if args.list_engines:
+        # 与 mcp_handlers._ok 同口径 fail-closed：脱敏不可用时拒绝输出（2026-12-13）
         try:
             from secret_guard import redact_data as _redact
-        except Exception:
-            def _redact(x): return x
+        except Exception as _e:
+            raise RuntimeError("secret_guard 不可用：拒绝输出未经脱敏的引擎清单") from _e
         def _emit_json(obj: Any) -> None: print(dumps(_redact(obj)))
         def _emit_text(text: str) -> None: print(_redact(text))
         _wanted = None
@@ -318,11 +319,14 @@ def main():
             _w = (f"--domain/--sub_domain 不参与选源：本次实际调用的引擎 {_used[:3]} " "均不消费该参数，它只隔离了引擎级缓存键；要对单引擎下推垂直域请" "显式 --engine anysearch")
             results.setdefault("warnings", [])
             if _w not in results["warnings"]: results["warnings"].append(_w)
+    # 与 mcp_handlers._ok 同口径 fail-closed：脱敏失败丢弃未脱敏结果（2026-12-13）
     try:
         from secret_guard import redact_data
         results = redact_data(results)
-    except Exception:
-        pass
+    except Exception as _redact_err:
+        sys.stderr.write(f"[search] 输出脱敏失败，已丢弃未脱敏结果：{type(_redact_err).__name__}: {_redact_err}\n")
+        _err_entry = {"engine": "search_cli", "error": f"output redaction failed: {type(_redact_err).__name__}"}
+        results = {"query": results.get("query", ""), "count": 0, "results": [], "outcome": "error", "errors": [_err_entry], "status": "error"}
     if args.yaml_output or args.json_output:
         public = {k: v for k, v in results.items() if not k.startswith("_")}
         from cli_io import stdout_is_tty

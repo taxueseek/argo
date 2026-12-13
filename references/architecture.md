@@ -1,12 +1,12 @@
-# Argo 架构与原理（v2.8.0 + traceability v2.3）
+# Argo 架构与原理（v2.26.0）
 
 ## 文件结构
 
 ```
 argo/
 ├── SKILL.md              # 技能注册文档（路由壳，本文件指回）
-├── config.yaml           # 路由规则（cache / domains / execution / output / semantic_evidence / network）
-│                         # engines: {} 保留空键仅为兼容顶层键读取；2059 行
+├── config.yaml           # 路由规则（cache / general_fallback / domains / execution / semantic_evidence / network）
+│                         # engines: {} 保留空键仅为兼容顶层键读取；2325 行（以 wc -l 为准）
 ├── engines/specs/        # 引擎声明目录（每引擎一文件，唯一声明源，清单见 docs/ENGINE_CATALOG.md）
 │                         # config.py 运行时从这里加载，不再合并第二处
 ├── backends/             # 注册表派生（sync_backends.py 从引擎声明生成，勿手改）
@@ -28,7 +28,7 @@ argo/
 │   ├── router_select.py  # 选源代数（SourceView → 硬门禁 → 效用 → 家族 MMR；默认影子）
 │   ├── stop_control.py   # 停止/继续判据唯一决策表（搜索/研究/爬取共用原因词表）
 │   ├── tfidf_router.py   # TF-IDF 语义路由
-│   ├── engine_families.py # 能力族分类（16 族，MECE）
+│   ├── engine_families.py # 能力族分类（25 族，MECE；以 FAMILY_LABELS 为准）
 │   ├── engines.py        # 引擎适配层（_BUILDERS）
 │   ├── cache.py          # 双层缓存（L1 LRU + L2 SQLite + gzip）
 │   ├── adaptive.py       # 自适应学习（success×latency×cost×终榜边际贡献；(domain, lang) 桶 = 健康度收缩 × 场景召回率）
@@ -49,7 +49,7 @@ argo/
 │   ├── local-search/     # 本地引擎聚合
 │   ├── local-seek/       # 本机文件搜索
 │   └── ego-search/       # 登录态专业搜索
-├── docs/                 # 发布说明（只保留 v2.8.0）+ 指南
+├── docs/                 # 发布说明（RELEASE_NOTES_v*.md 按版留存）+ 指南
 ├── references/           # 本目录：引擎全景 / 详细用法 / 架构
 └── tests/
 ```

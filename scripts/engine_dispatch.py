@@ -11,6 +11,7 @@ from query_signals import (cumulative_sufficient, query_coverage_ok)
 from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classify_error_status, is_retryable_failure, record_attempts)
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
 from search_outcome import make_error_outcome, normalize_engine_rows
+from engine_budget import propagate as _budget_propagate
 import engine_states as _s
 _CONTRIBUTING_STATUS = _s.CONTRIBUTING_OUTCOMES
 _BREAKER_FAIL_KIND = dict(_s.OUTCOME_TO_BREAKER_KIND)
@@ -233,6 +234,10 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     budget_s = {"fast": fast_budget_s, "auto": auto_budget_s, "budget": auto_budget_s}.get(mode)
     if budget_s is None and mode == "deep" and deep_budget_s: budget_s = deep_budget_s
     _deadline = _budget_base + (budget_s if budget_s is not None else float("inf")); early_min = decision.get("early_stop_min_results"); no_early = bool(decision.get("no_early_stop", False))
+    # 把调度总截止时间同步进线程本地预算：工作线程经 propagate 继承后，
+    # engines.search 内的 bind_budget 只会收紧不重置，退避睡眠与请求超时
+    # 夹到调度剩余时间（此前每次尝试从零起算，墙钟可超过总量预算）。
+    _sched_deadline_mono = (_budget_base + budget_s) if (budget_s is not None and t0_mono is not None) else None
     def _cumulative_stop(eng: str, goods: list[dict[str, Any]]) -> bool: return (not no_early) and cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query)
     def _daemon_start(eng: str, done_evt: threading.Event | None = None):
         holder: dict[str, Any] = {"t0": _now()}
@@ -244,7 +249,19 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 outcome = classify_outcome(eng, normalized["errors"], 0); outcome["errors"] = normalized["errors"]; holder["r"] = (eng, normalized["items"], outcome, 0)
             finally:
                 if done_evt is not None: done_evt.set()
-        t = threading.Thread(target=_work, daemon=True); t.start(); return holder, t
+        _target = _work
+        if _sched_deadline_mono is not None:
+            from engine_budget import bind_budget as _bind_sched
+            def _work_bounded() -> None:
+                _remain_s = _sched_deadline_mono - time.monotonic()
+                if _remain_s > 0: _bind_sched(_remain_s).__enter__()
+                try: _work()
+                finally:
+                    if _remain_s > 0:
+                        try: _bind_sched(_remain_s).__exit__(None, None, None)
+                        except Exception: pass
+            _target = _budget_propagate(_budget_propagate(_work_bounded))
+        t = threading.Thread(target=_target, daemon=True); t.start(); return holder, t
     def _ingest_holder(holder: dict[str, Any]) -> None:
         r = holder.get("r")
         if r: _ingest(r[0], r[1], r[2], r[3])

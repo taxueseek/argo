@@ -78,7 +78,7 @@ Zero-config works out of the box (API keys are optional). Pick your client:
   ```
 - **DeepSeek Harness (DSH) Plugin**:
   ```bash
-  dsh plugin --profile web add argo-search
+  dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"
   ```
 
 <details>

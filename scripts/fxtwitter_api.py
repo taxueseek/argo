@@ -6,6 +6,11 @@ from typing import Any
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from net_proxy import open_url  # noqa: E402
 from url_safety import check_url  # noqa: E402
+try:
+    from engine_budget import BudgetExhausted as _BudgetExhausted, sleep as _budget_sleep
+except ImportError:  # pragma: no cover - 预算模块缺失时退回裸睡眠
+    _BudgetExhausted = ()  # type: ignore[assignment,misc]
+    _budget_sleep = time.sleep  # type: ignore[assignment]
 DEFAULT_BASES = ("https://api.fxtwitter.com", "https://api.fixupx.com")
 USER_AGENT = "argo-tweet/1.0 (+https://github.com/taxueseek/argo; FxTwitter read-only)"
 _TWEET_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:twitter\.com|x\.com|fxtwitter\.com|fixupx\.com)" r"/(?:i/web/status|[^/\s]+/status)/(\d{1,25})", re.I)
@@ -32,6 +37,8 @@ def http_get(url: str, *, headers: dict[str, str] | None = None, timeout: float 
         try:
             req = urllib.request.Request(url, headers=hdrs)
             with open_url(req, timeout=timeout) as resp: return resp.read(), int(getattr(resp, "status", 200) or 200)
+        except _BudgetExhausted as e:
+            raise FxTwitterError(f"budget exhausted: {e}") from e
         except urllib.error.HTTPError as e:
             last_err = e
             if e.code == 429 and attempt < max_retries:
@@ -39,12 +46,12 @@ def http_get(url: str, *, headers: dict[str, str] | None = None, timeout: float 
                     wait = int(e.headers.get("Retry-After", "5"))
                 except (TypeError, ValueError):
                     wait = 5
-                time.sleep(min(wait, 30)); continue
+                _budget_sleep(min(wait, 30)); continue
             body = e.read() if hasattr(e, "read") else b""
             raise FxTwitterError(f"HTTP {e.code}: {body[:200]!r}", code=e.code, status=str(e.code)) from e
         except (urllib.error.URLError, OSError, TimeoutError) as e:
             last_err = e
-            if attempt < max_retries: time.sleep(2 ** attempt + 0.3); continue
+            if attempt < max_retries: _budget_sleep(2 ** attempt + 0.3); continue
             raise FxTwitterError(f"network: {e}") from e
     raise FxTwitterError(f"failed after retries: {last_err}")
 def _get_json(path: str, *, bases: tuple[str, ...] = DEFAULT_BASES, timeout: float = 15) -> dict[str, Any]:

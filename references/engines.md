@@ -4,7 +4,9 @@
 > `scripts/gen_engine_catalog.py` 从声明生成，有检查防漂移）——本页不重复清单，
 > 只放「清单生成不出来」的东西：语义分工与选源判断。
 >
-> 声明来源：`config.yaml` ＋ `engines/specs/*.yaml`（外置 spec 启动时合并、优先覆盖）。
+> 声明来源：`engines/specs/*.yaml`（每引擎一文件，唯一声明源；2026-11-09 迁移后
+> `config.yaml` 不再放引擎声明，其 `engines: {}` 仅为兼容保留空键；运行时另有用户外置
+> spec 目录与 `config.local.yaml` 两层覆盖，见 `references/operations.md` 工程纪律）。
 > 本机此刻哪些源就绪：`argo search --list-engines --detail`。
 
 ## 一、选源第一原则：先看语义，再看名字
@@ -41,10 +43,18 @@
 
 想强行当关键词搜（用 URL 找相关讨论），加 `--input-kind url-seed`。
 
-## 三、通用保底链的层次（`engine_policy.GENERAL_FREE_FALLBACK`）
+## 三、通用兜底的层次（两份名单，各司其职）
 
-`anysearch` → `local_bing` → `uapi` → `local_baidu` → `firecrawl` → `parallel_free` → `wikipedia`。
-顺序有讲究：通用检索优先，本地零成本引擎居中，百科殿后；
+通用路径实际读配置池 `config.yaml` 的 `general_fallback.engines`
+（`scripts/general_pool.py:configured_general_pool`），只声明入池资格、顺序不是优先级
+（优先级由 `scripts/source_selection.py` 按先验与自适应分排序）：
+`yuanbao`、`tavily_free`、`parallel_free`、`firecrawl`、`anysearch`、`uapi`、
+`local_bing`、`octen`、`deepseek_search`（付费候选，预算内才进池；
+`local_baidu` 与 `wikipedia`、`keenable_free` 故意排除，理由见 `config.yaml` 注释）。
+配置缺失或为空时才回退到代码常量 `engine_policy.GENERAL_FREE_FALLBACK`
+（`octen`、`anysearch`、`local_bing`、`uapi`、`firecrawl`、`parallel_free`、
+`tavily_free`、`keenable_free`、`wikipedia`），常量另被 recovery L3 使用——
+两份名单不要互抄，改池子改 `config.yaml`，改常量改 `engine_policy.py`。
 `firecrawl` 排在自由额度型源（1000 credits/月）**末位**，日常 fast/auto 的 combo 预算
 （2 / 3 个）够不到它，只在 deep / research 无截断时参战，共享免费层不会被烧穿。
 `parallel_free`（2026-09-14 收录）同为末位补位：官方免费 MCP 端点
@@ -52,7 +62,7 @@
 key 缺失/额度耗尽/REST 失败时由它接住，自带 excerpts 长摘录省一次 fetch。
 `duckduckgo` 2026-09-07 移出保底链（实测 45% 错误率 + 11 秒 0 条）；2026-09-26 两引擎（Instant Answer API + local_duckduckgo）随本机可达性门下线：出口对本域 TLS 层阻断，html/api 子域全灭，curl_cffi 三种指纹亦无法穿透，同类项目（ddgs 等）同样处于与该封锁的军备竞赛中，无客户端解法。
 
-## 四、本地零成本引擎（`local_search` 聚合，29 个子引擎声明，27 个默认启用）
+## 四、本地零成本引擎（`local_search` 聚合，30 个子引擎声明，27 个默认启用）
 
 `local_bing` / `local_baidu` / `local_sogou` /
 `local_github` / `local_gitlab` /

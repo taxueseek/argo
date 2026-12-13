@@ -422,7 +422,8 @@ def _load_parse_maps() -> dict:
         from yaml_load import load as _yaml_load
         # YAML，与原实现显式 encoding="utf-8" 等价）
         return _yaml_load(maps_path) or {}
-    except Exception:
+    except Exception as _e:
+        _get_logger().warning("parse_maps.yaml 加载失败（本次按空映射继续，请检查文件）：%s", _e)
         return {}
 def _detect_anti_bot(html: str) -> bool:
     if not html: return True
@@ -613,7 +614,8 @@ def _parse_yaml_output(text: str, engine_name: str, n: int = 10) -> list[dict[st
     try:
         from yaml_load import loads as _yaml_loads
         data = _yaml_loads(text)
-    except Exception:
+    except Exception as _e:
+        _get_logger().warning("%s YAML 输出解析失败（按零结果返回，请检查上游格式漂移）：%s", engine_name, _e)
         return []
     if isinstance(data, dict): items = data.get("results", data.get("items", data.get("data", [])))
     elif isinstance(data, list): items = data

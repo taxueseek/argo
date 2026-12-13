@@ -512,38 +512,6 @@ def _parse_site_filter(query: str) -> tuple[str, str]:
     host = host.split("/", 1)[0].split(":", 1)[0].strip().lower()  # 去路径与端口
     cleaned = (query[: m.start()] + query[m.end():]).strip()
     cleaned = re.sub(r"\s{2,}", " ", cleaned); return (f'host=="{host}"' if host else ""), cleaned
-def _build_zhihu_global_engine(spec: dict[str, Any]) -> Any:
-    timeout = spec.get("timeout", 10)
-    @safe_search
-    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        import urllib.parse as up
-        to = _timeout or timeout; secret = get_env(["ARGO_ZHIHU_ACCESS_SECRET", "ZHIHU_ACCESS_SECRET"])
-        if not secret: return []
-        filter_expr, search_query = _parse_site_filter(query)
-        params: dict[str, Any] = {"Query": search_query or query, "Count": str(min(n, 20)), "SearchDB": "all"}
-        if filter_expr: params["Filter"] = filter_expr
-        url = "https://developer.zhihu.com/api/v1/content/global_search?" + up.urlencode(params)
-        headers = {"Authorization": f"Bearer {secret}", "X-Request-Timestamp": str(int(time.time())), "Content-Type": "application/json", "User-Agent": UA}
-        try:
-            with http_open(urllib.request.Request(url, headers=headers), timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8", "replace"))
-        except urllib.error.HTTPError as e:
-            return make_error_outcome("zhihu_global", f"zhihu_global API HTTP {e.code}", source="zhihu_global")
-        except Exception as e:
-            logger.warning(f"zhihu_global 失败: {e}")
-            return make_error_outcome("zhihu_global", f"zhihu_global {type(e).__name__}: {e}", source="zhihu_global")
-        if data.get("Code") not in (0, None):
-            logger.warning(f"zhihu_global 返回码异常: {data.get('Code')} {data.get('Message')}")
-            return make_error_outcome("zhihu_global", f"zhihu_global Code={data.get('Code')} " f"{str(data.get('Message') or '')[:100]}", source="zhihu_global")
-        items = (data.get("Data") or {}).get("Items") or []; results = []
-        for _rk3, item in enumerate(items[:n]):
-            title = (item.get("Title") or "").strip()
-            if title.endswith(" - 知乎"): title = title[: -len(" - 知乎")].rstrip()
-            url_ = item.get("Url") or ""; snippet = item.get("ContentText") or ""; snippet = re.sub(r"<[^>]+>", "", snippet).strip()
-            if not title and not url_: continue
-            social_meta = {"author": item.get("AuthorName") or "", "content_type": item.get("ContentType") or "", "vote_up": item.get("VoteUpCount") or 0, "comment_count": item.get("CommentCount") or 0, "authority_level": item.get("AuthorityLevel") or "", "edit_time": item.get("EditTime") or 0}
-            results.append({"title": title[:200], "url": url_, "snippet": snippet[:300], "source": "zhihu_global", "score": rank_score(0.7, _rk3), "authority_level": social_meta["authority_level"], "social_meta": social_meta})
-        return results
-    return _engine
 _BOCHA_FRESH_RE = re.compile(r"(本周|本月|最近一周|近一周|近一个月|recent|past\s*(week|month)|last\s*(week|month))", re.I)
 def _bocha_freshness(query: str) -> str:
     if re.search(r"(本周|本月|近一周|近一个月|recent|past\s*(week|month)|last\s*(week|month)|this\s*week)", query or "", re.I): return "oneWeek"
