@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ego-search — argo 通用浏览器搜索与 AI 平台检索（双运行时 + 并发多端 + 任意网站）。"""
 from __future__ import annotations
-import argparse, json, os, subprocess, sys, urllib.parse
+import argparse, concurrent.futures, json, os, subprocess, sys, time, urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -9,7 +9,7 @@ _SCRIPT_DIR, _CORE_SCRIPTS = Path(__file__).resolve().parent, Path(__file__).res
 for _p in (_SCRIPT_DIR, _CORE_SCRIPTS):
     if _p.exists() and str(_p) not in sys.path: sys.path.insert(0, str(_p))
 import merge as merge_mod, pacing, quality, runtime as rt, safety, site_profiles, webbridge_adapter as wb  # noqa: E402
-from serp_spec import BLOCKED_ASSET_URLS, BODY_EXTRACT_TEMPLATE as BODY_EXTRACT_IIFE, SEARCH_URLS, build_body_js as _body_iife, build_serp_js as _serp_iife, decode_redirect_url, list_platforms, resolve_target  # noqa: E402
+from serp_spec import BLOCKED_ASSET_URLS, BODY_EXTRACT_TEMPLATE as BODY_EXTRACT_IIFE, DIRECT_API_SPECS, READY_SELECTORS, SEARCH_URLS, build_body_js as _body_iife, build_serp_js as _serp_iife, decode_redirect_url, direct_api_search, list_platforms, resolve_target  # noqa: E402
 try:
     from query_enhance import normalize_query  # noqa: E402
 except Exception:
@@ -28,9 +28,8 @@ def stamp_login_provenance(payload: dict[str, Any], *, runtime: str | None = Non
     for k, v in LOGIN_PROVENANCE.items(): payload.setdefault(k, v)
     if runtime: payload.setdefault("runtime", runtime); payload.setdefault("source", "webbridge" if runtime == "webbridge" else SOURCE)
     else: payload.setdefault("source", payload.get("source") or SOURCE)
-    payload.setdefault("search_partition", "login"); payload.setdefault("merge_with_public_ok", True)
-    return payload
-def emit_json(payload: dict[str, Any], *, runtime: str | None = None) -> None:
+    payload.setdefault("search_partition", "login"); payload.setdefault("merge_with_public_ok", True); return payload
+def emit_json(payload: dict[str, Any], *, runtime: str | None = None, compact: bool = False) -> None:
     p = stamp_login_provenance(payload, runtime=runtime)
     if p.get("content") is not None or p.get("detail") is not None or p.get("api_url"): p = quality.assess_body(p)
     q_info = p.get("quality") if isinstance(p.get("quality"), dict) else {}
@@ -38,7 +37,8 @@ def emit_json(payload: dict[str, Any], *, runtime: str | None = None) -> None:
     if auth_state in quality.EGO_AUTH_COOLDOWN_STATES and (site_key := p.get("url") or p.get("api_url") or p.get("page_url") or q_info.get("site")):
         try: pacing.record_cooldown(str(site_key), auth_state, seconds=7200 if auth_state == quality.EGO_AUTH_RESTRICTED else pacing.DEFAULT_COOLDOWN_SECONDS, login_url=str(p.get("login_url") or q_info.get("login_url") or ""))
         except (pacing.SlotBusyError, OSError) as exc: log(f"warning: record_cooldown failed ({exc}); result still emitted")
-    print(json.dumps(p, ensure_ascii=False, indent=2))
+    if compact: p = {k: v for k, v in p.items() if v not in (None, "", [], {})}
+    print(json.dumps(p, ensure_ascii=False, separators=(",", ":") if compact else None, indent=None if compact else 2))
 def apply_site_space(args: argparse.Namespace) -> None:
     if (site := getattr(args, "site", None)) and (host := site.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]):
         if getattr(args, "task_space", None) in (None, "ego-search"): args.task_space = f"site:{host}"
@@ -112,8 +112,9 @@ if(cfg.op==="fetch"){
       const ai=await pg.evaluate(()=>{const root=document.querySelector('[class*="answer"],[class*="markdown"],[class*="prose"],article,main,[role="main"]')||document.body,cl=root.cloneNode(true);cl.querySelectorAll('nav,header,footer,aside,script,style,textarea,form').forEach(n=>n.remove());const seen=new Set(),citations=[];root.querySelectorAll('a[href^="http"]').forEach(a=>{if(!seen.has(a.href)&&!a.href.includes(location.hostname)){seen.add(a.href);citations.push({title:(a.innerText||a.title||a.href).trim().slice(0,160),url:a.href,snippet:''});}});return{url:location.href,title:document.title,answer:(cl.innerText||'').replace(/\n{3,}/g,'\n\n').trim().slice(0,12000),citations:citations.slice(0,15)};});
       return{name:t.name,mode:"ai",...ai,results:ai.citations};
     }
-    await sleep(1200);
-    return{name:t.name,mode:"interactive",...(await pg.evaluate(()=>({url:location.href,title:document.title}))),results:JSON.parse(await pg.evaluate(t.serp_js))};
+    await sleep(1200); let results=JSON.parse(await pg.evaluate(t.serp_js));
+    if(!results.length&&t.fallback_ready){const host=new URL(t.url).hostname;await block(pg);await pg.goto("https://www.bing.com/search?q="+encodeURIComponent(`site:${host} ${t.query}`),{waitUntil:"domcontentloaded",timeout:15000});await pg.waitForSelector(t.fallback_ready,{timeout:4000}).catch(()=>{});results=JSON.parse(await pg.evaluate(t.fallback_serp_js||t.serp_js));}
+    return{name:t.name,mode:"interactive",...(await pg.evaluate(()=>({url:location.href,title:document.title}))),results};
   };
   const runs=await Promise.all(cfg.targets.map(async(t,i)=>{
     const pg=pages[i],s0=Date.now();
@@ -136,7 +137,7 @@ if(cfg.op==="fetch"){
   out={runs,details};
 }
 console.log("EGO_RESULT|"+JSON.stringify({...out,elapsed_ms:Date.now()-t0,task_space:task.name,task_id:task.spaceId}));
-await Promise.race([task.finish({keep:cfg.keep_space?"all":[]}),sleep(1500)]).catch(()=>{});"""
+await Promise.race([task.finish({keep:cfg.keep_space?"all":[]}),sleep(350)]).catch(()=>{});"""
 def _exec_ego(cfg: dict[str, Any], timeout: int) -> dict[str, Any]:
     return run_ego(_JS_RUN.replace("%%CFG_JSON%%", json.dumps(cfg, ensure_ascii=False)), timeout)
 def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str) -> tuple[dict[str, Any], str]:
@@ -162,35 +163,55 @@ def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str) ->
 def _run_and_emit(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, post=None) -> None:
     r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label=label)
     if not r.get("ok"): sys.exit(f"错误: {r.get('error')}")
-    p = post(r["payload"]) if post else r["payload"]
-    emit_json(p, runtime=runtime)
+    emit_json(post(r["payload"]) if post else r["payload"], runtime=runtime, compact=bool(getattr(args, "compact", False)))
+def _rrf_merge(runs: list[dict[str, Any]], since: str | None, until: str | None) -> list[dict[str, Any]]:
+    by_url: dict[str, dict[str, Any]] = {}; scores: dict[str, float] = {}
+    for run in runs:
+        items = [{**it, "url": decode_redirect_url(it["url"])} if isinstance(it, dict) and it.get("url") else it for it in (run.get("results") or [])]
+        if since or until: items = wb.filter_window(items, since, until)
+        run["results"] = items; pname = run.get("name")
+        for rank, it in enumerate(items, 1):
+            if not isinstance(it, dict) or not (u := it.get("url")): continue
+            scores[u] = scores.get(u, 0.0) + 1.0 / (60.0 + rank)
+            if u not in by_url: by_url[u] = {**it, **({"platform": pname, "platforms": [pname]} if len(runs) > 1 else {})}
+            elif len(runs) > 1 and pname not in by_url[u]["platforms"]: by_url[u]["platforms"].append(pname)
+    if len(runs) <= 1: return list(by_url.values())
+    ranked = sorted(by_url.items(), key=lambda kv: (-scores[kv[0]], kv[0]))
+    return [{**v, **({"consensus_count": len(v["platforms"])} if len(v.get("platforms", [])) > 1 else {})} for _, v in ranked]
 def _search_ego(args: argparse.Namespace, *, read_n: int = 0) -> dict[str, Any]:
-    queries = [_normalized_query(q) for q in ([args.query] + list(getattr(args, "extra_queries", None) or []))]
+    t0 = time.perf_counter(); queries = [_normalized_query(q) for q in ([args.query] + list(getattr(args, "extra_queries", None) or []))]
     since, until, n = getattr(args, "since", None), getattr(args, "until", None), getattr(args, "n", 8) or 8
     specs = []
     for q_norm in queries:
         for part in [s.strip() for s in (getattr(args, "engine", "bing") or "bing").split(",") if s.strip()]:
-            spec = resolve_target(part, q_norm)
-            url = _require_url(spec["url"], "search")
+            spec = resolve_target(part, q_norm); url = _require_url(spec["url"], "search")
             if tp := wb.time_url_params(spec["name"], since, until): url += ("&" if "?" in url else "?") + urllib.parse.urlencode(tp)
-            specs.append({**spec, "query": q_norm, "url": url, "serp_js": _serp_iife(spec["name"], n)})
-    r = _exec_ego({"op": "search", "task_space": args.task_space, "query": queries[0], "targets": specs, "read_n": read_n, "body_js": _body_iife(30_000), "blocked": BLOCKED_ASSET_URLS, "keep_space": bool(getattr(args, "keep_space", False)), "ai_wait_ms": int(getattr(args, "ai_wait", 18) * 1000)}, args.timeout)
-    if not r.get("ok"): return r
-    p = r["payload"]
-    runs = p.get("runs") or [{"name": specs[0]["name"], "mode": specs[0]["mode"], "url": p.get("url"), "title": p.get("title"), "results": p.get("results") or []}]
-    merged, seen = [], set()
-    for run in runs:
-        items = [{**it, "url": decode_redirect_url(it["url"])} if isinstance(it, dict) and it.get("url") else it for it in (run.get("results") or [])]
-        if since or until: items = wb.filter_window(items, since, until)
-        run["results"] = items
-        for it in items:
-            if isinstance(it, dict) and (u := it.get("url")) and u not in seen:
-                seen.add(u); merged.append({**it, "platform": run.get("name")} if len(runs) > 1 else it)
-    first = runs[0]
-    out: dict[str, Any] = {"query": args.query, "engine": f"ego_browser_{first['name']}" if len(runs) == 1 else "ego_browser_multi", "mode": first.get("mode", "serp") if len(runs) == 1 else "multi", "source": SOURCE, "runtime": "ego", "url": first.get("url"), "page_title": first.get("title"), "results": merged, "count": len(merged), "fetch_method": "browser", "elapsed_ms": p.get("elapsed_ms"), "task_space": p.get("task_space") or args.task_space, "task_id": p.get("task_id"), "space_kept": bool(getattr(args, "keep_space", False))}
+            specs.append({**spec, "query": q_norm, "url": url, "serp_js": _serp_iife(spec["name"], n), **({"fallback_serp_js": _serp_iife("bing", n), "fallback_ready": READY_SELECTORS.get("bing", "")} if spec["mode"] == "interactive" else {})})
+    use_direct = not getattr(args, "no_direct", False) and not getattr(args, "site", None) and read_n == 0 and run_ego.__module__ == __name__
+    direct_specs = [s for s in specs if use_direct and s["name"] in DIRECT_API_SPECS]
+    browser_specs = [s for s in specs if s not in direct_specs]
+    runs_by_idx: dict[int, dict[str, Any]] = {}; fallback_specs: list[tuple[int, dict[str, Any]]] = []; details: list[Any] = []; p: dict[str, Any] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(direct_specs) + 1)) as ex:
+        dfuts = {ex.submit(direct_api_search, s["name"], s["query"], n): (specs.index(s), s) for s in direct_specs}
+        bfut = ex.submit(_exec_ego, {"op": "search", "task_space": args.task_space, "query": queries[0], "targets": browser_specs, "read_n": read_n, "body_js": _body_iife(30_000), "blocked": BLOCKED_ASSET_URLS, "keep_space": bool(getattr(args, "keep_space", False)), "ai_wait_ms": int(getattr(args, "ai_wait", 18) * 1000)}, args.timeout) if browser_specs else None
+        for f, (idx, s) in dfuts.items():
+            if (dr := f.result()) is not None: runs_by_idx[idx] = {**dr, "elapsed_ms": int((time.perf_counter() - t0) * 1000)}
+            else: fallback_specs.append((idx, s))
+        if bfut is not None:
+            r = bfut.result()
+            if not r.get("ok"): return r
+            p = r["payload"]; bruns = p.get("runs") or [{"name": browser_specs[0]["name"], "mode": browser_specs[0]["mode"], "url": p.get("url"), "title": p.get("title"), "results": p.get("results") or []}]
+            for s, br in zip(browser_specs, bruns): runs_by_idx[specs.index(s)] = br
+            details = p.get("details") or []
+    if fallback_specs:
+        r2 = _exec_ego({"op": "search", "task_space": args.task_space, "query": queries[0], "targets": [s for _, s in fallback_specs], "read_n": 0, "body_js": _body_iife(30_000), "blocked": BLOCKED_ASSET_URLS, "keep_space": bool(getattr(args, "keep_space", False)), "ai_wait_ms": int(getattr(args, "ai_wait", 18) * 1000)}, args.timeout)
+        if not r2.get("ok") and not runs_by_idx: return r2
+        for (idx, _), br in zip(fallback_specs, (r2.get("payload") or {}).get("runs") or []): runs_by_idx[idx] = br
+    runs = [runs_by_idx[i] for i in sorted(runs_by_idx)]; merged = _rrf_merge(runs, since, until); first = runs[0]
+    out: dict[str, Any] = {"query": args.query, "engine": f"ego_browser_{first['name']}" if len(runs) == 1 else "ego_browser_multi", "mode": first.get("mode", "serp") if len(runs) == 1 else "multi", "source": SOURCE, "runtime": "ego", "url": first.get("url"), "page_title": first.get("title"), "results": merged, "count": len(merged), "fetch_method": "direct_api" if len(runs) == 1 and first.get("mode") == "direct_api" else "browser", "elapsed_ms": p.get("elapsed_ms") or int((time.perf_counter() - t0) * 1000), "task_space": p.get("task_space") or args.task_space, "task_id": p.get("task_id"), "space_kept": bool(getattr(args, "keep_space", False))}
     if first.get("answer"): out["answer"], out["citations"] = first["answer"], first.get("citations") or []
     if len(runs) > 1: out["platforms"] = runs
-    if details := p.get("details"):
+    if details:
         out["details"] = details
         if read_n == 1: out["detail"] = details[0]
     elif "detail" in p: out["detail"] = p["detail"]
@@ -238,11 +259,9 @@ def cmd_api(args: argparse.Namespace) -> None:
 def _load_state() -> dict[str, Any]:
     try: return d if isinstance(d := json.loads(Path(STATE_PATH).read_text(encoding="utf-8")), dict) else {}
     except (OSError, json.JSONDecodeError): return {}
-def _save_state(enabled: bool) -> None:
-    pacing._atomic_write_json(Path(STATE_PATH), {"enabled": enabled, **({"enabled_at": datetime.now().isoformat(timespec="seconds")} if enabled else {})})
+def _save_state(enabled: bool) -> None: pacing._atomic_write_json(Path(STATE_PATH), {"enabled": enabled, **({"enabled_at": datetime.now().isoformat(timespec="seconds")} if enabled else {})})
 def mode_enabled() -> bool: return bool(_load_state().get("enabled", False))
-def mode_gate_blocked(mode: str) -> str | None:
-    return "专业搜索模式未开启（默认关闭，保障登录态安全）。请先运行: python3 sub-skills/ego-search/scripts/ego_search.py enable" if mode in ("search", "fetch", "act", "api") and not mode_enabled() else None
+def mode_gate_blocked(mode: str) -> str | None: return "专业搜索模式未开启（默认关闭，保障登录态安全）。请先运行: python3 sub-skills/ego-search/scripts/ego_search.py enable" if mode in ("search", "fetch", "act", "api") and not mode_enabled() else None
 def cmd_enable(_: argparse.Namespace) -> None:
     if mode_enabled(): print("专业搜索模式已开启。"); return
     _save_state(True); print("专业搜索模式已开启：登录态专业搜索可用（ego lite 与/或 WebBridge，auto 择优），状态已持久化。"); log("提示：仅用于用户已授权的查询目标；登录态结果不进公共缓存。")
@@ -263,22 +282,20 @@ def cmd_status(args: argparse.Namespace) -> None:
     clear_target = getattr(args, "clear_cooldown", None)
     cleared = pacing.clear_cooldown(None if clear_target == "__ALL__" else clear_target) if clear_target is not None else []
     print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "dual_runtime_complete", "version": "2.0.0", "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
-def cmd_merge(args: argparse.Namespace) -> None:
-    print(json.dumps(merge_mod.merge_payloads(merge_mod.load_json_file(args.public), merge_mod.load_json_file(args.login), query=args.query), ensure_ascii=False, indent=2))
-def cmd_platforms(_: argparse.Namespace) -> None:
-    print(json.dumps({**list_platforms(), "arbitrary_url_template": "https://any-site.com/search?q={q}", "arbitrary_site_interactive": "docs.python.org / https://any-site.com", "multi_platform_parallel": "--engine bing,github,perplexity"}, ensure_ascii=False, indent=2))
+def cmd_merge(args: argparse.Namespace) -> None: print(json.dumps(merge_mod.merge_payloads(merge_mod.load_json_file(args.public), merge_mod.load_json_file(args.login), query=args.query), ensure_ascii=False, indent=2))
+def cmd_platforms(_: argparse.Namespace) -> None: print(json.dumps({**list_platforms(), "direct_api": sorted(DIRECT_API_SPECS), "arbitrary_url_template": "https://any-site.com/search?q={q}", "arbitrary_site_interactive": "docs.python.org / https://any-site.com", "multi_platform_parallel": "--engine bing,github,perplexity"}, ensure_ascii=False, indent=2))
 def main() -> None:
     ap = argparse.ArgumentParser(prog="ego_search.py", description="argo 通用浏览器与 AI 平台专业搜索（v2.0）")
     sub = ap.add_subparsers(dest="mode", required=True)
     sub.add_parser("enable").set_defaults(fn=cmd_enable); sub.add_parser("disable").set_defaults(fn=cmd_disable); sub.add_parser("platforms").set_defaults(fn=cmd_platforms)
     p_st = sub.add_parser("status"); p_st.add_argument("--fix", action="store_true"); p_st.add_argument("--clear-cooldown", nargs="?", const="__ALL__", default=None); p_st.add_argument("--check-health", default=None); p_st.set_defaults(fn=cmd_status)
     p_mg = sub.add_parser("merge"); p_mg.add_argument("--public", required=True); p_mg.add_argument("--login", required=True); p_mg.add_argument("--query", default=None); p_mg.set_defaults(fn=cmd_merge)
-    p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--since", default=None); p_s.add_argument("--until", default=None); p_s.set_defaults(fn=cmd_search)
+    p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--no-direct", action="store_true"); p_s.add_argument("--since", default=None); p_s.add_argument("--until", default=None); p_s.set_defaults(fn=cmd_search)
     p_f = sub.add_parser("fetch"); p_f.add_argument("url"); p_f.add_argument("--focus", default=None); p_f.set_defaults(fn=cmd_fetch)
     p_a = sub.add_parser("act"); p_a.add_argument("query"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None); p_a.set_defaults(fn=cmd_act)
     p_api = sub.add_parser("api"); p_api.add_argument("api_url", nargs="?", default=None); p_api.add_argument("--origin", default=None); p_api.add_argument("--preset", choices=site_profiles.list_api_presets(), default=None); p_api.add_argument("--query", default=None); p_api.add_argument("--n", type=int, default=10); p_api.set_defaults(fn=cmd_api)
     for p in (p_s, p_f, p_a, p_api):
-        p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "ego", "webbridge"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None)
+        p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "ego", "webbridge"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")
     args = ap.parse_args()
     if args.mode not in ("merge", "platforms") and (blocked := mode_gate_blocked(args.mode)): sys.exit(blocked)
     args.fn(args)

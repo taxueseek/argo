@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """serp_spec.py — 任意网站与 AI 平台检索规格、通用提取器与 URL 规范唯一真源。"""
 from __future__ import annotations
-import base64, json as _json, urllib.parse
+import base64, json as _json, urllib.parse, urllib.request
 from typing import Any
+try: from net_proxy import open_url as _open_url
+except ImportError: _open_url = urllib.request.urlopen  # type: ignore[assignment]
 SEARCH_URLS: dict[str, str] = {
     "bing": "https://www.bing.com/search?q={q}", "baidu": "https://www.baidu.com/s?wd={q}", "google": "https://www.google.com/search?q={q}",
     "duckduckgo": "https://duckduckgo.com/?q={q}", "kagi": "https://kagi.com/search?q={q}", "sogou": "https://www.sogou.com/web?query={q}",
@@ -28,35 +30,42 @@ PLATFORM_ALIASES = {"ddg": "duckduckgo", "xhs": "xiaohongshu", "bili": "bilibili
 READY_SELECTORS = {"bing": "li.b_algo", "baidu": "#content_left", "google": "div.g", "github": "[data-testid='results-list'], .repo-list", "arxiv": "li.arxiv-result", "wikipedia": ".mw-search-results, #mw-content-text", "hackernews": ".Story_title"}
 FAST_ASSET_BLOCK_ENGINES = frozenset({"bing", "baidu", "google", "duckduckgo", "sogou", "arxiv", "wikipedia", "pypi", "v2ex", "wechat"})
 BLOCKED_ASSET_URLS = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.ico", "*.woff*", "*.ttf", "*.mp4", "*.webm", "*.css"]
+DIRECT_API_SPECS: dict[str, tuple[str, Any]] = {
+    "github": ("https://api.github.com/search/repositories?q={q}&per_page={n}", lambda d, n: [{"title": r.get("full_name", ""), "url": r.get("html_url", ""), "snippet": (r.get("description") or "")[:300], "published_at": (r.get("updated_at") or "")[:10]} for r in (d.get("items") or [])[:n]]),
+    "wikipedia": ("https://en.wikipedia.org/w/api.php?action=opensearch&search={q}&limit={n}&format=json", lambda d, n: [{"title": t, "url": u, "snippet": s[:300], "published_at": ""} for t, s, u in zip(d[1], d[2], d[3])][:n] if isinstance(d, list) and len(d) >= 4 else []),
+    "npm": ("https://registry.npmjs.org/-/v1/search?text={q}&size={n}", lambda d, n: [{"title": o["package"]["name"], "url": o["package"]["links"]["npm"], "snippet": (o["package"].get("description") or "")[:300], "published_at": (o["package"].get("date") or "")[:10]} for o in (d.get("objects") or [])[:n]]),
+    "stackoverflow": ("https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q={q}&site=stackoverflow&pagesize={n}", lambda d, n: [{"title": r.get("title", ""), "url": r.get("link", ""), "snippet": "", "published_at": ""} for r in (d.get("items") or [])[:n]]),
+    "hackernews": ("https://hn.algolia.com/api/v1/search?query={q}&hitsPerPage={n}", lambda d, n: [{"title": h.get("title") or h.get("story_title") or "", "url": h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID', '')}", "snippet": "", "published_at": (h.get("created_at") or "")[:10]} for h in (d.get("hits") or [])[:n]]),
+    "huggingface": ("https://huggingface.co/api/models?search={q}&limit={n}", lambda d, n: [{"title": r.get("id", ""), "url": f"https://huggingface.co/{r.get('id', '')}", "snippet": "", "published_at": (r.get("lastModified") or "")[:10]} for r in (d if isinstance(d, list) else [])[:n]]),
+}
+def direct_api_search(name: str, query: str, n: int = 8, timeout: float = 3.5) -> dict[str, Any] | None:
+    """Tier-0 结构化 API 直取（零浏览器开销）；失败或空结果返回 None 由调用方自动升级浏览器。"""
+    if (spec := DIRECT_API_SPECS.get(name)) is None: return None
+    url = spec[0].format(q=urllib.parse.quote(query), n=max(1, min(int(n), 20)))
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "argo-ego-search/2.1", "Accept": "application/json"})
+        with _open_url(req, timeout=timeout) as resp: data = _json.loads(resp.read().decode("utf-8", errors="replace"))
+        items = [it for it in spec[1](data, n) if it.get("url") and it.get("title")]
+        return {"name": name, "mode": "direct_api", "url": url, "title": f"{name} API", "results": items} if items else None
+    except Exception: return None
 def decode_redirect_url(url: str) -> str:
-    if not url or "bing.com/ck/a" not in url:
-        return url
+    if not url or "bing.com/ck/a" not in url: return url
     u = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("u", [""])[0]
     if u.startswith("a1") and len(u) > 2:
         try:
-            d = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", errors="strict")
-            if d.startswith(("http://", "https://")):
-                return d
-        except Exception:
-            pass
+            if (d := base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", errors="strict")).startswith(("http://", "https://")): return d
+        except Exception: pass
     return url
 def resolve_target(target: str, query: str) -> dict[str, Any]:
-    """MECE 目标解析：已知 AI 平台 / 已知 URL 平台 / 自定义 {q} 模板 / 任意域名交互。"""
-    raw = (target or "bing").strip()
-    key = PLATFORM_ALIASES.get(raw.lower(), raw.lower())
-    q_enc = urllib.parse.quote(query)
+    raw = (target or "bing").strip(); key = PLATFORM_ALIASES.get(raw.lower(), raw.lower()); q_enc = urllib.parse.quote(query)
     if key in AI_PLATFORMS:
         tmpl, seeded = AI_PLATFORMS[key]
         return {"name": key, "mode": "ai", "url": tmpl.format(q=q_enc) if seeded else tmpl, "url_seeded": seeded, "block_assets": False, "ready_selector": ""}
-    if key in SEARCH_URLS:
-        return {"name": key, "mode": "serp", "url": SEARCH_URLS[key].format(q=q_enc), "url_seeded": True, "block_assets": key in FAST_ASSET_BLOCK_ENGINES, "ready_selector": READY_SELECTORS.get(key, "")}
-    url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
-    host = urllib.parse.urlparse(url).hostname or raw
-    if "{q}" in raw:
-        return {"name": host, "mode": "serp", "url": url.replace("{q}", q_enc), "url_seeded": True, "block_assets": False, "ready_selector": ""}
+    if key in SEARCH_URLS: return {"name": key, "mode": "serp", "url": SEARCH_URLS[key].format(q=q_enc), "url_seeded": True, "block_assets": key in FAST_ASSET_BLOCK_ENGINES, "ready_selector": READY_SELECTORS.get(key, "")}
+    url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"; host = urllib.parse.urlparse(url).hostname or raw
+    if "{q}" in raw: return {"name": host, "mode": "serp", "url": url.replace("{q}", q_enc), "url_seeded": True, "block_assets": False, "ready_selector": ""}
     return {"name": host, "mode": "interactive", "url": url, "url_seeded": False, "block_assets": False, "ready_selector": ""}
-def list_platforms() -> dict[str, list[str]]:
-    return {"search": sorted(SEARCH_URLS), "ai": sorted(AI_PLATFORMS), "aliases": sorted(PLATFORM_ALIASES)}
+def list_platforms() -> dict[str, list[str]]: return {"search": sorted(SEARCH_URLS), "ai": sorted(AI_PLATFORMS), "aliases": sorted(PLATFORM_ALIASES)}
 SERP_EXTRACT_TEMPLATE = r"""(() => {
   const configs = {
     bing: { item: 'li.b_algo', link: 'h2 a', snippet: '.b_caption p, p' },

@@ -78,3 +78,29 @@ def test_platforms_command_lists_ai_and_search(capsys):
     out = json.loads(capsys.readouterr().out)
     assert "perplexity" in out["ai"] and "deepseek" in out["ai"] and "kimi" in out["ai"]
     assert "bing" in out["search"] and "github" in out["search"] and "arxiv" in out["search"]
+
+
+def test_rrf_consensus_boosts_corroborated_url():
+    runs = [
+        {"name": "bing", "results": [{"title": "OnlyBing", "url": "https://a.example"}, {"title": "Shared", "url": "https://shared.example"}]},
+        {"name": "github", "results": [{"title": "OnlyGH", "url": "https://b.example"}, {"title": "Shared", "url": "https://shared.example"}]},
+    ]
+    merged = ego_search._rrf_merge(runs, None, None)
+    assert merged[0]["url"] == "https://shared.example"
+    assert merged[0]["consensus_count"] == 2
+    assert set(merged[0]["platforms"]) == {"bing", "github"}
+
+
+def test_compact_output_is_single_line_and_strips_empty(capsys):
+    ego_search.emit_json({"query": "q", "results": [{"title": "A", "url": "https://a.example"}], "empty_list": [], "none_val": None}, runtime="ego", compact=True)
+    raw = capsys.readouterr().out.strip()
+    assert "\n" not in raw
+    parsed = json.loads(raw)
+    assert "empty_list" not in parsed and "none_val" not in parsed and parsed["query"] == "q"
+
+
+def test_direct_api_specs_cover_structured_platforms():
+    for name in ("github", "wikipedia", "npm", "stackoverflow", "hackernews", "huggingface"):
+        assert name in serp_spec.DIRECT_API_SPECS
+    assert serp_spec.direct_api_search("bing", "q") is None
+
