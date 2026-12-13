@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 161 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 171 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -102,7 +102,7 @@
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 | `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
-### 行为调参（46）
+### 行为调参（56）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -111,6 +111,16 @@
 | `ARGO_PAID_SEARCH` | 付费搜索对冲开关 | 默认 `auto`：在 english_tech / intl_news_flash / global_event 的付费位插入 DeepSeek（预算用完回落 TinyFish）；`off` 关闭。见 `scripts/paid_policy.py` |
 | `ARGO_PAID_HEDGE_DEFER` | english_tech 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=常驻第二位（2026-10-26 四臂实测：p50 打平，均值 967 vs 1246ms、权威覆盖 0.83 vs 0.50）；=1 省 75% DeepSeek 调用，适合预算紧张。新闻域始终第二位 |
 | `ARGO_BUDGET_DEEPSEEK_SEARCH` | DeepSeek 月度预算（元） | 默认 5（≈1000 次成功调用）；0=关闭自动使用。也可用 `argo budget set deepseek_search 5` 写共享文件 |
+| `ARGO_GROK_BASE_URL` | Grok Responses API 基础地址 | 默认 `https://api.x.ai/v1`，使用 `XAI_API_KEY`；只接受 HTTPS，自动追加 `/responses` |
+| `ARGO_GROK_API_KEY` | 自定义地址专用密钥 | 只与下列绑定地址配套使用，不能代替官方密钥 |
+| `ARGO_GROK_KEY_BASE_URL` | 保存专用密钥时的基础地址 | 忽略末尾 `/` 后必须与当前自定义地址相同；DSH 保存专用密钥时自动绑定 |
+| `ARGO_GROK_MODEL` | 支持服务端搜索工具的模型 | 默认 `grok-4.7` |
+| `ARGO_GROK_TIMEOUT` | 请求超时（秒） | 默认 60，范围 1–120，受调用方更短的时限约束 |
+| `ARGO_GROK_MAX_TURNS` | 单次请求最大轮数 | 默认 2，范围 1–5；不等同于计费次数或金额上限 |
+| `ARGO_GROK_IMAGE_UNDERSTANDING` | 允许分析结果图片 | 默认关，两种 Grok 搜索均可用 |
+| `ARGO_GROK_VIDEO_UNDERSTANDING` | 允许分析帖子视频 | 默认关，仅 `grok_x` |
+| `ARGO_QUOTA_GROK_WEB_LIMIT` | Grok Web 每月请求尝试上限 | 默认不限，0 不限；失败亦计入 |
+| `ARGO_QUOTA_GROK_X_LIMIT` | Grok X 每月请求尝试上限 | 默认不限，0 不限；失败亦计入 |
 | `ARGO_QUOTA_ANYSEARCH_LIMIT` | AnySearch 每日调用次数上限覆盖 | 默认 1000；0=不限制；空=沿用 config.yaml |
 | `ARGO_QUOTA_ZHIHU_LIMIT` | 知乎每日调用次数上限覆盖 | 默认 5000；0=不限制；空=沿用 config.yaml |
 | `ARGO_QUOTA_YUANBAO_LIMIT` | 元宝每月调用次数上限覆盖 | 默认 2000；0=不限制；空=沿用 config.yaml |

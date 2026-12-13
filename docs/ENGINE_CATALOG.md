@@ -6,12 +6,12 @@
 
 ## 一、总量与口径
 
-- **收录 318 个源**（`engines/specs/*.yaml` 声明总数）
+- **收录 320 个源**（`engines/specs/*.yaml` 声明总数）
 - **开箱可用 264 个**：不需要你配任何密钥或装额外工具（其中显式专用源需 `--engine` 调用，见下方「显式专用」清单）
-- **需自备密钥 40 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`deepseek_search`、`em_miaoxiang`、`felo`、`fourget`、`google_lens`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
+- **需自备密钥 42 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`deepseek_search`、`em_miaoxiang`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
 - **需装后端工具 6 个**：`digup`、`reddit`、`twitter`、`twitter_cli`、`xiaohongshu`、`youtube`（装好并登录后即可用）
 - **已停用 8 个**：`ecosia`、`jikan`、`local_bing_news`、`local_goodreads`、`nbs_stats`、`qwant`、`realtime_index`、`soilgrids`
-- **显式专用 45 个**：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`ecosia`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`qwant`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`（设计上不进自动路由，按 `--engine` 或交接提示调用）
+- **显式专用 47 个**：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`ecosia`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`qwant`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`（设计上不进自动路由，按 `--engine` 或交接提示调用）
 
 自己核一遍（口径不同，别混用）：
 
@@ -27,13 +27,15 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 二、费用与密钥：哪些白用、哪些要钱
 
 - **免费档 295 个**（含已停用）：无需密钥，或只需免费注册的密钥；其中 18 个要自备密钥（免费额度）：em_miaoxiang、fourget、keenable、opencorporates、qweather、saucenao、searxng、tinyfish、tinyfish_news、tinyfish_paper、unpaywall、weread、wolframalpha、zhihu、zhihu_hot、zhihu_kb、zhihu_questions、zhihu_user
-- **计费档 23 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
+- **计费档 25 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
 
 | 引擎 | 档位 | 是否进自动路由 | 需自备密钥 |
 |---|---|---|---|
 | `deepseek_search` | 付费 | 否，仅显式调用 | DEEPSEEK_API_KEY |
 | `felo` | 付费 | 是 | ARGO_FELO_API_KEY |
 | `google_lens` | 付费 | 否，仅显式调用 | ARGO_SERPAPI_API_KEY |
+| `grok_web` | 付费 | 否，仅显式调用 | XAI_API_KEY、ARGO_GROK_API_KEY |
+| `grok_x` | 付费 | 否，仅显式调用 | XAI_API_KEY、ARGO_GROK_API_KEY |
 | `helve` | 付费 | 否，仅显式调用 | HELVE_API_KEY |
 | `bocha` | 低价计费 | 是 | ARGO_BOCHA_API_KEY |
 | `bocha_ai` | 低价计费 | 是 | ARGO_BOCHA_API_KEY |
@@ -86,7 +88,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 
 状态含义：**可直接用** = 自动路由会用上；**需自配密钥 / 需装后端工具** = 配好后即可用；**被上游封锁** = 源站当前拒绝；**已停用** = 配置层面关闭。
 
-### 全网搜索（42）
+### 全网搜索（44）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
@@ -118,6 +120,8 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `ecosia` | 已停用 | 免费 | 不限 | — | 显式调用（--engine） | Ecosia（ecosia.org HTML 解析），环保隐私取向通用网页 |
 | `felo` | 需自备密钥 + 显式专用 | 付费 | 不限 | ARGO_FELO_API_KEY | 语义画像命中 | Felo AI 搜索 API（需自备 API key，显式指定 --engine felo 时生效） |
 | `fourget` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_FOURGET_URL | 显式调用（--engine） | 4get 极简无状态隐私元搜索引擎（支持自建节点，替代重型 SearXNG） |
+| `grok_web` | 需自备密钥 + 显式专用 | 付费 | 不限 | XAI_API_KEY、ARGO_GROK_API_KEY | 显式调用（--engine） | Grok 服务端网页检索，返回引用和生成摘要，按工具调用和模型用量计费。 |
+| `grok_x` | 需自备密钥 + 显式专用 | 付费 | 不限 | XAI_API_KEY、ARGO_GROK_API_KEY | 显式调用（--engine） | Grok 服务端检索 X 帖子，返回引用和生成摘要，按获取量和模型用量计费。 |
 | `helve` | 需自备密钥 + 显式专用 | 付费 | 不限 | HELVE_API_KEY | 显式调用（--engine） | Helve web search API (/v1/search，按次付费，仅 --engine helve 显式调用) |
 | `keenable` | 需自备密钥 | 免费 | 100000/月 | ARGO_KEENABLE_API_KEY | 域 english_tech、语义画像命中 | Keenable 通用网页搜索（ranked results，含 published_at，按 credits 计费） |
 | `local_baidu` | 显式专用 | 免费 | 不限 | — | 语义画像命中 | 百度本地 |
@@ -635,7 +639,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 七、怎么自己查当前状态
 
 ```bash
-argo search --list-engines --detail | python3 -m json.tool | less   # 全部 318 个源的详情
+argo search --list-engines --detail | python3 -m json.tool | less   # 全部 320 个源的详情
 argo search --list-engines --detail --routable-only              # 只看现在能用的
 python3 scripts/matrix_search_eval.py --offline                   # 可达性门：有没有死源
 python3 scripts/engine_validate.py --engine <名> --stage all       # 单个源的健康+质量双阶段体检

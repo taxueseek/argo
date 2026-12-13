@@ -1408,6 +1408,30 @@ engines:
   recommended: false
   explicit_only: true
   desc: GitHub 全网代码字面模式搜索，经 MCP 通用连接器接入 mcp.grep.app（免 key 匿名可用）
+- name: grok_web
+  tier: T1
+  type: grok_web
+  coverage:
+  - web
+  - english
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: false
+  explicit_only: true
+  desc: Grok 服务端网页检索，返回引用和生成摘要，按工具调用和模型用量计费。
+- name: grok_x
+  tier: T1
+  type: grok_x
+  coverage:
+  - social
+  - english
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: false
+  explicit_only: true
+  desc: Grok 服务端检索 X 帖子，返回引用和生成摘要，按获取量和模型用量计费。
 - name: guardian_rss
   tier: T1
   type: rss_feed

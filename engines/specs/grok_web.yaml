@@ -1,0 +1,16 @@
+engine_id: grok_web
+type: grok_web
+label: Grok Web Search
+desc: Grok 服务端网页检索，返回引用和生成摘要，按工具调用和模型用量计费。
+enabled: true
+explicit_only: true
+recommended: false
+family: web_general
+coverage: [web, english]
+cost_tier: paid
+cost_unit: usd
+qps: 1
+period: month
+timeout: 60
+canary_query: 'Python documentation'
+required_env: [[XAI_API_KEY], [ARGO_GROK_API_KEY]]

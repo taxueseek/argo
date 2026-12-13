@@ -223,7 +223,8 @@ class _CookieManager:
     def jar(self) -> http.cookiejar.CookieJar: return self._jar
 class HttpClient:
     """增强 HTTP 客户端：UA 轮换 + Cookie 积累 + 重试弹性。"""
-    def __init__(self, timeout: float = 10.0, max_retries: int = 2, jitter: bool = True, use_curl_fallback: bool = False):
+    def __init__(self, timeout: float = 10.0, max_retries: int = 2, jitter: bool = True, use_curl_fallback: bool = False, *, retry_stale_post: bool = True):
+        self.retry_stale_post = retry_stale_post
         self.timeout = timeout; self.max_retries = max_retries; self.jitter = jitter; self.use_curl_fallback = use_curl_fallback; self._cookies = _CookieManager()
         self._last_request_time = 0.0
     def get(self, url: str, extra_headers: dict | None = None, follow_redirects: bool = True, engine: str | None = None, impersonate_profiles: list[str] | None = None) -> dict:
@@ -425,7 +426,7 @@ class HttpClient:
                     conn.request("POST", request_selector(parsed, path, bool(proxy_url)), body=payload, headers=headers); resp = conn.getresponse(); break
                 except (http.client.HTTPException, ConnectionError, OSError):
                     _pool_discard(_key, conn)
-                    if not _reused or _try: raise
+                    if not self.retry_stale_post or not _reused or _try: raise
                     conn, _key, _reused = _pool_borrow(parsed, self.timeout, proxy_url)
             status = resp.status; resp_headers = dict(resp.getheaders()); self._cookies.extract_from_response(current_url, resp.getheaders())
             if status in (301, 302, 303, 307, 308) and redirects_left > 0:

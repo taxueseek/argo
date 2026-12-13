@@ -2,6 +2,19 @@
 """route_policy.py — 预算与保留策略（combo 定稿的最后一道）。"""
 from __future__ import annotations
 from typing import Any
+GROK_ENGINES = frozenset({"grok_web", "grok_x"})
+GROK_TIMEOUT_CAP = 120
+
+def grok_route_error(engine: str, domain: str = "web") -> str | None:
+    """付费单源不能混入组合，也不能静默走其他域的默认搜索。"""
+    if not GROK_ENGINES.intersection(e.strip() for e in str(engine).split(",")):
+        return None
+    if engine not in GROK_ENGINES:
+        return "grok_x / grok_web 必须单独指定"
+    if domain != "web" and not (engine == "grok_x" and domain == "social"):
+        return f"{engine} 不支持 domain={domain}"
+    return None
+
 _VERTICAL_NEW_SOURCE: dict[str, tuple[str, ...]] = {
     "species_search": ("worms",),               # 海洋分类学权威命名，无重叠
     "medical": ("who_don",),                    # 疫情通报，与 clinicaltrials/openfda 不同能力

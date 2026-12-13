@@ -620,6 +620,18 @@ test('makeNativeTool: prefers persistent MCP connection and passes picked args o
   assert.equal(tool.output.render({}, value)[0].text, 'via-persistent')
 })
 
+test('makeNativeTool: does not replay paid Grok requests after losing the MCP response', async () => {
+  let spawned = 0
+  const tool = makeNativeTool({}, 'argo_search', {
+    mcpCall: async () => { throw new Error('connection closed') },
+    run: async () => { spawned++; return '{}' },
+  })
+  for (const engine of ['grok_x', 'grok_web']) {
+    await assert.rejects(tool.execute({ query: 'q', engine }), /connection closed/)
+  }
+  assert.equal(spawned, 0)
+})
+
 test('makeNativeTool: falls back to single-shot spawn when persistent connection fails', async () => {
   const spawned = []
   const mcpCall = async () => { throw new Error('connection closed') }
@@ -935,6 +947,21 @@ test('resolveArgoEnv: resolves host credential refs into the child env', async (
   for (const [key, value] of Object.entries(process.env)) {
     if (key !== 'DEEPSEEK_API_KEY') assert.equal(env[key], value, `inherited environment: ${key}`)
   }
+})
+
+test('Grok only forwards the selected credential and never accepts a config-supplied binding', async () => {
+  const base = 'https://api.example.test/v1'
+  const config = { keyRefs: ['XAI_API_KEY', 'ARGO_GROK_API_KEY'], argoEnv: ['ARGO_GROK_BASE_URL=https://api.x.ai/v1/'] }
+  const values = { XAI_API_KEY: 'test-official', ARGO_GROK_API_KEY: 'test-unbound' }
+  const credentials = { resolve: async ref => ({ value: values[ref], source: 'file' }) }
+  const env = await resolveArgoEnv(config, { credentials })
+  assert.equal(env.XAI_API_KEY, 'test-official')
+  assert.equal(env.ARGO_GROK_API_KEY, undefined)
+  config.argoEnv = [`ARGO_GROK_BASE_URL=${base}`, `ARGO_GROK_KEY_BASE_URL=${base}`, 'ARGO_GROK_API_KEY=test-inline']
+  const custom = await resolveArgoEnv(config, { credentials })
+  assert.equal(custom.XAI_API_KEY, undefined)
+  assert.equal(custom.ARGO_GROK_API_KEY, undefined)
+  assert.equal(custom.ARGO_GROK_KEY_BASE_URL, undefined)
 })
 
 test('resolveArgoEnv: the credential service wins over the process env (file layer)', async () => {
@@ -1704,6 +1731,23 @@ test('pool: concurrent callers sharing a single connection coalesce initialize h
   assert.equal(tool.output.render({}, r1)[0].text, 'pooled-ok')
   assert.equal(tool.output.render({}, r2)[0].text, 'pooled-ok')
   assert.equal(spawnCount(), 1, '并发共享单连接时 initialize 应合并，只启动一个子进程')
+})
+
+test('Grok key rotation and forwarding changes refresh the pool before the next query', async () => {
+  stubEnv()
+  const { ctx, registered } = makeCtx()
+  const events = new Map()
+  ctx.on = (event, handler) => { events.set(event, handler); return () => events.delete(event) }
+  const config = { searchCommand: process.execPath, searchArgs: [STUB_SERVER], keyRefs: ['XAI_API_KEY'] }
+  apply(ctx, config)
+  const search = () => registered.find(t => t.name === 'argo_search').execute({ query: 'test', engine: 'grok_x' })
+  await search()
+  events.get('credentials/reference-updated')('XAI_API_KEY')
+  await search()
+  config.keyRefs = []
+  await search()
+  await search()
+  assert.equal(spawnCount(), 3, 'one new process per change; reuse when unchanged')
 })
 
 test('pool: changing argoEnv evicts idle connection with stale configKey', async () => {

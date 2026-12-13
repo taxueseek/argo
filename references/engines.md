@@ -93,6 +93,8 @@ python3 scripts/search.py "查询词" --json
 python3 scripts/search.py "查询词" --engine anysearch          # 指定引擎
 python3 scripts/search.py "查询词" --engine zhihu              # 知乎站内
 python3 scripts/search.py "美联储 降息" --engine deepseek_search  # 官方 DeepSeek 搜索（需 key；时事/实体优先）
+python3 scripts/search.py "from:xai Grok" --engine grok_x --json  # X 帖子（付费）
+python3 scripts/search.py "Python documentation" --engine grok_web --json  # 网页（付费）
 python3 scripts/search.py "阿里 财报 研报" --engine eastmoney
 python3 scripts/search.py "苹果 10-K" --json                   # 自动进 sec_filings 域
 python3 scripts/search.py "climate dataset" --json              # 自动进 dataset_search 域
@@ -110,6 +112,15 @@ python3 scripts/search.py "查询词" --verify 3                   # 核验 top-
 # 小红书技能榜（redskill，本地缓存免认证）
 python3 scripts/redskill/redskill_engine.py rank use -n 10      # use|new|today|author
 ```
+
+### Grok 搜索
+
+在 `argo_search` 中单独指定 `engine=grok_x` 或 `engine=grok_web`。两者都不参与自动选路，不合并本地结果；`ARGO_PAID_SEARCH=off` 时不调用。默认使用 `XAI_API_KEY`，地址、模型和独立凭据见[开关总表](switches.md#行为调参56)。DSH 可在「引擎 → Grok 搜索」保存设置，再在「密钥」页保存对应凭据。
+
+- `grok_x` 也支持 `domain=social`。指定作者或时间窗时，无法从帖子链接核对约束的结果会被过滤。
+- `grok_web` 可指定最多 5 个允许或排除的域名，二者不能同时传；不支持 `since` / `until`。
+- 有定位的引用附生成摘要，不是原文。仅访问过的链接标为检索线索；没有实际搜索记录时报错。
+- 每次请求可能执行多次工具调用。实际费用取决于模型和检索用量，返回的 `grok_usage` 只列服务端提供的计数。可分别配置月度请求上限；对这两个源设置金额预算会阻止调用，因为无法按固定单价预扣。
 
 ## 七、招聘聚合（`argo job`，独立于搜索）
 

@@ -87,7 +87,7 @@ window.__ModuleLoader__.load({
       keyPlaceholderEmpty: ['粘贴 API Key', 'Paste API key'],
       saveKey: ['保存', 'Save'],
       clearKey: ['清除', 'Clear'],
-      keySaved: ['密钥已保存；下一次新建 argo 连接生效（池内旧连接最长 60s 回收）。', 'Key saved; effective on the next new argo connection (old pooled connections recycle within ~60s).'],
+      keySaved: ['密钥已保存，下一次新建 argo 连接生效。', 'Key saved. It takes effect on the next new argo connection.'],
       keyCleared: ['密钥已清除。', 'Key cleared.'],
       keyUnavailable: ['凭证服务不可用。', 'Credential service unavailable.'],
       researchTitle: ['研究编排', 'Research'],
@@ -114,6 +114,10 @@ window.__ModuleLoader__.load({
       groupFetch: ['抓取层', 'Fetch layer'],
       groupSemantic: ['语义与自适应', 'Semantics & adaptivity'],
       groupEngines: ['引擎启停', 'Engine on-off'],
+      groupGrok: ['Grok 搜索（grok_x / grok_web）', 'Grok search (grok_x / grok_web)'],
+      grokInvalid: ['请填写 HTTPS 基础地址，不含账号、密码、查询参数或片段。', 'Use an HTTPS base URL without credentials, query or fragment.'],
+      grokCustom: ['请先在「引擎 → Grok 搜索」保存自定义地址，再保存专用密钥。', 'First save a custom URL under Engines → Grok search, then save its dedicated key.'],
+      grokBind: ['保存时绑定此地址，地址更改后需重新保存密钥：', 'Saving binds the key to this URL. Save the key again if it changes: '],
       groupNet: ['网络出口', 'Network'],
       groupLocal: ['本机检索', 'Local search'],
       groupMisc: ['其他', 'Misc'],
@@ -166,6 +170,7 @@ window.__ModuleLoader__.load({
       { ref: "BRAVE_API_KEY", common: true, label: "Brave", en: "Brave Search", engines: ["brave"] },
       { ref: "TINYFISH_API_KEY", common: true, label: "TinyFish 实时搜索", en: "TinyFish Live Search", engines: ["tinyfish", "tinyfish_news", "tinyfish_paper"] },
       { ref: "ANYSEARCH_API_KEY", common: false, label: "AnySearch", en: "AnySearch", engines: ["anysearch"] },
+      { ref: "ARGO_GROK_API_KEY", common: false, label: "Grok (自定义地址)", en: "Grok (custom endpoint)", engines: ["grok_web", "grok_x"] },
       { ref: "ARGO_PIXIV_REFRESH_TOKEN", common: false, label: "Pixiv 公开作品", en: "Pixiv App OAuth", engines: ["pixiv"] },
       { ref: "EASTMONEY_APIKEY", common: false, label: "东财妙想", en: "Eastmoney Miaoxiang", engines: ["em_miaoxiang"] },
       { ref: "FELO_API_KEY", common: false, label: "Felo AI搜索", en: "Felo AI Search", engines: ["felo"] },
@@ -190,6 +195,7 @@ window.__ModuleLoader__.load({
       { ref: "WEB_SEARCH_API_KEY", common: false, label: "字节搜索", en: "ByteDance Search", engines: ["byted"] },
       { ref: "WEREAD_API_KEY", common: false, label: "微信读书", en: "WeRead", engines: ["weread"] },
       { ref: "WOLFRAM_APPID", common: false, label: "WolframAlpha", en: "WolframAlpha", engines: ["wolframalpha"] },
+      { ref: "XAI_API_KEY", common: false, label: "Grok (api.x.ai)", en: "Grok (api.x.ai)", engines: ["grok_web", "grok_x"] },
       { ref: "YDC_API_KEY", common: false, label: "You.com搜索", en: "You.com Search", engines: ["you"] },
       { ref: "ZHIHU_ACCESS_SECRET", common: false, label: "知乎", en: "Zhihu", engines: ["zhihu", "zhihu_global", "zhihu_hot", "zhihu_kb", "zhihu_questions", "zhihu_user"] },
     ];
@@ -206,6 +212,12 @@ window.__ModuleLoader__.load({
       { id: 'zhihu', nameZh: '知乎 Zhihu', nameEn: 'Zhihu', roleZh: '中文专业问答舆情', roleEn: 'Professional Q&A / Social', ref: 'ZHIHU_ACCESS_SECRET', keyless: true },
     ];
     const ENGINE_TOGGLES = [
+      { name: 'ARGO_GROK_BASE_URL', kind: 'str', group: 'grok', def: 'https://api.x.ai/v1', zh: 'Grok API 基础地址', en: 'Grok API base URL', hintZh: '自动追加 /responses。改用自定义地址后，请到「密钥」页重新保存专用密钥。', hintEn: 'Appends /responses. After changing the custom URL, save its dedicated key again under Keys.' },
+      { name: 'ARGO_GROK_MODEL', kind: 'str', group: 'grok', def: 'grok-4.7', zh: 'Grok 模型', en: 'Grok model', hintZh: '仅显式指定 grok_x 或 grok_web 时使用，可能产生费用。', hintEn: 'Only used for explicit grok_x or grok_web searches. Charges may apply.' },
+      { name: 'ARGO_GROK_MAX_TURNS', kind: 'num', group: 'grok', def: 2, min: 1, max: 5, step: 1, zh: '最大轮数', en: 'Maximum turns', hintZh: '每次请求的工具调用轮数上限。', hintEn: 'Maximum tool turns per request.' },
+      { name: 'ARGO_GROK_TIMEOUT', kind: 'num', group: 'grok', def: 60, min: 1, max: 120, step: 1, zh: 'Grok 超时（秒）', en: 'Grok timeout (s)', hintZh: '同时受原生工具超时限制。', hintEn: 'The native tool timeout also applies.' },
+      { name: 'ARGO_GROK_IMAGE_UNDERSTANDING', kind: 'bool', group: 'grok', def: false, zh: '图片理解', en: 'Image understanding', hintZh: '允许 Grok 分析搜索结果中的图片。', hintEn: 'Let Grok analyze images in search results.' },
+      { name: 'ARGO_GROK_VIDEO_UNDERSTANDING', kind: 'bool', group: 'grok', def: false, zh: '视频理解', en: 'Video understanding', hintZh: '允许 grok_x 分析帖子中的视频。', hintEn: 'Let grok_x analyze videos in posts.' },
       { name: 'ARGO_NO_CACHE', kind: 'bool', group: 'cache', def: false, zh: '测试模式（关闭结果缓存）', en: 'Test mode (disable result cache)', hintZh: '日常保持关闭：结果缓存 1 小时。改进 Skill/插件、需要看实时结果时再打开', hintEn: 'Off by default: results are cached for 1h. Enable only when developing the skill/plugin' },
       { name: 'ARGO_NUMBER_CROSSCHECK', kind: 'bool', group: 'cache', def: true, zh: '数值交叉校验', en: 'Number cross-check', hintZh: '对查询里的数值主张做跨源核对，默认开', hintEn: 'Cross-check numeric claims across sources, on by default' },
       { name: 'ARGO_MINHASH_DEDUPE', kind: 'bool', group: 'cache', def: true, zh: 'MinHash 去重', en: 'MinHash dedupe', hintZh: '近重复结果合并，默认开', hintEn: 'Merge near-duplicate results, on by default' },
@@ -242,6 +254,15 @@ window.__ModuleLoader__.load({
       { name: 'ARGO_CONFIG_STAMP_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '配置戳记忆 TTL（秒）', en: 'Config stamp memo TTL (s)', hintZh: '外部引擎扫描记忆时长，默认 1；0 每次现扫', hintEn: 'External engine scan memo window, default 1; 0 = always rescan' },
     ];
     const ENV_NAMES = new Set(ENGINE_TOGGLES.map((spec) => spec.name));
+    const GROK_DEFAULT = ENGINE_TOGGLES.find(s => s.name === 'ARGO_GROK_BASE_URL').def;
+    const grokBase = (text) => {
+      const base = asString(text).trim().replace(/\/+$/, '');
+      try {
+        const url = new URL(base);
+        if (/^https:\/\/[^/]/i.test(base) && !url.username && !url.password && !/[?#\\\s]/.test(base)) return base;
+      } catch { /* An invalid URL cannot be bound to a credential. */ }
+      return '';
+    };
     const DEFAULTS = {
       searchCommand: 'npx', searchArgs: ['-y', 'github:taxueseek/argo'],
       searchTimeoutMs: 30000, fetchTimeoutMs: 25000, fetchMaxChars: 50000,
@@ -372,6 +393,7 @@ window.__ModuleLoader__.load({
       const [envDraft, setEnvDraft] = useState({});
       const [envBusy, setEnvBusy] = useState(''); const [engineFilter, setEngineFilter] = useState(''); const [keyFilter, setKeyFilter] = useState(''); const [routeHealth, setRouteHealth] = useState(null);
       const dirty = useRef(new Set()); const credSeq = useRef(0);
+      const grokDraftBase = useRef('');
       const liveValue = () => {
         const snap = typeof props.useArgoForm?.getSnapshot === 'function' ? props.useArgoForm.getSnapshot() : undefined; return snap && snap.value ? snap.value : value;
       };
@@ -450,9 +472,20 @@ window.__ModuleLoader__.load({
       const saveKey = (ref) => {
         const key = asString(keyDraft[ref]).trim(); if (!key || !props.credentials) return;
         return mutateKey(ref, async () => {
-          const res = await props.credentials.set(ref, key); if (!res || !res.ok) throw new Error(res && res.error ? res.error.message : t('keyUnavailable'));
+          let data = key;
+          if (ref === 'ARGO_GROK_API_KEY') {
+            const baseUrl = grokBase(envMap().ARGO_GROK_BASE_URL);
+            if (!baseUrl || baseUrl === GROK_DEFAULT || baseUrl !== grokDraftBase.current) throw new Error(t('grokCustom'));
+            data = JSON.stringify({ baseUrl, key });
+          }
+          let res;
+          try { res = await props.credentials.set(ref, data); }
+          catch { throw new Error(t('keyUnavailable')); }
+          if (!res || !res.ok) throw new Error(t('keyUnavailable'));
           setKeyDraft((p) => ({ ...p, [ref]: '' }));
-          const refs = asArray(liveValue().keyRefs); if (!refs.includes(ref)) await props.set('keyRefs', [...refs, ref]); report(true, t('keySaved'));
+          const refs = asArray(liveValue().keyRefs);
+          if (!refs.includes(ref) && !await props.set('keyRefs', [...refs, ref])) throw new Error(t('refused'));
+          report(true, t('keySaved'));
         });
       };
       const clearKey = (ref) => {
@@ -491,9 +524,10 @@ window.__ModuleLoader__.load({
         for (const spec of ENGINE_TOGGLES) {
           if (spec.group !== group || spec.kind === 'bool' || envDraft[spec.name] === undefined) continue; const text = String(envDraft[spec.name]).trim();
           if (text === '') { updates[spec.name] = null; continue; }
+          if (spec.name === 'ARGO_GROK_BASE_URL' && !grokBase(text)) { report(false, t('grokInvalid')); return; }
           if (spec.kind === 'num') {
             const n = Number(text);
-            if (!Number.isFinite(n) || n < spec.min || n > spec.max) {
+            if (!Number.isFinite(n) || n < spec.min || n > spec.max || (group === 'grok' && !Number.isInteger(n))) {
               report(false, `${lang === 'en' ? spec.en : spec.zh}: ${t('envRange').replace('{min}', String(spec.min)).replace('{max}', String(spec.max))}`);
               return;
             }
@@ -542,6 +576,7 @@ window.__ModuleLoader__.load({
       };
       const saveBtn = (groupKey) => h('div', {key: 'save', style: S.actions}, [h(PrimaryButton, {primary: true, disabled: disabled || busy === 'save', onClick: () => {void saveFormGroup(groupKey);},}, busy === 'save' ? t('saving') : t('save')),]);
       const keyRow = (entry) => {
+        const base = entry.ref === 'ARGO_GROK_API_KEY' ? grokBase(envMap().ARGO_GROK_BASE_URL) : '';
         const info = credentials[entry.ref]; const configured = info && info.configured === true; const rowWritable = !info || info.writable !== false; const sourceKey = configured && typeof info.source === 'string'
           ? 'keySource' + info.source.split('-').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('')
           : '';
@@ -553,13 +588,17 @@ window.__ModuleLoader__.load({
             h('span', { key: 'ref', style: S.code }, entry.ref),
             h('span', { key: 's', style: S.sub }, statusParts.join(' · ')),
             entry.ref === 'DEEPSEEK_API_KEY' ? h('span', { key: 'shared', style: S.sub }, t('deepseekShared')) : null,
+            entry.ref === 'ARGO_GROK_API_KEY' ? h('span', { key: 'binding', style: S.sub }, base && base !== GROK_DEFAULT ? t('grokBind') + base : t('grokCustom')) : null,
           ]),
           h('div', { key: 'body', style: col(6) }, [
             h('input', {
               key: 'i', type: 'password', autoComplete: 'off', spellCheck: false, style: S.input,
               value: asString(keyDraft[entry.ref]), placeholder: t(configured ? 'keyPlaceholderSet' : 'keyPlaceholderEmpty'),
               disabled: disabled || !props.credentials || !rowWritable,
-              onChange: (e) => setKeyDraft((p) => ({ ...p, [entry.ref]: e.target.value })),
+              onChange: (e) => {
+                if (entry.ref === 'ARGO_GROK_API_KEY') grokDraftBase.current = base;
+                setKeyDraft((p) => ({ ...p, [entry.ref]: e.target.value }));
+              },
             }),
             h('div', { key: 'a', style: S.actions }, [
               h('label', {key: 'f', style: S.check}, [h('input', {key: 'i', type: 'checkbox', checked: asArray(value.keyRefs).includes(entry.ref), disabled, onChange: (e) => setForward(entry.ref, e.target.checked)}), h('span', {key: 't'}, t('forward')),]),
@@ -665,7 +704,7 @@ window.__ModuleLoader__.load({
         ]));
       }
       if (tab === 'engines') {
-        const map = envMap(); const groups = ['cache', 'fetch', 'semantic', 'engines', 'net', 'local', 'paid', 'misc']; const groupTitle = (g) => t('group' + g.charAt(0).toUpperCase() + g.slice(1));
+        const map = envMap(); const groups = ['cache', 'fetch', 'semantic', 'engines', 'grok', 'net', 'local', 'paid', 'misc']; const groupTitle = (g) => t('group' + g.charAt(0).toUpperCase() + g.slice(1));
         panel.push(h('p', { key: 'hint', style: S.hint }, t('enginesHint')));
         panel.push(h('input', { key: 'filter', type: 'text', style: S.filterInput, placeholder: t('searchFilterPlaceholder'), value: engineFilter, onChange: (e) => setEngineFilter(e.target.value) }));
         const query = engineFilter.trim().toLowerCase();
@@ -680,7 +719,7 @@ window.__ModuleLoader__.load({
           }
           if (fields.length) {
             children.push(h('div', { key: 'fields', style: S.grid }, fields.map((spec) => {
-              const cur = envDraft[spec.name] !== undefined ? envDraft[spec.name] : (map[spec.name] !== undefined ? map[spec.name] : (spec.kind === 'num' ? String(spec.def) : '')); const isNum = spec.kind === 'num';
+              const cur = envDraft[spec.name] ?? map[spec.name] ?? String(spec.def ?? ''); const isNum = spec.kind === 'num';
               return h(Field, { key: spec.name, label: lang === 'en' ? spec.en : spec.zh, hint: lang === 'en' ? spec.hintEn : spec.hintZh }, h('input', {
                 key: 'i', type: isNum ? 'number' : 'text', style: isNum ? S.input : { ...S.input, ...S.mono },
                 value: cur, min: isNum ? spec.min : undefined, max: isNum ? spec.max : undefined, step: isNum ? (spec.step ?? 1) : undefined,

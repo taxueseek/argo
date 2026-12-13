@@ -3,7 +3,7 @@ from __future__ import annotations
 import re, subprocess, time
 import engine_states as st
 from except_sets import PROC_BENIGN, STATE_BENIGN
-X_ENGINES = frozenset({"twitter", "twitter_cli", "fxtwitter", "x_nitter"})
+X_ENGINES = frozenset({"twitter", "twitter_cli", "fxtwitter", "x_nitter", "grok_x"})
 def is_x_request(engine, query, decision):
     if engine != "auto": return engine in X_ENGINES
     from route_domains import platform_native_engine
@@ -15,6 +15,8 @@ def _call(engine, query, n, timeout, since, until):
     if engine == "twitter":
         from x_search import search_browser
         return search_browser(query, n, timeout)
+    if engine == "grok_x":
+        return handler(query, n, timeout=timeout, since=since, until=until, grok_explicit=True)
     return handler(query, n, timeout=timeout, since=since, until=until)
 def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, timeout=45):
     from engine_dispatch import classify_engine_outcome

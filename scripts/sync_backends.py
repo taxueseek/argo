@@ -20,7 +20,8 @@ _KEYS_END = "    // </generated:keys>\n"
 DSH_RUNNER_PATH = SKILL_DIR / "packages" / "dsh-plugin" / "dsh" / "runner.js"
 _KEYREFS_BEGIN = "  // <generated:keyrefs> 由 scripts/sync_backends.py 从引擎声明生成，勿手改\n"
 _KEYREFS_END = "  // </generated:keyrefs>\n"
-DSH_LEGACY_REFS = {"ARGO_BYTED_API_KEY": "WEB_SEARCH_API_KEY"}
+DSH_LEGACY_REFS = {"ARGO_BYTED_API_KEY": "WEB_SEARCH_API_KEY", "ARGO_GROK_API_KEY": "ARGO_GROK_API_KEY"}
+GROK_LABELS = {"XAI_API_KEY": "Grok (api.x.ai)", "ARGO_GROK_API_KEY": "Grok (自定义地址)"}
 DSH_SEMANTIC_KEYS = [
     {"ref": "GEMINI_API_KEY", "label": "语义证据·Gemini 决策", "en": "Semantic Evidence · Gemini Decision"},
     {"ref": "TYPESAFE_API_KEY", "label": "语义证据·JEV（TypeSafe）", "en": "Semantic Evidence · JEV (TypeSafe)"},
@@ -30,6 +31,8 @@ DSH_COMMON_KEYS = ("DEEPSEEK_API_KEY", "ARGO_YUANBAO_API_KEY", "ARGO_TAVILY_API_
                    "ARGO_TINYFISH_API_KEY")
 DSH_EN_LABELS: dict[str, str] = {
     "DEEPSEEK_API_KEY": "DeepSeek Search",
+    "XAI_API_KEY": "Grok (api.x.ai)",
+    "ARGO_GROK_API_KEY": "Grok (custom endpoint)",
     "ARGO_YUANBAO_API_KEY": "Tencent Yuanbao",
     "TAVILY_API_KEY": "Tavily",
     "EXA_API_KEY": "Exa Semantic Search",
@@ -66,6 +69,9 @@ EXTRA_PASSTHROUGH: tuple[str, ...] = (
     "ARGO_JEV_API_KEY", "TYPESAFE_API_KEY",
     "SEMANTIC_SCHOLAR_API_KEY",
     "TWITTER_AUTH_TOKEN", "TWITTER_CT0",
+    "ARGO_GROK_BASE_URL", "ARGO_GROK_KEY_BASE_URL", "ARGO_GROK_MODEL", "ARGO_GROK_MAX_TURNS",
+    "ARGO_GROK_TIMEOUT", "ARGO_GROK_IMAGE_UNDERSTANDING", "ARGO_GROK_VIDEO_UNDERSTANDING",
+    "ARGO_QUOTA_GROK_WEB_LIMIT", "ARGO_QUOTA_GROK_X_LIMIT",
 )
 DEFAULT_QUOTA: dict[str, Any] = {"qps": 2, "limit": None, "period": "second", "cost_per_call": 0.0, "cost_unit": "free", "cost_tier": "free", "priority": 50}
 DEFAULT_COST_FACTOR = {"free": 1.0, "low": 0.7, "api": 0.5, "paid": 0.3}
@@ -182,7 +188,7 @@ def derive_dsh_keys(engines: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             ref = primary[5:]
         ref = DSH_LEGACY_REFS.get(primary, ref); en = DSH_EN_LABELS.get(ref) or g["engines"][0].replace("_", " ").title()
         out.append({"ref": ref, "common": primary in DSH_COMMON_KEYS,
-                    "label": g["label"], "en": en, "engines": g["engines"]})
+                    "label": GROK_LABELS.get(ref, g["label"]), "en": en, "engines": g["engines"]})
     known = {r["ref"] for r in out}
     for row in DSH_SEMANTIC_KEYS:
         if row["ref"] not in known:

@@ -83,6 +83,72 @@ def test_argo_search_domain_routing():
         assert json.loads(resp["content"][0]["text"]) == {"local": True}
 
 
+@pytest.mark.parametrize("domain", ["social", "web"])
+def test_grok_x_pinned_constraints_and_usage(domain, monkeypatch):
+    monkeypatch.delenv("ARGO_MCP_TIMEOUT", raising=False)
+    row = {"source": "grok_x", "author": "alice", "published_at": "2026-12-01T00:00:00Z",
+           "url": "https://x.com/alice/status/1", "title": "topic", "grok_usage": {"total_tokens": 25}}
+    handler = MagicMock(return_value=[dict(row), {**row, "author": "bob"}, {**row, "published_at": "2026-12-02T00:00:00Z"}])
+    with patch("engines.get_registry", return_value={"grok_x": handler}), \
+            patch("search.execute_search", side_effect=AssertionError("unexpected fan-out")), \
+            patch("search._run_local_seek") as local:
+        resp = execute_tool("argo_search", {"query": "from:alice topic", "domain": domain,
+                             "engine": "grok_x", "platforms": "twitter", "since": "2026-12-01", "until": "2026-12-02"})
+    data = json.loads(resp["content"][0]["text"])
+    handler.assert_called_once()
+    local.assert_not_called()
+    assert handler.call_args.kwargs["grok_explicit"] is True
+    assert 60 < handler.call_args.kwargs["timeout"] <= 120
+    assert data["engines_used"] == ["grok_x"] and data["count"] == 1
+    assert all(data["results"][0][key] == value for key, value in row.items())
+
+
+def test_grok_web_cli_and_mcp(capsys, monkeypatch):
+    from search_cli import main
+
+    monkeypatch.delenv("ARGO_MCP_TIMEOUT", raising=False)
+    row = {"source": "grok_web", "url": "https://example.org/topic", "title": "topic",
+           "snippet": "source text", "grok_usage": {"total_tokens": 25}}
+    handler = MagicMock(side_effect=[[row], [{"error": "paid disabled"}]])
+    with patch("engines.get_registry", return_value={"grok_web": handler}), \
+            patch("search.execute_search", side_effect=AssertionError("unexpected fan-out")), \
+            patch("search._run_local_seek") as local:
+        monkeypatch.setattr(sys, "argv", ["search", "topic", "--engine", "grok_web", "--agent", "--include-domains", "example.org"])
+        main()
+        data = json.loads(capsys.readouterr().out)
+        assert data["results"][0]["grok_usage"] == row["grok_usage"]
+        assert handler.call_args.kwargs["grok_explicit"] is True
+        assert handler.call_args.kwargs["include_domains"] == ["example.org"]
+        assert handler.call_args.kwargs["timeout"] == 120
+        resp = execute_tool("argo_search", {"query": "topic https://example.org/", "engine": "grok_web", "exclude_domains": ["example.org"], "timeout": 7})
+        data = json.loads(resp["content"][0]["text"])
+        assert data["engines_used"] == ["grok_web"] and not data["results"] and "paid disabled" in data["errors"][0]
+        assert handler.call_args.kwargs["exclude_domains"] == ["example.org"]
+        assert handler.call_args.kwargs["timeout"] == 7 and handler.call_count == 2
+        local.assert_not_called()
+
+
+@pytest.mark.parametrize("engine,domain", [("grok_web", "social"), ("grok_x,github", "web")])
+def test_grok_rejects_wrong_domain_and_mixed_engines(engine, domain):
+    with patch("mcp_handlers._search_social_platforms") as social, patch("mcp_handlers._lazy_cached") as load:
+        resp = execute_tool("argo_search", {"query": "topic", "engine": engine, "domain": domain})
+        assert resp.get("isError")
+        social.assert_not_called()
+        load.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [["-e", "grok_x"], ["--engine=grok_web"], ["-egrok_web"]])
+def test_grok_cli_bypasses_daemon(args):
+    import daemon
+
+    server = daemon._Server(idle_exit_s=1800)
+    with patch("daemon._resp_cache_key") as key, patch("daemon._run_request") as run, patch("daemon._peer_closed", return_value=False):
+        resp = server._handle_run(None, {"script": "search", "args": ["topic", *args]})
+        assert not resp["ok"] and resp["busy"]
+        key.assert_not_called()
+        run.assert_not_called()
+
+
 def test_argo_fetch_adaptive_routing():
     """验证 argo_fetch 对微信公众号与 PDF 的自适应解析。"""
     # 1. 微信公众号链接自动识别

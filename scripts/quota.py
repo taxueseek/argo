@@ -15,6 +15,8 @@ _QUOTA_LIMIT_ENV: tuple[tuple[str, str], ...] = (
     ("ARGO_QUOTA_ZHIHU_LIMIT", "zhihu"),           # 日
     ("ARGO_QUOTA_YUANBAO_LIMIT", "yuanbao"),       # 月
     ("ARGO_QUOTA_TAVILY_LIMIT", "tavily"),         # 月
+    ("ARGO_QUOTA_GROK_WEB_LIMIT", "grok_web"),
+    ("ARGO_QUOTA_GROK_X_LIMIT", "grok_x"),
 )
 _STATE_DIR_CACHE: tuple[str, Path] | None = None
 def _state_dir() -> Path:
@@ -136,6 +138,24 @@ class QuotaManager:
                     self._state_hot.reset(); self._state_hot.changed()
                 except Exception:
                     pass
+    def reserve_attempt(self, engine: str) -> bool:
+        """按请求尝试计数的可变费用源：发送前在同一文件锁内核对并占用名额。"""
+        if not self.is_available(engine): return False
+        accepted = False
+        def reserve() -> None:
+            nonlocal accepted
+            now = time.time()
+            state = self._state.setdefault(engine, {"last_reset": now})
+            profile = self._profiles.get(engine, {})
+            limit = profile.get("limit")
+            if limit is not None and state.get("used", 0) >= limit: return
+            self._prune_locked(state, now)
+            if profile.get("qps") and sum(now - t < 60 for t in state["calls"]) >= profile["qps"] * 60: return
+            state["used"] = state.get("used", 0) + 1
+            state["calls"].append(now)
+            accepted = True
+        self._mutate_locked(reserve)
+        return accepted
     def record(self, engine: str, success: bool = True, credits: int = 1) -> None:
         """记录一次 API 调用（单条，跨进程安全）。"""
         self.record_many([(engine, success)], credits=credits)

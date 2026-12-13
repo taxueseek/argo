@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { NATIVE_TOOLS } from '../dsh/native-tools.mjs'
-import { ARGO_ENV_SPECS } from '../dsh/specs.js'
+import { ARGO_ENV_SPECS, resolveArgoEnv } from '../dsh/specs.js'
 import { DEFAULTS } from '../dsh/runner.js'
 
 /** 在最小沙箱里执行 lazy-CJS bundle，返回 ModuleLoader 收到的定义。 */
@@ -11,6 +11,7 @@ function loadBundle() {
   let definition
   const sandbox = {
     window: { __ModuleLoader__: { load: (value) => { definition = value } } },
+    URL,
     console,
   }
   sandbox.globalThis = sandbox
@@ -149,6 +150,20 @@ test('client ENGINE_TOGGLES mirror ARGO_ENV_SPECS (drift gate)', () => {
       assert.ok(toggle.min <= toggle.max, `${toggle.name} min>max`)
       assert.ok(toggle.def >= toggle.min && toggle.def <= toggle.max, `${toggle.name} 默认值越界`)
     }
+  }
+})
+
+test('Grok switches expose only non-secret options and both explicit engines share the credential refs', () => {
+  const mod = factory(loadBundle())
+  const options = ARGO_ENV_SPECS.filter(s => s.name.startsWith('ARGO_GROK_'))
+  assert.deepEqual(Object.fromEntries(options.map(s => [s.name, s.def])), {
+    ARGO_GROK_BASE_URL: 'https://api.x.ai/v1', ARGO_GROK_MODEL: 'grok-4.7',
+    ARGO_GROK_MAX_TURNS: 2, ARGO_GROK_TIMEOUT: 60,
+    ARGO_GROK_IMAGE_UNDERSTANDING: false, ARGO_GROK_VIDEO_UNDERSTANDING: false,
+  })
+  for (const ref of ['XAI_API_KEY', 'ARGO_GROK_API_KEY']) {
+    assert.ok(DEFAULTS.keyRefs.includes(ref))
+    assert.deepEqual([...mod.KEYS.find(k => k.ref === ref).engines].sort(), ['grok_web', 'grok_x'])
   }
 })
 
@@ -680,6 +695,71 @@ test('engines tab saveEnvGroup persists edits and clears draft without Reference
   const statusNode = nodes.find((n) => n.props && n.props.role === 'status')
   assert.ok(statusNode, '保存后应显示状态提示')
   assert.equal(statusNode.children[0], '已保存', `保存不应触发 ReferenceError，实际提示：${statusNode.children[0]}`)
+})
+
+test('Grok key saves bind only the saved endpoint; changing it requires a new credential save', async () => {
+  const { react, hooks, reset } = statefulReact()
+  const mod = loadBundle().factory(() => react)
+  const stored = new Map()
+  const value = { keyRefs: [], argoEnv: [] }
+  const credentials = {
+    set: async (ref, data) => { stored.set(ref, data); return { ok: true } },
+    resolve: async ref => ({ value: stored.get(ref), source: 'file' }),
+  }
+  const props = {
+    useArgoForm: select => select({ status: 'ready', writable: true, value }),
+    set: async (name, next) => { value[name] = next; return true }, credentials,
+  }
+  function render(tab) {
+    reset()
+    hooks[1] = tab
+    hooks[9] = true // showAllKeys
+    const nodes = []
+    const visit = node => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      nodes.push(node)
+      node.children.forEach(visit)
+    }
+    visit(mod.ArgoPanel(props))
+    return key => nodes.find(n => n.props.key === key)
+  }
+  const saveBase = async base => {
+    render('engines')('ARGO_GROK_BASE_URL').children[0].props.onChange({ target: { value: base } })
+    render('engines')('grok').children[0].find(n => n.props.key === 'save').children[0][0].props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const saveKey = async (ref, key, beforeSave) => {
+    const body = () => render('keys')(ref).children[0].find(n => n.props.key === 'body').children[0]
+    assert.equal(body()[0].props.type, 'password')
+    body()[0].props.onChange({ target: { value: key } })
+    if (beforeSave) await beforeSave()
+    body()[1].children[0].find(n => n.props.key === 's').props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const ref = 'ARGO_GROK_API_KEY'
+  const base = 'https://api.example.test/v1'
+  await saveKey(ref, 'test-custom')
+  assert.equal(stored.size, 0, 'the default endpoint does not accept a dedicated key')
+  for (const invalid of ['http://example.test', 'https://name@example.test', base + '?token=fake', base + '#fragment']) {
+    await saveBase(invalid)
+    assert.deepEqual(value.argoEnv, [])
+  }
+  await saveBase(base + '/')
+  await saveKey(ref, 'test-custom')
+  assert.ok(value.keyRefs.includes(ref))
+  const env = await resolveArgoEnv(value, { credentials })
+  assert.equal(env[ref], 'test-custom')
+  assert.equal(env.ARGO_GROK_KEY_BASE_URL, base)
+  const previous = stored.get(ref)
+  await saveKey(ref, 'test-stale', () => saveBase(base + '/other'))
+  assert.equal(stored.get(ref), previous, 'do not bind a pending key to a newly changed URL')
+  assert.equal((await resolveArgoEnv(value, { credentials }))[ref], undefined)
+  await saveKey(ref, 'test-rotated')
+  const rotated = await resolveArgoEnv(value, { credentials })
+  assert.equal(rotated[ref], 'test-rotated')
+  assert.equal(rotated.ARGO_GROK_KEY_BASE_URL, base + '/other')
+  assert.doesNotMatch(JSON.stringify(value), /test-custom|test-rotated|ARGO_GROK_KEY_BASE_URL/)
 })
 
 test('keys tab does not leak raw keySource i18n key for unknown hyphenated source', () => {

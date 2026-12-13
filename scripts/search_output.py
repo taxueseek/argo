@@ -57,7 +57,7 @@ def _apply_result_security_gate(results: Any) -> None:
             elif _sec.get("quarantined"): _r[_k] = _sec["cleaned_content"]; _threat_hit = True
         if _threat_hit or _gate_hit: _r["content_quarantined"] = True; _r["content_quarantine_reason"] = (_QUARANTINE_REASON_THREAT if _threat_hit else _QUARANTINE_REASON_GATE_UNAVAILABLE)
     if _gate_errs: _log(f"结果内容安全检测异常（{_gate_errs} 处，首错 {_first_err}），已隔离原文")
-_AGENT_RESULT_FIELDS = ("title", "url", "snippet", "source", "score", "ref", "published_at", "fetch_suggested", "full_text_url", "is_local", "authority_level", "summary", "image_url", "image_url_preview", "image_license", "author", "tags", "similarity", "channel", "episode_count", "duration_minutes", "local_body", "retrieval", "fetch_blocked", "upstream")
+_AGENT_RESULT_FIELDS = ("title", "url", "snippet", "source", "score", "ref", "published_at", "fetch_suggested", "full_text_url", "is_local", "authority_level", "summary", "image_url", "image_url_preview", "image_license", "author", "tags", "similarity", "channel", "episode_count", "duration_minutes", "local_body", "retrieval", "fetch_blocked", "upstream", "grok_usage")
 def _ensure_authority_levels(results: list[dict[str, Any]]) -> None:
     try:
         from rank_signals import authority_level

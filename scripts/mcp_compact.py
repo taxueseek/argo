@@ -18,7 +18,7 @@ def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dic
         if r.get("published_at"): item["published_at"] = r["published_at"]
         for k in ("image_url", "image_url_preview", "image_license"):
             if r.get(k): item[k] = r[k]
-        for k in ("author", "similarity", "tags"):
+        for k in ("author", "similarity", "tags", "grok_usage"):
             if r.get(k): item[k] = r[k]
         if r.get("channel"): item["channel"] = r["channel"]
         if r.get("_recovered"): item["recovered"] = r["_recovered"]

@@ -22,7 +22,7 @@
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose` |
-| 提交前自检 | — | `bash scripts/pre-commit`（122 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（124 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `python3 -m pytest tests/ -q`（2026-12-04 实测约 7 分钟，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
 | 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——120 条 4 片并行实测 ~18s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
@@ -51,6 +51,7 @@
 - `ARGO_ALLOW_PRIVATE_URLS`：SSRF 防护放行。**安全边界，非必要不动**
 - `ARGO_ALLOW_RECOMPUTE`：调度器执行子进程。**安全边界，非必要不动**
 - `ARGO_PIXIV_ALLOW_R18`：pixiv 放行 R-18 作品
+- `ARGO_GROK_IMAGE_UNDERSTANDING` / `ARGO_GROK_VIDEO_UNDERSTANDING`：Grok 图片与视频理解，默认关闭；视频仅限 X 搜索
 - `ARGO_SEEK_SUBPROCESS`：强制 `local_seek_adapter` 优先走子进程隔离调用 `local-seek`（默认优先进程内降尾延迟）
 - local-seek 的 FTS5 快路与频次排序已删（2026-12-09）：内容搜索走 Trigram → rg，
   排序契约恒定确定性（`seek_fts` 仅供多跳复用常量与 helper）
