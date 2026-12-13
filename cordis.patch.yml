@@ -19,3 +19,5 @@
         args:
           - '-y'
           - 'github:taxueseek/argo'
+        env:
+          ARGO_MCP_TOOLS: all

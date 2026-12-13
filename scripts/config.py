@@ -168,19 +168,23 @@ _ext_scan_cache: tuple[float, tuple[float, int, int, str]] | None = None  # (mon
 def _external_engines_scan_uncached() -> tuple[float, int, int, str]:
     latest = 0.0; count = 0; total = 0; digest = hashlib.blake2b(digest_size=16)
     from engine_env import user_engines_dir
-    scan_roots: list[tuple[str, Path, bool]] = [("repo", ENGINES_DIR, True), ("user", user_engines_dir(), False)]
-    for tag, root_dir, recursive in scan_roots:
+    scan_roots: list[tuple[str, Path]] = [("repo", ENGINES_DIR / "specs"), ("user", user_engines_dir())]
+    for tag, root_dir in scan_roots:
         if not root_dir.is_dir(): continue
-        paths = sorted(root_dir.rglob("*.yaml") if recursive else root_dir.glob("*.yaml"))
-        for path in paths:
-            if recursive and "plugins" in path.parts: continue
-            if not recursive and path.name.startswith("_"): continue
+        try:
+            entries = sorted(
+                (e for e in os.scandir(root_dir) if e.name.endswith(".yaml") and not e.name.startswith("_")),
+                key=lambda e: e.name,
+            )
+        except OSError:
+            continue
+        for entry in entries:
             try:
-                st = path.stat(); rel = path.relative_to(root_dir)
-            except (OSError, ValueError):
+                st = entry.stat()
+            except OSError:
                 continue
             count += 1; total += st.st_size; latest = max(latest, st.st_mtime)
-            digest.update(f"{tag}:{rel}\0{st.st_size}\0{st.st_mtime_ns}\0{st.st_ctime_ns}\n".encode())
+            digest.update(f"{tag}:{entry.name}\0{st.st_size}\0{st.st_mtime_ns}\0{st.st_ctime_ns}\n".encode())
     return latest, count, total, digest.hexdigest()
 def _ttl_memo(cache: tuple[float, float] | None, ttl: float, compute: Callable[[], float]) -> tuple[tuple[float, float] | None, float]:
     now = time.monotonic()
@@ -246,7 +250,7 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
         _ok, parsed, err = _read_config_yaml()
         if err: _config_load_error = err
         if parsed:
-            expanded = _expand_value(parsed); resolved = _resolve_relative_paths(expanded); resolved = _merge_external_engines(resolved); resolved = _resolve_relative_paths(resolved)
+            expanded = _expand_value(parsed); resolved = _resolve_relative_paths(_merge_external_engines(expanded))
             _save_config_disk_cache(st, scan, _config_content_digest(st), resolved); _config_cache = resolved; _config_mtime = combined_mtime; _config_load_error = err
         elif _config_cache is None: base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG)))); _config_cache = _merge_external_engines(base)
     except ImportError as e:
@@ -385,9 +389,11 @@ def get_cost_tiers(config: dict[str, Any] | None = None) -> dict[str, list[str]]
     return tiers
 def cost_tier_of(engine: str) -> str:
     """引擎的成本档位：free / low / api / paid（未声明按 free 保底）。"""
-    tiers = get_cost_tiers()
-    for tier in ("free", "low", "api", "paid"):
-        if engine in tiers.get(tier, []): return tier
+    spec = _load_validated_cached()[0].get("engines", {}).get(engine)
+    if isinstance(spec, dict):
+        tier = spec.get("cost_tier", "free")
+        if tier in ("free", "low", "api", "paid"):
+            return tier
     return "free"
 _COST_FACTOR_BY_TIER = {"free": 1.0, "low": 0.85, "api": 1.0, "paid": 0.6}
 def get_cost_factor(engine: str) -> float:

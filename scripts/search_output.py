@@ -360,9 +360,14 @@ def shape_response(ctx: _ShapeContext, result: dict[str, Any]) -> dict[str, Any]
             if _fresh_local: result.setdefault("results", []).extend(_fresh_local)
         result["include_local"] = True
     _all_res = [r for r in (result.get("results") or []) if isinstance(r, dict)]
-    _loc_b = [r for r in _all_res if r.get("is_local") or r.get("source") == "local_files" or str(r.get("url", "")).startswith("file://") or str(r.get("source", "")).startswith("local_")]
-    _web_b = [r for r in _all_res if r not in _loc_b]
-    for _lr in _loc_b: _lr["is_local"] = True
+    _loc_b: list[dict[str, Any]] = []
+    _web_b: list[dict[str, Any]] = []
+    for _r in _all_res:
+        if _r.get("is_local") or _r.get("source") == "local_files" or str(_r.get("url", "")).startswith("file://") or str(_r.get("source", "")).startswith("local_"):
+            _r["is_local"] = True
+            _loc_b.append(_r)
+        else:
+            _web_b.append(_r)
     result["local_results"] = _loc_b; result["web_results"] = _web_b
     result["facets"] = {"web_count": len(_web_b), "local_count": len(_loc_b), "total_count": len(_all_res)}
     result["count"] = len(result.get("results") or []); _el = result.get("evidence_loop")

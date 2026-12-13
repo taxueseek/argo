@@ -226,8 +226,7 @@ class HttpClient:
     def __init__(self, timeout: float = 10.0, max_retries: int = 2, jitter: bool = True, use_curl_fallback: bool = False):
         self.timeout = timeout; self.max_retries = max_retries; self.jitter = jitter; self.use_curl_fallback = use_curl_fallback; self._cookies = _CookieManager()
         self._last_request_time = 0.0
-    def get(self, url: str, extra_headers: dict | None = None, follow_redirects: bool = True, engine: str | None = None, impersonate_profiles: list[str] | None = None) -> dict:
-        """发送 GET 请求（SSRF 校验 + 域族节流 + 引擎预算夹紧），返回 {status, headers, text, url, elapsed_ms, from_cache}。"""
+    def _request_with_retry(self, url: str, engine: str | None, attempt_fn) -> dict:
         ok, reason = check_url(url)
         if not ok: return {"status": 0, "headers": {}, "text": "", "url": url, "elapsed_ms": 0, "error": f"URL 被 SSRF 防护拦截: {reason}"}
         self._apply_jitter(); last_error = None
@@ -236,9 +235,7 @@ class HttpClient:
                 for attempt in range(self.max_retries + 1):
                     try:
                         with _timeout_scope(self):
-                            if impersonate_profiles: resp = self.get_impersonated(url, extra_headers=extra_headers, timeout=self.timeout, profiles=impersonate_profiles)
-                            else:
-                                resp = self._do_get(url, extra_headers, follow_redirects)
+                            resp = attempt_fn()
                         wait = retry_after_seconds(resp.get("status", 0), resp.get("headers", {}))
                         if wait is not None and attempt < self.max_retries: _budget_sleep(wait); continue
                         return resp
@@ -252,9 +249,20 @@ class HttpClient:
         except BudgetExhausted as e:
             last_error = e
         return {"status": 0, "headers": {}, "text": "", "url": url, "elapsed_ms": 0, "error": str(last_error)[:200]}
-    def _do_get(self, url: str, extra_headers: dict | None, follow_redirects: bool) -> dict:
-        """实际执行 GET 请求（使用 http.client，不自动解压）。"""
+
+    def get(self, url: str, extra_headers: dict | None = None, follow_redirects: bool = True, engine: str | None = None, impersonate_profiles: list[str] | None = None) -> dict:
+        """发送 GET 请求（SSRF 校验 + 域族节流 + 引擎预算夹紧），返回 {status, headers, text, url, elapsed_ms, from_cache}。"""
+        def _once():
+            if impersonate_profiles:
+                return self.get_impersonated(url, extra_headers=extra_headers, timeout=self.timeout, profiles=impersonate_profiles)
+            return self._do_get(url, extra_headers, follow_redirects)
+        return self._request_with_retry(url, engine, _once)
+
+    def _do_request(self, method: str, url: str, extra_headers: dict | None, follow_redirects: bool, payload: bytes | None = None) -> dict:
+        """实际执行 GET/POST 请求（http.client；连接复用、重定向编码修复与 gzip/deflate/br 解压）。"""
         start = time.time(); current_url = url; redirects_left = _max_redirects() if follow_redirects else 0
+        from net_proxy import request_selector, resolve_proxy
+        from conn_pool import discard as _pool_discard, give_back as _pool_give, borrow_via_net_proxy as _pool_borrow
         while True:
             headers = _random_headers(extra_headers); cookie_str = self._cookies.get_cookie_header(current_url)
             if cookie_str: headers["Cookie"] = cookie_str
@@ -262,13 +270,13 @@ class HttpClient:
             if not parsed.scheme:
                 current_url = "https://" + current_url
                 parsed = urllib.parse.urlparse(current_url)
-            from net_proxy import request_selector, resolve_proxy
-            from conn_pool import discard as _pool_discard, give_back as _pool_give, borrow_via_net_proxy as _pool_borrow
             proxy_url = resolve_proxy(current_url); conn, _key, _reused = _pool_borrow(parsed, self.timeout, proxy_url); path = parsed.path or "/"
             if parsed.query: path += "?" + parsed.query
             for _try in (0, 1):
                 try:
-                    conn.request("GET", request_selector(parsed, path, bool(proxy_url)), headers=headers); resp = conn.getresponse(); break
+                    req_kw = {"headers": headers}
+                    if method == "POST": req_kw["body"] = payload
+                    conn.request(method, request_selector(parsed, path, bool(proxy_url)), **req_kw); resp = conn.getresponse(); break
                 except (http.client.HTTPException, ConnectionError, OSError):
                     _pool_discard(_key, conn)
                     if not _reused or _try: raise
@@ -295,19 +303,28 @@ class HttpClient:
             if getattr(resp, "will_close", False): _pool_discard(_key, conn)
             else:
                 _pool_give(_key, conn)
-            encoding = resp.getheader("Content-Encoding", "")
+            encoding = (resp.getheader("Content-Encoding", "") or "").lower()
             if "gzip" in encoding:
-                import gzip
-                import io
+                import gzip, io
                 raw_body = gzip.GzipFile(fileobj=io.BytesIO(raw_body)).read()
+            elif "deflate" in encoding:
+                import zlib
+                try:
+                    raw_body = zlib.decompress(raw_body)
+                except zlib.error:
+                    raw_body = zlib.decompress(raw_body, -zlib.MAX_WBITS)
             elif "br" in encoding:
                 try:
                     import brotli
                     raw_body = brotli.decompress(raw_body)
                 except ImportError:
-                    return self.get_with_curl(url, extra_headers)
+                    return self._do_post_fallback(url, payload, extra_headers) if method == "POST" else self.get_with_curl(url, extra_headers)
             content_type = resp.getheader("Content-Type", ""); text = decode_response_body(raw_body, content_type); elapsed = int((time.time() - start) * 1000)
             return {"status": status, "headers": resp_headers, "text": text, "url": current_url, "elapsed_ms": elapsed, "from_cache": False}
+
+    def _do_get(self, url: str, extra_headers: dict | None, follow_redirects: bool) -> dict:
+        """实际执行 GET 请求（使用 http.client，不自动解压）。"""
+        return self._do_request("GET", url, extra_headers, follow_redirects)
     def _apply_jitter(self) -> None:
         """请求间随机抖动延迟。"""
         if not self.jitter: return
@@ -381,79 +398,14 @@ class HttpClient:
         return {"status": 0, "headers": {}, "text": "", "url": current, "elapsed_ms": int((time.time() - start) * 1000), "error": "重定向超过 5 跳"}
     def post(self, url: str, body: dict | None = None, extra_headers: dict | None = None, follow_redirects: bool = True, json_body: bool = True, engine: str | None = None) -> dict:
         """发送 POST 请求（anysearch 等 JSON-RPC/JSON API 用）。"""
-        ok, reason = check_url(url)
-        if not ok: return {"status": 0, "headers": {}, "text": "", "url": url, "elapsed_ms": 0, "error": f"URL 被 SSRF 防护拦截: {reason}"}
-        self._apply_jitter(); last_error = None; payload = None
+        payload = None
         if body is not None:
-            if json_body: payload = json.dumps(body).encode("utf-8")
-            else:
-                payload = urllib.parse.urlencode(body).encode("utf-8")
-        try:
-            with host_throttle(url, engine):
-                for attempt in range(self.max_retries + 1):
-                    try:
-                        with _timeout_scope(self): resp = self._do_post(url, payload, extra_headers, follow_redirects)
-                        wait = retry_after_seconds(resp.get("status", 0), resp.get("headers", {}))
-                        if wait is not None and attempt < self.max_retries: _budget_sleep(wait); continue
-                        return resp
-                    except BudgetExhausted as e:
-                        last_error = e; break
-                    except (socket.timeout, ConnectionError, OSError) as e:
-                        last_error = e
-                        if attempt < self.max_retries: _budget_sleep(self._backoff_delay(attempt))
-                    except Exception as e:
-                        last_error = e; break
-        except BudgetExhausted as e:
-            last_error = e
-        return {"status": 0, "headers": {}, "text": "", "url": url, "elapsed_ms": 0, "error": str(last_error)[:200]}
+            payload = json.dumps(body).encode("utf-8") if json_body else urllib.parse.urlencode(body).encode("utf-8")
+        return self._request_with_retry(url, engine, lambda: self._do_post(url, payload, extra_headers, follow_redirects))
+
     def _do_post(self, url: str, payload: bytes | None, extra_headers: dict | None, follow_redirects: bool) -> dict:
         """实际执行 POST（http.client；连接复用与失效重借与 _do_get 同构）。"""
-        start = time.time(); current_url = url; redirects_left = _max_redirects() if follow_redirects else 0
-        while True:
-            headers = _random_headers(extra_headers); cookie_str = self._cookies.get_cookie_header(current_url)
-            if cookie_str: headers["Cookie"] = cookie_str
-            parsed = urllib.parse.urlparse(current_url)
-            if not parsed.scheme:
-                current_url = "https://" + current_url
-                parsed = urllib.parse.urlparse(current_url)
-            from net_proxy import request_selector, resolve_proxy
-            from conn_pool import (borrow_via_net_proxy as _pool_borrow, discard as _pool_discard, give_back as _pool_give)
-            proxy_url = resolve_proxy(current_url); conn, _key, _reused = _pool_borrow(parsed, self.timeout, proxy_url); path = parsed.path or "/"
-            if parsed.query: path += "?" + parsed.query
-            for _try in (0, 1):
-                try:
-                    conn.request("POST", request_selector(parsed, path, bool(proxy_url)), body=payload, headers=headers); resp = conn.getresponse(); break
-                except (http.client.HTTPException, ConnectionError, OSError):
-                    _pool_discard(_key, conn)
-                    if not _reused or _try: raise
-                    conn, _key, _reused = _pool_borrow(parsed, self.timeout, proxy_url)
-            status = resp.status; resp_headers = dict(resp.getheaders()); self._cookies.extract_from_response(current_url, resp.getheaders())
-            if status in (301, 302, 303, 307, 308) and redirects_left > 0:
-                loc = resp.getheader("Location")
-                try:
-                    resp.read(); _pool_give(_key, conn)
-                except Exception:
-                    _pool_discard(_key, conn)
-                if not loc: break
-                current_url = urllib.parse.urljoin(current_url, loc); blocked = check_redirect_target(current_url, start)
-                if blocked: return blocked
-                redirects_left -= 1; continue
-            raw_body = resp.read()
-            if getattr(resp, "will_close", False): _pool_discard(_key, conn)
-            else:
-                _pool_give(_key, conn)
-            encoding = resp.getheader("Content-Encoding", "")
-            if "gzip" in encoding:
-                import gzip, io
-                raw_body = gzip.GzipFile(fileobj=io.BytesIO(raw_body)).read()
-            elif "br" in encoding:
-                try:
-                    import brotli
-                    raw_body = brotli.decompress(raw_body)
-                except ImportError:
-                    return self._do_post_fallback(url, payload, extra_headers)
-            content_type = resp.getheader("Content-Type", ""); text = decode_response_body(raw_body, content_type)
-            return {"status": status, "headers": resp_headers, "text": text, "url": current_url, "elapsed_ms": int((time.time() - start) * 1000), "from_cache": False}
+        return self._do_request("POST", url, extra_headers, follow_redirects, payload=payload)
     def _do_post_fallback(self, url: str, payload: bytes | None, extra_headers: dict | None) -> dict:
         """POST 的 curl fallback（brotli 不可用时）；实现见 http_curl。"""
         from http_curl import curl_post

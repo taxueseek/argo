@@ -42,7 +42,7 @@ function resolveDaemonSockPath(env = {}) {
     _cachedSockPath = null; return null
   } catch { _cachedSockPath = null; return null }
 }
-const ENV_KEY_RE = /^(?:ARGO_|UNIFIED_SEARCH_|(?:HTTP|HTTPS|NO|ALL)_PROXY$)/i
+const ENV_KEY_RE = /^(?:ARGO_|UNIFIED_SEARCH_|(?:HTTP|HTTPS|NO|ALL)_PROXY$)|(?:_KEY|_TOKEN|_SECRET|_PASSWORD|_APIKEY)$/i
 let _baseEnvTs = 0
 let _basePassEnv = null
 let _baseEnvSig = ''

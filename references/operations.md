@@ -167,9 +167,9 @@ python3 -m pytest --splits 4 --group 2 --durations-path tests/.test_durations --
 不要因为某天红了就覆盖——那等于把回归擦掉：
 
 ```bash
-python3 scripts/replay_eval.py --record --out tests/golden/drift_baseline.json \
+python3 tools/eval/replay_eval.py --record --out tests/golden/drift_baseline.json \
   --queries "$(cat tests/golden/drift_queries.txt)"
-python3 scripts/replay_eval.py --data tests/golden/drift_baseline.json \
+python3 tools/eval/replay_eval.py --data tests/golden/drift_baseline.json \
   --save-baseline tests/golden/drift_baseline_report.json
 ```
 
@@ -177,15 +177,15 @@ python3 scripts/replay_eval.py --data tests/golden/drift_baseline.json \
 真跑不同，会去要一个当时没调过的引擎并报「没录到」。所以 nightly 的漂移门
 只比结果条数与输出体积，`not_recorded` 当信息项，不当失败。
 
-`scripts/replay_eval.py` 的用法：它把真实搜索里每个引擎返回的内容录在
+`tools/eval/replay_eval.py` 的用法：它把真实搜索里每个引擎返回的内容录在
 `tests/golden/pipeline_golden.json`，之后不上网也能重跑整条流程。
 
 ```bash
-python3 scripts/replay_eval.py                     # 重跑，看每条的结果条数与输出体积
-python3 scripts/replay_eval.py --save-baseline 旧.json   # 改动前先存一份基准
-python3 scripts/replay_eval.py --compare 旧.json   # 改动后列出差异：多了什么、少了什么、位次怎么动
-python3 scripts/replay_eval.py --case <id>         # 看某一条的明细
-python3 scripts/replay_eval.py --record            # 只有它需要联网：重新录一批真实返回
+python3 tools/eval/replay_eval.py                     # 重跑，看每条的结果条数与输出体积
+python3 tools/eval/replay_eval.py --save-baseline 旧.json   # 改动前先存一份基准
+python3 tools/eval/replay_eval.py --compare 旧.json   # 改动后列出差异：多了什么、少了什么、位次怎么动
+python3 tools/eval/replay_eval.py --case <id>         # 看某一条的明细
+python3 tools/eval/replay_eval.py --record            # 只有它需要联网：重新录一批真实返回
 ```
 
 **切记**：录下来的引擎返回只属于录制那一天。重跑保证的是「我们的处理逻辑没有退步」，
@@ -198,6 +198,6 @@ python3 scripts/replay_eval.py --record            # 只有它需要联网：重
 - **提交门禁**：`scripts/install.sh` 把 `hooks/pre-commit` 装成调度器——原有 hook 改名 `pre-commit.user` 先跑，再直接执行仓内 `scripts/pre-commit`（不拷贝，始终是当前版本）。旧版「往既有 hook 末尾追一行」在既有 hook 以 `exit 0` 结尾时永远跑不到，重跑一次 install.sh 即迁移
 - **宿主入口** 用 `scripts/link_source.py` symlink 指回来源（目标来自 `--to` / `ARGO_LINK_TARGETS` / 本机 `installs.local.yaml`）；禁止 rsync/多副本；禁止在产品代码写死主机 skill 路径
 - **新增搜索源**：只改 `engines/specs/<name>.yaml`（必要时 `scripts/engines.py` 注册 builder）→ `python3 scripts/sync_backends.py && python3 scripts/sync_backends.py --check` → 回归 `python3 -m pytest tests/ -q`
-- **提交信息**：高风险提交（新增引擎、改路由、改状态词表、动发版或依赖链）必须在提交信息里写「跑了 / 在 commit / 未跑」三段，口径与示例见 `docs/COMMIT_STANDARD.md`，机械检查是 `scripts/check_commit_report.py`。`未跑: 无` 合法，整段省略不合法
+- **提交信息**：高风险提交（新增引擎、改路由、改状态词表、动发版或依赖链）必须在提交信息里写「跑了 / 在 commit / 未跑」三段，口径与示例见 `docs/COMMIT_STANDARD.md`，机械检查是 `tools/lint/check_commit_report.py`。`未跑: 无` 合法，整段省略不合法
 - **坏例复发**：`scripts/badcase_ledger.py stats` / `overview` / `check` 读之前自动入账（2026-12-02 起，不必再手动 `ingest`；调度跳过不算坏例）。`check --since <窗口>` 是发布门，两条独立判定：**量门**只数 `CODE_DEFECT_ROOT_CAUSES`（路由/解析/认证/拦截/上游改版/恢复链/引擎准入），**复发门**在同一窗口内判「同一代码缺陷根因跨 3 天」；源端噪音（network / quota / rate_limited / unattributed）与 breaker 快照分开报在 `noise_badcases` / `breaker_snapshots` 里——它们修不出测试或 lint，逐引擎处置走 `propose` 的降级建议。词表见 `scripts/badcase_causes.py`，导出清单用 `lessons` 子命令
 - **Agent 路由**：仓库根 `AGENTS.md` 是 agent 动手前的路由表，只写路由不写规则；新增 `references/` 文档或新增「不可回退的决定」时同一次改动更新它

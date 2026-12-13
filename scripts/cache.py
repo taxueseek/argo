@@ -958,6 +958,24 @@ class SearchCache:
             "l2": l2,
         }
 
+_SHARED_CACHE_LOCK = threading.Lock()
+_SHARED_CACHE: tuple[tuple, SearchCache] | None = None
+
+
+def get_shared_cache() -> SearchCache:
+    """进程级单例 SearchCache（按 db_path/enabled/ttl/max_size_mb 键控，测试隔离安全）。"""
+    global _SHARED_CACHE
+    cfg = get_cache_config()
+    db_path = str(argo_paths.db_path())
+    key = (db_path, bool(cfg.get("enabled", True)), cfg.get("ttl", DEFAULT_TTL), cfg.get("max_size_mb"))
+    with _SHARED_CACHE_LOCK:
+        if _SHARED_CACHE is not None and _SHARED_CACHE[0] == key:
+            return _SHARED_CACHE[1]
+        inst = SearchCache()
+        _SHARED_CACHE = (key, inst)
+        return inst
+
+
 def _cli():
     import argparse
     parser = argparse.ArgumentParser(description="Unified Search v2 缓存管理"); sub = parser.add_subparsers(dest="cmd"); p_get = sub.add_parser("get"); p_get.add_argument("query"); p_get.add_argument("engine", nargs="?", default="auto")

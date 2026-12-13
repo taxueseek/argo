@@ -1,5 +1,5 @@
-import { NATIVE_TOOLS as NATIVE_TOOL_SPECS } from "./native-tools.mjs"
-import { DEFAULTS } from "./runner.js"
+import { DEFAULTS, DEFAULT_CHILD_TOOLS } from "./runner.js"
+export { DEFAULT_CHILD_TOOLS }
 export const asStringArray = (value, maximum) => Array.isArray(value)
   ? value.filter(entry => typeof entry === "string").map(entry => entry.trim()).filter(Boolean).slice(0, maximum)
   : []
@@ -8,8 +8,6 @@ let hostCredentials = undefined
 let activeConfig = DEFAULTS
 export function setHostCredentials(creds) {hostCredentials = creds}
 export function setActiveConfig(config) {activeConfig = config}
-const MCP_CHILD_TOOLS = Object.keys(NATIVE_TOOL_SPECS).map(name => `mcp__argo__${name}`)
-export const DEFAULT_CHILD_TOOLS = Object.freeze([...MCP_CHILD_TOOLS, 'argo_search', 'argo_fetch', 'web_search', 'web_fetch',])
 export function buildChildToolFilters(config, toolName) {
   const base = Array.isArray(config?.childToolAllow) ? config.childToolAllow : DEFAULT_CHILD_TOOLS; const blocked = new Set([toolName, 'mcp__argo__argo_research'])
   const deny = [...new Set([toolName, ...asStringArray(config?.childToolDeny, 100)])]; const denySet = new Set(deny)

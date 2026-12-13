@@ -51,7 +51,7 @@ dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugi
   }
 }
 ```
-已支持一键探测与自动配置的客户端：Claude Code、Claude Desktop、Cursor、Windsurf、Codex、Zed、Roo Code、Cline、OpenCode、WorkBuddy。
+已支持一键探测与自动配置的客户端（11 个）：Claude Code、Claude Desktop、Cursor、Windsurf、Codex、Zed、Roo Code、Cline、OpenCode、WorkBuddy、Antigravity。
 本地克隆后也可直接执行：`python3 scripts/mcp_setup.py inject --all`。
 
 ## 能力速查
@@ -115,13 +115,13 @@ argo research "2026 公募基金二季报 持仓结构" --depth deep --json
 
 **搜本机文件**
 ```bash
-argo search "半年前记的那段话" --domain local
-python3 sub-skills/local-seek/scripts/seek.py "半年前记的那段话" --path ~/notes --context 2
+argo seek "半年前记的那段话" --path ~/notes --context 2
 ```
 
-**抓网页**
+**抓网页（与结构化提取）**
 ```bash
-argo fetch https://example.com/article --mode extract
+argo fetch https://example.com/article
+argo extract https://example.com/article
 ```
 
 ## 配置文件

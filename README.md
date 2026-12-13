@@ -283,7 +283,7 @@ See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHA
 
 ### v2.25.0: Faster concurrent MCP and daemon paths, deterministic parallel wide-research wit
 
-See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 

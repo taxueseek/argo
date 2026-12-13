@@ -251,21 +251,22 @@ def _replayed(hit: dict, t_req: float) -> dict:
     except Exception:
         return dict(hit, took_ms=took)
     return resp
-def _run_request(req: dict, ckey=_UNSET) -> dict:
+def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dict:
     _t_req = time.perf_counter()
     script = req.get("script"); module = RUNNABLE.get(script or ""); args = req.get("args") or []
     if module is None: return {"ok": False, "error": f"script 不在白名单: {script!r}"}
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args): return {"ok": False, "error": "args 必须是字符串列表"}
-    if ckey is _UNSET:
-        ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "")
-    if ckey is not None:
-        with _CACHE_LOCK:
-            hit = _RESP_CACHE.get(ckey)
-        if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return _replayed(hit[1], _t_req)
+    if not _cache_checked:
+        if ckey is _UNSET:
+            ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "")
+        if ckey is not None:
+            with _CACHE_LOCK:
+                hit = _RESP_CACHE.get(ckey)
+            if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return _replayed(hit[1], _t_req)
     if script == "seek":
         seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
         if seek_dir not in sys.path: sys.path.insert(0, seek_dir)
-    script_path = os.path.join(SCRIPTS_DIR, f"{script}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd = sys.argv, os.getcwd(); saved_env = _apply_env_overrides(req.get("env"))
+    script_path = os.path.join(SCRIPTS_DIR, f"{module}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd = sys.argv, os.getcwd(); saved_env = _apply_env_overrides(req.get("env"))
     try:
         cwd = req.get("cwd")
         if cwd and os.path.isdir(cwd): os.chdir(cwd)
@@ -388,7 +389,7 @@ class _Server:
             if _peer_closed(conn): return {"ok": False, "error": "客户端已断开，跳过执行"}
             self.last_activity = time.monotonic(); self.in_run += 1
             try:
-                resp = _run_request(req, ckey=ckey)
+                resp = _run_request(req, ckey=ckey, _cache_checked=(ckey is not _UNSET))
             finally:
                 self.in_run -= 1
             self.last_activity = time.monotonic(); return resp

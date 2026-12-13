@@ -297,7 +297,9 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]], domain: str
             except Exception:
                 authority = 0.5
             try:
-                freshness = float(score_freshness(r).get("score", 0.5))
+                _fresh_obj = score_freshness(r)
+                r["_fresh_cache"] = _fresh_obj
+                freshness = float(_fresh_obj.get("score", 0.5))
             except Exception:
                 freshness = 0.5
             for _src, fl in floors.items():
@@ -360,7 +362,7 @@ def _attach_selection_signals(merged: list[dict[str, Any]], mode: str, depth: st
         from content_signals import score_evidence_density
         for r in merged:
             url = r.get("url", ""); source = r.get("source", ""); title = r.get("title", "") or ""; snippet = r.get("snippet", "") or ""
-            auth = score_authority(url, source); fresh = score_freshness(r); dens = score_evidence_density(snippet, title); selection = auth["score"]
+            auth = score_authority(url, source); fresh = r.pop("_fresh_cache", None) or score_freshness(r); dens = score_evidence_density(snippet, title); selection = auth["score"]
             if auth.get("is_serp"): selection = min(selection, 0.15)
             cons = r.get("consensus_engines") or []
             if len(cons) >= 2 and not auth.get("is_serp"): selection = min(1.0, selection * (1.0 + 0.1 * min(len(cons) - 1, 2)))

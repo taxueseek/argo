@@ -559,7 +559,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
       const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks })
       const planned = preset
         ? buildPresetTracks(preset, question, maxTracks)
-        : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), toolFilter, trackChild), maxTracks)
+        : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), { allow: [] }, trackChild), maxTracks)
       if (planned.length < 2) throw new Error('wide_research planner returned fewer than two valid research tracks')
       const { stages, warnings: stageWarnings } = stageTracks(planned)
       const dispatchStage = async (stageTracksList, stepBudget) => quorumBoundedMap(
@@ -649,7 +649,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
         'Research ledger follows:',
         JSON.stringify(synthesisInput),
       ].join('\n\n')
-      const synthesis = normalizeSynthesis(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-synthesis', synthesisPrompt, synthesisSchema, synthesisMaxTokens, toolFilter, trackChild),)
+      const synthesis = normalizeSynthesis(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-synthesis', synthesisPrompt, synthesisSchema, synthesisMaxTokens, { allow: [] }, trackChild),)
       const industryWarnings = industryWarningsFor(preset, synthesis.answer, synthesis.caveats, synthesis.unansweredQuestions); for (const item of industryWarnings) warnings.push(item.detail)
       const output = {
         question,

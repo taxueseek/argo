@@ -40,12 +40,13 @@ def _lazy_cached(module_name: str):
     m = _module_cache.get(module_name)
     if m is None: m = importlib.import_module(module_name); _module_cache[module_name] = m
     return m
+_TL_REDACTED = threading.local()
 def _get_cache():
     global _cache_instance
     if _cache_instance is None:
         with _L1_LOCK:
             if _cache_instance is None:
-                cache = _lazy_cached("cache"); _cache_instance = cache.SearchCache()
+                cache = _lazy_cached("cache"); _cache_instance = cache.get_shared_cache()
     return _cache_instance
 def _dumps(obj: Any, pretty: bool = False) -> str: return cli_io.dumps_pretty(obj) if pretty else cli_io.dumps(obj)
 def _err_is(message: str) -> dict[str, Any]: return {"content": [{"type": "text", "text": _dumps({"error": message})}], "isError": True}
@@ -55,7 +56,9 @@ def _ok(payload: Any, pretty: bool = False) -> dict[str, Any]:
     except ImportError:
         raise RuntimeError("secret_guard 不可用：拒绝输出未经脱敏的工具结果")
     payload = redact_data(payload)
-    return {"content": [{"type": "text", "text": _dumps(payload, pretty=pretty)}]}
+    res = {"content": [{"type": "text", "text": _dumps(payload, pretty=pretty)}]}
+    _TL_REDACTED.obj = res
+    return res
 def _warm_core_async() -> None: _warm_core_async_impl(_lazy_cached, _get_cache)
 def _resolve_research_profile(arguments: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]: return _warm_resolve_research_profile(arguments, _lazy_cached)
 def _search_social_platforms(platforms: list[str], query: str, n: int, timeout: float = 20.0, **kwargs) -> tuple[dict[str, list], list[str], list[str]]: return _warm_search_social_platforms(platforms, query, n, timeout=timeout, lazy_cached_fn=_lazy_cached, **kwargs)

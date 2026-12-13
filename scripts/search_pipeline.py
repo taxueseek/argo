@@ -132,9 +132,16 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     if not clean_lists and _noise_dropped:
         try:
             _fb = _fallback_candidates(already=set(raw_results.keys()), available=set(available_engines()), breaker=breaker, mode=mode)
-            for _eng in _fb:
-                _e2, _res2, _out2, _lat2 = _run_one(_eng); _ingest(_e2, _res2, _out2, _lat2); _goods2 = [r for r in _res2 if isinstance(r, dict) and "error" not in r]
-                if _goods2: clean_lists.append(_goods2)
+            if len(_fb) > 1:
+                from concurrent.futures import ThreadPoolExecutor as _TPE
+                with _TPE(max_workers=len(_fb)) as _ex:
+                    for _e2, _res2, _out2, _lat2 in _ex.map(_run_one, _fb):
+                        _ingest(_e2, _res2, _out2, _lat2); _goods2 = [r for r in _res2 if isinstance(r, dict) and "error" not in r]
+                        if _goods2: clean_lists.append(_goods2)
+            else:
+                for _eng in _fb:
+                    _e2, _res2, _out2, _lat2 = _run_one(_eng); _ingest(_e2, _res2, _out2, _lat2); _goods2 = [r for r in _res2 if isinstance(r, dict) and "error" not in r]
+                    if _goods2: clean_lists.append(_goods2)
         except Exception as _e2:  # 兜底是最后一道保底，失败不得反噬主流程
             import logging as _lg2
             _lg2.getLogger("unified_search.search").debug(f"噪声门兜底跳过: {_e2}")
@@ -152,9 +159,17 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         _done = set(raw_results.keys())
         _cands = [e for e in ("anysearch", "local_bing") if e not in _done and e in set(available_engines()) and (breaker is None or (breaker.is_dispatchable(e) if hasattr(breaker, "is_dispatchable") else breaker.allow(e)[0]))]
         _extra_lists = []
-        for _eng in _cands[:2]:
-            _e, _res, _out, _lat = _run_one(_eng); _ingest(_e, _res, _out, _lat); _goods = [r for r in _res if isinstance(r, dict) and "error" not in r]
-            if _goods: _extra_lists.append(_goods)
+        _mc = _cands[:2]
+        if len(_mc) > 1:
+            from concurrent.futures import ThreadPoolExecutor as _TPE
+            with _TPE(max_workers=len(_mc)) as _ex:
+                for _e, _res, _out, _lat in _ex.map(_run_one, _mc):
+                    _ingest(_e, _res, _out, _lat); _goods = [r for r in _res if isinstance(r, dict) and "error" not in r]
+                    if _goods: _extra_lists.append(_goods)
+        else:
+            for _eng in _mc:
+                _e, _res, _out, _lat = _run_one(_eng); _ingest(_e, _res, _out, _lat); _goods = [r for r in _res if isinstance(r, dict) and "error" not in r]
+                if _goods: _extra_lists.append(_goods)
         if _extra_lists: merged = rrf_merge([merged] + _extra_lists)
     _tock(timing, "fusion", _tk_fusion)
     from pipeline_stages import run_filter_chain, run_serp_and_dedupe

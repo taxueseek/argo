@@ -807,3 +807,15 @@ def test_resp_cache_key_ignores_transient_os_environ_mutation(monkeypatch):
     # 客户端未传 ARGO_NO_CACHE 时，不受进程内临时 os.environ 覆写影响
     ckey = daemon_mod._resp_cache_key("clarify", ["hello"], {})
     assert ckey is not None
+
+
+def test_shared_cache_singleton_and_isolation(tmp_path, monkeypatch):
+    """get_shared_cache() 同配置复用 L1 单例，切换状态目录自动隔离。"""
+    import cache as cache_mod
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "s1"))
+    c1 = cache_mod.get_shared_cache()
+    c2 = cache_mod.get_shared_cache()
+    assert c1 is c2
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "s2"))
+    c3 = cache_mod.get_shared_cache()
+    assert c3 is not c1

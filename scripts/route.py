@@ -17,10 +17,6 @@ except ImportError:
     from quota import get_quota_manager
     from engine_families import (engines_demote_for_lang, engines_not_for_lang, engine_langs, family_of, lang_allows, lang_hint_from_query)
 from macro_countries import is_foreign_macro_query
-try:
-    from argo_engine_registry import get_registry as _get_registry
-except Exception:
-    _get_registry = None
 from route_domains import (  # noqa: E402
     match_domains,
     match_domain,
@@ -166,7 +162,6 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     if not engines_combo:
         if _pure_combo: engines_combo = resolve_pure_combo_fallback(domain)
         if not engines_combo: engines_combo = _general_fallback(enabled, **general_kwargs(features, mode, depth, context)); engines_combo = _expand_local_search(engines_combo, features)
-    is_catch_all = not domain.get("patterns", [])  # 无模式 = 兜底域
     if tfidf_best and tfidf_best in engines_combo: confidence = 0.95
     elif tfidf_best and tfidf_best != engines_combo[0]:
         confidence = 0.8
@@ -177,7 +172,6 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     if not _pure_combo and not is_finance_domain(domain): engines_combo = _maybe_add_geo_engine(engines_combo, features, enabled)
     if secondary and not _pure_combo:
         try:
-            from engine_families import family_of
             _sec_specs = get_engines()
             if not isinstance(_sec_specs, dict): _sec_specs = {}
             fam_count: dict[str, int] = {}
@@ -350,18 +344,41 @@ def route_query(query: str, engine_override: str = "auto", mode: str = "auto", d
     if domain: return _route_by_domain(ctx, domain, secondary)
     if tfidf_best and tfidf_best in enabled: return _route_by_tfidf(ctx)
     return _route_by_fallback(ctx)
+_ROUTE_FILE_MEMO: tuple[tuple[str, int, int], dict[str, Any]] | None = None
+
+
+def _route_cache_read_fast() -> dict[str, Any]:
+    global _ROUTE_FILE_MEMO
+    try:
+        from route_cache import _route_cache_file
+        p = _route_cache_file()
+        st = p.stat()
+        sig = (str(p), st.st_mtime_ns, st.st_size)
+        if _ROUTE_FILE_MEMO is not None and _ROUTE_FILE_MEMO[0] == sig:
+            return _ROUTE_FILE_MEMO[1]
+        entries = _route_cache_read()
+        _ROUTE_FILE_MEMO = (sig, entries)
+        return entries
+    except Exception:
+        return _route_cache_read()
+
+
 def route_query_cached(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
-    """route_query 的跨进程缓存包装：命中即跳过整笔启动税。"""
-    import json
+    """route_query 的跨进程缓存包装：按文件 mtime/size 复用内存解析结果，跳过重复读盘与反序列化。"""
+    import copy, json
+    global _ROUTE_FILE_MEMO
     if lang_override: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override)
     if not _route_cache_enabled(): return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
     fingerprint = _route_state_fingerprint()
     if not fingerprint: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
-    t0 = time.time(); key = _route_cache_key(query, engine_override, mode, depth, context, engines_boost, fingerprint); entries = _route_cache_read(); hit = entries.get(key)
-    if _route_cache_entry_valid(hit, _ROUTE_CACHE_TTL_S): decision = json.loads(json.dumps(hit["decision"], ensure_ascii=False)); decision["route_cached"] = True; decision["elapsed_ms"] = round((time.time() - t0) * 1000, 2); sample_route(decision, decision); return decision
+    t0 = time.time(); key = _route_cache_key(query, engine_override, mode, depth, context, engines_boost, fingerprint); entries = _route_cache_read_fast(); hit = entries.get(key)
+    if _route_cache_entry_valid(hit, _ROUTE_CACHE_TTL_S):
+        decision = copy.deepcopy(hit["decision"]); decision["route_cached"] = True; decision["elapsed_ms"] = round((time.time() - t0) * 1000, 2); sample_route(decision, decision); return decision
     decision = route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost); decision["route_cached"] = False
     try:
-        if json.loads(json.dumps(decision, ensure_ascii=False)) == decision: entries[key] = _route_cache_pack_entry(decision); _route_cache_write(_route_cache_prune(entries))
+        if json.loads(json.dumps(decision, ensure_ascii=False)) == decision:
+            entries = dict(entries)
+            entries[key] = _route_cache_pack_entry(decision); _route_cache_write(_route_cache_prune(entries)); _ROUTE_FILE_MEMO = None
     except (TypeError, ValueError):
         pass
     return decision

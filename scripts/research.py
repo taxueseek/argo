@@ -118,8 +118,8 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
     """对每个子查询并行执行搜索，返回聚合结果。"""
     all_results = []; engines_used = set(); sub_results = []; t0 = time.time()
     try:
-        from cache import SearchCache
-        shared_cache = SearchCache()
+        from cache import get_shared_cache
+        shared_cache = get_shared_cache()
     except Exception:
         shared_cache = None
     try:

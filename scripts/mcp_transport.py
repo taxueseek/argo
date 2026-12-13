@@ -3,13 +3,17 @@
 from __future__ import annotations
 import json, sys, threading
 from typing import Any
-from mcp_handlers import _warm_core_async, execute_tool
+from mcp_handlers import _TL_REDACTED, _warm_core_async, execute_tool
 from mcp_tools import listed_tools, sanitize_tool
 try:
     from secret_guard import redact_data
 except ImportError:  # pragma: no cover - 脱敏模块不可用时不得静默放行
     def redact_data(data): raise RuntimeError("secret_guard 不可用：拒绝输出未经脱敏的工具结果")
-def _redact_response(response: dict[str, Any]) -> dict[str, Any]: return redact_data(response)
+def _redact_response(response: dict[str, Any]) -> dict[str, Any]:
+    if getattr(_TL_REDACTED, "obj", None) is response:
+        _TL_REDACTED.obj = None
+        return response
+    return redact_data(response)
 try:
     import hot_state  # 代码/配置指纹自重启（失效则退化为旧行为：进程常驻）
 except Exception:  # pragma: no cover

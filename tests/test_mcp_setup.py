@@ -271,6 +271,17 @@ class TestPlatformAndNewClients(TestMcpSetupBase):
         finally:
             sys.stdout = old_stdout
 
+    def test_opencode_and_zed_mcp_command_schemas(self):
+        oc = ms._mcp_command({"id": "opencode"})
+        self.assertEqual(oc["type"], "local")
+        self.assertIsInstance(oc["command"], list)
+        self.assertIn("environment", oc)
+        zed = ms._mcp_command({"id": "zed"})
+        self.assertIsInstance(zed["command"], dict)
+        self.assertIn("path", zed["command"])
+        self.assertIn("args", zed["command"])
+        self.assertIn("env", zed["command"])
+
 
 if __name__ == "__main__":
     unittest.main()

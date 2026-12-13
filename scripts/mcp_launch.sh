@@ -125,6 +125,13 @@ if [ -n "$ARGO_PYTHON" ]; then
   fi
 fi
 
+if [ -z "$PY" ] && [ -r "${_ARGO_CACHE_ROOT}/.argo_runtime.json" ]; then
+  _cached_py="$(sed -n 's/.*"python"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${_ARGO_CACHE_ROOT}/.argo_runtime.json" | head -n 1)"
+  if [ -n "$_cached_py" ] && [ -x "$_cached_py" ]; then
+    PY="$_cached_py"
+  fi
+fi
+
 if [ -z "$PY" ]; then
   for _managed in "${REPO_ROOT}/.venv/bin/python" "${_ARGO_CACHE_ROOT}/uv-venv/bin/python"; do
     if _argo_py_ok "$_managed"; then

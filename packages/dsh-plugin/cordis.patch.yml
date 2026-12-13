@@ -42,6 +42,8 @@
     #     args:
     #       - '-y'
     #       - 'github:taxueseek/argo'
+    #     env:
+    #       ARGO_MCP_TOOLS: all
     - id: wide-research
       name: '@taxueseek/argo-dsh'
       config:

@@ -522,12 +522,14 @@ export async function nativeViaMcpPool(config, kind, argsObj, timeoutMs, signal)
   }
   return JSON.stringify(result ?? {})
 }
+const CORE_MCP_TOOLS = new Set(['argo_search', 'argo_fetch', 'argo_research', 'argo_screenshot'])
 export function makeNativeTool(config, kind, deps = {}) {
   const spec = NATIVE_TOOL_SPECS[kind]
   if (!spec) {
     throw new Error(`argo-dsh: unknown native tool "${kind}" (known: ${Object.keys(NATIVE_TOOL_SPECS).join(', ')})`)
   }
   const spawnRun = deps.run ?? runNativeCall; const mcpCall = deps.mcpCall ?? nativeViaMcpPool; const forceSpawn = deps.run !== undefined && deps.mcpCall === undefined
+  const allowMcpFirst = deps.mcpCall !== undefined || CORE_MCP_TOOLS.has(kind) || String(config?.argoEnv?.ARGO_MCP_TOOLS ?? process.env.ARGO_MCP_TOOLS ?? '').trim().toLowerCase() === 'all'
   const currentTimeout = () => { const value = Number(config.nativeTimeoutMs); return Number.isFinite(value) && value > 0 ? value : DEFAULTS.nativeTimeoutMs }
   const currentMaxChars = () => { const value = Number(config.nativeMaxChars); return Number.isFinite(value) && value > 0 ? value : DEFAULTS.nativeMaxChars }
   return {
@@ -547,7 +549,7 @@ export function makeNativeTool(config, kind, deps = {}) {
     },
     async execute(args, exec) {
       const argsObj = pickArgs(args, spec.allowed); const payload = JSON.stringify(argsObj); const timeoutMs = currentTimeout(); const signal = exec?.signal
-      if (!forceSpawn) {
+      if (!forceSpawn && allowMcpFirst) {
         try {
           return { stdout: await mcpCall(config, kind, argsObj, timeoutMs, signal) }
         } catch (err) { if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err }

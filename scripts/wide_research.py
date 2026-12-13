@@ -452,8 +452,8 @@ def run_wide_research(
         t0 = time.perf_counter()
         from bounded_run import run_bounded, TaskError
         try:
-            from cache import SearchCache
-            shared_cache = SearchCache()
+            from cache import get_shared_cache
+            shared_cache = get_shared_cache()
         except Exception:
             shared_cache = None
         _, stage_warnings = stage_tracks(planned)

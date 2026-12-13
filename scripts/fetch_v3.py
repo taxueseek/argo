@@ -853,8 +853,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         skip_cache = True
     if not skip_cache and not force_browser:
         try:
-            from cache import SearchCache
-            hit = SearchCache().get_fetch(url)
+            from cache import get_shared_cache
+            hit = get_shared_cache().get_fetch(url)
             if hit and hit.get("success") and not _cache_content_too_short(hit, max_chars):
                 out = {k: v for k, v in hit.items() if not str(k).startswith("_")}
                 content = out.get("content") or ""
@@ -988,7 +988,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         _lane_planner.attach_cached_schema(url, result)
     if not skip_cache and result.get("success"):
         try:
-            from cache import SearchCache, FETCH_DEFAULT_TTL, FETCH_EVIDENCE_KEY
+            from cache import get_shared_cache, FETCH_DEFAULT_TTL, FETCH_EVIDENCE_KEY
             to_store = {
                 k: v for k, v in result.items()
                 if k not in ("html",) and not str(k).startswith("_")
@@ -1006,7 +1006,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                         k: v for k, v in ev.items() if k != "url"}
             except OPT_IMPORT + SHAPE_BENIGN:
                 pass
-            SearchCache().set_fetch(url, to_store, ttl=ttl)
+            get_shared_cache().set_fetch(url, to_store, ttl=ttl)
         except Exception:
             pass
     result["cached"] = False; return _strip_html_unless_needed(result, need_html)

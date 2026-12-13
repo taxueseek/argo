@@ -804,18 +804,17 @@ def _engine_count():
         cfg_path = os.path.join(ARGO_HOME, "config.yaml"); cache_file = os.path.join(state_root, ".engine_count")
         try:
             # 纯标准库指纹：不 import config（避免入口引入 PyYAML 依赖与 ~8ms 额外启动开销）
-            cfg_mtime_ns = os.stat(cfg_path).st_mtime_ns; eng_dir = os.path.join(ARGO_HOME, "engines"); spec_count = 0; spec_max_mtime = 0; spec_total_size = 0
+            cfg_mtime_ns = os.stat(cfg_path).st_mtime_ns; eng_dir = os.path.join(ARGO_HOME, "engines", "specs"); spec_count = 0; spec_max_mtime = 0; spec_total_size = 0
             if os.path.isdir(eng_dir):
-                for _root, _dirs, _files in os.walk(eng_dir):
-                    for _fn in _files:
-                        if _fn.endswith((".yaml", ".yml")):
-                            try:
-                                _st = os.stat(os.path.join(_root, _fn)); spec_count += 1
-                                if _st.st_mtime_ns > spec_max_mtime:
-                                    spec_max_mtime = _st.st_mtime_ns
-                                spec_total_size += _st.st_size
-                            except OSError:
-                                pass
+                for _ent in os.scandir(eng_dir):
+                    if _ent.name.endswith(".yaml") and not _ent.name.startswith("_"):
+                        try:
+                            _st = _ent.stat(); spec_count += 1
+                            if _st.st_mtime_ns > spec_max_mtime:
+                                spec_max_mtime = _st.st_mtime_ns
+                            spec_total_size += _st.st_size
+                        except OSError:
+                            pass
             fingerprint = "%s|%s:%s:%s" % (
                 cfg_mtime_ns, spec_count, spec_max_mtime, spec_total_size
             )
@@ -882,7 +881,7 @@ Usage:
   argo cite      "doi" [doi...]   DOI → 引用条目（GB/T 7714 / APA / BibTeX）
   argo seek      "query" [选项]   本机文件与代码三层检索
   argo table     {{profile|query}}  本地报表与日志只读 SQL 分析（可选 DuckDB）
-  argo local-image {{index|search|stats}}  本地图片 Vision 检索（需 ARGO_LOCAL_IMAGE=1）
+  argo local-image {{index|search|stats}}  本地图片 Vision 检索（macOS 默认开，ARGO_LOCAL_IMAGE=0 可关）
 
   # 专有提取与运维（全部顶层子命令均保留，详表见 argo --help --all）
   提取族: crawl / extract / wx / article / pdf / paper / tweet / x-search / screenshot / preflight / answer / template / ego-search
@@ -926,7 +925,7 @@ Usage:
   argo job       "query"          招聘岗位多平台聚合（BOSS/猎聘/智联/前程无忧/597/今日招聘）
   argo preflight "url1 url2 ..."  批量 URL 预检（登录墙/已死/已归档分类，--probe 联网探测）
   argo cite "doi" [doi...]         DOI → 引用条目（GB/T 7714/顺序编码/APA/BibTeX，--style 可选）
-  argo local-image index [目录...]  本地图片建库（Vision；默认关，需 ARGO_LOCAL_IMAGE=1）
+  argo local-image index [目录...]  本地图片建库（Vision；macOS+swiftc+numpy 默认开，ARGO_LOCAL_IMAGE=0 可关）
   argo local-image search "词"      搜本地图片（--similar-to 给图找相似；--sheet 出联络表）
   argo local-image stats            索引概况
   argo seek        "查询词" [选项]  本机文件与代码三层检索（--path/--count/--outline/--lines）

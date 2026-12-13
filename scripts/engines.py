@@ -347,11 +347,6 @@ def _load_registry():
     global _engine_registry, _engine_specs, _engine_registry_loaded, _registry_stamp
     if _engine_registry_loaded: return
     cfg = load_config(); engines = get_engines(cfg)
-    try:
-        from local_engines import register as _register_local
-        _register_local(_BUILDERS, engines)
-    except ImportError:
-        pass
     valid_specs: dict[str, dict[str, Any]] = {}
     for name, raw_spec in engines.items():
         spec = dict(raw_spec); spec["_name"] = name
@@ -427,6 +422,7 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
     eff_n = bucket_n(engine, n); spec_to = (_engine_specs or {}).get(engine) or {}; st = spec_to.get("timeout") if isinstance(spec_to, dict) else None; call_to = timeout
     if mode != "deep" and isinstance(st, (int, float)) and 0 < st < timeout: call_to = float(st)
     key = _call_key(query, engine, eff_n, kwargs, timeout=call_to, depth=depth, mode=mode)
+    from search_outcome import is_search_outcome
     def _execute() -> list[dict[str, Any]]:
         t0 = time.time()
         try:
@@ -436,7 +432,6 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
             _budget = contextlib.nullcontext()
         with _budget: results = _call_engine(fn, query, eff_n, call_to, depth, mode, kwargs, engine)
         elapsed = time.time() - t0
-        from search_outcome import is_search_outcome
         if is_search_outcome(results):
             for r in results["items"]:
                 if isinstance(r, dict):
@@ -446,7 +441,6 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
             for r in results:
                 if isinstance(r, dict) and "error" not in r:
                     r["_engine"] = engine; r["_elapsed"] = round(elapsed, 3)
-        from search_outcome import is_search_outcome
         return results if (isinstance(results, list) or is_search_outcome(results)) else []
     def _call_engine(fn, query, eff_n, call_to, depth, mode, kwargs, engine) -> list[dict[str, Any]]:
         try:
@@ -468,7 +462,6 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
             else:
                 logger.error(f"引擎 {engine} 异常: {type(e).__name__}: {e}")
                 results = []
-        from search_outcome import is_search_outcome
         return results if (isinstance(results, list) or is_search_outcome(results)) else []
     try:
         results = engine_coalescer().run(key, _execute)

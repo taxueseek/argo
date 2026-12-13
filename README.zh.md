@@ -279,7 +279,7 @@ v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强
 
 ### v2.25.0: 并发 MCP 与缓存全链路提速、确定性并行广泛研究与多预设、空气质量实测卡片与 DOI 引用图谱、跨平台本地稀疏索引及 Windows 跨平台修复。
 
-详见 [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [docs/RELEASE_NOTES_v2.25.0.md](docs/RELEASE_NOTES_v2.25.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.24.0: 缓存与冷启动更快，隔离源退出自动组合，可在仓库外接入自己的源。
 

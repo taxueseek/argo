@@ -164,7 +164,7 @@
 | `ARGO_CLIENTS_PATH` | MCP 客户端配置声明文件路径覆盖 | 默认 mcp/clients.yaml |
 | `ARGO_FULLTEXT_DIR` | 网页全文抓取持久化存档目录 | 默认 <状态目录>/fulltext/ |
 | `ARGO_HOME_OVERRIDE` | 用户 Home 目录覆盖（测试/沙箱隔离） | 隔离 ~/.argo 与 ~/.config/argo，防污染真实环境 |
-| `ARGO_LINK_TARGETS` | 链接解析与跳转链跟踪目标覆盖 | 测试用覆盖目标 |
+| `ARGO_LINK_TARGETS` | 宿主 skill 软链安装目标路径列表（`os.pathsep` 分隔） | 供 `scripts/link_source.py` 与 `install.sh`/`install.ps1` 覆盖目标目录 |
 | `ARGO_LOCAL_READ_DIRS` | MCP argo_local_read 允许读取的本地白名单目录（逗号分隔） | 没配置就不放行任何本地路径，保证安全沙箱 |
 | `ARGO_LOCAL_SEEK_PATH` | 本机文件搜索 seek.py 脚本显式绝对路径 | 未设时按内置候选根自动寻找 |
 | `ARGO_LOCAL_SEEK_ROOTS` | seek.py 自动发现时的候选搜索根目录（os.pathsep 分隔） | 找不到显式路径时按此候选列表顺次探测 |

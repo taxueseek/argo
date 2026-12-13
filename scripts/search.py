@@ -304,8 +304,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         if decision_operators and decision_operators.get("dropped"): _o = decision_operators; print(f"[操作符] 剥离 {_o['dropped']} 排除词 {_o['exclude_terms']} " f"语言 {_o['langs']} 时间窗 {_o['after']}~{_o['before']}", file=sys.stderr)
         if search_query != original_query: print(f"[改写] {original_query} → {search_query}", file=sys.stderr)
     if cache is None:
-        from cache import SearchCache  # 按需延迟初始化，短路/离线计划路径免建 SQLite 缓存
-        cache = SearchCache()
+        from cache import get_shared_cache  # 进程级单例，跨请求复用 L1 缓存
+        cache = get_shared_cache()
     _local_seek_explicit = include_local is not None; _include_local_requested = include_local is not False; include_local = _resolve_include_local(include_local, mode, query, decision.get("domain"))
     _local_seek_intent_skipped = (_include_local_requested and not include_local)
     from x_keyword_route import is_x_request, search_x_keywords
@@ -320,11 +320,12 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     else:
         result = execute_search(query=search_query, decision=decision, max_results=n, timeout=timeout, depth=depth, cache=cache, skip_cache=skip_cache, mode=mode, on_progress=on_progress, since=since, until=until, sort=sort, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain)
     _local_wait_cached = isinstance(result, dict) and bool(result.get("cached")); _local_deadline = time.monotonic() + (_local_seek_grace_s() if _local_wait_cached else _LOCAL_SEEK_TIMEOUT_S)
+    _local_seek_results: list | None = None
     if _local_seek_future is not None:
         try:
-            _local_seek_future.result(timeout=max(_local_deadline - time.monotonic(), 0))
+            _local_seek_results = _local_seek_future.result(timeout=max(_local_deadline - time.monotonic(), 0))
         except Exception:
-            pass  # 本地搜索失败不影响主结果
+            _local_seek_results = []  # 本地搜索失败不影响主结果
     result["query"] = original_query
     if since: result["since"] = since
     if until: result["until"] = until
@@ -360,11 +361,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         _unknown_engines = _unknown_requested(engine)
     if _unknown_engines: extra_lim.append("unknown engine name(s) requested: " + ", ".join(_unknown_engines) + "; results may come only from the remaining engines")
     def _local_seek_wrapper(q, max_n, search_dir=None):
-        if _local_seek_future is not None:
-            try:
-                return _local_seek_future.result(timeout=max(_local_deadline - time.monotonic(), 0))
-            except Exception:
-                return []
+        if _local_seek_results is not None:
+            return _local_seek_results
         return _run_local_seek(q, max_n, search_dir, echo=not quiet)
     result = shape_response(_ShapeContext(query=original_query, kind=kind, tier=tier, envelope=envelope, decision=decision, extra_lim=extra_lim, cache=cache, include_domains=include_domains, exclude_domains=exclude_domains, include_local=include_local, n=n, run_local_seek=_local_seek_wrapper), result)
     try:

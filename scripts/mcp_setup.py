@@ -50,8 +50,20 @@ def detect(client: dict[str, Any]) -> bool:
     if detects: return any(_resolve(d).exists() for d in detects)
     return _resolve(_client_config_path(client)).parent.exists()
 def _mcp_command(client: dict[str, Any]) -> dict[str, Any]:
-    install_dir = Path(__file__).resolve().parent.parent; launcher = install_dir / "scripts" / "mcp_launch.sh"
-    return {"command": str(launcher), "args": [], "env": {"PYTHONIOENCODING": "utf-8"}}
+    install_dir = Path(__file__).resolve().parent.parent
+    env = {"PYTHONIOENCODING": "utf-8"}
+    if sys.platform == "win32":
+        cmd = sys.executable
+        args = ["-u", str(install_dir / "scripts" / "mcp_server.py")]
+    else:
+        cmd = str(install_dir / "scripts" / "mcp_launch.sh")
+        args = []
+    cid = str(client.get("id") or "")
+    if cid == "opencode":
+        return {"type": "local", "command": [cmd, *args], "environment": env, "enabled": True}
+    if cid == "zed":
+        return {"command": {"path": cmd, "args": args, "env": env}}
+    return {"command": cmd, "args": args, "env": env}
 def backup_file(path: Path) -> Path | None:
     """写入前备份原文件（带时间戳）。成功返回备份路径，原文件不存在返回 None。"""
     if not path.exists(): return None
