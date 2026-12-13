@@ -24,6 +24,7 @@ def search(query: str, n: int = 5) -> list[dict]:
     try:
         result = subprocess.run(
             ["xhs", "search", "--json", query],
+            stdin=subprocess.DEVNULL,  # 社交入口直接调用 search()，不能让 xhs 继承 MCP 管道。
             capture_output=True, text=True, timeout=_subprocess_timeout(),
             encoding="utf-8", errors="replace",  # Windows GBK locale 下 UTF-8 输出会解码崩
             env=_child_env(),  # UTF-8 环境 + 剥 [::1]，见 _child_env（issue #36）
@@ -88,4 +89,9 @@ def main():
             print(f"- **URL**: {r['url']}")
             print(f"- {r['snippet'][:200]}")
             print()
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    # 声明式 CLI 按脚本路径启动，engine_env 位于上一级 scripts 目录。
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    main()

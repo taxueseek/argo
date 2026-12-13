@@ -99,7 +99,9 @@ def rank_score(base: float, rank: int) -> float:
 def _run(cmd: list[str], timeout: float = 8, engine_name: str = "?", env: dict[str, str] | None = None) -> str:
     try:
         from engine_budget import clamp_timeout
-        timeout = clamp_timeout(timeout, engine_name); r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
+        timeout = clamp_timeout(timeout, engine_name)
+        # CLI 参数全部经 argv 传递；标准输入由 MCP 读循环独占。
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
         if r.returncode == 0: return r.stdout
         tail = (r.stderr or "").strip()[:200]
         _get_logger().warning(f"引擎 {engine_name} 失败 (rc={r.returncode}): {tail}")
