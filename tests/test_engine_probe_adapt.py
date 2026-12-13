@@ -325,10 +325,19 @@ def test_cli_from_mcp_real_child_argv(tmp_path, monkeypatch, capsys, spaced_exec
     expected = [r"C:\data\index", "two words", "", 'say "hello"', "C:\\space dir\\", "'literal'", "中文"]
     executable = sys.executable
     if spaced_executable:
-        import venv
-        env_dir = tmp_path / "Python runtime"
-        venv.EnvBuilder(with_pip=False).create(env_dir)
-        executable = str(env_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
+        # 只需「可执行路径带空格」这一条件，不必真建 venv：非标准构建解释器
+        # （如前缀为 /install 的 python3.12）建出的 venv 子进程找不到 stdlib
+        # 会崩（2026-12-13 基线复现）。POSIX 用软链、Windows 回退复制，指向
+        # 当前解释器，真实子进程与断言不变。
+        import shutil
+        spaced_dir = tmp_path / "Python runtime"
+        spaced_dir.mkdir()
+        spaced_exe = spaced_dir / ("python.exe" if sys.platform == "win32" else "python")
+        if sys.platform == "win32":
+            shutil.copy2(sys.executable, spaced_exe)
+        else:
+            spaced_exe.symlink_to(sys.executable)
+        executable = str(spaced_exe)
     command = [executable, str(script), *expected]
     target = (subprocess.list2cmdline(command) if sys.platform == "win32"
               else " ".join(shlex.quote(arg) for arg in command))
