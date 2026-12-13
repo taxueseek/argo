@@ -19,6 +19,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,7 +82,7 @@ class MapRowTests(unittest.TestCase):
 class ResolveBinTests(unittest.TestCase):
     @staticmethod
     def _fake_bin(path: Path) -> str:
-        path.write_text("#!/bin/sh\n")
+        path.touch()
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
         return str(path)
 
@@ -93,20 +94,19 @@ class ResolveBinTests(unittest.TestCase):
     def test_env_beats_which(self):
         with tempfile.TemporaryDirectory() as d:
             fake = self._fake_bin(Path(d) / "digup")
-            with patch.object(digup_bridge.shutil, "which", return_value="/path/which-digup"):
+            with patch.dict(os.environ, {"DIGUP_BIN": ""}), \
+                 patch.object(digup_bridge.shutil, "which", return_value="/path/which-digup"):
                 self.assertEqual(digup_bridge.resolve_bin(), "/path/which-digup")
                 with patch.dict(os.environ, {"DIGUP_BIN": fake}):
                     self.assertEqual(digup_bridge.resolve_bin(), fake)
 
     def test_app_helper_fallback(self):
         with tempfile.TemporaryDirectory() as d:
-            helper = Path(d) / "digup"
-            helper.write_text("#!/bin/sh\n")
-            helper.chmod(helper.stat().st_mode | stat.S_IEXEC)
+            helper = self._fake_bin(Path(d) / "digup")
             with patch.dict(os.environ, {"DIGUP_BIN": ""}), \
                  patch.object(digup_bridge.shutil, "which", return_value=None), \
-                 patch.object(digup_bridge, "_APP_HELPERS", [str(helper)]):
-                self.assertEqual(digup_bridge.resolve_bin(), str(helper))
+                 patch.object(digup_bridge, "_APP_HELPERS", [helper]):
+                self.assertEqual(digup_bridge.resolve_bin(), helper)
 
     def test_missing_returns_empty(self):
         with patch.dict(os.environ, {"DIGUP_BIN": ""}), \
@@ -118,15 +118,23 @@ class ResolveBinTests(unittest.TestCase):
 class MainTests(unittest.TestCase):
     def test_end_to_end_with_fake_digup(self):
         with tempfile.TemporaryDirectory() as d:
-            fake = Path(d) / "digup"
-            rows = [{"path": "/Users/me/a.pdf", "kind": "pdf", "segment": "page",
+            # 用真实解释器启动：桥的首个参数 search 即子进程工作目录里的脚本。
+            rows = [{"path": str(Path(d) / "a.pdf"), "kind": "pdf", "segment": "page",
                      "loc": 3.0, "excerpt": "«backoff» retry", "modified": 1760000000.0}]
-            fake.write_text(f"#!/bin/sh\nprintf '%s' '{json.dumps(rows)}'\n")
-            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-            out = json.loads(_capture(
-                lambda: digup_bridge.main(["backoff", "-n", "3", "--bin", str(fake)])))
+            (Path(d) / "search").write_text(
+                "import sys\n"
+                "if sys.argv[1:] != ['backoff retry', '--json', '-n', '3']:\n"
+                "    sys.exit('unexpected search arguments')\n"
+                f"print({json.dumps(rows)!r})\n", encoding="utf-8")
+            run = partial(digup_bridge.subprocess.run, cwd=d)
+            with patch.object(digup_bridge.subprocess, "run", run), \
+                 patch.dict(os.environ, {"DIGUP_BIN": "", "DIGUP_INDEX": ""}):
+                out = json.loads(_capture(lambda: digup_bridge.main(
+                    ["backoff retry", "-n", "3", "--bin", sys.executable])))
             self.assertEqual(len(out["results"]), 1)
             self.assertEqual(out["results"][0]["title"], "a.pdf · 第3页")
+            self.assertEqual(out["results"][0]["snippet"], "backoff retry")
+            self.assertTrue(out["results"][0]["url"].endswith("#page=3"))
 
     def test_missing_bin_yields_empty_results(self):
         with patch.dict(os.environ, {"DIGUP_BIN": ""}), \

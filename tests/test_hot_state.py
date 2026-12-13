@@ -102,25 +102,16 @@ class TestEnvFileHotRead(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = Path(self._td.name)
-        # 双重隔离：HOME 重定向（env 文件路径）+ 清掉宿主 shell 的同名密钥。
-        # 只 patch HOME 不够——get_env 的 os.environ 优先级高于 env 文件，
-        # 宿主已 export ZHIHU_ACCESS_SECRET 等密钥时检查必然落空。
-        env_keys = [k for k in os.environ
-                    if k.startswith("ARGO_")
-                    or k in ("ZHIHU_ACCESS_SECRET", "BOCHA_API_KEY",
-                             "EXA_API_KEY", "OCTEN_API_KEY", "TAVILY_API_KEY",
-                             "TINYFISH_API_KEY", "ANYSEARCH_API_KEY",
-                             "WEB_SEARCH_API_KEY", "WEREAD_API_KEY")]
-        self._env = patch.dict(os.environ, {}, clear=False)
+        # 保留真实的 ~/.config 回退路径，隔离平台目录及系统凭据库。
+        self._env = patch.dict(os.environ, HOME=str(self.tmp), USERPROFILE=str(self.tmp),
+                               APPDATA="", XDG_CONFIG_HOME="", ARGO_ENV_FILE="",
+                               ARGO_ZHIHU_ACCESS_SECRET="", ZHIHU_ACCESS_SECRET="",
+                               ARGO_BOCHA_API_KEY="", BOCHA_API_KEY="",
+                               ARGO_EXA_API_KEY="", EXA_API_KEY="")
         self._env.start()
-        self._saved = {k: os.environ.pop(k) for k in env_keys}
-        self._home = patch.dict(os.environ, {"HOME": str(self.tmp)})
-        self._home.start()
         engine_env.reset_envfile_cache()
 
     def tearDown(self):
-        self._home.stop()
-        os.environ.update(self._saved)
         self._env.stop()
         engine_env.reset_envfile_cache()
         self._td.cleanup()
@@ -128,8 +119,10 @@ class TestEnvFileHotRead(unittest.TestCase):
     def _write(self, content: str):
         cfg = self.tmp / ".config" / "argo"
         cfg.mkdir(parents=True, exist_ok=True)
-        (cfg / "env").write_text(content)
-        os.utime(cfg / "env", (time.time() + 1, time.time() + 1))
+        path = cfg / "env"
+        stamp = path.stat().st_mtime + 2 if path.exists() else time.time()
+        path.write_text(content, encoding="utf-8")
+        os.utime(path, (stamp, stamp))
 
     def test_file_fallback_and_parsing(self):
         self._write('export ZHIHU_ACCESS_SECRET="sec-abc"\n'

@@ -20,6 +20,7 @@
 | 改 MCP 工具面 | `scripts/mcp_tools.py`（单一真源）+ `references/operations.md` | `pytest tests/test_mcp_*.py` |
 | 改抓取链 | `references/usage.md` 的降级链节 | `pytest tests/test_fetch_*.py` |
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
+| 写跨平台测试 | [临时目录](tests/test_fulltext_store.py) · [配置隔离](tests/test_hot_state.py) · [真实子进程](tests/test_cli_stdin_and_positional.py) | 单跑再合跑，结果一致，现场还原 |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose` |
 | 提交前自检 | — | `bash scripts/pre-commit`（122 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
