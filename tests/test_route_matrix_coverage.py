@@ -100,3 +100,26 @@ def test_debt_entries_are_real_domains():
     domains = {d["name"] for d in load_config(include_local=False)["domains"]}
     unknown = sorted(_NO_CASE_DEBT - domains)
     assert not unknown, f"债务清单里的域已不存在: {unknown}"
+
+
+def test_offline_matrix_isolated_from_keyless_routes(monkeypatch):
+    import os
+
+    import config
+    from route import route_query
+
+    for name in ("ARGO_YUANBAO_API_KEY", "TENCENTCLOUD_WSA_APIKEY", "YUANBAO_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ARGO_ZHIHU_ACCESS_SECRET", "")
+    monkeypatch.setenv("ARGO_ADMISSION_TTL_S", "1")
+    monkeypatch.setattr(config, "_routable_memo", None)
+    case = next(c for c in mse.ROUTE_MATRIX if c["id"] == "R_zh_company_shareholder")
+    monkeypatch.setattr(mse, "ROUTE_MATRIX", [case])
+    before = route_query(case["q"])
+    assert before["domain"] == "company_search" and "yuanbao" not in before["engines_combo"]
+    checker = mse.Checker()
+    mse.run_offline(checker)
+    assert next(r for r in checker.rows if r["name"] == "route:" + case["id"])["status"] == "PASS"
+    assert "ARGO_YUANBAO_API_KEY" not in os.environ
+    assert os.environ["ARGO_ZHIHU_ACCESS_SECRET"] == ""
+    assert route_query(case["q"])["engines_combo"] == before["engines_combo"]
