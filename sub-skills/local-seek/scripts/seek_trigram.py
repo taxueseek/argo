@@ -155,7 +155,12 @@ class _TrigramIndex:
         try:
             with tmp.open("wb") as f:
                 f.write(blob)
-            os.replace(tmp, path)
+            for _attempt in range(3):
+                try:
+                    os.replace(tmp, path); break
+                except PermissionError:
+                    if _attempt == 2: raise
+                    time.sleep(0.05 * (_attempt + 1))
         finally:
             try:
                 if tmp.exists():

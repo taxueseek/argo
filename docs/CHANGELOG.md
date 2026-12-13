@@ -3,6 +3,20 @@
 > 单一时间线，按版本倒序。每版保留「定位 + 关键变更 + 默认关闭开关」三段，细节见提交历史与 `references/`。
 > 源数口径以 `docs/ENGINE_CATALOG.md`（生成）与 `argo search --list-engines`（本机）为准。
 
+## Unreleased
+
+**定位**：Windows 验证闭环与原子写收敛——历史四类 Windows 问题在 PR 阶段拦截，不再等外部真机。
+
+**关键变更**：
+- **Windows 快门禁进 CI**：新增 `windows-fast` 作业（`windows-latest`），只跑平台语义快文件（路径/编码/MCP 命令行解析/启动器探测/原子写）与 DSH 启动器单测；此前三个工作流全是 `ubuntu-latest`，#64/#66/#67/#68 全靠外部真机发现。
+- **原子写唯一真源补重试**：`argo_paths._replace_with_retry` 统一处理 Windows `WinError 5`（目标被读者句柄占用时 `os.replace` 抛 `PermissionError`），`budget`、`daemon`、ego-search、`local_seek` 兜底、`engine_registry` 兜底、`local_image`、`seek_trigram` 与外部引擎落盘全部收敛，持续失败原样抛出。
+- **Daemon 状态说清冷路径**：Windows 不自动拉起 daemon，`argo daemon status` 返回 `autostart: disabled_on_windows` 并在文本输出明示走冷路径；手动 `start` 的 detached 路径不变。
+- **install.ps1 跳过 Store 假桩**：依次真探活 `py -3`、`python`、`python3`（要求版本返回 1），不再用 `Get-Command python` 当存在性判据。
+
+**默认关闭开关**：无新增开关，既有环境变量与默认值不变。
+
+---
+
 ## v2.26.0
 
 **定位**：选源代数默认转正与冷启动探索、全车道声明式抓取与 Crawl4AI 云渲染、正文双轨与自适应爬取停机、Schema 驱动抽取、免登录 X 搜索、研究引用双率与 Daemon 默认自启。

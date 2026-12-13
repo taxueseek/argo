@@ -249,7 +249,8 @@ def _write_fp_matrix(db_path, pairs, dim) -> dict:
         mm[i] = _unit(v); slots[p] = i
     mm.flush()
     del mm
-    os.replace(tmp, out); return slots
+    from argo_paths import _replace_with_retry
+    _replace_with_retry(tmp, out); return slots
 
 def _rebuild_fp(conn, db_path, fresh, old_slots, old_mat) -> int:
     """按当前 images 表重建 fp.npy，并回填 fp_slot；返回写入行数。"""

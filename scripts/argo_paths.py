@@ -290,6 +290,16 @@ def _make_lock_impl(fcntl: Any):
         os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
     def _rel_win(fd: int) -> None: os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
     return _acq_win, _rel_win
+def _replace_with_retry(src: str | Path, dst: str | Path, *, retries: int = 3, delay_s: float = 0.05) -> None:
+    """跨平台原子替换：Windows 上目标被读者句柄占用时 os.replace 会抛
+    PermissionError（WinError 5，见 #64/#67），短暂重试等句柄释放；
+    耗尽后原样抛出，不吞错。POSIX 首次必成，无额外成本。"""
+    for attempt in range(retries):
+        try:
+            os.replace(src, dst); return
+        except PermissionError:
+            if attempt == retries - 1: raise
+            time.sleep(delay_s * (attempt + 1))
 def atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> None:
     """原子写文本文件的唯一来源（任意内容，非仅 JSON）。"""
     import tempfile  # 延迟导入：tempfile→shutil→random 子树实测 ~6ms，
@@ -297,7 +307,7 @@ def atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
         if mode is not None: os.chmod(tmp_name, mode)
-        os.replace(tmp_name, path)
+        _replace_with_retry(tmp_name, path)
     except BaseException:
         try:
             os.unlink(tmp_name)

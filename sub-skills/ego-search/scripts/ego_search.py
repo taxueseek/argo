@@ -628,17 +628,31 @@ def _load_state() -> dict:
 
 def _save_state(enabled: bool) -> None:
     """持久化模式状态（原子写 + 进程安全）。"""
-    import tempfile
-    parent = os.path.dirname(STATE_PATH)
-    os.makedirs(parent, exist_ok=True)
     state: dict[str, Any] = {"enabled": enabled}
     if enabled:
         state["enabled_at"] = datetime.now().isoformat(timespec="seconds")
+    # 优先共用核心原子写（Windows WinError 5 重试）；单独分发时回退本地实现
+    scripts_dir = pacing._scripts_path()
+    if scripts_dir is not None:
+        try:
+            from argo_paths import atomic_write_json
+            atomic_write_json(Path(STATE_PATH), state); return
+        except ImportError:
+            pass
+    import tempfile
+    parent = os.path.dirname(STATE_PATH)
+    os.makedirs(parent, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=parent, prefix=".pro-mode.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, STATE_PATH)
+        import time as _time
+        for _attempt in range(3):
+            try:
+                os.replace(tmp_path, STATE_PATH); break
+            except PermissionError:
+                if _attempt == 2: raise
+                _time.sleep(0.05 * (_attempt + 1))
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)

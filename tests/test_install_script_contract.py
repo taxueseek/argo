@@ -128,6 +128,21 @@ def test_dry_run_does_not_execute():
     )
 
 
+def test_install_ps1_skips_windows_store_stub():
+    """Windows Store 的 python 假桩只会以 9009 退出，Get-Command 找得到却跑不了。
+
+    探测必须是真探活：依次试 py/python/python3 并要求返回 1，且全军覆没时
+    给出「假桩」指引而不是笼统的「版本太低」。
+    """
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert "假桩" in text, "install.ps1 未处理 Windows Store python 假桩（9009）"
+    assert '@("py", "-3")' in text, "探测链未把 py 启动器放在首位"
+    assert "sys.version_info >= (3, 9)" in text, "回退探测未真探活版本"
+    assert 'Get-Command python -ErrorAction SilentlyContinue' not in text, (
+        "仍在用 Get-Command python 当存在性判据：假桩能过这关却跑不了"
+    )
+
+
 def test_install_ps1_has_uv_path_with_explicit_python():
     """install.ps1 与 install.sh 同口径：uv 路径显式传 --python。"""
     assert INSTALL_PS1.is_file(), "install.ps1 不见了"

@@ -74,10 +74,10 @@ def _seek_disk_cache_put(key: str, results: list[dict[str, Any]]) -> None:
         try:
             import argo_paths
             argo_paths.atomic_write_json(p, data, indent=None)  # mkstemp 唯一 tmp，失败自清理
-        except (ImportError, AttributeError, OSError):
+        except (ImportError, AttributeError):
             tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
             with tmp.open("w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
-            os.replace(tmp, p)  # 原子替换：并发写不会留下半截文件
+            argo_paths._replace_with_retry(tmp, p)  # 原子替换：并发写不会留下半截文件
     except Exception:
         pass
 def resolve_include_local(include_local: bool | None, mode: str, query: str = "", domain: str | None = None) -> bool:

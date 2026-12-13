@@ -46,23 +46,24 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Error "需要 git，请先安装后再试。"
     exit 1
 }
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    Write-Error "需要 Python 3.9+，请先安装后再试。"
-    exit 1
-}
-
 # 版本下限与 bin/argo 的 MIN_PYTHON、install.sh 保持一致：改一处就要改另外两处。
-# 探测 python；无别名时回退 Windows 官方 py 启动器（bin/argo 候选链同样支持）
-$script:py = @("python")
-$pyOk = (python -c "import sys; print(1 if sys.version_info >= (3, 9) else 0)" 2>$null).Trim()
-if ($pyOk -ne "1") {
-    $py3Ok = (py -3 -c "import sys; print(1 if sys.version_info >= (3, 9) else 0)" 2>$null).Trim()
-    if ($py3Ok -eq "1") {
-        $script:py = @("py", "-3")
-    } else {
-        Write-Error "当前 Python 版本低于 3.9，或 python/py 启动器不在 PATH。"
-        exit 1
+# Windows Store 的 python 假桩（%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe）
+# 只会弹商店并以 9009 退出，Get-Command 找得到它却跑不了——必须真探活：
+# 先 py 启动器（不吃假桩），再 python / python3，任一返回 1 即用它。
+$script:py = $null
+$script:pyExe = $null
+foreach ($cand in @(@("py", "-3"), @("python"), @("python3"))) {
+    if (-not (Get-Command $cand[0] -ErrorAction SilentlyContinue)) { continue }
+    $candOk = (& $cand[0] @($cand[1..($cand.Count - 1)]) -c "import sys; print(1 if sys.version_info >= (3, 9) else 0)" 2>$null | Select-Object -First 1)
+    if ($candOk -eq "1") {
+        $script:py = $cand
+        $script:pyExe = (Get-Command $cand[0] -ErrorAction SilentlyContinue).Source
+        break
     }
+}
+if (-not $script:py) {
+    Write-Error "需要 Python 3.9+（python 或 py 启动器）。若 PATH 只有 Windows Store 假桩，请从 python.org 安装并勾选加入 PATH 后重试。"
+    exit 1
 }
 
 if (Test-Path (Join-Path $InstallDir ".git")) {
@@ -190,7 +191,7 @@ Write-Host ""
 Write-Host "客户端 MCP 配置示例（command 用解释器绝对路径：GUI 宿主的子进程 PATH 常缺 python）:"
 $pythonExe = $null
 if (Test-Path $VenvDocPy) { $pythonExe = $VenvDocPy }
-if (-not $pythonExe) { $pythonExe = (Get-Command $script:py[0] -ErrorAction SilentlyContinue).Source }
+if (-not $pythonExe) { $pythonExe = $script:pyExe }
 if (-not $pythonExe) { $pythonExe = $script:py[0] }
 Write-Host @"
 {

@@ -90,8 +90,8 @@ def apply_to_profiles(profiles: dict[str, dict[str, Any]]) -> None:
         else:
             spec.pop("budget_amount", None); spec.pop("budget_currency", None); spec.pop("budget_period", None)
 def _write(data: dict[str, Any]) -> None:
-    path = budget_file(); path.parent.mkdir(parents=True, exist_ok=True); tmp = path.with_suffix(path.suffix + ".tmp"); tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    from argo_paths import atomic_write_text  # 延迟导入，避免 budget 顶层耦合路径层
+    atomic_write_text(budget_file(), json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 def over_budget_error(engine: str) -> str | None:
     """预算耗尽时返回可行动错误文本；未耗尽/未配预算/读失败返回 None。"""
     try:

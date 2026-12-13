@@ -1,10 +1,13 @@
 name: ci
 
-# 四个作业对应四类风险，不是四份重复跑：
+# 五个作业对应五类风险，不是五份重复跑：
 #   gates  —— 门禁本身（体积/静态/口径/路由漂移），改配置或文档最先红
 #   unit   —— 全量用例分 4 片，PR 反馈目标 3 分钟内
 #   extras —— 九件可选依赖装全之后再跑一遍（unit 只装测试所需的三件）
 #   smoke  —— 干净环境下的入口冒烟：CLI 包装、MCP 入口、引擎清单
+#   windows-fast —— Windows 真机快门禁子集：路径/编码/命令行解析/启动器探测，
+#                   历史四类 Windows 问题（#64/#66/#67/#68）全靠外部真机才发现，
+#                   CI 此前只有 ubuntu-latest，PR 阶段必然漏检。
 #
 # 不在 PR 上跑的东西：live 引擎（配额/反爬/fork 无 secret）、nightly 录制
 # （见 nightly.yml）。
@@ -189,3 +192,34 @@ jobs:
           python bin/argo search --list-engines > /dev/null
           test -d "$ARGO_STATE_DIR" || mkdir -p "$ARGO_STATE_DIR"
           touch "$ARGO_STATE_DIR/.probe" && rm "$ARGO_STATE_DIR/.probe"
+
+  windows-fast:
+    name: windows-fast（Windows 快门禁子集）
+    # 只跑与平台语义绑定的快文件，不跑全量 unit：目标是把历史四类问题
+    # （盘符分隔 #66、冷却锁 WinError 5 #67、MCP 命令行解析 #68、管道/UTF-8 #64）
+    # 在 PR 阶段拦下，而不是在 windows 上再付一份 20 分钟全量。
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Shanghai
+      PYTHONDONTWRITEBYTECODE: "1"
+      ARGO_USAGE_LOG: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.14"
+          cache-dependency-glob: uv.lock
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: uv sync --frozen --group dev
+      - name: Windows 语义快门禁（路径/编码/命令行/启动器/原子写）
+        shell: pwsh
+        run: |
+          .venv\Scripts\python.exe -m pytest tests/test_argo_paths.py tests/test_cross_platform_guards.py tests/test_stdio_encoding.py tests/test_engine_probe_adapt.py tests/test_budget_paid_policy.py tests/test_local_intent.py tests/test_context_budget.py -q
+          node --check bin/argo.js
+          node --test packages/dsh-plugin/test/argo-launcher.test.js packages/dsh-plugin/test/custom-sources.test.js packages/dsh-plugin/test/workbench.test.js
+          .venv\Scripts\python.exe bin/argo paths
+          .venv\Scripts\python.exe bin/argo runtime

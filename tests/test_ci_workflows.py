@@ -56,7 +56,7 @@ def test_both_workflows_parse():
 
 def test_ci_has_the_four_jobs():
     jobs = _load("ci.yml")["jobs"]
-    assert set(jobs) == {"gates", "unit", "extras", "smoke"}, sorted(jobs)
+    assert {"gates", "unit", "extras", "smoke", "windows-fast"} <= set(jobs), sorted(jobs)
     # gates 必须复用本地那套，不能在 CI 里另写一套判断
     assert "scripts/pre-commit" in _steps_text(jobs["gates"])
 

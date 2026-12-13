@@ -125,6 +125,9 @@ argo daemon stop      # 停止并清场（等在途请求收尾，上限 20s）
   CLI 行为不变。`ARGO_NO_DAEMON=1` 紧急关闭，优先级高于 `ARGO_DAEMON`；
   `ARGO_DAEMON=0` 亦关闭自启。手动 `argo daemon stop` 后下一笔 DAEMON 子命令
   会按默认口径重新自启（预期语义）。
+- **Windows 例外**：不自动拉起 daemon（`bin/argo` 直接短路），调用恒走冷路径；
+  `argo daemon status` 会明示「Windows 不自动拉起，调用走冷路径」并带
+  `autostart: disabled_on_windows`。手动 `argo daemon start` 仍可用 detached 路径拉起。
 - 第一笔请求多付 ~100ms（daemon 内首次 import search 全家），此后全热路径。
 - daemon 空闲 1800s 自杀退出（`start --idle-exit N` 调整，0=常驻）；
   SIGTERM 同样清场。

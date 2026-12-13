@@ -458,17 +458,9 @@ def save_user_engine(spec: dict[str, Any], *, overwrite: bool = False) -> Path:
     import yaml
     eid = validate_engine_id(str(spec.get("engine_id") or "")); target_dir = user_engines_dir(); target_dir.mkdir(parents=True, exist_ok=True); target = target_dir / f"{eid}.yaml"
     if target.exists() and not overwrite: raise FileExistsError(f"用户引擎声明已存在: {target}（使用 overwrite=True 覆盖）")
-    payload = yaml.safe_dump(spec, allow_unicode=True, sort_keys=False); fd, tmp_name = tempfile.mkstemp(prefix=f".{eid}.", suffix=".tmp", dir=str(target_dir))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-        os.chmod(tmp_name, 0o600); os.replace(tmp_name, target)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    from argo_paths import atomic_write_text
+    payload = yaml.safe_dump(spec, allow_unicode=True, sort_keys=False)
+    atomic_write_text(target, payload, mode=0o600)
     return target
 
 def list_user_engines() -> list[dict[str, Any]]:

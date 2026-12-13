@@ -5,7 +5,8 @@ import argparse, contextlib, errno, glob, io, json, os, runpy, signal, socket, s
 SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
 ARGO_HOME = os.path.dirname(SCRIPTS_DIR)
 if SCRIPTS_DIR not in sys.path: sys.path.insert(0, SCRIPTS_DIR)
-from argo_paths import state_path, state_root  # noqa: E402
+from pathlib import Path  # noqa: E402
+from argo_paths import _replace_with_retry, state_path, state_root  # noqa: E402
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
 SOCK_NAME = "daemon.sock"
 PID_NAME = "daemon.pid"
@@ -100,7 +101,7 @@ def _rotate_log_if_needed() -> None:
         if os.path.exists(p) and os.path.getsize(p) > _LOG_MAX_BYTES:
             old = p + ".1"
             if os.path.exists(old): os.unlink(old)
-            os.replace(p, old)
+            _replace_with_retry(p, old)
     except OSError:
         pass
 class _TimestampedStdout:
@@ -116,11 +117,8 @@ class _TimestampedStdout:
         return self._raw.write("".join(out))
     def flush(self): self._raw.flush()
 def _atomic_write(path: str, text: str) -> None:
-    d = os.path.dirname(path)
-    if d: os.makedirs(d, exist_ok=True)
-    tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f: f.write(text)
-    os.replace(tmp, path)
+    from argo_paths import atomic_write_text
+    atomic_write_text(Path(path), text)
 def ping(sock_path: str, timeout: float = 1.0) -> dict:
     """对 socket 发 ping；活着返回响应 dict，死了抛 OSError。"""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(timeout)
@@ -620,13 +618,19 @@ def _stop(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": True, "stopped": True, "killed": killed}, ensure_ascii=False) if args.json else "argo daemon 已清理")
         return 0
 def _status(args: argparse.Namespace) -> int:
+    # Windows 不自动拉起 daemon（bin/argo._daemon_autostart），状态必须说清
+    # 走冷路径，避免误以为「未运行＝故障」。手动 start 的 detached 路径仍可用，
+    # 此时 running 照常如实报告；state 仍用登记词表，不新增状态值。
+    on_windows = os.name == "nt"
     alive = _alive(); state = (str(alive.get("state") or engine_states.DAEMON_RUNNING) if alive else engine_states.DAEMON_STOPPED)
     payload = {"ok": True, "running": bool(alive), "state": state, "socket": _sock_path(), "pid": (alive or {}).get("pid")}
+    if on_windows and not alive:
+        payload["autostart"] = "disabled_on_windows"; payload["note"] = "Windows 不自动拉起 daemon，本次调用走冷路径；可手动 `argo daemon start`"
     if args.json: print(json.dumps(payload, ensure_ascii=False))
     else:
         if alive: print(f"argo daemon 运行中 pid={alive.get('pid')} socket={_sock_path()}")
-        else:
-            print(f"argo daemon 未运行（socket={_sock_path()}）")
+        elif on_windows: print(f"argo daemon 未运行（socket={_sock_path()}）；Windows 不自动拉起，调用走冷路径，可手动 `argo daemon start`")
+        else: print(f"argo daemon 未运行（socket={_sock_path()}）")
     return 0
 def _cli() -> int:
     ap = argparse.ArgumentParser(description="argo 常驻 daemon（消 CLI 每次调用的启动+import 固定成本）"); sub = ap.add_subparsers(dest="cmd", required=True); p_start = sub.add_parser("start", help="启动 daemon（默认后台化）")

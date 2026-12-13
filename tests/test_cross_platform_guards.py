@@ -122,6 +122,80 @@ def test_daemon_windows_process_helpers(tmp_path):
     )
     assert popen_kw["creationflags"] == expected_flags
 
+    # Windows 且 daemon 未运行：status 必须说清走冷路径，不得看起来像故障
+    import io
+    from contextlib import redirect_stdout
+    ns = types.SimpleNamespace(json=True)
+    with patch.object(daemon.os, "name", "nt"), \
+            patch.object(daemon, "_alive", return_value=None), \
+            patch.object(daemon, "_sock_path", return_value=r"C:\state\daemon.sock"):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = daemon._status(ns)
+        assert rc == 0
+        payload = json.loads(buf.getvalue())
+        assert payload["running"] is False
+        assert payload["autostart"] == "disabled_on_windows"
+        assert "冷路径" in payload["note"]
+
+    # Windows 且手动起着：如实报告 running，不给冷路径注记
+    ns2 = types.SimpleNamespace(json=True)
+    with patch.object(daemon.os, "name", "nt"), \
+            patch.object(daemon, "_alive", return_value={"state": "running", "pid": 4321}), \
+            patch.object(daemon, "_sock_path", return_value=r"C:\state\daemon.sock"):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = daemon._status(ns2)
+        assert rc == 0
+        payload = json.loads(buf.getvalue())
+        assert payload["running"] is True and payload["pid"] == 4321
+        assert "autostart" not in payload
+
+
+def test_replace_with_retry_survives_transient_permission_error(tmp_path):
+    """Windows 上读者句柄占用目标文件时 os.replace 抛 PermissionError（WinError 5）。
+
+    短暂重试应等句柄释放后成功；持续被占必须原样抛出（不吞错、不留半截）。
+
+    回退验证：把 _replace_with_retry 换成直调 os.replace，本测试第一段应挂、
+    第二段应转挂（旧行为直接抛错正是 #64/#67 的线上形态）。
+    """
+    import argo_paths
+    import os as _os
+
+    src = tmp_path / "src.tmp"
+    dst = tmp_path / "dst.json"
+    src.write_text("new", encoding="utf-8")
+    dst.write_text("old", encoding="utf-8")
+
+    real_replace = _os.replace
+    calls = {"n": 0}
+
+    def flaky(a, b):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise PermissionError(13, "Permission denied")
+        return real_replace(a, b)
+
+    with patch.object(_os, "replace", flaky):
+        argo_paths._replace_with_retry(src, dst)
+    assert dst.read_text(encoding="utf-8") == "new"
+    assert calls["n"] == 3
+
+    src2 = tmp_path / "src2.tmp"
+    src2.write_text("new2", encoding="utf-8")
+
+    def always_busy(a, b):
+        raise PermissionError(13, "Permission denied")
+
+    with patch.object(_os, "replace", always_busy):
+        try:
+            argo_paths._replace_with_retry(src2, dst)
+            raise AssertionError("持续 PermissionError 必须抛出，不得吞错")
+        except PermissionError:
+            pass
+    assert dst.read_text(encoding="utf-8") == "new", "失败时旧文件必须完好"
+
 
 def test_zhihu_keychain_empty_value_self_heals():
     """空值（Keychain 超时/未录入）只黏 60s 短 TTL，过期重探。

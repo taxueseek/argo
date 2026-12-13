@@ -104,7 +104,12 @@ class EngineRegistry:
             except ImportError:
                 tmp = hp.with_name(hp.name + f".{os.getpid()}.tmp")
                 with tmp.open("w", encoding="utf-8") as f: json.dump(_merged_payload(), f, ensure_ascii=False, indent=2)
-                os.replace(tmp, hp)
+                for _attempt in range(3):
+                    try:
+                        os.replace(tmp, hp); break
+                    except PermissionError:
+                        if _attempt == 2: raise
+                        time.sleep(0.05 * (_attempt + 1))
             try:
                 self._loaded_health_mtime = hp.stat().st_mtime
             except OSError:

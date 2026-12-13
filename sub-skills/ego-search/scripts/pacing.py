@@ -92,7 +92,33 @@ def _load_json(path: Path) -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}
-def _atomic_write_json(path: Path, data: dict[str, Any]) -> None: path.parent.mkdir(parents=True, exist_ok=True); tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}"); tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"); os.replace(tmp, path)
+def _scripts_path() -> Path | None:
+    """回溯到仓内 scripts/（ego-search 位于 sub-skills/ego-search/scripts/）。"""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "scripts" / "argo_paths.py"
+        if candidate.is_file(): return candidate.parent
+    return None
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    # 优先共用 argo_paths 的原子写（含 Windows WinError 5 重试）；子技能被
+    # 单独拷贝运行时无核心 scripts/，回退本地实现但同样带重试。
+    scripts_dir = _scripts_path()
+    if scripts_dir is not None:
+        if str(scripts_dir) not in sys.path: sys.path.insert(0, str(scripts_dir))
+        try:
+            from argo_paths import atomic_write_json
+            atomic_write_json(path, data); return
+        except ImportError:
+            pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    for attempt in range(3):
+        try:
+            os.replace(tmp, path); return
+        except PermissionError:
+            if attempt == 2: raise
+            time.sleep(0.05 * (attempt + 1))
 def pace_site(site: str, *, min_interval: float | None = None, root: Path | None = None) -> float:
     """保证同站两次请求至少间隔 min_interval 秒，返回实际等待秒数。"""
     interval = default_site_interval() if min_interval is None else max(0.0, float(min_interval))
