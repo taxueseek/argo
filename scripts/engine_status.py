@@ -12,6 +12,7 @@ from engine_requires import requires_status  # noqa: E402
 from engine_admission import load_admission, is_blocked, is_admitted  # noqa: E402
 from cli_io import dumps
 import engine_states
+import time as _time
 def _cost_tier_of(engine_id: str, tiers: dict[str, list[str]]) -> str:
     for tier in ("paid", "api", "low", "free"):
         if engine_id in (tiers.get(tier) or []): return tier
@@ -138,9 +139,26 @@ def compact_engine_table(rows: list[dict[str, Any]]) -> dict[str, Any]:
     cols: list[list[Any]] = []
     for r in rows: slim = compact_engine_row(r); cols.append([slim.get(f) for f in COMPACT_FIELDS])
     return {"fields": list(COMPACT_FIELDS), "rows": cols}
-def list_engines_detail(*, routable_only: bool = False, include_disabled: bool = True, engines: Iterable[str] | None = None, include_local: bool = True, include_state_view: bool = False) -> list[dict[str, Any]]:
-    """引擎详细状态行。"""
-    wanted = set(engines) if engines else None; cfg = load_config(include_local=include_local); tiers = get_cost_tiers(cfg); specs = _all_engine_specs(cfg)
+_DETAIL_MEMO: dict[tuple, tuple[float, list[dict[str, Any]]]] = {}
+_DETAIL_MEMO_TTL_S = 1.0
+def list_engines_detail(*, routable_only: bool = False, include_disabled: bool = True, engines: Iterable[str] | None = None, include_local: bool = True, include_state_view: bool = False, _force_refresh: bool = False) -> list[dict[str, Any]]:
+    """引擎详细状态行。
+
+    全量模式（无 engines 过滤、无 state_view）走 1 秒 TTL 记忆：318 个引擎逐条
+    环境判定 + 熔断查询在冷进程实测 325ms，而同一进程内摘要展示与 routable
+    清单会重复调用本函数。记忆口径与 config 层 memo 一致（1 秒）——窗口外
+    仍全量重算，外部状态变化至多迟 1 秒。带 engines 过滤或 state_view 的
+    调用不走记忆（结果集本身不同、且属诊断低频路径）。
+    """
+    wanted = set(engines) if engines else None
+    memo_key = None
+    if wanted is None and not include_state_view:
+        memo_key = (bool(routable_only), bool(include_disabled), bool(include_local))
+        if not _force_refresh:
+            hit = _DETAIL_MEMO.get(memo_key)
+            if hit is not None and _time.monotonic() - hit[0] < _DETAIL_MEMO_TTL_S:
+                return [dict(r) for r in hit[1]]
+    cfg = load_config(include_local=include_local); tiers = get_cost_tiers(cfg); specs = _all_engine_specs(cfg)
     adaptive_scores = _adaptive_scores_snapshot(); quota_marks = _quota_exhausted_marks(); rows = []
     for name in sorted(specs.keys()):
         if wanted is not None and name not in wanted: continue
@@ -148,6 +166,9 @@ def list_engines_detail(*, routable_only: bool = False, include_disabled: bool =
         if not include_disabled and not row["enabled"]: continue
         if routable_only and not row["routable"]: continue
         rows.append(row)
+    if memo_key is not None:
+        _DETAIL_MEMO[memo_key] = (_time.monotonic(), rows)
+        return [dict(r) for r in rows]
     return rows
 def list_routable_engine_ids() -> list[str]: return [r["engine_id"] for r in list_engines_detail(routable_only=True, include_disabled=False)]
 def format_engines_table(rows: list[dict[str, Any]]) -> str:

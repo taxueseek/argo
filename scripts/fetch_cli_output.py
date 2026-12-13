@@ -17,6 +17,8 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str, p
         summary.update({k: r[k] for k in ("status", "content_type", "next_offset")})
         if json_only: summary["content"] = strip_boundary_markers(r["content"])
     if focus_requested: summary["focus_applied"] = bool(r.get("focus_applied"))
+    if "verify" in r: summary["verify"] = r["verify"]
+    if "post_fetch_absorption" in r: summary["post_fetch_absorption"] = r["post_fetch_absorption"]
     if r.get("error"): summary["error"] = r["error"]
     if r.get("links"):
         summary["links_count"] = len(r["links"])

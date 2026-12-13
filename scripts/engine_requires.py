@@ -68,10 +68,21 @@ def requirements_of(spec: dict[str, Any] | None) -> list[dict[str, Any]]:
         elif isinstance(item, dict) and item.get("bin"): out.append(dict(item))
     return out
 def requires_status(spec: dict[str, Any] | None) -> dict[str, Any]:
-    """引擎依赖总览：缺失的必需项 + 全部检查明细。"""
+    """引擎依赖总览：缺失的必需项 + 全部检查明细。
+
+    同一 spec 的多条 requires 并行探测：每条探测要起子进程等外部命令返回，
+    318 引擎全量清单下串行等待随声明数线性叠加。结果顺序与原实现一致
+    （按声明序回填），缓存语义不变。单条声明不走线程池，零额外开销。
+    """
     reqs = requirements_of(spec)
     if not reqs: return {"requires": [], "missing_deps": [], "dep_ready": True, "dep_fixes": []}
-    checked = [check_requirement(r) for r in reqs]; missing = [c for c in checked if not c["ok"] and not c["optional"]]
+    if len(reqs) == 1:
+        checked = [check_requirement(reqs[0])]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(len(reqs), 8)) as ex:
+            checked = list(ex.map(check_requirement, reqs))
+    missing = [c for c in checked if not c["ok"] and not c["optional"]]
     return {"requires": checked, "missing_deps": [{"bin": c["bin"], "reason": c["reason"], "fix": c["fix"]} for c in missing], "dep_ready": not missing, "dep_fixes": [c["fix"] or f"安装 {c['bin']} 并确保其在 PATH 上" for c in missing]}
 def clear_cache() -> None:
     """清空探测缓存（测试与配置热更新用）。"""

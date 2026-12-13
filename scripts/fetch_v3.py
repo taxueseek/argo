@@ -829,14 +829,6 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 except SHAPE_BENIGN:
                     pass
             _spec["cached"] = False; return _strip_html_unless_needed(_spec, need_html)
-    try:
-        from robots_guard import robots_blocked
-        if robots_blocked(url, timeout=min(timeout, 5.0)):
-            result = _make_result(url, "", 0, engine_states.FETCH_ROBOTS_BLOCKED, ok=False,
-                                  error="robots.txt 禁止抓取")
-            result = _assess_quality(result); result["cached"] = False; return _strip_html_unless_needed(result, need_html)
-    except ImportError:
-        pass
     auth_profile = None
     try:
         from browser_auth import auth_profile_for_fetch
@@ -870,6 +862,14 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 out["cached"] = True; out["cache_level"] = hit.get("_cache_level", engine_states.CACHE_LEVEL_UNKNOWN); out["url"] = url; return _strip_html_unless_needed(out, need_html)
         except Exception:
             pass
+    try:
+        from robots_guard import robots_blocked
+        if robots_blocked(url, timeout=min(timeout, 5.0)):
+            result = _make_result(url, "", 0, engine_states.FETCH_ROBOTS_BLOCKED, ok=False,
+                                  error="robots.txt 禁止抓取")
+            result = _assess_quality(result); result["cached"] = False; return _strip_html_unless_needed(result, need_html)
+    except ImportError:
+        pass
     if not force_browser:
         try:
             from x_article_fetch import is_x_article_url, fetch_x_article
@@ -1114,6 +1114,7 @@ def build_parser():
                    help="只输出 JSON 摘要（缺省还会附人类可读的正文段；"
                         "Usage 一直把 --json 列为 Common flags，此前却报"
                         " unrecognized arguments）")
+    p.add_argument("--verify", action="store_true", help="对抓到的正文做证据核验（与 search --verify 同语义）：命中证据分缓存直接回填，未命中以本次正文评分；SKILL.md 与 references 的 fetch_required 纪律可直接用本旗标兑现")
     return p
 if __name__ == "__main__":
     parser = build_parser(); args = parser.parse_args()
@@ -1136,6 +1137,9 @@ if __name__ == "__main__":
     focus_requested = bool(args.focus); pre_focus_len = r.get("length", 0)
     r = _apply_focus_to_result(r, args.focus, top_k=args.focus_top,
                                max_chars=args.max_chars)
+    if args.verify:
+        from fetch_verify import apply_verify
+        r = apply_verify(r, args.url)
     if focus_requested and not (args.full or args.offset or args.limit):
         from zhihu_answer_fetch import finish_focus
         finish_focus(r, args.max_chars)
