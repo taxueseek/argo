@@ -730,6 +730,11 @@ argo ego-search merge --public /tmp/p.json --login /tmp/l.json
 | `summary` | Agent 档摘要（≤800 字，核验过的结果才有：`--verify` 当轮产出、之后经证据缓存回填，不重新抓取也有） |
 | `upstream_authority` / `upstream_score` | 上游源原生信号透传（deepseek_search 等，不覆盖 Argo 自己的 authority/score） |
 
+## 多语言检索与输出纪律
+
+- **选源**：按主题与一手资料的产地语言跨语言检索，不默认单一语言——区域新闻、公司 filings、官方文档与学术一手文献优先用其原生语言，并与全球源并行。
+- **输出**：回复用用户语言（未指定时沿用用户输入语言），保留原始标题、关键引文与一手 URL，不把多语结果压成单语言摘要丢出处。
+
 ## 功能开关总表（已拆至 `references/switches.md`）
 
 全部 `ARGO_*` 环境变量开关（能力开关、数值参数、密钥与默认关项）已独立至 [`references/switches.md`](switches.md)，按需查阅以节省上下文预算。

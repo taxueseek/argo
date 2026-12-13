@@ -45,10 +45,7 @@ By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers
 
 **Images**: web images route via `search` (`image_search` domain); local assets via `argo local-image` (off by default, `ARGO_LOCAL_IMAGE=1`); reverse image via `argo search "<url>" --engine saucenao|animetrace|google_lens|tracemoe` (off auto-routing).
 
-## Multilingual Rules
-
-- **Routing**: search across languages by topic and primary-source geography instead of defaulting to one language (regional news, filings, docs, and scholarship in their native language alongside global sources).
-- **Output**: reply in the user's language unless asked otherwise, preserving original titles, key quotes, and primary URLs.
+**Multilingual**: route by topic and primary-source geography, not a default language; reply in the user's language with original titles and URLs preserved (see `references/usage.md`).
 
 ## Core Commands
 
