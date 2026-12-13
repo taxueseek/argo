@@ -370,6 +370,157 @@ def _self_profile_score() -> int:
     return _score_python_profile(sys.version_info[:2], fast, bonus=bonus)
 
 
+def _managed_venv_pythons() -> list:
+    """本机存在的托管虚拟环境解释器（安装器的 .venv 与 uv 托管的 uv-venv）。"""
+    return [p for p in (_venv_python(), _managed_uv_venv_python()) if p]
+
+
+def _text_cache_exe() -> str:
+    """旧文本缓存里的解释器路径（只读文件，零子进程、不做可用性校验）。"""
+    try:
+        with open(_PY_CACHE, "r", encoding="utf-8") as f:
+            p = f.read().strip()
+    except OSError:
+        return ""
+    return p if p and os.path.isabs(p) else ""
+
+
+def _text_cache_fresh() -> bool:
+    """旧文本缓存是否在有效期内。口径与共享记录一致（24 小时）。"""
+    try:
+        return (time.time() - os.stat(_PY_CACHE).st_mtime) <= _SHARED_RUNTIME_TTL_MS / 1000
+    except OSError:
+        return False
+
+
+def _cache_still_best(cached: str) -> bool:
+    """缓存里的解释器是否仍可能是最优；不是则必须重新择优。
+
+    两条判据都来自同一类真实事故：**缓存只校验「还能用」，不校验「还是最好」**。
+
+    1. 托管 venv 存在而缓存不是它。2026-12-13 本机实测：缓存指向
+       `~/.local/bin/python3.12`（无 numpy / rapidfuzz / curl_cffi），而仓库
+       `.venv` 是 3.14.8 且三件套齐全——12-12 才给完整档补上 numpy 与
+       rapidfuzz，缓存写于补包之前，于是本地图片检索、模糊去重、TLS 指纹
+       仿冒车道全部静默关闭，且永远不会自愈。
+    2. 缓存已过 24 小时。旧文本缓存原本没有任何有效期，慢解释器可以被
+       永久钉死；共享记录有 24 小时 TTL，两处口径必须一致。
+    """
+    managed = _managed_venv_pythons()
+    if managed and not any(os.path.realpath(cached) == os.path.realpath(m) for m in managed):
+        return False
+    if _read_shared_exe():
+        return True  # 共享记录自带 24 小时 TTL
+    return _text_cache_fresh()
+
+
+def _better_candidate_hint() -> bool:
+    """是否存在「可能比当前进程更优」的候选（零子进程）。
+
+    只看三件不需要探测的事实：托管 venv 在不在、共享记录与文本缓存指向谁、
+    以及是否从来没择优过（没有任何记录）。命中才付一次探测代价；否则就地
+    执行，不为「万一有更好的」每次白起一个探测子进程。
+    """
+    me = os.path.realpath(sys.executable)
+    for p in _managed_venv_pythons():
+        if os.path.realpath(p) != me:
+            return True
+    shared = _read_shared_exe()
+    for p in (shared, _text_cache_exe()):
+        if p and os.path.realpath(p) != me:
+            return True
+    return not shared and not _text_cache_exe()
+
+
+def _resolve_python():
+    """决定本次用哪个解释器执行，返回 (路径, 来源)。
+
+    判据顺序（每一步都比下一步更权威）：
+      1. `ARGO_PYTHON` 显式覆盖——文档承诺它是权威，不得被「当前解释器够用」
+         静默吃掉（旧实现在当前解释器达标时直接就地执行，ARGO_PYTHON 等于没写）。
+      2. 防重入守卫：已经因为重选 execv 过一次，不再二次重选。
+      3. 当前解释器不达标 → 择优。
+      4. 当前解释器已达最优档（版本 + 加速包齐全）→ 就地执行。
+      5. 存在更优候选的迹象 → 择优；否则就地执行。
+    """
+    env_py = os.environ.get("ARGO_PYTHON", "").strip()
+    if env_py:
+        p = env_py if os.path.isabs(env_py) else _which_python(env_py)
+        if p and _probe_python(p, True):
+            return p, "ARGO_PYTHON"
+    if os.environ.get("_ARGO_REEXEC_GUARD") == "1":
+        return sys.executable, "reexec-guard"
+    if not _self_capable():
+        return _pick_python(), "pick"
+    if _self_profile_score() >= _OPTIMAL_PY_SCORE or not _better_candidate_hint():
+        return sys.executable, "self"
+    better = _pick_python()
+    if better and os.path.realpath(better) != os.path.realpath(sys.executable):
+        return better, "repick"
+    return sys.executable, "self"
+
+
+_RUNTIME_PROBE = (
+    "import sys, json, importlib.util as u\n"
+    "print(json.dumps({'v': [sys.version_info[0], sys.version_info[1]],"
+    " 'fast': [m for m in ('curl_cffi', 'rapidfuzz') if u.find_spec(m) is not None],"
+    " 'numpy': u.find_spec('numpy') is not None,"
+    " 'yaml': u.find_spec('yaml') is not None}))\n"
+)
+
+
+def _runtime_report() -> dict:
+    """`argo runtime`：本次会选哪个解释器、为什么、带不带加速包。
+
+    2.24.0 的发布说明写了这条命令，实际执行却落进 Unknown subcommand。
+    支持类问题的第一问就是「你到底跑在哪个解释器上」，这条命令把它变成
+    一次可核对的输出，而不是靠翻缓存文件猜。
+    """
+    py, source = _resolve_python()
+    if os.path.realpath(py) == os.path.realpath(sys.executable):
+        import importlib.util as _util
+        info = {
+            "v": [sys.version_info[0], sys.version_info[1]],
+            "fast": [m for m in ("curl_cffi", "rapidfuzz") if _util.find_spec(m) is not None],
+            "numpy": _util.find_spec("numpy") is not None,
+            "yaml": _util.find_spec("yaml") is not None,
+        }
+    else:
+        info = {}
+        try:
+            r = subprocess.run([py, "-c", _RUNTIME_PROBE], capture_output=True, text=True,
+                               timeout=15, encoding="utf-8", errors="replace")
+            for ln in reversed((r.stdout or "").splitlines()):
+                if ln.strip().startswith("{"):
+                    info = json.loads(ln.strip()); break
+        except Exception:
+            info = {}
+    ver = info.get("v") or [0, 0]
+    fast = info.get("fast") or []
+    managed = _managed_venv_pythons()
+    is_managed = any(os.path.realpath(py) == os.path.realpath(m) for m in managed)
+    score = _score_python_profile(ver, fast, bonus=10 if is_managed else 0)
+    return {
+        "exe": py,
+        "source": source,
+        "version": ".".join(str(x) for x in ver),
+        "fast_packages": fast,
+        "numpy": bool(info.get("numpy")),
+        "yaml": bool(info.get("yaml")),
+        "score": score,
+        "optimal_score": _OPTIMAL_PY_SCORE,
+        "optimal": score >= _OPTIMAL_PY_SCORE,
+        "managed_venv": is_managed,
+        "managed_venv_candidates": managed,
+        "shared_record": _read_shared_exe(),
+        "text_cache": _text_cache_exe(),
+        "cache_still_best": _cache_still_best(py) if _text_cache_exe() else None,
+        "inplace": os.path.realpath(py) == os.path.realpath(sys.executable),
+        "self_capable": _self_capable(),
+        "better_candidate_hint": _better_candidate_hint(),
+    }
+
+
 def _pick_python() -> str:
     """选择可用且性能最优的解释器：ARGO_PYTHON 优先，其次按「版本 + 加速包」评分择优。
 
@@ -384,7 +535,7 @@ def _pick_python() -> str:
             return p
     else:
         cached = _cached_python()
-        if cached:
+        if cached and _cache_still_best(cached):
             return cached
 
     raw_cands = [
@@ -783,6 +934,7 @@ Usage:
   argo ego-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索（默认关，需先 enable）
   argo mcp       {{status|inject|undo}}   多客户端 MCP 一键注入/诊断/还原
   argo paths [--check] [--migrate]     路径自省 / 本机自检 / 搬历史状态到惯例目录
+  argo runtime [--json]                运行时自省（选中的解释器 / 加速包 / 评分 / 缓存是否仍最优）
   argo daemon    {{start|status|stop}}   常驻进程（search 自动走 UDS 快路径，消每次 ~85ms 启动+import；ARGO_NO_DAEMON=1 关）
   argo stats [-n N]                    使用日志与反馈状态（本地使用日志只读出口）
   argo budget  {{list|set|unset}}        按引擎的月度预算（原生币种；默认 DeepSeek ¥5/月）
@@ -836,6 +988,26 @@ def main():
     # 消除 Agent 与用户调用 argo --list-engines 触发 Unknown subcommand 的历史断点
     if sub in ("--list-engines", "list-engines"):
         sub = "search"; rest = ["--list-engines"] + rest
+
+    # runtime：运行时自省。它不是脚本子命令（不落 scripts/），所以在分发表之前
+    # 就地回答；同样要先同步 env 文件，否则报告的 ARGO_PYTHON 与真实调用不一致。
+    if sub == "runtime":
+        try:
+            sys.path.insert(0, SCRIPTS)
+            from engine_env import sync_envfile_to_environ
+            sync_envfile_to_environ()
+        except Exception:
+            pass
+        rep = _runtime_report()
+        if "--json" in rest:
+            print(json.dumps(rep, ensure_ascii=False))
+        else:
+            print("解释器   %s  (Python %s，来源 %s)" % (rep["exe"], rep["version"], rep["source"]))
+            print("加速包   %s  numpy=%s" % (", ".join(rep["fast_packages"]) or "无", "有" if rep["numpy"] else "无"))
+            print("评分     %s / 最优档 %s  %s" % (rep["score"], rep["optimal_score"], "已达最优" if rep["optimal"] else "未达最优"))
+            print("托管环境 %s  就地执行 %s" % ("是" if rep["managed_venv"] else "否", "是" if rep["inplace"] else "否"))
+            print("记录     共享=%s 文本=%s 缓存仍最优=%s" % (rep["shared_record"] or "无", rep["text_cache"] or "无", rep["cache_still_best"]))
+        sys.exit(0)
 
     # env 文件 → os.environ 同步（只填缺失，不覆盖已有值）：子进程按标准
     # os.environ 直读密钥（读取方零改动，含其他 AGT 既有集成），未经
@@ -945,18 +1117,11 @@ def main():
 
     # 达标且已处于高分档（或已防重入）就地执行；若当前只是老版本/裸 3.9，
     # 自动检查是否有更优解释器（如 .venv / uv-venv / 3.12+ fast）避免被老 3.9 原地截胡。
-    inplace = _self_capable()
-    if inplace and os.environ.get("_ARGO_REEXEC_GUARD") != "1" and not os.environ.get("ARGO_PYTHON", "").strip():
-        if _self_profile_score() < 30:
-            better = _pick_python()
-            if better and os.path.realpath(better) != os.path.realpath(sys.executable):
-                os.environ["_ARGO_REEXEC_GUARD"] = "1"; inplace = False; py = better
-            else:
-                py = sys.executable
-        else:
-            py = sys.executable
-    else:
-        py = sys.executable if inplace else _pick_python()
+    py, _py_source = _resolve_python()
+    inplace = _self_capable() and os.path.realpath(py) == os.path.realpath(sys.executable)
+    if not inplace:
+        # 重选后 execv 一次即可：守卫让子进程直接就地执行，不会二次重选。
+        os.environ["_ARGO_REEXEC_GUARD"] = "1"
 
     script, defaults = scripts[sub]; path = os.path.normpath(os.path.join(SCRIPTS, script))
 

@@ -297,10 +297,13 @@ class TestLauncherSyncsEnvFileBeforePickingPython(unittest.TestCase):
 
     def test_env_sync_precedes_interpreter_selection(self):
         src = (ROOT / "bin" / "argo").read_text(encoding="utf-8")
-        sync_at = src.find("sync_envfile_to_environ()")
-        pick_at = src.find("else _pick_python()")
+        # 2026-12-13：选解释器的判据收进 `_resolve_python()`（就地执行 / 重选 /
+        # ARGO_PYTHON 覆盖只判一次），main 里的调用点取代了原来的 `else _pick_python()`。
+        # 取**最后一次**出现：runtime 子命令里也同步一次 env，那处不是主路径。
+        sync_at = src.rfind("sync_envfile_to_environ()")
+        pick_at = src.rfind("_resolve_python()")
         self.assertNotEqual(sync_at, -1, "找不到 sync_envfile_to_environ() 调用点")
-        self.assertNotEqual(pick_at, -1, "找不到 _pick_python() 调用点")
+        self.assertNotEqual(pick_at, -1, "找不到 _resolve_python() 调用点")
         self.assertLess(
             sync_at, pick_at,
             "env 文件同步排在了选解释器之后——env 文件里的 ARGO_PYTHON 会被忽略")
