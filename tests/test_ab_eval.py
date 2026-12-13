@@ -1,5 +1,7 @@
 """ab_eval 单元测试：随机化顺序、统计量、usage-log 隔离注入。"""
-import json
+import os
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -8,7 +10,8 @@ sys.path.insert(0, str(SCRIPTS))
 
 import ab_eval  # noqa: E402
 
-_FAKE = ("python3 -c \"import json;print(json.dumps({"
+_PYTHON = subprocess.list2cmdline([sys.executable]) if os.name == "nt" else shlex.quote(sys.executable)
+_FAKE = (_PYTHON + " -c \"import json;print(json.dumps({"
          "'count': 5, 'timing': {'elapsed_ms': %d}}))\"")
 
 
@@ -19,7 +22,7 @@ def _fake_cmd(ms: int, extra_env_probe: bool = False) -> str:
     到结果里，自加键会被丢掉——旧用例就是因此没牙（断言了 elapsed_ms，从未
     看到注入值）。count 是既有透传通道，用它才能形成真断言。
     """
-    body = _FAKE % ms
+    body = _FAKE.replace("%d", str(ms))
     if extra_env_probe:
         body = body.replace(
             "'count': 5,",
@@ -70,16 +73,28 @@ def test_usage_log_kept_when_requested(monkeypatch):
 
 def test_failed_pair_excluded_but_accounted():
     report = ab_eval.evaluate(_fake_cmd(10),
-                              "python3 -c \"import sys;sys.exit(3)\"",
+                              _PYTHON + " -c \"import sys;sys.exit(3)\"",
                               "q", pairs=2, seed=1, keep_usage=False)
     s = report["stats"]
     assert s["valid_pairs"] == 0 and s["failed_pairs"] == 2
 
 
+def test_query_round_trip():
+    probe = (_PYTHON + " -c \"import json,sys;print(json.dumps("
+             "{'count': sys.argv[1:]}))\" {query}")
+    for query in ('', '中 文 "原文" & 100% \\', 'no-spaces'):
+        assert ab_eval._run_once(probe, query, False)["count"] == [query]
+
+
+def test_missing_executable_is_failed_measurement(tmp_path):
+    result = ab_eval._run_once(f'"{tmp_path / "absent-program"}" {{query}}', 'q', False)
+    assert result["ok"] is False and result["reason"]
+
+
 def test_spaced_query_reaches_cmd_as_single_arg():
     # 回归（2026-10-11）：{query} 替换须整体加引号——含空格查询此前被
     # shell 拆成多个 argv，argparse rc=2，全部 pair 失败。
-    probe = ("python3 -c \"import json,sys;print(json.dumps("
+    probe = (_PYTHON + " -c \"import json,sys;print(json.dumps("
              "{'count': len(sys.argv)-1, 'argv': sys.argv[1:], "
              "'timing': {'elapsed_ms': 1}}))\" {query}")
     report = ab_eval.evaluate(probe, probe, "webassembly 性能对比",
