@@ -131,7 +131,12 @@ def test_logout_removes_and_refuses_live_chrome(state_dir):
     # Chrome 活着（SingletonLock 指向活 PID）→ 拒绝删
     d2 = _make_profile(state_dir, "live.com")
     os.symlink(f"somehost-{os.getpid()}", d2 / "SingletonLock")
-    out = logout("live.com")
+    if os.name == "nt":
+        # Windows 上不能用信号 0 探活；回归时让断言失败，而不是终止测试进程。
+        with patch("os.kill", side_effect=AssertionError("unexpected process signal")):
+            out = logout("live.com")
+    else:
+        out = logout("live.com")
     assert out["ok"] is False and "正在使用" in out["error"]
     assert d2.exists()
 
@@ -139,6 +144,25 @@ def test_logout_removes_and_refuses_live_chrome(state_dir):
     d3 = _make_profile(state_dir, "dead.com")
     os.symlink("somehost-4194304", d3 / "SingletonLock")
     assert logout("dead.com")["ok"] is True
+
+
+def test_logout_keeps_profile_when_probe_denied(state_dir):
+    d = _make_profile(state_dir)
+    os.symlink("somehost-4194304", d / "SingletonLock")
+    probe = "_winapi.OpenProcess" if os.name == "nt" else "os.kill"
+    with patch(probe, side_effect=PermissionError) as check, patch("shutil.rmtree") as remove:
+        assert logout("example.com")["ok"] is False
+        check.assert_called_once()
+        remove.assert_not_called()
+
+
+@pytest.mark.parametrize("suffix", ["0", "4294967296", "unknown"])
+def test_logout_keeps_profile_for_invalid_lock_pid(state_dir, suffix):
+    d = _make_profile(state_dir)
+    os.symlink(f"somehost-{suffix}", d / "SingletonLock")
+    with patch("os.kill", side_effect=AssertionError("invalid pid")):
+        assert logout("example.com")["ok"] is False
+    assert d.exists()
 
 
 def test_logout_missing_profile(state_dir):
