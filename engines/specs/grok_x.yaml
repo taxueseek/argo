@@ -5,6 +5,7 @@ desc: Grok 服务端检索 X 帖子，返回引用和生成摘要，按获取量
 enabled: true
 explicit_only: true
 recommended: false
+family: social
 coverage: [social, english]
 cost_tier: paid
 cost_unit: usd
