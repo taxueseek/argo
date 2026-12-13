@@ -1,83 +1,116 @@
 #!/usr/bin/env python3
-"""serp_spec.py — SERP 提取选择器/搜索 URL 唯一来源（ego-search 内部共用）。"""
+"""serp_spec.py — 任意网站与 AI 平台检索规格、通用提取器与 URL 规范唯一真源。"""
 from __future__ import annotations
-import json as _json
-SEARCH_URLS = {
-    "bing": "https://www.bing.com/search?q={q}",
-    "baidu": "https://www.baidu.com/s?wd={q}",
-    "google": "https://www.google.com/search?q={q}",
+import base64, json as _json, urllib.parse
+from typing import Any
+SEARCH_URLS: dict[str, str] = {
+    "bing": "https://www.bing.com/search?q={q}", "baidu": "https://www.baidu.com/s?wd={q}", "google": "https://www.google.com/search?q={q}",
+    "duckduckgo": "https://duckduckgo.com/?q={q}", "kagi": "https://kagi.com/search?q={q}", "sogou": "https://www.sogou.com/web?query={q}",
+    "github": "https://github.com/search?q={q}&type=repositories", "reddit": "https://www.reddit.com/search/?q={q}",
+    "zhihu": "https://www.zhihu.com/search?type=content&q={q}", "xiaohongshu": "https://www.xiaohongshu.com/search_result?keyword={q}",
+    "bilibili": "https://search.bilibili.com/all?keyword={q}", "weibo": "https://s.weibo.com/weibo?q={q}",
+    "x": "https://x.com/search?q={q}&src=typed_query", "xueqiu": "https://xueqiu.com/k?q={q}",
+    "youtube": "https://www.youtube.com/results?search_query={q}", "arxiv": "https://arxiv.org/search/?query={q}&searchtype=all",
+    "stackoverflow": "https://stackoverflow.com/search?q={q}", "hackernews": "https://hn.algolia.com/?q={q}",
+    "pypi": "https://pypi.org/search/?q={q}", "npm": "https://www.npmjs.com/search?q={q}",
+    "huggingface": "https://huggingface.co/search/full-text?q={q}", "douban": "https://www.douban.com/search?q={q}",
+    "wikipedia": "https://en.wikipedia.org/w/index.php?search={q}", "juejin": "https://juejin.cn/search?query={q}",
+    "v2ex": "https://www.v2ex.com/search?q={q}", "wechat": "https://weixin.sogou.com/weixin?type=2&query={q}",
 }
+AI_PLATFORMS: dict[str, tuple[str, bool]] = {
+    "perplexity": ("https://www.perplexity.ai/search?q={q}", True), "phind": ("https://www.phind.com/search?q={q}", True),
+    "chatgpt": ("https://chatgpt.com/?q={q}", True), "metaso": ("https://metaso.cn/", False),
+    "deepseek": ("https://chat.deepseek.com/", False), "kimi": ("https://www.kimi.com/", False),
+    "claude": ("https://claude.ai/new", False), "doubao": ("https://www.doubao.com/chat/", False),
+    "yuanbao": ("https://yuanbao.tencent.com/", False), "gemini": ("https://gemini.google.com/app", False), "grok": ("https://grok.com/", False),
+}
+PLATFORM_ALIASES = {"ddg": "duckduckgo", "xhs": "xiaohongshu", "bili": "bilibili", "twitter": "x", "yt": "youtube", "so": "stackoverflow", "hn": "hackernews", "hf": "huggingface", "wiki": "wikipedia", "gpt": "chatgpt", "ds": "deepseek", "pplx": "perplexity"}
+READY_SELECTORS = {"bing": "li.b_algo", "baidu": "#content_left", "google": "div.g", "github": "[data-testid='results-list'], .repo-list", "arxiv": "li.arxiv-result", "wikipedia": ".mw-search-results, #mw-content-text", "hackernews": ".Story_title"}
+FAST_ASSET_BLOCK_ENGINES = frozenset({"bing", "baidu", "google", "duckduckgo", "sogou", "arxiv", "wikipedia", "pypi", "v2ex", "wechat"})
+BLOCKED_ASSET_URLS = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.ico", "*.woff*", "*.ttf", "*.mp4", "*.webm", "*.css"]
+def decode_redirect_url(url: str) -> str:
+    if not url or "bing.com/ck/a" not in url:
+        return url
+    u = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("u", [""])[0]
+    if u.startswith("a1") and len(u) > 2:
+        try:
+            d = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", errors="strict")
+            if d.startswith(("http://", "https://")):
+                return d
+        except Exception:
+            pass
+    return url
+def resolve_target(target: str, query: str) -> dict[str, Any]:
+    """MECE 目标解析：已知 AI 平台 / 已知 URL 平台 / 自定义 {q} 模板 / 任意域名交互。"""
+    raw = (target or "bing").strip()
+    key = PLATFORM_ALIASES.get(raw.lower(), raw.lower())
+    q_enc = urllib.parse.quote(query)
+    if key in AI_PLATFORMS:
+        tmpl, seeded = AI_PLATFORMS[key]
+        return {"name": key, "mode": "ai", "url": tmpl.format(q=q_enc) if seeded else tmpl, "url_seeded": seeded, "block_assets": False, "ready_selector": ""}
+    if key in SEARCH_URLS:
+        return {"name": key, "mode": "serp", "url": SEARCH_URLS[key].format(q=q_enc), "url_seeded": True, "block_assets": key in FAST_ASSET_BLOCK_ENGINES, "ready_selector": READY_SELECTORS.get(key, "")}
+    url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
+    host = urllib.parse.urlparse(url).hostname or raw
+    if "{q}" in raw:
+        return {"name": host, "mode": "serp", "url": url.replace("{q}", q_enc), "url_seeded": True, "block_assets": False, "ready_selector": ""}
+    return {"name": host, "mode": "interactive", "url": url, "url_seeded": False, "block_assets": False, "ready_selector": ""}
+def list_platforms() -> dict[str, list[str]]:
+    return {"search": sorted(SEARCH_URLS), "ai": sorted(AI_PLATFORMS), "aliases": sorted(PLATFORM_ALIASES)}
 SERP_EXTRACT_TEMPLATE = r"""(() => {
   const configs = {
     bing: { item: 'li.b_algo', link: 'h2 a', snippet: '.b_caption p, p' },
     baidu: { item: "div#content_left div[class*='c-container'], div#content_left div.result", link: 'h3 a', snippet: ".c-abstract, [class*='content-right']" },
     google: { item: 'div.g, div[data-sncf]', link: 'a h3', snippet: 'div.VwiC3b, div[data-sncf]' }
   };
-  const engine = %%ENGINE_JSON%%;
-  const n = %%N%%;
-  const cfg = configs[engine] || configs.bing;
-  const items = [];
+  const engine = %%ENGINE_JSON%%; const n = %%N%%;
+  const decodeUrl = (u) => {
+    try { if (u && u.includes('bing.com/ck/a')) { const p = new URL(u).searchParams.get('u') || ''; if (p.startsWith('a1')) { const b = p.slice(2).replace(/-/g, '+').replace(/_/g, '/'); const d = atob(b + '='.repeat((4 - b.length % 4) % 4)); if (/^https?:\/\//.test(d)) return d; } } } catch {}
+    return u || '';
+  };
+  const mo = {jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};
   const extractDate = (t) => {
-    const m = t.match(/(20\d{2})[年\/\-\.](\d{1,2})[月\/\-\.](\d{1,2})/);
-    if (m) return m[1] + '-' + String(m[2]).padStart(2,'0') + '-' + String(m[3]).padStart(2,'0');
-    const m2 = t.match(/(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{4})/i);
-    if (m2) { const mo={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'}; return m2[3] + '-' + mo[m2[2].toLowerCase().slice(0,3)] + '-' + String(m2[1]).padStart(2,'0'); }
-    const m3 = t.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}),? (\d{4})/i);
-    if (m3) { const mo={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'}; return m3[3] + '-' + mo[m3[1].toLowerCase().slice(0,3)] + '-' + String(m3[2]).padStart(2,'0'); }
+    let m = t.match(/(20\d{2})[年\/\-\.](\d{1,2})[月\/\-\.](\d{1,2})/);
+    if (m) return `${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}`;
+    if ((m = t.match(/(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{4})/i))) return `${m[3]}-${mo[m[2].toLowerCase().slice(0,3)]}-${String(m[1]).padStart(2,'0')}`;
+    if ((m = t.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}),? (\d{4})/i))) return `${m[3]}-${mo[m[1].toLowerCase().slice(0,3)]}-${String(m[2]).padStart(2,'0')}`;
     return '';
   };
-  document.querySelectorAll(cfg.item).forEach(el => {
-    const a = el.querySelector(cfg.link);
-    if (!a) return;
+  const items = [], seen = new Set();
+  const push = (title, href, snippet, rawText) => {
+    const url = decodeUrl(href), t = (title || '').replace(/\s+/g, ' ').trim();
+    if (!url || !/^https?:\/\//.test(url) || t.length < 2 || seen.has(url)) return;
+    seen.add(url);
+    items.push({ title: t.slice(0, 200), url, snippet: (snippet || '').replace(/\s+/g, ' ').trim().slice(0, 300), published_at: extractDate((rawText || t) + ' ' + url) });
+  };
+  const cfg = configs[engine];
+  if (cfg) document.querySelectorAll(cfg.item).forEach(el => {
+    const a = el.querySelector(cfg.link), anchor = a ? (a.tagName === 'A' ? a : a.closest('a')) : null;
+    if (!anchor) return;
     const p = el.querySelector(cfg.snippet);
-    const text = (el.innerText || '') + ' ' + (a.href || '');
-    items.push({
-      title: (a.innerText || '').trim(),
-      url: a.href || '',
-      snippet: (p ? p.innerText : '').trim().slice(0, 300),
-      published_at: extractDate(text),
-    });
+    push(a.innerText || anchor.innerText, anchor.href, p ? p.innerText : '', el.innerText || '');
   });
   if (!items.length) {
-    document.querySelectorAll('h2 a, h3 a').forEach(a => {
-      if (items.length >= n) return;
-      items.push({ title: (a.innerText || '').trim(), url: a.href || '', snippet: '', published_at: extractDate((a.innerText || '') + ' ' + (a.href || '')) });
+    const root = document.querySelector('main, [role="main"], #content, #search, .search-results') || document.body;
+    root.querySelectorAll('article a[href], [role="listitem"] a[href], h1 a[href], h2 a[href], h3 a[href], h4 a[href], li a[href]').forEach(a => {
+      if (items.length >= n * 2 || a.closest('nav, header, footer, aside')) return;
+      const box = a.closest('article, li, [role="listitem"], section, div');
+      push(a.innerText, a.href, box ? (box.innerText || '').replace(a.innerText || '', '') : '', box ? box.innerText : a.innerText);
     });
   }
   return JSON.stringify(items.slice(0, n));
 })()"""
-READY_SELECTORS = {
-    "bing": "li.b_algo",
-    "baidu": "#content_left",
-    "google": "div.g",
-}
-
 def build_serp_js(engine: str, n: int) -> str:
-    """按引擎与条数生成 SERP 提取 IIFE（占位符注入的唯一入口）。"""
-    return (SERP_EXTRACT_TEMPLATE
-            .replace("%%ENGINE_JSON%%", _json.dumps(str(engine)))
-            .replace("%%N%%", str(int(n))))
+    return SERP_EXTRACT_TEMPLATE.replace("%%ENGINE_JSON%%", _json.dumps(str(engine))).replace("%%N%%", str(int(n)))
 BODY_EXTRACT_TEMPLATE = r"""(() => {
-  const max = %%CONTENT_MAX%%;
-  const q = (sel) => document.querySelector(sel);
+  const max = %%CONTENT_MAX%%, q = (s) => document.querySelector(s);
   const title = (q('h1') || {}).innerText || document.title || '';
-  const candidates = ['article', '[role="main"]', '.article-content', '.post-content',
-                      '.entry-content', '#content', '.content', 'main'];
+  const candidates = ['article', '[role="main"]', '.article-content', '.post-content', '.entry-content', '#content', '.content', 'main'];
   let best = null, bestLen = 0;
-  for (const sel of candidates) {
-    const el = q(sel);
-    if (!el) continue;
-    const len = (el.innerText || '').length;
-    if (len > bestLen) { best = el; bestLen = len; }
-  }
-  const root = best || document.body;
-  const clone = root.cloneNode(true);
+  for (const sel of candidates) { const el = q(sel); if (el && (el.innerText || '').length > bestLen) { best = el; bestLen = el.innerText.length; } }
+  const clone = (best || document.body).cloneNode(true);
   clone.querySelectorAll('nav, footer, header, aside, script, style, noscript, iframe, .ad, .ads, .banner, .comment, .recommend, .related, .share, .sidebar').forEach(n => n.remove());
-  let content = clone.innerText || '';
-  if (!content && document.body) content = document.body.innerText;
-  return JSON.stringify({ title: (title || '').trim(), content: (content || '').slice(0, max), url: location.href });
+  return JSON.stringify({ title: title.trim(), content: (clone.innerText || (document.body ? document.body.innerText : '') || '').slice(0, max), url: location.href });
 })()"""
-
 def build_body_js(content_max: int = 60_000) -> str:
-    """按字符上限生成正文提取 IIFE（占位符注入唯一入口）。"""
     return BODY_EXTRACT_TEMPLATE.replace("%%CONTENT_MAX%%", str(int(content_max)))

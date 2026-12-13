@@ -1,860 +1,285 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""ego-search — argo 子技能：登录态专业搜索（双运行时完全态）。"""
+"""ego-search — argo 通用浏览器搜索与 AI 平台检索（双运行时 + 并发多端 + 任意网站）。"""
 from __future__ import annotations
-import argparse
-import json
-import os
-import subprocess
-import sys
-import urllib.parse
+import argparse, json, os, subprocess, sys, urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-_SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-import merge as merge_mod  # noqa: E402
-import pacing as pacing  # noqa: E402
-import quality as quality  # noqa: E402
-import runtime as rt  # noqa: E402
-import safety as safety  # noqa: E402
-import site_profiles as site_profiles  # noqa: E402
-import webbridge_adapter as wb  # noqa: E402
-_CORE_SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
-if str(_CORE_SCRIPTS) not in sys.path and _CORE_SCRIPTS.exists():
-    sys.path.insert(0, str(_CORE_SCRIPTS))
+_SCRIPT_DIR, _CORE_SCRIPTS = Path(__file__).resolve().parent, Path(__file__).resolve().parents[3] / "scripts"
+for _p in (_SCRIPT_DIR, _CORE_SCRIPTS):
+    if _p.exists() and str(_p) not in sys.path: sys.path.insert(0, str(_p))
+import merge as merge_mod, pacing, quality, runtime as rt, safety, site_profiles, webbridge_adapter as wb  # noqa: E402
+from serp_spec import BLOCKED_ASSET_URLS, BODY_EXTRACT_TEMPLATE as BODY_EXTRACT_IIFE, SEARCH_URLS, build_body_js as _body_iife, build_serp_js as _serp_iife, decode_redirect_url, list_platforms, resolve_target  # noqa: E402
 try:
     from query_enhance import normalize_query  # noqa: E402
-except Exception:  # 核心包缺失时保持原 query
+except Exception:
     normalize_query = None
-
+EGO_BIN, RESULT_MARKER, SOURCE, DEFAULT_TIMEOUT, API_DATA_LIMIT = rt.EGO_BIN, "EGO_RESULT|", "ego-browser", 120, 100_000
+_STATE_HOME = os.environ.get("XDG_STATE_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".local", "state")
+STATE_PATH = os.environ.get("EGO_SEARCH_STATE") or os.path.join(_STATE_HOME, "ego-search", "pro-mode.json")
+LOGIN_PROVENANCE = {"login_state_used": True, "auth_partition": "login", "cache_eligible": False}
 def _normalized_query(q: str) -> str:
-    """词形规范化（全角→半角、拆斜杠、压空格）；保留 from:/site: 等平台语法；失败回退原 query。"""
-    if normalize_query is None or not isinstance(q, str):
-        return q
-    try:
-        return normalize_query(q)
-    except Exception:
-        return q
-EGO_BIN = rt.EGO_BIN
-RESULT_MARKER = "EGO_RESULT|"
-SOURCE = "ego-browser"
-from serp_spec import (
-    SEARCH_URLS,
-    BODY_EXTRACT_TEMPLATE as BODY_EXTRACT_IIFE,
-    build_serp_js as _build_serp_js,
-    build_body_js as _build_body_js,
-)
-DEFAULT_TIMEOUT = 120  # 秒
-API_DATA_LIMIT = 100_000  # 字符；超限截断并标记
-_STATE_HOME = os.environ.get("XDG_STATE_HOME", "").strip() or os.path.join(
-    os.path.expanduser("~"), ".local", "state"
-)
-DEFAULT_STATE_PATH = os.path.join(_STATE_HOME, "ego-search", "pro-mode.json")
-STATE_PATH = os.environ.get("EGO_SEARCH_STATE") or DEFAULT_STATE_PATH
-LOGIN_PROVENANCE = {
-    "login_state_used": True,
-    "auth_partition": "login",
-    "cache_eligible": False,
-}
-
-def log(msg: str) -> None:
-    sys.stderr.write(msg + "\n")
-    sys.stderr.flush()
-
+    if normalize_query is None or not isinstance(q, str): return q
+    try: return normalize_query(q)
+    except Exception: return q
+def log(msg: str) -> None: sys.stderr.write(msg + "\n"); sys.stderr.flush()
 def stamp_login_provenance(payload: dict[str, Any], *, runtime: str | None = None) -> dict[str, Any]:
-    """打上登录态 provenance；不覆盖调用方已显式设置的同名字段。"""
-    if not isinstance(payload, dict):
-        return payload
-    for k, v in LOGIN_PROVENANCE.items():
-        payload.setdefault(k, v)
-    if runtime:
-        payload.setdefault("runtime", runtime)
-        if runtime == "webbridge":
-            payload.setdefault("source", "webbridge")
-        else:
-            payload.setdefault("source", SOURCE)
-    else:
-        payload.setdefault("source", payload.get("source") or SOURCE)
-    payload.setdefault("search_partition", "login")
-    payload.setdefault("merge_with_public_ok", True)
+    if not isinstance(payload, dict): return payload
+    for k, v in LOGIN_PROVENANCE.items(): payload.setdefault(k, v)
+    if runtime: payload.setdefault("runtime", runtime); payload.setdefault("source", "webbridge" if runtime == "webbridge" else SOURCE)
+    else: payload.setdefault("source", payload.get("source") or SOURCE)
+    payload.setdefault("search_partition", "login"); payload.setdefault("merge_with_public_ok", True)
     return payload
-
 def emit_json(payload: dict[str, Any], *, runtime: str | None = None) -> None:
-    """stdout 输出已打 provenance + 质量信号的 JSON；登录态判定失效时自动记站点冷却。"""
     p = stamp_login_provenance(payload, runtime=runtime)
-    if p.get("content") is not None or p.get("detail") is not None or p.get("api_url"):
-        p = quality.assess_body(p)
+    if p.get("content") is not None or p.get("detail") is not None or p.get("api_url"): p = quality.assess_body(p)
     q_info = p.get("quality") if isinstance(p.get("quality"), dict) else {}
     auth_state = str(q_info.get("auth_state") or "")
-    if auth_state in quality.EGO_AUTH_COOLDOWN_STATES:
-        site_key = p.get("url") or p.get("api_url") or p.get("page_url") or q_info.get("site")
-        cd_secs = 7200 if auth_state == quality.EGO_AUTH_RESTRICTED else pacing.DEFAULT_COOLDOWN_SECONDS
-        if site_key:
-            try:
-                pacing.record_cooldown(
-                    str(site_key),
-                    auth_state,
-                    seconds=cd_secs,
-                    login_url=str(p.get("login_url") or q_info.get("login_url") or ""),
-                )
-            except (pacing.SlotBusyError, OSError) as exc:
-                log(f"warning: record_cooldown failed ({exc}); result still emitted")
+    if auth_state in quality.EGO_AUTH_COOLDOWN_STATES and (site_key := p.get("url") or p.get("api_url") or p.get("page_url") or q_info.get("site")):
+        try: pacing.record_cooldown(str(site_key), auth_state, seconds=7200 if auth_state == quality.EGO_AUTH_RESTRICTED else pacing.DEFAULT_COOLDOWN_SECONDS, login_url=str(p.get("login_url") or q_info.get("login_url") or ""))
+        except (pacing.SlotBusyError, OSError) as exc: log(f"warning: record_cooldown failed ({exc}); result still emitted")
     print(json.dumps(p, ensure_ascii=False, indent=2))
-
 def apply_site_space(args: argparse.Namespace) -> None:
-    """--site example.com → 粘性 task-space，利于登录态保温。"""
-    site = getattr(args, "site", None)
-    if not site:
-        return
-    host = site.strip().lower()
-    host = host.removeprefix("https://").removeprefix("http://").split("/")[0]
-    if host:
-        if getattr(args, "task_space", None) in (None, "ego-search"):
-            args.task_space = f"site:{host}"
-        if not getattr(args, "keep_space", False):
-            args.keep_space = True
-
+    if (site := getattr(args, "site", None)) and (host := site.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]):
+        if getattr(args, "task_space", None) in (None, "ego-search"): args.task_space = f"site:{host}"
+        args.keep_space = True
 def _pick_runtime(args: argparse.Namespace) -> str:
-    explicit = getattr(args, "runtime", None) or "auto"
-    name = rt.resolve_runtime(explicit)
-    if name == "none":
-        info = rt.detect_runtimes(try_start_webbridge=True)
-        hints = "\n".join(f"  - {h}" for h in info.get("install_hints") or [])
-        sys.exit(
-            "错误: 无可用登录态运行时（ego lite 与 WebBridge 均不可用）。\n"
-            f"{hints}"
-        )
+    if (name := rt.resolve_runtime(getattr(args, "runtime", None) or "auto")) == "none":
+        hints = "\n".join(f"  - {h}" for h in (rt.detect_runtimes(try_start_webbridge=True).get("install_hints") or []))
+        sys.exit(f"错误: 无可用登录态运行时（ego lite 与 WebBridge 均不可用）。\n{hints}")
     return name
-
 def build_js(template: str, **kwargs: Any) -> str:
-    """把 JS 模板里的 %%KEY%% 占位符替换为实际值（避免与 JS 大括号冲突）。"""
-    for k, v in kwargs.items():
-        template = template.replace("%%" + k + "%%", str(v))
+    for k, v in kwargs.items(): template = template.replace("%%" + k + "%%", str(v))
     return template
-
-def run_ego(js_script: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    """执行 ego-browser nodejs -e 脚本，返回 {ok, payload, error}。"""
-    cmd = [EGO_BIN, "nodejs", "-e", js_script]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                              encoding="utf-8", errors="replace")
-    except FileNotFoundError:
-        return {
-            "ok": False,
-            "error": "未找到 ego-browser 命令，请先安装浏览器运行时（见 references/install.md）",
-        }
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"ego-browser 执行超时（>{timeout}s）"}
-    if proc.returncode != 0:
-        return {
-            "ok": False,
-            "error": f"ego-browser 退出码 {proc.returncode}: {proc.stderr[-800:]}",
-        }
-    payload = None
-    for line in reversed(proc.stderr.splitlines()):
-        line = line.strip()
-        if line.startswith(RESULT_MARKER):
-            raw = line[len(RESULT_MARKER):]
-            try:
-                payload = json.loads(raw)
-            except json.JSONDecodeError:
-                payload = {"raw": raw}
-            break
-    if payload is None:
-        return {
-            "ok": False,
-            "error": f"未解析到结果标记，stderr={proc.stderr[-800:]}",
-        }
-    return {"ok": True, "payload": payload}
-FOCUS_FILTER = r"""
-const kw = '%%FOCUS%%'.toLowerCase();
-if (kw) {
-  const paras = d.content.split(/\n\n+/);
-  const hit = paras.filter(p => p.toLowerCase().includes(kw));
-  body = hit.length ? hit.join('\n\n') : d.content.slice(0, 8000);
-  if (body.length < 200) body = d.content.slice(0, 8000);
-}
-"""
-JS_FINISH = r"""
-try {
-  if (%%KEEP_SPACE%%) {
-    /* keep space warm for multi-round login stability */
-  } else {
-    await completeTaskSpace('%%TASK_SPACE%%', { keep: false })
-  }
-} catch (e) { /* space already gone */ }
-"""
-JS_SEARCH = r"""
-const task = await useOrCreateTaskSpace('%%TASK_SPACE%%')
-await openOrReuseTab('%%URL%%', { wait: true, timeout: 25 })
-const info = await pageInfo()
-const serp = await js(String.raw`%%SERP_IIFE%%`)
-const parsed = JSON.parse(serp)
-cliLog('EGO_RESULT|' + JSON.stringify({
-  url: info.url, title: info.title, results: parsed,
-  task_space: '%%TASK_SPACE%%', task_id: task && task.id,
-}))
-""" + JS_FINISH
-JS_SERP_REEXTRACT = r"""
-const task = await useOrCreateTaskSpace('%%TASK_SPACE%%')
-const info = await pageInfo()
-const serp = await js(String.raw`%%SERP_IIFE%%`)
-const parsed = JSON.parse(serp)
-cliLog('EGO_RESULT|' + JSON.stringify({
-  url: info.url, title: info.title, results: parsed,
-  task_space: '%%TASK_SPACE%%', task_id: task && task.id,
-}))
-""" + JS_FINISH
-JS_EXTRACT = r"""
-const task = await useOrCreateTaskSpace('%%TASK_SPACE%%')
-await openOrReuseTab('%%URL%%', { wait: true, timeout: 25 })
-const info = await pageInfo()
-const raw = await js(`%%BODY_IIFE%%`)
-const d = JSON.parse(raw)
-let cookieNames = []
-try {
-  const ck = await js(`JSON.stringify((document.cookie || '').split(';').map(s => s.split('=')[0].trim()).filter(Boolean))`)
-  cookieNames = JSON.parse(ck)
-} catch (e) {}
-let body = d.content.replace(/\n{3,}/g, '\n\n').trim()
-%%FOCUS_FILTER%%
-cliLog('EGO_RESULT|' + JSON.stringify({
-  url: info.url, title: d.title,
-  content: body, word_count: body.split(/\s+/).length,
-  cookie_names: cookieNames,
-  fetch_method: 'browser',
-  task_space: '%%TASK_SPACE%%', task_id: task && task.id,
-}))
-""" + JS_FINISH
-JS_ACT = r"""
-const task = await useOrCreateTaskSpace('%%TASK_SPACE%%')
-await openOrReuseTab('%%URL%%', { wait: true, timeout: 25 })
-const info = await pageInfo()
-const serp = await js(String.raw`%%SERP_IIFE%%`)
-const parsed = JSON.parse(serp)
-let detail = null
-if (parsed.length && parsed[0].url) {
-  await openOrReuseTab(parsed[0].url, { wait: true, timeout: 25 })
-  const rawd = await js(`%%BODY_IIFE%%`)
-  detail = JSON.parse(rawd)
-  detail.content = (detail.content || '').replace(/\n{3,}/g, '\n\n').trim()
-}
-cliLog('EGO_RESULT|' + JSON.stringify({
-  query: '%%QUERY%%',
-  url: info.url,
-  results: parsed,
-  detail: detail,
-  task_space: '%%TASK_SPACE%%', task_id: task && task.id,
-}))
-""" + JS_FINISH
-JS_API = r"""
-const task = await useOrCreateTaskSpace('%%TASK_SPACE%%')
-await openOrReuseTab('%%ORIGIN%%', { wait: true, timeout: 25 })
-const info = await pageInfo()
-let data = null, dataType = 'unknown'
-try {
-  const r = await browserFetch('%%API_URL%%', {})
-  if (typeof r === 'string') {
-    data = r; dataType = 'text'
-    try { data = JSON.parse(r); dataType = 'json' } catch (e) {}
-  } else {
-    data = r; dataType = 'json'
-  }
-} catch (e) {
-  dataType = 'error'
-  data = String(e).slice(0, 300)
-}
-let cookieNames = []
-try {
-  const ck = await js(`JSON.stringify((document.cookie || '').split(';').map(s => s.split('=')[0].trim()).filter(Boolean))`)
-  cookieNames = JSON.parse(ck)
-} catch (e) {}
-let healthProbe = null
-const probeUrl = '%%HEALTH_PROBE_URL%%'
-const looksEmpty = (dataType === 'error' || !data || (typeof data === 'object' && Array.isArray(data.items) && data.items.length === 0))
-if (probeUrl && looksEmpty) {
-  try {
-    const pr = await browserFetch(probeUrl, {})
-    healthProbe = typeof pr === 'string' ? (() => { try { return JSON.parse(pr) } catch (e) { return pr.slice(0, 300) } })() : pr
-  } catch (e) {
-    healthProbe = String(e).slice(0, 200)
-  }
-}
-cliLog('EGO_RESULT|' + JSON.stringify({
-  api_url: '%%API_URL%%',
-  page_url: info.url,
-  page_title: info.title,
-  data: data,
-  data_type: dataType,
-  cookie_names: cookieNames,
-  health_probe: healthProbe,
-  fetch_method: 'browser_api',
-  task_space: '%%TASK_SPACE%%', task_id: task && task.id,
-}))
-""" + JS_FINISH
-
-def _serp_iife(engine: str, n: int) -> str:
-    return _build_serp_js(engine, n)
-
-def _body_iife(content_max: int) -> str:
-    return _build_body_js(content_max)
-
-def _keep_js(args: argparse.Namespace) -> str:
-    """JS 布尔：是否保留任务空间（登录态保温）。"""
-    return "true" if getattr(args, "keep_space", False) else "false"
-
+def _keep_js(args: argparse.Namespace) -> str: return "true" if getattr(args, "keep_space", False) else "false"
+def _origin_from_url(url: str) -> str: p = urllib.parse.urlparse(url); return f"{p.scheme}://{p.netloc}"
 def _require_url(url: str, context: str) -> str:
     v = safety.validate_browser_url(url, context=context)
-    if not v.get("ok"):
-        sys.exit(f"错误: {v.get('error')}")
+    if not v.get("ok"): sys.exit(f"错误: {v.get('error')}")
     return v["url"]
-
 def _target_site_key(args: argparse.Namespace) -> str:
     for attr in ("site", "preset", "url", "api_url", "origin"):
-        val = getattr(args, attr, None)
-        if val:
-            return pacing.normalize_site(str(val))
-    ts = getattr(args, "task_space", None)
-    if ts and str(ts).startswith("site:"):
-        return pacing.normalize_site(str(ts))
+        if val := getattr(args, attr, None): return pacing.normalize_site(str(val))
+    if (ts := getattr(args, "task_space", None)) and str(ts).startswith("site:"): return pacing.normalize_site(str(ts))
     eng = getattr(args, "engine", None)
-    if eng:
-        return pacing.normalize_site(str(eng))
-    return "default"
-
-def run_with_fallback(
-    args: argparse.Namespace,
-    *,
-    ego_fn,
-    wb_fn,
-    label: str,
-) -> tuple[dict[str, Any], str]:
-    """统一双运行时：冷却检查 → 跨进程槽位 + 同站节奏锁 → ego 优先 / auto 降级 WebBridge。"""
+    return pacing.normalize_site(str(eng).split(",")[0]) if eng else "default"
+def run_ego(js_script: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
+    try: proc = subprocess.run([EGO_BIN, "nodejs", "-e", js_script], capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+    except FileNotFoundError: return {"ok": False, "error": "未找到 ego-browser 命令，请先安装浏览器运行时（见 references/install.md）"}
+    except subprocess.TimeoutExpired: return {"ok": False, "error": f"ego-browser 执行超时（>{timeout}s）"}
+    if proc.returncode != 0: return {"ok": False, "error": f"ego-browser 退出码 {proc.returncode}: {(proc.stderr or proc.stdout)[-800:]}"}
+    for stream in (proc.stderr, proc.stdout):
+        for line in reversed((stream or "").splitlines()):
+            if (s := line.strip()).startswith(RESULT_MARKER):
+                raw = s[len(RESULT_MARKER):]
+                try: return {"ok": True, "payload": json.loads(raw)}
+                except json.JSONDecodeError: return {"ok": True, "payload": {"raw": raw}}
+    return {"ok": False, "error": f"未解析到结果标记，stderr={proc.stderr[-800:]}"}
+JS_SEARCH = r"""const task=await taskSpace('%%TASK_SPACE%%'),p=task.page("p1");await p.goto('%%URL%%',{waitUntil:"domcontentloaded"});console.log("EGO_RESULT|"+JSON.stringify({url:location.href,results:JSON.parse(await p.evaluate(String.raw`%%SERP_IIFE%%`))}));"""
+_JS_RUN = r"""const t0=Date.now(),cfg=%%CFG_JSON%%,task=await taskSpace(cfg.task_space),sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const block=async(pg)=>{await pg.cdp("Network.enable");await pg.cdp("Network.setBlockedURLs",{urls:cfg.blocked});};
+const getCookies=(pg)=>pg.evaluate(()=>(document.cookie||'').split(';').map(s=>s.split('=')[0].trim()).filter(Boolean)).catch(()=>[]);
+let out;
+if(cfg.op==="fetch"){
+  const pg=task.page("p1");await block(pg);await pg.goto(cfg.url,{waitUntil:"domcontentloaded",timeout:22000});
+  const d=JSON.parse(await pg.evaluate(cfg.body_js)),cookies=await getCookies(pg);
+  let body=(d.content||'').replace(/\n{3,}/g,'\n\n').trim();
+  if(cfg.focus){const hit=body.split(/\n\n+/).filter(p=>p.toLowerCase().includes(cfg.focus.toLowerCase()));body=(hit.length&&hit.join('\n\n').length>=200)?hit.join('\n\n'):body.slice(0,8000);}
+  out={url:d.url||cfg.url,title:d.title,content:body,word_count:body.split(/\s+/).length,cookie_names:cookies,fetch_method:"browser"};
+}else if(cfg.op==="api"){
+  const pg=task.page("p1"),cur=await pg.evaluate(()=>location.origin).catch(()=>"");
+  if(cur!==new URL(cfg.origin).origin)await pg.goto(cfg.origin,{waitUntil:"domcontentloaded",timeout:20000});
+  const r=await pg.evaluate(async(u,probe)=>{
+    const get=async(x)=>{const resp=await fetch(x,{credentials:"include"}),t=await resp.text();try{return{data:JSON.parse(t),type:"json"};}catch{return{data:t,type:"text"};}};
+    let data=null,dataType="unknown",healthProbe=null;
+    try{const g=await get(u);data=g.data;dataType=g.type;}catch(e){dataType="error";data=String(e).slice(0,300);}
+    if(probe&&(dataType==="error"||!data||(Array.isArray(data.items)&&!data.items.length))){try{healthProbe=(await get(probe)).data;}catch(e){healthProbe=String(e).slice(0,200);}}
+    return{url:location.href,title:document.title,data,dataType,healthProbe};
+  },cfg.api_url,cfg.health_probe_url);
+  out={api_url:cfg.api_url,page_url:r.url,page_title:r.title,data:r.data,data_type:r.dataType,cookie_names:await getCookies(pg),health_probe:r.healthProbe,fetch_method:"browser_api"};
+}else{
+  const pages=[task.page("p1")];while(pages.length<cfg.targets.length)pages.push(await task.newPage());
+  const runInteractive=async(pg,t)=>{
+    await pg.goto(t.url,{waitUntil:"domcontentloaded",timeout:25000});
+    if(!t.url_seeded){
+      let sel=await pg.evaluate(()=>{const vis=(e)=>{if(!e)return false;const r=e.getBoundingClientRect();return r.width>20&&r.height>12;};for(const s of ['textarea','[contenteditable="true"]','[role="textbox"]','input[type="search"]','[role="searchbox"]','input[name*="q" i]','input[name*="search" i]','input[name*="keyword" i]','input[placeholder*="search" i]','input[placeholder*="搜索"]','input[placeholder*="问"]','input[type="text"]']){const el=[...document.querySelectorAll(s)].find(vis);if(el){el.setAttribute('data-argo-in','1');return '[data-argo-in="1"]';}}const trig=[...document.querySelectorAll('button[aria-label*="search" i],button[aria-label*="搜索"],[class*="search-btn" i]')].find(vis);if(trig){trig.click();return '__trig__';}return '';});
+      if(sel==='__trig__'){await sleep(400);sel=await pg.evaluate(()=>{const el=[...document.querySelectorAll('textarea,input[type="search"],input[type="text"],[contenteditable="true"]')].find(e=>e.getBoundingClientRect().width>20);if(el){el.setAttribute('data-argo-in','1');return '[data-argo-in="1"]';}return '';});}
+      if(sel){await pg.focus(sel).catch(()=>{});await pg.fill(sel,t.query).catch(()=>pg.keyboard.insertText(t.query));await pg.press(sel,"Enter").catch(()=>pg.keyboard.press("Enter"));}
+    }
+    if(t.mode==="ai"){
+      const dl=Date.now()+Math.min(cfg.ai_wait_ms,25000);let prev=0,st=0;
+      while(Date.now()<dl){await sleep(450);const cur=await pg.evaluate(()=>({len:((document.querySelector('main,[role="main"],article,.prose,.markdown')||document.body).innerText||'').trim().length,busy:!!document.querySelector('button[aria-label*="stop" i],button[aria-label*="停止"],[data-testid*="stop"]')}));if(cur.len>80&&!cur.busy&&cur.len===prev){if(++st>=3)break;}else{st=0;prev=cur.len;}}
+      const ai=await pg.evaluate(()=>{const root=document.querySelector('[class*="answer"],[class*="markdown"],[class*="prose"],article,main,[role="main"]')||document.body,cl=root.cloneNode(true);cl.querySelectorAll('nav,header,footer,aside,script,style,textarea,form').forEach(n=>n.remove());const seen=new Set(),citations=[];root.querySelectorAll('a[href^="http"]').forEach(a=>{if(!seen.has(a.href)&&!a.href.includes(location.hostname)){seen.add(a.href);citations.push({title:(a.innerText||a.title||a.href).trim().slice(0,160),url:a.href,snippet:''});}});return{url:location.href,title:document.title,answer:(cl.innerText||'').replace(/\n{3,}/g,'\n\n').trim().slice(0,12000),citations:citations.slice(0,15)};});
+      return{name:t.name,mode:"ai",...ai,results:ai.citations};
+    }
+    await sleep(1200);
+    return{name:t.name,mode:"interactive",...(await pg.evaluate(()=>({url:location.href,title:document.title}))),results:JSON.parse(await pg.evaluate(t.serp_js))};
+  };
+  const runs=await Promise.all(cfg.targets.map(async(t,i)=>{
+    const pg=pages[i],s0=Date.now();
+    try{
+      if(t.mode!=="serp")return{...(await runInteractive(pg,t)),elapsed_ms:Date.now()-s0};
+      if(t.block_assets)await block(pg);
+      await pg.goto(t.url,{waitUntil:"domcontentloaded",timeout:20000});
+      if(t.ready_selector)await pg.waitForSelector(t.ready_selector,{timeout:5000}).catch(()=>{});
+      let results=JSON.parse(await pg.evaluate(t.serp_js));
+      if(!results.length){await sleep(700);results=JSON.parse(await pg.evaluate(t.serp_js));}
+      return{name:t.name,mode:"serp",...(await pg.evaluate(()=>({url:location.href,title:document.title}))),results,elapsed_ms:Date.now()-s0};
+    }catch(e){return{name:t.name,mode:t.mode,url:t.url,error:String(e).slice(0,300),results:[],elapsed_ms:Date.now()-s0};}
+  }));
+  let details=[];
+  if(cfg.read_n>0){
+    const urls=runs.flatMap(r=>r.results||[]).map(x=>x.url).filter(Boolean).slice(0,cfg.read_n);
+    while(pages.length<urls.length)pages.push(await task.newPage());
+    details=await Promise.all(urls.map(async(u,i)=>{try{await block(pages[i]);await pages[i].goto(u,{waitUntil:"domcontentloaded",timeout:18000});const d=JSON.parse(await pages[i].evaluate(cfg.body_js));d.content=(d.content||'').replace(/\n{3,}/g,'\n\n').trim();return d;}catch(e){return{url:u,error:String(e).slice(0,200),content:''};}}));
+  }
+  out={runs,details};
+}
+console.log("EGO_RESULT|"+JSON.stringify({...out,elapsed_ms:Date.now()-t0,task_space:task.name,task_id:task.spaceId}));
+await Promise.race([task.finish({keep:cfg.keep_space?"all":[]}),sleep(1500)]).catch(()=>{});"""
+def _exec_ego(cfg: dict[str, Any], timeout: int) -> dict[str, Any]:
+    return run_ego(_JS_RUN.replace("%%CFG_JSON%%", json.dumps(cfg, ensure_ascii=False)), timeout)
+def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str) -> tuple[dict[str, Any], str]:
     site_key = _target_site_key(args)
-    cd = pacing.check_cooldown(site_key)
-    if cd:
-        handoff = quality.build_handoff(
-            {"site": cd["site"], "auth_state": cd["reason"], "login_url": cd.get("login_url") or ""},
-            url=cd.get("login_url") or cd["site"],
-        )
-        print(json.dumps(
-            stamp_login_provenance({
-                "ok": False,
-                "cooldown_active": True,
-                "handoff_required": True,
-                "handoff": handoff,
-                "site": cd["site"],
-                "reason": cd["reason"],
-                "retry_after_seconds": cd["retry_after_seconds"],
-                "login_url": cd.get("login_url") or "",
-                "hint": (
-                    f"站点 {cd['site']} 处于冷却期（{cd['reason']}，剩余 {cd['retry_after_seconds']}s）。"
-                    f"人工处理后运行 `{handoff['clear_cooldown_cmd']}`，或按 handoff.public_fallback 退回 L0 公开检索。"
-                ),
-            }),
-            ensure_ascii=False, indent=2,
-        ))
+    if cd := pacing.check_cooldown(site_key):
+        handoff = quality.build_handoff({"site": cd["site"], "auth_state": cd["reason"], "login_url": cd.get("login_url") or ""}, url=cd.get("login_url") or cd["site"])
+        print(json.dumps(stamp_login_provenance({"ok": False, "cooldown_active": True, "handoff_required": True, "handoff": handoff, "site": cd["site"], "reason": cd["reason"], "retry_after_seconds": cd["retry_after_seconds"], "login_url": cd.get("login_url") or "", "hint": f"站点 {cd['site']} 处于冷却期（{cd['reason']}，剩余 {cd['retry_after_seconds']}s）。人工处理后运行 `{handoff['clear_cooldown_cmd']}`，或按 handoff.public_fallback 退回 L0 公开检索。"}), ensure_ascii=False, indent=2))
         sys.exit(2)
     runtime = _pick_runtime(args)
     try:
         with pacing.browser_slot(site_key) as slot_meta:
-            if label in ("search", "act", "api"):
-                pacing.pace_site(site_key)
-            if runtime == "webbridge":
-                res, used = wb_fn(), "webbridge"
+            if label in ("search", "act", "api"): pacing.pace_site(site_key)
+            if runtime == "webbridge": res, used = wb_fn(), "webbridge"
             else:
-                res = ego_fn()
-                used = "ego"
-                auto = (getattr(args, "runtime", "auto") or "auto") == "auto"
-                if not res.get("ok") and auto and rt.webbridge_available(try_start=True).get("available"):
+                res, used = ego_fn(), "ego"
+                if not res.get("ok") and (getattr(args, "runtime", "auto") or "auto") == "auto" and rt.webbridge_available(try_start=True).get("available"):
                     log(f"ego 失败，降级 WebBridge ({label}): {res.get('error')}")
                     res, used = wb_fn(), "webbridge"
-            if isinstance(res, dict) and isinstance(res.get("payload"), dict):
-                res["payload"].setdefault("slot_wait_ms", slot_meta["wait_ms"])
+            if isinstance(res, dict) and isinstance(res.get("payload"), dict): res["payload"].setdefault("slot_wait_ms", slot_meta["wait_ms"])
             return res, used
     except pacing.SlotBusyError as exc:
         return {"ok": False, "error": f"浏览器并发槽位已满: {exc}"}, runtime
-
-def _search_ego(args: argparse.Namespace) -> dict[str, Any]:
-    q = urllib.parse.quote(_normalized_query(args.query))
-    url = SEARCH_URLS[args.engine].format(q=q)
-    tparams = wb.time_url_params(args.engine, getattr(args, "since", None), getattr(args, "until", None))
-    if tparams:
-        sep = "&" if "?" in url else "?"
-        url += sep + urllib.parse.urlencode(tparams)
-    js = build_js(
-        JS_SEARCH,
-        TASK_SPACE=args.task_space,
-        URL=url,
-        SERP_IIFE=_serp_iife(args.engine, args.n),
-        KEEP_SPACE=_keep_js(args),
-    )
-    r = run_ego(js, args.timeout)
-    if not r["ok"]:
-        return r
+def _run_and_emit(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, post=None) -> None:
+    r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label=label)
+    if not r.get("ok"): sys.exit(f"错误: {r.get('error')}")
+    p = post(r["payload"]) if post else r["payload"]
+    emit_json(p, runtime=runtime)
+def _search_ego(args: argparse.Namespace, *, read_n: int = 0) -> dict[str, Any]:
+    queries = [_normalized_query(q) for q in ([args.query] + list(getattr(args, "extra_queries", None) or []))]
+    since, until, n = getattr(args, "since", None), getattr(args, "until", None), getattr(args, "n", 8) or 8
+    specs = []
+    for q_norm in queries:
+        for part in [s.strip() for s in (getattr(args, "engine", "bing") or "bing").split(",") if s.strip()]:
+            spec = resolve_target(part, q_norm)
+            url = _require_url(spec["url"], "search")
+            if tp := wb.time_url_params(spec["name"], since, until): url += ("&" if "?" in url else "?") + urllib.parse.urlencode(tp)
+            specs.append({**spec, "query": q_norm, "url": url, "serp_js": _serp_iife(spec["name"], n)})
+    r = _exec_ego({"op": "search", "task_space": args.task_space, "query": queries[0], "targets": specs, "read_n": read_n, "body_js": _body_iife(30_000), "blocked": BLOCKED_ASSET_URLS, "keep_space": bool(getattr(args, "keep_space", False)), "ai_wait_ms": int(getattr(args, "ai_wait", 18) * 1000)}, args.timeout)
+    if not r.get("ok"): return r
     p = r["payload"]
-    results = p.get("results", [])
-    if not results:
-        import random
-        import time as _t
-        for _delay in (1.0, 2.0):
-            _t.sleep(_delay + random.uniform(0, 0.3))
-            re_r = run_ego(
-                build_js(
-                    JS_SERP_REEXTRACT,
-                    TASK_SPACE=args.task_space,
-                    SERP_IIFE=_serp_iife(args.engine, args.n),
-                ),
-                args.timeout,
-            )
-            if re_r.get("ok") and re_r["payload"].get("results"):
-                p = re_r["payload"]
-                results = p.get("results", [])
-                break
-        if not results:
-            p["selector_stale"] = True
-    since = getattr(args, "since", None)
-    until = getattr(args, "until", None)
-    if since or until:
-        results = wb.filter_window(results, since, until)
-    return {
-        "ok": True,
-        "payload": {
-            "query": args.query,
-            "engine": f"ego_browser_{args.engine}",
-            "source": SOURCE,
-            "runtime": "ego",
-            "url": p.get("url"),
-            "page_title": p.get("title"),
-            "results": results,
-            "count": len(results),
-            "fetch_method": "browser",
-            "task_space": p.get("task_space") or args.task_space,
-            "task_id": p.get("task_id"),
-            "space_kept": bool(getattr(args, "keep_space", False)),
-        },
-    }
-
+    runs = p.get("runs") or [{"name": specs[0]["name"], "mode": specs[0]["mode"], "url": p.get("url"), "title": p.get("title"), "results": p.get("results") or []}]
+    merged, seen = [], set()
+    for run in runs:
+        items = [{**it, "url": decode_redirect_url(it["url"])} if isinstance(it, dict) and it.get("url") else it for it in (run.get("results") or [])]
+        if since or until: items = wb.filter_window(items, since, until)
+        run["results"] = items
+        for it in items:
+            if isinstance(it, dict) and (u := it.get("url")) and u not in seen:
+                seen.add(u); merged.append({**it, "platform": run.get("name")} if len(runs) > 1 else it)
+    first = runs[0]
+    out: dict[str, Any] = {"query": args.query, "engine": f"ego_browser_{first['name']}" if len(runs) == 1 else "ego_browser_multi", "mode": first.get("mode", "serp") if len(runs) == 1 else "multi", "source": SOURCE, "runtime": "ego", "url": first.get("url"), "page_title": first.get("title"), "results": merged, "count": len(merged), "fetch_method": "browser", "elapsed_ms": p.get("elapsed_ms"), "task_space": p.get("task_space") or args.task_space, "task_id": p.get("task_id"), "space_kept": bool(getattr(args, "keep_space", False))}
+    if first.get("answer"): out["answer"], out["citations"] = first["answer"], first.get("citations") or []
+    if len(runs) > 1: out["platforms"] = runs
+    if details := p.get("details"):
+        out["details"] = details
+        if read_n == 1: out["detail"] = details[0]
+    elif "detail" in p: out["detail"] = p["detail"]
+    return {"ok": True, "payload": out}
 def cmd_search(args: argparse.Namespace) -> None:
     apply_site_space(args)
-    def wb_fn():
-        return wb.search(
-            _normalized_query(args.query), engine=args.engine, n=args.n,
-            session=args.task_space, timeout=args.timeout,
-            since=getattr(args, "since", None), until=getattr(args, "until", None),
-        )
-    r, runtime = run_with_fallback(args, ego_fn=lambda: _search_ego(args), wb_fn=wb_fn, label="search")
-    if not r.get("ok"):
-        sys.exit(f"错误: {r.get('error')}")
-    emit_json(r["payload"], runtime=runtime)
-
+    _run_and_emit(args, ego_fn=lambda: _search_ego(args, read_n=int(getattr(args, "read", 0) or 0)), wb_fn=lambda: wb.search(_normalized_query(args.query), engine=args.engine.split(",")[0], n=args.n, session=args.task_space, timeout=args.timeout, since=getattr(args, "since", None), until=getattr(args, "until", None)), label="search")
 def cmd_fetch(args: argparse.Namespace) -> None:
-    apply_site_space(args)
-    args.url = _require_url(args.url, "fetch")
+    apply_site_space(args); args.url = _require_url(args.url, "fetch"); keep = bool(getattr(args, "keep_space", False))
     def ego_fn():
-        focus = (
-            build_js(FOCUS_FILTER, FOCUS=args.focus or "") if args.focus else ""
-        )
-        js = build_js(
-            JS_EXTRACT,
-            TASK_SPACE=args.task_space,
-            URL=args.url,
-            BODY_IIFE=_body_iife(60_000),
-            FOCUS_FILTER=focus,
-            KEEP_SPACE=_keep_js(args),
-        )
-        r = run_ego(js, args.timeout)
-        if not r.get("ok"):
-            return r
-        p = r["payload"]
-        p.setdefault("runtime", "ego")
-        p["space_kept"] = bool(getattr(args, "keep_space", False))
-        return {"ok": True, "payload": p}
-    def wb_fn():
-        return wb.fetch(
-            args.url, focus=args.focus,
-            session=args.task_space, timeout=args.timeout,
-        )
-    r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label="fetch")
-    if not r.get("ok"):
-        sys.exit(f"错误: {r.get('error')}")
-    emit_json(r["payload"], runtime=runtime)
-
+        r = _exec_ego({"op": "fetch", "task_space": args.task_space, "url": args.url, "body_js": _body_iife(60_000), "focus": args.focus or "", "blocked": BLOCKED_ASSET_URLS, "keep_space": keep}, args.timeout)
+        if r.get("ok"): r["payload"].setdefault("runtime", "ego"); r["payload"]["space_kept"] = keep
+        return r
+    _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout), label="fetch")
 def cmd_act(args: argparse.Namespace) -> None:
-    """act：优先 ego 链式；WebBridge 路径 = search + 打开首条 fetch。"""
     apply_site_space(args)
-    def ego_fn():
-        q = urllib.parse.quote(_normalized_query(args.query))
-        url = SEARCH_URLS[args.engine].format(q=q)
-        tparams = wb.time_url_params(args.engine, getattr(args, "since", None), getattr(args, "until", None))
-        if tparams:
-            sep = "&" if "?" in url else "?"
-            url += sep + urllib.parse.urlencode(tparams)
-        js = build_js(
-            JS_ACT,
-            TASK_SPACE=args.task_space,
-            URL=url,
-            QUERY=args.query,
-            SERP_IIFE=_serp_iife(args.engine, 5 if (getattr(args, "since", None) or getattr(args, "until", None)) else 1),
-            BODY_IIFE=_body_iife(30_000),
-            KEEP_SPACE=_keep_js(args),
-        )
-        r = run_ego(js, args.timeout)
-        if not r.get("ok"):
-            return r
-        p = r["payload"]
-        since = getattr(args, "since", None)
-        until = getattr(args, "until", None)
-        if since or until:
-            results = wb.filter_window(p.get("results") or [], since, until)
-            detail = p.get("detail")
-            if detail:
-                d_url = (detail.get("url") or "") if isinstance(detail, dict) else ""
-                if not results or not d_url or d_url != results[0].get("url"):
-                    p["detail"] = None
-            p["results"] = results
-        p.setdefault("engine", f"ego_browser_{args.engine}")
-        p.setdefault("runtime", "ego")
-        p["space_kept"] = bool(getattr(args, "keep_space", False))
-        return {"ok": True, "payload": p}
+    if not getattr(args, "n", None): args.n = 5 if (getattr(args, "since", None) or getattr(args, "until", None)) else 1
     def wb_fn():
-        sr = wb.search(
-            _normalized_query(args.query), engine=args.engine, n=1,
-            session=args.task_space, timeout=args.timeout,
-            since=getattr(args, "since", None), until=getattr(args, "until", None),
-        )
-        if not sr.get("ok"):
-            return sr
-        results = (sr.get("payload") or {}).get("results") or []
-        detail = None
-        if results and results[0].get("url"):
-            first = results[0]["url"]
+        sr = wb.search(_normalized_query(args.query), engine=args.engine.split(",")[0], n=1, session=args.task_space, timeout=args.timeout, since=getattr(args, "since", None), until=getattr(args, "until", None))
+        if not sr.get("ok"): return sr
+        results, detail = (sr.get("payload") or {}).get("results") or [], None
+        if results and (first := results[0].get("url")):
             v = safety.validate_browser_url(first, context="act_result")
-            if v.get("ok"):
-                fr = wb.fetch(
-                    v["url"], session=args.task_space, timeout=args.timeout,
-                )
-                if fr.get("ok"):
-                    detail = fr["payload"]
-            else:
-                detail = {"error": v.get("error"), "url": first}
-        return {
-            "ok": True,
-            "payload": {
-                "query": args.query,
-                "engine": f"webbridge_{args.engine}",
-                "results": results,
-                "detail": detail,
-                "runtime": "webbridge",
-                "source": "webbridge",
-            },
-        }
-    r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label="act")
-    if not r.get("ok"):
-        sys.exit(f"错误: {r.get('error')}")
-    emit_json(r["payload"], runtime=runtime)
-
-def _origin_from_url(url: str) -> str:
-    """从 API URL 提取默认 origin（scheme://host），跨子域场景须显式 --origin。"""
-    p = urllib.parse.urlparse(url)
-    return f"{p.scheme}://{p.netloc}"
-
+            detail = wb.fetch(v["url"], session=args.task_space, timeout=args.timeout).get("payload") if v.get("ok") else {"error": v.get("error"), "url": first}
+        return {"ok": True, "payload": {"query": args.query, "engine": f"webbridge_{args.engine}", "results": results, "detail": detail, "runtime": "webbridge", "source": "webbridge"}}
+    _run_and_emit(args, ego_fn=lambda: _search_ego(args, read_n=1), wb_fn=wb_fn, label="act")
 def cmd_api(args: argparse.Namespace) -> None:
-    if getattr(args, "preset", None):
-        if not getattr(args, "query", None):
-            sys.exit("错误: 使用 --preset 时必须提供 --query")
-        try:
-            spec = site_profiles.resolve_preset_api(
-                args.preset, args.query, n=getattr(args, "n", 10) or 10
-            )
-        except ValueError as exc:
-            sys.exit(f"错误: {exc}")
-        args.api_url = spec["api_url"]
-        if not args.origin:
-            args.origin = spec["origin"]
-        if not getattr(args, "site", None):
-            args.site = spec["site"]
-    elif not getattr(args, "api_url", None):
-        sys.exit("错误: 请提供 api_url 或 --preset <site> --query <q>")
-    apply_site_space(args)
-    args.api_url = _require_url(args.api_url, "api")
-    origin = args.origin or _origin_from_url(args.api_url)
-    origin = _require_url(origin, "api_origin")
+    if preset := getattr(args, "preset", None):
+        if not getattr(args, "query", None): sys.exit("错误: 使用 --preset 时必须提供 --query")
+        try: spec = site_profiles.resolve_preset_api(preset, args.query, n=getattr(args, "n", 10) or 10)
+        except ValueError as exc: sys.exit(f"错误: {exc}")
+        args.api_url, args.origin, args.site = spec["api_url"], args.origin or spec["origin"], getattr(args, "site", None) or spec["site"]
+    elif not getattr(args, "api_url", None): sys.exit("错误: 请提供 api_url 或 --preset <site> --query <q>")
+    apply_site_space(args); args.api_url = _require_url(args.api_url, "api"); origin = _require_url(args.origin or _origin_from_url(args.api_url), "api_origin"); keep = bool(getattr(args, "keep_space", False))
     def ego_fn():
         prof = site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)
-        js = build_js(
-            JS_API,
-            TASK_SPACE=args.task_space,
-            ORIGIN=origin,
-            API_URL=args.api_url,
-            HEALTH_PROBE_URL=(prof.health_probe_url if prof else ""),
-            KEEP_SPACE=_keep_js(args),
-        )
-        r = run_ego(js, args.timeout)
-        if not r.get("ok"):
-            return r
-        p = r["payload"]
-        p.setdefault("runtime", "ego")
-        p["space_kept"] = bool(getattr(args, "keep_space", False))
-        return {"ok": True, "payload": p}
-    def wb_fn():
-        return wb.api(
-            args.api_url, origin=origin,
-            session=args.task_space, timeout=args.timeout,
-        )
-    r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label="api")
-    if not r.get("ok"):
-        sys.exit(f"错误: {r.get('error')}")
-    p = r["payload"]
-    data = p.get("data")
-    if data is not None:
-        s = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        if len(s) > API_DATA_LIMIT:
-            p["data"] = s[:API_DATA_LIMIT] + "…[truncated]"
-            p["data_type"] = p.get("data_type", "json") + "_truncated"
-            p["truncated"] = True
-    emit_json(p, runtime=runtime)
-
-def _load_state() -> dict:
-    """读取模式状态；文件缺失/损坏一律视为关闭。"""
-    try:
-        with open(STATE_PATH, encoding="utf-8") as f:
-            state = json.load(f)
-        return state if isinstance(state, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
-
+        r = _exec_ego({"op": "api", "task_space": args.task_space, "origin": origin, "api_url": args.api_url, "health_probe_url": prof.health_probe_url if prof else "", "keep_space": keep}, args.timeout)
+        if r.get("ok"): r["payload"].setdefault("runtime", "ego"); r["payload"]["space_kept"] = keep
+        return r
+    def post(p):
+        if (data := p.get("data")) is not None and len(s := json.dumps(data, ensure_ascii=False, separators=(",", ":"))) > API_DATA_LIMIT:
+            p["data"], p["data_type"], p["truncated"] = s[:API_DATA_LIMIT] + "…[truncated]", p.get("data_type", "json") + "_truncated", True
+        return p
+    _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.api(args.api_url, origin=origin, session=args.task_space, timeout=args.timeout), label="api", post=post)
+def _load_state() -> dict[str, Any]:
+    try: return d if isinstance(d := json.loads(Path(STATE_PATH).read_text(encoding="utf-8")), dict) else {}
+    except (OSError, json.JSONDecodeError): return {}
 def _save_state(enabled: bool) -> None:
-    """持久化模式状态（原子写 + 进程安全）。"""
-    state: dict[str, Any] = {"enabled": enabled}
-    if enabled:
-        state["enabled_at"] = datetime.now().isoformat(timespec="seconds")
-    # 优先共用核心原子写（Windows WinError 5 重试）；单独分发时回退本地实现
-    scripts_dir = pacing._scripts_path()
-    if scripts_dir is not None:
-        try:
-            from argo_paths import atomic_write_json
-            atomic_write_json(Path(STATE_PATH), state); return
-        except ImportError:
-            pass
-    import tempfile
-    parent = os.path.dirname(STATE_PATH)
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(dir=parent, prefix=".pro-mode.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
-        import time as _time
-        for _attempt in range(3):
-            try:
-                os.replace(tmp_path, STATE_PATH); break
-            except PermissionError:
-                if _attempt == 2: raise
-                _time.sleep(0.05 * (_attempt + 1))
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-        raise
-
-def mode_enabled() -> bool:
-    """专业搜索模式是否开启（默认关闭）。"""
-    return bool(_load_state().get("enabled", False))
-
+    pacing._atomic_write_json(Path(STATE_PATH), {"enabled": enabled, **({"enabled_at": datetime.now().isoformat(timespec="seconds")} if enabled else {})})
+def mode_enabled() -> bool: return bool(_load_state().get("enabled", False))
 def mode_gate_blocked(mode: str) -> str | None:
-    """闸门：搜索类模式未开启时返回拒绝提示，其余模式返回 None。"""
-    if mode in ("search", "fetch", "act", "api") and not mode_enabled():
-        return (
-            "专业搜索模式未开启（默认关闭，保障登录态安全）。"
-            "请先运行: python3 sub-skills/ego-search/scripts/ego_search.py enable"
-        )
-    return None
-
-def cmd_enable(args: argparse.Namespace) -> None:
-    if mode_enabled():
-        print("专业搜索模式已开启。")
-        return
-    _save_state(True)
-    print(
-        "专业搜索模式已开启：登录态专业搜索可用（ego lite 与/或 WebBridge，"
-        "auto 择优），状态已持久化。"
-    )
-    log("提示：仅用于用户已授权的查询目标；登录态结果不进公共缓存。")
-
-def cmd_disable(args: argparse.Namespace) -> None:
-    if not mode_enabled():
-        print("专业搜索模式当前未开启。")
-        return
-    _save_state(False)
-    print("专业搜索模式已关闭：登录态专业搜索已禁用。")
-
-def _run_site_health_check(site_name: str, args: argparse.Namespace) -> dict[str, Any]:
-    prof = site_profiles.get_profile(site_name) or site_profiles.match_site(site_name)
-    if prof is None or not prof.health_probe_url:
-        return {"ok": False, "site": site_name, "error": "该站点暂未声明 health_probe_url"}
-    if not mode_enabled():
-        return {"ok": False, "site": prof.name, "error": "专业搜索模式未开启，请先运行 argo ego-search enable"}
-    origin = prof.api_origin or _origin_from_url(prof.health_probe_url)
-    js = build_js(
-        JS_API, TASK_SPACE=f"site:{prof.domains[0]}", ORIGIN=origin,
-        API_URL=prof.health_probe_url, HEALTH_PROBE_URL="", KEEP_SPACE="true",
-    )
-    r = run_ego(js, DEFAULT_TIMEOUT)
-    if not r.get("ok"):
-        return {"ok": False, "site": prof.name, "error": r.get("error")}
-    verdict = quality.assess_health_probe(r["payload"].get("data"), site=prof.name)
-    out = {"ok": verdict.get("auth_state") == "healthy", "site": prof.name, "probe_url": prof.health_probe_url, **verdict}
-    if verdict.get("handoff_required"):
-        out["handoff"] = quality.build_handoff(verdict, url=prof.login_url)
-    return out
-
+    return "专业搜索模式未开启（默认关闭，保障登录态安全）。请先运行: python3 sub-skills/ego-search/scripts/ego_search.py enable" if mode in ("search", "fetch", "act", "api") and not mode_enabled() else None
+def cmd_enable(_: argparse.Namespace) -> None:
+    if mode_enabled(): print("专业搜索模式已开启。"); return
+    _save_state(True); print("专业搜索模式已开启：登录态专业搜索可用（ego lite 与/或 WebBridge，auto 择优），状态已持久化。"); log("提示：仅用于用户已授权的查询目标；登录态结果不进公共缓存。")
+def cmd_disable(_: argparse.Namespace) -> None:
+    if not mode_enabled(): print("专业搜索模式当前未开启。"); return
+    _save_state(False); print("专业搜索模式已关闭：登录态专业搜索已禁用。")
 def cmd_status(args: argparse.Namespace) -> None:
-    check_site = getattr(args, "check_health", None)
-    if check_site:
-        res = _run_site_health_check(check_site, args)
+    if check_site := getattr(args, "check_health", None):
+        prof = site_profiles.get_profile(check_site) or site_profiles.match_site(check_site)
+        if prof is None or not prof.health_probe_url: res = {"ok": False, "site": check_site, "error": "该站点暂未声明 health_probe_url"}
+        elif not mode_enabled(): res = {"ok": False, "site": prof.name, "error": "专业搜索模式未开启，请先运行 argo ego-search enable"}
+        else:
+            r = _exec_ego({"op": "api", "task_space": f"site:{prof.domains[0]}", "origin": prof.api_origin or _origin_from_url(prof.health_probe_url), "api_url": prof.health_probe_url, "health_probe_url": "", "keep_space": True}, DEFAULT_TIMEOUT)
+            res = {"ok": False, "site": prof.name, "error": r.get("error")} if not r.get("ok") else (lambda v: {"ok": v.get("auth_state") == "healthy", "site": prof.name, "probe_url": prof.health_probe_url, **v, **({"handoff": quality.build_handoff(v, url=prof.login_url)} if v.get("handoff_required") else {})})(quality.assess_health_probe(r["payload"].get("data"), site=prof.name))
         print(json.dumps(stamp_login_provenance(res), ensure_ascii=False, indent=2))
-        if not res.get("ok"):
-            sys.exit(1)
+        if not res.get("ok"): sys.exit(1)
         return
-    cleared: list[str] = []
     clear_target = getattr(args, "clear_cooldown", None)
-    if clear_target is not None:
-        cleared = pacing.clear_cooldown(None if clear_target == "__ALL__" else clear_target)
-    try_start = bool(getattr(args, "fix", False))
-    runtimes = rt.detect_runtimes(try_start_webbridge=try_start)
-    print(json.dumps(
-        {
-            "pro_mode": mode_enabled(),
-            "state_file": STATE_PATH,
-            "architecture": "dual_runtime_complete",
-            "version": "1.7.0",
-            "runtimes": runtimes,
-            "active_cooldowns": pacing.active_cooldowns(),
-            **({"cleared_cooldowns": cleared} if clear_target is not None else {}),
-            "api_presets": site_profiles.list_api_presets(),
-            "isolation": {
-                "public_search_cache": "~/.cache/unified-search/cache.db",
-                "login_partition": "cache_eligible=false / SearchCache 硬拒绝",
-                "merge_at_analysis": True,
-                "merge_cli": "merge --public a.json --login b.json",
-            },
-            "login_stability": {
-                "default_close_space": True,
-                "keep_space_flag": "--keep-space",
-                "site_sticky": "--site example.com → task-space site:example.com + keep",
-                "site_slots": pacing.SITE_SLOTS,
-                "browser_slots": pacing.BROWSER_SLOTS,
-            },
-        },
-        ensure_ascii=False, indent=2,
-    ))
-
+    cleared = pacing.clear_cooldown(None if clear_target == "__ALL__" else clear_target) if clear_target is not None else []
+    print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "dual_runtime_complete", "version": "2.0.0", "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
 def cmd_merge(args: argparse.Namespace) -> None:
-    """分析层融合：不经过专业模式闸门（只读本地 JSON）。"""
-    public = merge_mod.load_json_file(args.public)
-    login = merge_mod.load_json_file(args.login)
-    out = merge_mod.merge_payloads(public, login, query=args.query)
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-
+    print(json.dumps(merge_mod.merge_payloads(merge_mod.load_json_file(args.public), merge_mod.load_json_file(args.login), query=args.query), ensure_ascii=False, indent=2))
+def cmd_platforms(_: argparse.Namespace) -> None:
+    print(json.dumps({**list_platforms(), "arbitrary_url_template": "https://any-site.com/search?q={q}", "arbitrary_site_interactive": "docs.python.org / https://any-site.com", "multi_platform_parallel": "--engine bing,github,perplexity"}, ensure_ascii=False, indent=2))
 def main() -> None:
-    ap = argparse.ArgumentParser(
-        prog="ego_search.py",
-        description=(
-            "argo 子技能：登录态专业搜索（ego lite + WebBridge 双运行时；"
-            "专业搜索模式默认关闭）。"
-        ),
-    )
+    ap = argparse.ArgumentParser(prog="ego_search.py", description="argo 通用浏览器与 AI 平台专业搜索（v2.0）")
     sub = ap.add_subparsers(dest="mode", required=True)
-    p_enable = sub.add_parser("enable", help="开启专业搜索模式（需用户明确要求）")
-    p_enable.set_defaults(fn=cmd_enable)
-    p_disable = sub.add_parser("disable", help="关闭专业搜索模式")
-    p_disable.set_defaults(fn=cmd_disable)
-    p_status = sub.add_parser("status", help="专业模式 + 双运行时探测")
-    p_status.add_argument(
-        "--fix", action="store_true",
-        help="探测前幂等尝试启动 WebBridge 本地桥（永不 stop）",
-    )
-    p_status.add_argument(
-        "--clear-cooldown", nargs="?", const="__ALL__", default=None,
-        help="清除站点冷却期（不带参数清全部，或传站点名如 zhihu.com）",
-    )
-    p_status.add_argument(
-        "--check-health", default=None,
-        help="主动体检指定围墙站账号是否被静默限权（如 xiaohongshu/zhihu/xueqiu/bilibili）",
-    )
-    p_status.set_defaults(fn=cmd_status)
-    p_merge = sub.add_parser(
-        "merge",
-        help="融合 public 常规检索 JSON + login 专业检索 JSON（分析层，不写缓存）",
-    )
-    p_merge.add_argument("--public", required=True, help="常规检索结果 JSON 文件")
-    p_merge.add_argument("--login", required=True, help="ego-search 登录态结果 JSON 文件")
-    p_merge.add_argument("--query", default=None, help="可选查询词覆盖")
-    p_merge.set_defaults(fn=cmd_merge)
-    p_search = sub.add_parser("search", help="浏览器态搜索，输出 argo JSON schema")
-    p_search.add_argument("query", help="查询词")
-    p_search.add_argument(
-        "--engine", choices=list(SEARCH_URLS), default="bing",
-        help="搜索引擎（默认 bing；baidu 中文，google 可能弹验证）",
-    )
-    p_search.add_argument("--n", type=int, default=8, help="结果条数（默认 8）")
-    p_search.add_argument("--since", default=None,
-                          help="发布时间下限（7d / 2026-08-01）：SERP URL 时间筛选 + 解析后过滤")
-    p_search.add_argument("--until", default=None,
-                          help="发布时间上限（7d / 2026-08-01）：SERP URL 时间筛选 + 解析后过滤")
-    p_search.set_defaults(fn=cmd_search)
-    p_fetch = sub.add_parser("fetch", help="浏览器态正文提取（JS 渲染/反爬/登录墙页面）")
-    p_fetch.add_argument("url", help="目标 URL")
-    p_fetch.add_argument("--focus", help="只返回包含该关键词的段落")
-    p_fetch.set_defaults(fn=cmd_fetch)
-    p_act = sub.add_parser("act", help="搜索→点开第一个结果→抓正文（一键链式）")
-    p_act.add_argument("query", help="查询词")
-    p_act.add_argument(
-        "--engine", choices=list(SEARCH_URLS), default="bing",
-        help="搜索引擎（默认 bing；与 search 共用）",
-    )
-    p_act.add_argument("--since", default=None,
-                       help="发布时间下限（7d / 2026-08-01）：SERP URL 时间筛选 + 解析后过滤")
-    p_act.add_argument("--until", default=None,
-                       help="发布时间上限（7d / 2026-08-01）：SERP URL 时间筛选 + 解析后过滤")
-    p_act.set_defaults(fn=cmd_act)
-    p_api = sub.add_parser("api", help="浏览器上下文数据直取（同源 API，继承登录态）")
-    p_api.add_argument("api_url", nargs="?", default=None, help="API 完整 URL（与 --preset 二选一）")
-    p_api.add_argument("--origin", help="登录态上下文页面 URL（默认取 API URL 同源）")
-    p_api.add_argument(
-        "--preset", choices=site_profiles.list_api_presets(), default=None,
-        help="高频围墙站声明式同源搜索 API 预设（如 zhihu/xueqiu/bilibili/weibo）",
-    )
-    p_api.add_argument("--query", default=None, help="配合 --preset 使用的搜索词")
-    p_api.add_argument("--n", type=int, default=10, help="配合 --preset 使用的条数上限（默认 10）")
-    p_api.set_defaults(fn=cmd_api)
-    for p in (p_search, p_fetch, p_act, p_api):
-        p.add_argument(
-            "--task-space", default="ego-search",
-            help="任务空间名 / WebBridge session（默认 ego-search；同站复用可稳登录态）",
-        )
-        p.add_argument(
-            "--timeout", type=int, default=DEFAULT_TIMEOUT,
-            help=f"超时秒数（默认 {DEFAULT_TIMEOUT}）",
-        )
-        p.add_argument(
-            "--runtime", choices=["auto", "ego", "webbridge"], default="auto",
-            help="运行时：auto=有 ego 用 ego 否则 WebBridge（默认 auto）",
-        )
-        p.add_argument(
-            "--keep-space", action="store_true",
-            help="保留任务空间不关闭（多轮保温登录态；默认关闭空间防标签堆积）",
-        )
-        p.add_argument(
-            "--site", default=None,
-            help="粘性站点主机名（如 zhihu.com）→ task-space=site:host 并默认 keep-space",
-        )
+    sub.add_parser("enable").set_defaults(fn=cmd_enable); sub.add_parser("disable").set_defaults(fn=cmd_disable); sub.add_parser("platforms").set_defaults(fn=cmd_platforms)
+    p_st = sub.add_parser("status"); p_st.add_argument("--fix", action="store_true"); p_st.add_argument("--clear-cooldown", nargs="?", const="__ALL__", default=None); p_st.add_argument("--check-health", default=None); p_st.set_defaults(fn=cmd_status)
+    p_mg = sub.add_parser("merge"); p_mg.add_argument("--public", required=True); p_mg.add_argument("--login", required=True); p_mg.add_argument("--query", default=None); p_mg.set_defaults(fn=cmd_merge)
+    p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--since", default=None); p_s.add_argument("--until", default=None); p_s.set_defaults(fn=cmd_search)
+    p_f = sub.add_parser("fetch"); p_f.add_argument("url"); p_f.add_argument("--focus", default=None); p_f.set_defaults(fn=cmd_fetch)
+    p_a = sub.add_parser("act"); p_a.add_argument("query"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None); p_a.set_defaults(fn=cmd_act)
+    p_api = sub.add_parser("api"); p_api.add_argument("api_url", nargs="?", default=None); p_api.add_argument("--origin", default=None); p_api.add_argument("--preset", choices=site_profiles.list_api_presets(), default=None); p_api.add_argument("--query", default=None); p_api.add_argument("--n", type=int, default=10); p_api.set_defaults(fn=cmd_api)
+    for p in (p_s, p_f, p_a, p_api):
+        p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "ego", "webbridge"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None)
     args = ap.parse_args()
-    if args.mode != "merge":
-        blocked = mode_gate_blocked(args.mode)
-        if blocked:
-            sys.exit(blocked)
+    if args.mode not in ("merge", "platforms") and (blocked := mode_gate_blocked(args.mode)): sys.exit(blocked)
     args.fn(args)
-if __name__ == "__main__":
-    main()
+if __name__ == "__main__": main()
