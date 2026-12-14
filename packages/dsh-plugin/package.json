@@ -1,7 +1,7 @@
 {
   "name": "@taxueseek/argo-dsh",
   "version": "2.26.0",
-  "description": "Argo 阿尔戈 — DSH plugin：argo 原生搜索/抓取工具 + web_search seam + wide_research 编排；自带设置页（接入/工具/API 密钥/研究/高级）；argo MCP 19 工具全量面按需挂载。安装：dsh plugin --profile web add @taxueseek/argo-dsh（或从 GitHub main 装：dsh plugin --profile web add \"github:taxueseek/argo#main&path:packages/dsh-plugin\"）",
+  "description": "Argo 阿尔戈 — DSH 插件：全网/本机多源搜索与核验、双视图内嵌原生会话工作台、主题增量追踪、日报汇总、公司全量信息库与友商对比分析，零外部平台强绑定；同时提供原生工具、web_search seam 与 wide_research 编排。",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dsh/index.js",
@@ -53,7 +53,7 @@
     "@deepseek-ai/schemastery": "^3.19.0"
   },
   "scripts": {
-    "check": "node --check dsh/index.js && node --check dsh/specs.js && node --check dsh/runner.js && node --check dsh/wide-research.js && node --check dsh/wide-research-industry.js && node --check dsh/wide-research-scheduler.js && node --check dsh/message-contract.js && node --check dsh/cite-check.js && node --check dsh/diagnostics.js && node --check dsh/route-guard.js && node --check dsh/custom-sources.js && node --check dsh/client.js && node --check dsh/native-session.js && node --check dsh/workbench.js && node --check dsh/workbench-io.js && node --check dsh/workbench-client.js && node --check dsh/workbench-md.js && node --check dsh/workbench-search.js && node --check dsh/workbench-suggestions.js && node --check dsh/native-tools.mjs && node --check scripts/sync-local.mjs",
+    "check": "node --check dsh/index.js && node --check dsh/specs.js && node --check dsh/runner.js && node --check dsh/wide-research.js && node --check dsh/wide-research-industry.js && node --check dsh/wide-research-scheduler.js && node --check dsh/message-contract.js && node --check dsh/cite-check.js && node --check dsh/diagnostics.js && node --check dsh/route-guard.js && node --check dsh/custom-sources.js && node --check dsh/client.js && node --check dsh/native-session.js && node --check dsh/intel-hub.js && node --check dsh/workbench.js && node --check dsh/workbench-io.js && node --check dsh/workbench-client.js && node --check dsh/workbench-intel.js && node --check dsh/workbench-md.js && node --check dsh/workbench-search.js && node --check dsh/workbench-suggestions.js && node --check dsh/native-tools.mjs && node --check scripts/sync-local.mjs",
     "sync-local": "node scripts/sync-local.mjs",
     "typecheck": "npm run check && tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.js"

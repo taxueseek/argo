@@ -1,4 +1,5 @@
 import { CSS, renderMarkdown } from '/argo/workbench-md.js'
+import { createIntelWorkbenchView } from '/argo/workbench-intel.js'
 const STATE_KEY = 'argo-workbench:state.v1'
 const CONFIG_NS = 'wide-research'
 const REFRESH_TIME_OPTIONS = ['07:00', '08:00', '08:30', '09:00', '12:00', '18:00', '20:00', '22:00']
@@ -107,6 +108,7 @@ function formatTime(iso) {
 export function mountArgoWorkbench(ctx, react) {
   injectStyle(); const h = react.createElement
   const { useState, useEffect, useRef } = react
+  const IntelWorkbenchView = createIntelWorkbenchView(react)
   let pendingExternal = null; const listeners = new Set()
   const requestSearch = (query, mode = 'general') => {
     const clean = String(query || '').trim(); if (!clean) return false
@@ -176,17 +178,20 @@ export function mountArgoWorkbench(ctx, react) {
       }, { once: true })
       document.body.append(el); el.click()
     }
-    const openNativeSession = async (extraQuestion = '') => {
-      if (!activeQuery || sessionBusy) return
-      if (nativeSession?.sessionId && !extraQuestion) { setLeftTab('session'); return }
+    const openNativeSession = async (extraQuestion = '', override = null) => {
+      const targetQuery = String(override?.query ?? activeQuery ?? '').trim()
+      if (!targetQuery || sessionBusy) return
+      if (!override && nativeSession?.sessionId && !extraQuestion) { setLeftTab('session'); return }
       const turnRev = ++sessionRevRef.current
       setSessionBusy(true); setSessionError('')
       try {
-        const firstAnswer = turns.find(t => t.role === 'assistant')?.text || ''
+        const firstAnswer = override?.answer ?? (turns.find(t => t.role === 'assistant')?.text || '')
+        const targetCards = Array.isArray(override?.cards) ? override.cards : cards
+        const targetMode = override?.mode || mode
         const res = await fetch('/argo/api/native-session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: activeQuery, mode, answer: firstAnswer, cards, question: extraQuestion }),
+          body: JSON.stringify({ query: targetQuery, mode: targetMode, answer: firstAnswer, cards: targetCards, question: extraQuestion }),
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok || !data.sessionId) throw new Error(data.message || data.error || `HTTP ${res.status}`)
@@ -482,10 +487,30 @@ export function mountArgoWorkbench(ctx, react) {
                 onClick: () => runWatchNow(w.id),
               }, watchBusyId === w.id ? '执行中…' : '立即执行'),
               h('button', { type: 'button', className: 'aw-filter', onClick: () => deleteWatch(w.id) }, '删除')))))
+    if (view === 'intel') {
+      return h(IntelWorkbenchView, {
+        lang,
+        onBack: () => setView(activeQuery && cards.length > 0 ? 'result' : 'home'),
+        onOpenNativeSession: (payload) => {
+          const q = String(payload?.query || '').trim(); if (!q) return
+          releaseNativeSession()
+          setActiveQuery(q); setInput(q); setMode(payload.mode || 'research')
+          setCards(Array.isArray(payload.cards) ? payload.cards : [])
+          setTurns(payload.answer ? [{ role: 'assistant', text: payload.answer }] : [])
+          setView('result')
+          void openNativeSession('', { query: q, mode: payload.mode || 'research', answer: payload.answer || '', cards: Array.isArray(payload.cards) ? payload.cards : [] })
+        },
+      })
+    }
     if (view === 'home') {
       return h('div', { className: 'aw-root' },
         h('div', { className: 'aw-hero' },
           h('div', { className: 'aw-hero-top', style: { gap: '8px' } },
+            h('button', {
+              type: 'button',
+              className: 'aw-mode-btn active',
+              onClick: () => setView('intel'),
+            }, lang === 'en' ? 'Intelligence Hub' : '情报追踪 · 公司与友商'),
             h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: 'var(--aw-text-2)' } },
               h('span', null, lang === 'en' ? 'Daily refresh' : '每日热点'),
               h('select', {
@@ -623,6 +648,7 @@ export function mountArgoWorkbench(ctx, react) {
           title: '把当前查询加入定时追踪',
           onClick: () => createWatch(activeQuery, mode, watchInterval),
         }, '定时追踪'),
+        h('button', { type: 'button', className: 'aw-mode-btn active', onClick: () => setView('intel') }, lang === 'en' ? 'Intelligence' : '情报追踪'),
         h('button', { type: 'button', className: 'aw-icon-btn', onClick: toggleWatchPanel }, `定时 (${watches.length})`),
         h('button', { type: 'button', className: 'aw-icon-btn', onClick: openDebug }, 'DEBUG'),
         h('button', {

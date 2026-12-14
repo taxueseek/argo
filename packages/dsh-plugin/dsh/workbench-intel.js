@@ -1,0 +1,444 @@
+import { renderMarkdown } from '/argo/workbench-md.js'
+
+const SUB_TABS = [
+  { id: 'topics', zh: '主题追踪', en: 'Topics' },
+  { id: 'digest', zh: '日报汇总', en: 'Daily Digest' },
+  { id: 'companies', zh: '公司信息库', en: 'Companies' },
+  { id: 'compare', zh: '友商分析', en: 'Comparison' },
+]
+
+function fmtTime(iso) {
+  if (!iso) return '尚未运行'
+  try {
+    const d = new Date(iso)
+    return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  } catch { return iso }
+}
+
+async function apiJson(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`)
+  return data
+}
+
+export function createIntelWorkbenchView(react) {
+  const h = react.createElement
+  const { useState, useEffect } = react
+
+  return function IntelWorkbenchView({ lang = 'zh', onBack, onOpenNativeSession }) {
+    const isEn = lang === 'en'
+    const [subTab, setSubTab] = useState('topics')
+    const [data, setData] = useState(null)
+    const [busy, setBusy] = useState('')
+    const [notice, setNotice] = useState('')
+    const [error, setError] = useState('')
+    const [hideGuide, setHideGuide] = useState(false)
+
+    // Topic form
+    const [topicTitle, setTopicTitle] = useState('')
+    const [topicQuery, setTopicQuery] = useState('')
+    const [topicReq, setTopicReq] = useState('')
+    const [topicInterval, setTopicInterval] = useState(1440)
+    const [activeTopicId, setActiveTopicId] = useState('')
+
+    // Digest state
+    const [promptOpen, setPromptOpen] = useState(false)
+    const [promptDraft, setPromptDraft] = useState('')
+    const [activeDigestId, setActiveDigestId] = useState('')
+
+    // Company state
+    const [coName, setCoName] = useState('')
+    const [coFocus, setCoFocus] = useState('')
+    const [activeCompanyId, setActiveCompanyId] = useState('')
+
+    // Comparison state
+    const [selectedCompanyIds, setSelectedCompanyIds] = useState([])
+    const [compareDims, setCompareDims] = useState('产品与技术演进、商业化与定价策略、关键客户与生态合作、融资财报与风险')
+    const [compareExtra, setCompareExtra] = useState('')
+    const [activeCompareId, setActiveCompareId] = useState('')
+
+    const loadOverview = async () => {
+      try {
+        const ov = await apiJson('/argo/api/intel/overview')
+        setData(ov)
+        setPromptDraft(prev => prev || ov.digestPrompt || '')
+        if (!activeTopicId && ov.topics?.length) setActiveTopicId(ov.topics[0].id)
+        if (!activeDigestId && ov.digests?.length) setActiveDigestId(ov.digests[0].id)
+        if (!activeCompanyId && ov.companies?.length) setActiveCompanyId(ov.companies[0].id)
+        if (!activeCompareId && ov.comparisons?.length) setActiveCompareId(ov.comparisons[0].id)
+      } catch (err) {
+        setError(err?.message || '无法加载情报追踪数据')
+      }
+    }
+
+    useEffect(() => { void loadOverview() }, [])
+
+    const runAction = async (tag, fn, okMsg = '') => {
+      setBusy(tag); setError(''); setNotice('')
+      try {
+        await fn()
+        if (okMsg) setNotice(okMsg)
+      } catch (err) {
+        setError(err?.message || '操作失败')
+      } finally {
+        setBusy('')
+      }
+    }
+
+    const handleAddTopic = (e) => {
+      e.preventDefault()
+      if (!topicTitle.trim() && !topicQuery.trim()) return
+      void runAction('add-topic', async () => {
+        const res = await apiJson('/argo/api/intel/topics', {
+          method: 'POST',
+          body: JSON.stringify({ title: topicTitle, query: topicQuery || topicTitle, requirements: topicReq, intervalMinutes: topicInterval }),
+        })
+        setTopicTitle(''); setTopicQuery(''); setTopicReq('')
+        setActiveTopicId(res.item?.id || '')
+        await loadOverview()
+      }, isEn ? 'Topic added' : '已添加追踪主题')
+    }
+
+    const handleRunTopic = (id) => {
+      void runAction(`run-${id}`, async () => {
+        await apiJson('/argo/api/intel/topics/run', { method: 'POST', body: JSON.stringify({ id }) })
+        setActiveTopicId(id)
+        await loadOverview()
+      }, isEn ? 'Topic updated' : '已完成本期追踪与增量去重')
+    }
+
+    const handleRetryFailed = () => {
+      void runAction('retry-all', async () => {
+        const res = await apiJson('/argo/api/intel/topics/run', { method: 'POST', body: JSON.stringify({ retryFailed: true }) })
+        await loadOverview()
+        setNotice(isEn ? `Retried ${res.retried} topics` : `已重试 ${res.retried} 个待更新/失败主题`)
+      })
+    }
+
+    const handleDeleteTopic = (id) => {
+      void runAction(`del-${id}`, async () => {
+        await apiJson(`/argo/api/intel/topics?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+        if (activeTopicId === id) setActiveTopicId('')
+        await loadOverview()
+      })
+    }
+
+    const handleSavePrompt = () => {
+      void runAction('save-prompt', async () => {
+        await apiJson('/argo/api/intel/digest/prompt', { method: 'POST', body: JSON.stringify({ prompt: promptDraft }) })
+        setPromptOpen(false)
+        await loadOverview()
+      }, isEn ? 'Digest prompt saved' : '汇总 Prompt 已保存')
+    }
+
+    const handleGenerateDigest = () => {
+      void runAction('gen-digest', async () => {
+        const res = await apiJson('/argo/api/intel/digest', { method: 'POST', body: JSON.stringify({ customPrompt: promptDraft }) })
+        setActiveDigestId(res.item?.id || '')
+        await loadOverview()
+      }, isEn ? 'Daily digest generated' : '已生成最新汇总日报并归档到本地')
+    }
+
+    const handleUpsertCompany = (e, overrideName = '', overrideFocus = '') => {
+      if (e) e.preventDefault()
+      const name = (overrideName || coName).trim()
+      if (!name) return
+      void runAction(`co-${name}`, async () => {
+        const res = await apiJson('/argo/api/intel/companies', {
+          method: 'POST',
+          body: JSON.stringify({ name, focus: overrideFocus || coFocus }),
+        })
+        if (!overrideName) { setCoName(''); setCoFocus('') }
+        setActiveCompanyId(res.item?.id || '')
+        await loadOverview()
+      }, isEn ? `Updated ${name}` : `已完成「${name}」全量信息建档/增量更新`)
+    }
+
+    const handleDeleteCompany = (id) => {
+      void runAction(`del-co-${id}`, async () => {
+        await apiJson(`/argo/api/intel/companies?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+        setSelectedCompanyIds(prev => prev.filter(x => x !== id))
+        if (activeCompanyId === id) setActiveCompanyId('')
+        await loadOverview()
+      })
+    }
+
+    const handleCompare = () => {
+      if (selectedCompanyIds.length < 2) {
+        setError(isEn ? 'Select at least 2 companies' : '请至少勾选 2 家已建档公司')
+        return
+      }
+      const dims = compareDims.split(/[、,，\n]+/).map(s => s.trim()).filter(Boolean)
+      void runAction('compare', async () => {
+        const res = await apiJson('/argo/api/intel/compare', {
+          method: 'POST',
+          body: JSON.stringify({ companyIds: selectedCompanyIds, dimensions: dims, customPrompt: compareExtra }),
+        })
+        setActiveCompareId(res.item?.id || '')
+        await loadOverview()
+      }, isEn ? 'Comparison report ready' : '友商横向对比报告已生成')
+    }
+
+    const topics = data?.topics || []
+    const digests = data?.digests || []
+    const companies = data?.companies || []
+    const comparisons = data?.comparisons || []
+    const onboarding = data?.onboarding
+
+    const boxStyle = { background: 'var(--aw-layer)', border: '1px solid var(--aw-border)', borderRadius: '14px', padding: '14px', marginBottom: '12px' }
+    const inputStyle = { padding: '7px 10px', borderRadius: '8px', border: '1px solid var(--aw-border)', background: 'var(--aw-sunken)', color: 'var(--aw-text)', fontSize: '12px', outline: 'none' }
+
+    const activeTopic = topics.find(t => t.id === activeTopicId) || topics[0] || null
+    const activeDigest = digests.find(d => d.id === activeDigestId) || digests[0] || null
+    const activeCompany = companies.find(c => c.id === activeCompanyId) || companies[0] || null
+    const activeCompare = comparisons.find(c => c.id === activeCompareId) || comparisons[0] || null
+
+    return h('div', { className: 'aw-root' },
+      h('div', { className: 'aw-topbar' },
+        h('button', { type: 'button', className: 'aw-icon-btn', onClick: onBack }, isEn ? '← Search' : '← 搜索工作台'),
+        h('strong', { style: { fontSize: '14px', marginRight: '6px' } }, isEn ? 'Argo Intelligence' : 'Argo 情报追踪'),
+        SUB_TABS.map(t => h('button', {
+          key: t.id,
+          type: 'button',
+          className: `aw-mode-btn ${subTab === t.id ? 'active' : ''}`,
+          onClick: () => setSubTab(t.id),
+        }, isEn ? t.en : t.zh)),
+        h('span', { style: { flex: 1 } }),
+        h('span', { style: { fontSize: '11px', color: 'var(--aw-text-3)' } },
+          isEn ? 'Local-first Markdown vault · Zero external lock-in' : '本地优先 Markdown 档案库 · 零外部平台强绑定'),
+        h('button', { type: 'button', className: 'aw-icon-btn', disabled: Boolean(busy), onClick: () => void loadOverview() }, isEn ? 'Refresh' : '刷新')),
+
+      h('div', { style: { maxWidth: '1180px', width: '100%', margin: '0 auto', padding: '16px 20px' } },
+        onboarding && !hideGuide && onboarding.doneCount < onboarding.total
+          ? h('div', { style: { ...boxStyle, display: 'flex', flexDirection: 'column', gap: '8px' } },
+              h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+                h('strong', { style: { fontSize: '13px' } }, `${isEn ? 'Quick Start' : '开始使用 Argo 情报追踪'} ${onboarding.doneCount} / ${onboarding.total}`),
+                h('button', { type: 'button', className: 'aw-filter', onClick: () => setHideGuide(true) }, '×')),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: 'var(--aw-text-2)' } },
+                onboarding.steps.map(s => h('span', { key: s.id, style: { opacity: s.done ? 1 : 0.72, fontWeight: s.done ? 600 : 400 } },
+                  `${s.done ? '✓' : '○'} ${s.label}`))))
+          : null,
+
+        notice ? h('div', { style: { padding: '8px 12px', borderRadius: '10px', marginBottom: '10px', background: 'var(--aw-brand-soft)', color: 'var(--aw-brand)', fontSize: '12px' } }, notice) : null,
+        error ? h('div', { style: { padding: '8px 12px', borderRadius: '10px', marginBottom: '10px', background: '#fef2f2', color: '#b91c1c', fontSize: '12px' } }, error) : null,
+
+        // 1. 主题追踪
+        subTab === 'topics' ? h('div', null,
+          h('form', { onSubmit: handleAddTopic, style: { ...boxStyle, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
+            h('input', { style: { ...inputStyle, flex: '1 1 160px' }, placeholder: '主题名称（如：AI Agent 框架）', value: topicTitle, onChange: e => setTopicTitle(e.target.value) }),
+            h('input', { style: { ...inputStyle, flex: '2 1 220px' }, placeholder: '检索词（留空则与主题同名）', value: topicQuery, onChange: e => setTopicQuery(e.target.value) }),
+            h('input', { style: { ...inputStyle, flex: '2 1 200px' }, placeholder: '定制关注点（如：只关注开源发布与基准测试）', value: topicReq, onChange: e => setTopicReq(e.target.value) }),
+            h('select', { style: inputStyle, value: topicInterval, onChange: e => setTopicInterval(Number(e.target.value)) },
+              h('option', { value: 1440 }, '每日一次'),
+              h('option', { value: 10080 }, '每周一次'),
+              h('option', { value: 360 }, '每 6 小时')),
+            h('button', { type: 'submit', className: 'aw-mode-btn active', disabled: Boolean(busy) }, busy === 'add-topic' ? '添加中…' : '启动主题追踪'),
+            h('button', { type: 'button', className: 'aw-icon-btn', disabled: Boolean(busy) || topics.length === 0, onClick: handleRetryFailed },
+              busy === 'retry-all' ? '重试中…' : '待更/失败一键重试')),
+
+          h('div', { style: { display: 'grid', gridTemplateColumns: '320px 1fr', gap: '14px', alignItems: 'start' } },
+            h('div', { style: boxStyle },
+              h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } }, `已追踪主题 (${topics.length})`),
+              topics.length === 0
+                ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)', padding: '12px 0' } }, '暂无主题，在上方输入关键词即可开始每日增量追踪。')
+                : topics.map(t => h('div', {
+                    key: t.id,
+                    onClick: () => setActiveTopicId(t.id),
+                    style: {
+                      padding: '10px', borderRadius: '10px', marginBottom: '8px', cursor: 'pointer',
+                      border: `1px solid ${activeTopic?.id === t.id ? 'var(--aw-brand)' : 'var(--aw-border)'}`,
+                      background: activeTopic?.id === t.id ? 'var(--aw-brand-soft)' : 'var(--aw-sunken)',
+                    },
+                  },
+                    h('div', { style: { fontWeight: 600, fontSize: '13px' } }, t.title),
+                    h('div', { style: { fontSize: '11px', color: 'var(--aw-text-3)', marginTop: '3px' } },
+                      `${fmtTime(t.lastRunAt)} · 新增 ${t.lastNewCount || 0} / 来源 ${t.lastCardCount || 0} · ${t.lastStatus || 'pending'}`),
+                    h('div', { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+                      h('button', { type: 'button', className: 'aw-filter active', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleRunTopic(t.id) } },
+                        busy === `run-${t.id}` ? '追踪中…' : '立即追踪'),
+                      h('button', { type: 'button', className: 'aw-filter', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleDeleteTopic(t.id) } }, '删除'))))),
+
+            h('div', { style: boxStyle },
+              !activeTopic
+                ? h('div', { style: { fontSize: '13px', color: 'var(--aw-text-3)', padding: '20px 0' } }, '选择左侧主题查看本期增量快报与历史追踪记录。')
+                : [
+                    h('div', { key: 'h', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' } },
+                      h('div', null,
+                        h('strong', { style: { fontSize: '15px' } }, activeTopic.title),
+                        h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } },
+                          `检索词：${activeTopic.query}${activeTopic.requirements ? ` · 要求：${activeTopic.requirements}` : ''}`)),
+                      onOpenNativeSession && activeTopic.lastSummary
+                        ? h('button', {
+                            type: 'button', className: 'aw-mode-btn active',
+                            onClick: () => onOpenNativeSession({ query: activeTopic.title, mode: 'hotspot', answer: activeTopic.lastSummary, cards: activeTopic.lastCards || [] }),
+                          }, '在 DSH 原生会话深挖 ↗')
+                        : null),
+                    activeTopic.lastSummary
+                      ? h('div', { key: 'md', className: 'aw-md' }, renderMarkdown(h, activeTopic.lastSummary, activeTopic.lastCards || [], () => {}))
+                      : h('div', { key: 'empty', style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '尚未运行，点击左侧「立即追踪」拉取首期增量情报。'),
+                    (activeTopic.history?.length || 0) > 1
+                      ? h('div', { key: 'hist', style: { marginTop: '14px', paddingTop: '10px', borderTop: '1px solid var(--aw-border)', fontSize: '12px', color: 'var(--aw-text-2)' } },
+                          h('strong', null, `历史运行记录 (${activeTopic.history.length})`),
+                          activeTopic.history.slice(0, 5).map((hi, idx) => h('div', { key: idx, style: { marginTop: '4px' } },
+                            `${fmtTime(hi.runAt)} · 新增 ${hi.newCount} / 共 ${hi.cardCount} 条 · ${hi.durationMs}ms`)))
+                      : null,
+                  ]))) : null,
+
+        // 2. 日报汇总
+        subTab === 'digest' ? h('div', null,
+          h('div', { style: { ...boxStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' } },
+            h('div', null,
+              h('strong', { style: { fontSize: '14px' } }, '每日情报汇总'),
+              h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '将所有已运行主题的最新增量快报合并为一份结构化总览，自动落盘 Markdown。')),
+            h('div', { style: { display: 'flex', gap: '8px' } },
+              h('button', { type: 'button', className: 'aw-icon-btn', onClick: () => setPromptOpen(v => !v) }, promptOpen ? '收起 Prompt' : '设置汇总 Prompt'),
+              h('button', { type: 'button', className: 'aw-mode-btn active', disabled: Boolean(busy), onClick: handleGenerateDigest },
+                busy === 'gen-digest' ? '汇总生成中…' : '生成汇总'))),
+          promptOpen ? h('div', { style: boxStyle },
+            h('textarea', {
+              style: { ...inputStyle, width: '100%', minHeight: '100px', fontFamily: 'inherit', boxSizing: 'border-box' },
+              value: promptDraft,
+              onChange: e => setPromptDraft(e.target.value),
+            }),
+            h('div', { style: { marginTop: '8px', display: 'flex', gap: '8px' } },
+              h('button', { type: 'button', className: 'aw-mode-btn active', disabled: Boolean(busy), onClick: handleSavePrompt }, '保存汇总 Prompt'))) : null,
+          h('div', { style: { display: 'grid', gridTemplateColumns: '260px 1fr', gap: '14px', alignItems: 'start' } },
+            h('div', { style: boxStyle },
+              h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } }, `历史汇总日报 (${digests.length})`),
+              digests.length === 0
+                ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '暂无汇总日报，先运行主题后点右上角「生成汇总」。')
+                : digests.map(d => h('div', {
+                    key: d.id,
+                    onClick: () => setActiveDigestId(d.id),
+                    style: {
+                      padding: '8px 10px', borderRadius: '8px', marginBottom: '6px', cursor: 'pointer', fontSize: '12px',
+                      border: `1px solid ${activeDigest?.id === d.id ? 'var(--aw-brand)' : 'var(--aw-border)'}`,
+                      background: activeDigest?.id === d.id ? 'var(--aw-brand-soft)' : 'var(--aw-sunken)',
+                    },
+                  },
+                    h('div', { style: { fontWeight: 600 } }, fmtTime(d.createdAt)),
+                    h('div', { style: { color: 'var(--aw-text-3)', marginTop: '2px' } }, `覆盖 ${d.topicCount} 个主题`)))),
+            h('div', { style: boxStyle },
+              !activeDigest
+                ? h('div', { style: { fontSize: '13px', color: 'var(--aw-text-3)', padding: '20px 0' } }, '汇总日报正文将显示在此处。')
+                : [
+                    h('div', { key: 'm', style: { fontSize: '11px', color: 'var(--aw-text-3)', marginBottom: '8px' } },
+                      `生成于 ${fmtTime(activeDigest.createdAt)} · 归档：${activeDigest.archivePath || ''}`),
+                    h('div', { key: 'c', className: 'aw-md' }, renderMarkdown(h, activeDigest.content || '', [], () => {})),
+                  ]))) : null,
+
+        // 3. 公司全量信息库
+        subTab === 'companies' ? h('div', null,
+          h('form', { onSubmit: handleUpsertCompany, style: { ...boxStyle, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
+            h('input', { style: { ...inputStyle, flex: '1 1 180px' }, placeholder: '公司名称（如：DeepSeek / Anthropic）', value: coName, onChange: e => setCoName(e.target.value) }),
+            h('input', { style: { ...inputStyle, flex: '2 1 260px' }, placeholder: '重点关注方向（可选，如：模型发布、API 定价、开源生态）', value: coFocus, onChange: e => setCoFocus(e.target.value) }),
+            h('button', { type: 'submit', className: 'aw-mode-btn active', disabled: Boolean(busy) || !coName.trim() },
+              busy.startsWith('co-') ? '建档/取证中…' : '建档 / 增量更新')),
+          h('div', { style: { display: 'grid', gridTemplateColumns: '300px 1fr', gap: '14px', alignItems: 'start' } },
+            h('div', { style: boxStyle },
+              h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } }, `公司全量信息库 (${companies.length})`),
+              companies.length === 0
+                ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '尚未建档。输入公司名即可多源取证并生成本地 Markdown 档案。')
+                : companies.map(c => h('div', {
+                    key: c.id,
+                    onClick: () => setActiveCompanyId(c.id),
+                    style: {
+                      padding: '10px', borderRadius: '10px', marginBottom: '8px', cursor: 'pointer',
+                      border: `1px solid ${activeCompany?.id === c.id ? 'var(--aw-brand)' : 'var(--aw-border)'}`,
+                      background: activeCompany?.id === c.id ? 'var(--aw-brand-soft)' : 'var(--aw-sunken)',
+                    },
+                  },
+                    h('div', { style: { fontWeight: 600, fontSize: '13px' } }, `${c.name} (v${c.revision || 1})`),
+                    h('div', { style: { fontSize: '11px', color: 'var(--aw-text-3)', marginTop: '3px' } },
+                      `${fmtTime(c.updatedAt)} · 来源 ${c.cardCount || 0}`),
+                    h('div', { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+                      h('button', { type: 'button', className: 'aw-filter active', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleUpsertCompany(null, c.name, c.focus) } }, '增量刷新'),
+                      h('button', { type: 'button', className: 'aw-filter', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleDeleteCompany(c.id) } }, '删除'))))),
+            h('div', { style: boxStyle },
+              !activeCompany
+                ? h('div', { style: { fontSize: '13px', color: 'var(--aw-text-3)', padding: '20px 0' } }, '选择左侧公司查看结构化全量信息档案与来源账本。')
+                : [
+                    h('div', { key: 'h', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' } },
+                      h('div', null,
+                        h('strong', { style: { fontSize: '15px' } }, `${activeCompany.name} · 全量信息档案`),
+                        h('div', { style: { fontSize: '11px', color: 'var(--aw-text-3)' } },
+                          `v${activeCompany.revision || 1} · 更新于 ${fmtTime(activeCompany.updatedAt)} · 归档：${activeCompany.archivePath || ''}`)),
+                      onOpenNativeSession
+                        ? h('button', {
+                            type: 'button', className: 'aw-mode-btn active',
+                            onClick: () => onOpenNativeSession({ query: `${activeCompany.name} 公司深度分析`, mode: 'research', answer: activeCompany.summary, cards: activeCompany.cards || [] }),
+                          }, '在 DSH 原生会话深挖 ↗')
+                        : null),
+                    h('div', { key: 'md', className: 'aw-md' }, renderMarkdown(h, activeCompany.summary || '', activeCompany.cards || [], () => {})),
+                  ]))) : null,
+
+        // 4. 友商分析
+        subTab === 'compare' ? h('div', null,
+          h('div', { style: boxStyle },
+            h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } },
+              `勾选参与横向对比的公司（至少 2 家，已选 ${selectedCompanyIds.length} 家）`),
+            companies.length < 2
+              ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '请先在「公司信息库」至少为 2 家公司建档，再发起基于实证档案的友商横向对比。')
+              : [
+                  h('div', { key: 'cks', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' } },
+                    companies.map(c => {
+                      const checked = selectedCompanyIds.includes(c.id)
+                      return h('label', {
+                        key: c.id,
+                        style: {
+                          display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 10px', borderRadius: '999px', cursor: 'pointer', fontSize: '12px',
+                          border: `1px solid ${checked ? 'var(--aw-brand)' : 'var(--aw-border)'}`,
+                          background: checked ? 'var(--aw-brand-soft)' : 'var(--aw-sunken)',
+                        },
+                      },
+                        h('input', {
+                          type: 'checkbox', checked,
+                          onChange: () => setSelectedCompanyIds(prev => checked ? prev.filter(x => x !== c.id) : [...prev, c.id]),
+                        }),
+                        h('span', null, c.name))
+                    })),
+                  h('div', { key: 'ctrl', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
+                    h('input', { style: { ...inputStyle, flex: '2 1 280px' }, value: compareDims, onChange: e => setCompareDims(e.target.value), placeholder: '对比维度（用顿号或逗号分隔）' }),
+                    h('input', { style: { ...inputStyle, flex: '1 1 200px' }, value: compareExtra, onChange: e => setCompareExtra(e.target.value), placeholder: '补充分析要求（可选）' }),
+                    h('button', { type: 'button', className: 'aw-mode-btn active', disabled: Boolean(busy) || selectedCompanyIds.length < 2, onClick: handleCompare },
+                      busy === 'compare' ? '生成对比报告中…' : '生成友商对比')),
+                ]),
+          h('div', { style: { display: 'grid', gridTemplateColumns: '260px 1fr', gap: '14px', alignItems: 'start' } },
+            h('div', { style: boxStyle },
+              h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } }, `历史友商报告 (${comparisons.length})`),
+              comparisons.length === 0
+                ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '暂无友商对比报告。')
+                : comparisons.map(r => h('div', {
+                    key: r.id,
+                    onClick: () => setActiveCompareId(r.id),
+                    style: {
+                      padding: '8px 10px', borderRadius: '8px', marginBottom: '6px', cursor: 'pointer', fontSize: '12px',
+                      border: `1px solid ${activeCompare?.id === r.id ? 'var(--aw-brand)' : 'var(--aw-border)'}`,
+                      background: activeCompare?.id === r.id ? 'var(--aw-brand-soft)' : 'var(--aw-sunken)',
+                    },
+                  },
+                    h('div', { style: { fontWeight: 600 } }, r.title),
+                    h('div', { style: { color: 'var(--aw-text-3)', marginTop: '2px' } }, fmtTime(r.createdAt))))),
+            h('div', { style: boxStyle },
+              !activeCompare
+                ? h('div', { style: { fontSize: '13px', color: 'var(--aw-text-3)', padding: '20px 0' } }, '选择或生成友商对比报告后在此查看。')
+                : [
+                    h('div', { key: 'h', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' } },
+                      h('div', null,
+                        h('strong', { style: { fontSize: '15px' } }, activeCompare.title),
+                        h('div', { style: { fontSize: '11px', color: 'var(--aw-text-3)' } },
+                          `${fmtTime(activeCompare.createdAt)} · 归档：${activeCompare.archivePath || ''}`)),
+                      onOpenNativeSession
+                        ? h('button', {
+                            type: 'button', className: 'aw-mode-btn active',
+                            onClick: () => onOpenNativeSession({ query: `友商对比：${activeCompare.title}`, mode: 'compare', answer: activeCompare.content, cards: [] }),
+                          }, '在 DSH 原生会话深挖 ↗')
+                        : null),
+                    h('div', { key: 'c', className: 'aw-md' }, renderMarkdown(h, activeCompare.content || '', [], () => {})),
+                  ]))) : null))
+  }
+}

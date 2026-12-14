@@ -13,6 +13,8 @@ triggers:
   - 爬取
   - 深度研究
   - 行业研究
+  - 主题追踪
+  - 友商分析
   - 论文
   - 舆情
   - 公众号
@@ -126,4 +128,5 @@ argo ego-search status|search|fetch|merge  # Logged-in professional search (requ
 | Academic retrieval: query construction, five-factor relevance ranking, evidence grading | `references/academic-query.md` |
 | Architecture: file structure, evidence pipeline, output JSON Schema | `references/architecture.md` |
 | CUA / desktop tasks / DSH host adaptation | `references/cua.md` |
+| Intelligence tracking: topics, digests, companies & comparison | `references/intel-hub.md` |
 | **Search-source documentation**: full inventory + special capabilities | `docs/ENGINE_CATALOG.md` (generated — do not hand-edit) |

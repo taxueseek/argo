@@ -25,9 +25,11 @@ import { checkLoopbackAndOrigin, resolveAuthStatusWithBgVerify } from './route-g
 import {deleteCustomSource, discoverHostMcpServers, listCustomSources, probeAndAdaptSource,} from './custom-sources.js'
 import {acquireStateFileLock, breakerFilePath, loadWatches, mergedLaunchdPath, mutateWatches, readStaticAssetCached, releaseStateFileLock, resolveArgoBin, runArgoCli, WATCH_STORE_FILE,} from './workbench-io.js'
 import { admitHostApiRequest, createNativeSessionManager } from './native-session.js'
+import { createIntelHub } from './intel-hub.js'
 export { buildSearchCliArgs, summarizeTrackRuns } from './workbench-search.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CLIENT_FILE = join(HERE, 'workbench-client.js')
+const INTEL_CLIENT_FILE = join(HERE, 'workbench-intel.js')
 const MD_FILE = join(HERE, 'workbench-md.js')
 const CACHE_TTL_MS = 5 * 60 * 1000
 const MAX_CACHE_ENTRIES = 32
@@ -79,6 +81,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
   const authVerifyCache = new Map(); const authVerifyInflight = new Set(); const cache = new Map(); const inflight = new Map()
   const diagnostics = []; let watches = loadWatches(); let watchBusy = false
   const nativeSessions = createNativeSessionManager(ctx, config)
+  const intelHub = createIntelHub(ctx, config, getCredentials, options.intelOptions || {})
   const assetEtags = new Map()
   const serveStaticJs = (req, res, filePath) => {
     const source = readStaticAssetCached(filePath)
@@ -166,6 +169,10 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
       const path = url.pathname
       if (path === '/argo/workbench-client.js' && req.method === 'GET') {
         serveStaticJs(req, res, CLIENT_FILE)
+        return
+      }
+      if (path === '/argo/workbench-intel.js' && req.method === 'GET') {
+        serveStaticJs(req, res, INTEL_CLIENT_FILE)
         return
       }
       if (path === '/argo/workbench-md.js' && req.method === 'GET') {
@@ -264,6 +271,61 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           sendJson(res, 500, { ok: false, error: String(err?.message ?? err) })
         }
         return
+      }
+      if (path.startsWith('/argo/api/intel')) {
+        try {
+          if (path === '/argo/api/intel/overview' && req.method === 'GET') {
+            const hasLlm = Boolean(ctx.get?.('llm') && ctx.get?.('agentDefaultModel')?.currentSelection?.()?.model)
+            sendJson(res, 200, intelHub.getOverview({ hasLlm }))
+            return
+          }
+          if (path === '/argo/api/intel/topics' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, intelHub.addTopic(body))
+            return
+          }
+          if (path === '/argo/api/intel/topics' && req.method === 'DELETE') {
+            sendJson(res, 200, intelHub.deleteTopic(url.searchParams.get('id') || ''))
+            return
+          }
+          if (path === '/argo/api/intel/topics/run' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            const out = body.retryFailed ? await intelHub.retryFailedTopics() : await intelHub.runTopic(String(body.id || ''))
+            sendJson(res, 200, out)
+            return
+          }
+          if (path === '/argo/api/intel/digest/prompt' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, intelHub.saveDigestPrompt(body.prompt))
+            return
+          }
+          if (path === '/argo/api/intel/digest' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, await intelHub.generateDigest(body))
+            return
+          }
+          if (path === '/argo/api/intel/companies' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, await intelHub.upsertCompany(body))
+            return
+          }
+          if (path === '/argo/api/intel/companies' && req.method === 'DELETE') {
+            sendJson(res, 200, intelHub.deleteCompany(url.searchParams.get('id') || ''))
+            return
+          }
+          if (path === '/argo/api/intel/compare' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, await intelHub.compareCompanies(body))
+            return
+          }
+        } catch (err) {
+          const code = err?.code
+          const status = ['MISSING_QUERY', 'MISSING_COMPANY_NAME', 'NEED_TWO_COMPANIES', 'NO_READY_TOPICS'].includes(code)
+            ? 400
+            : (code === 'NOT_FOUND' || code === 'COMPANIES_NOT_FOUND' ? 404 : (code === 'INTEL_BUSY' ? 409 : 500))
+          sendJson(res, status, { ok: false, error: code || 'intel_error', message: String(err?.message ?? err) })
+          return
+        }
       }
       if (path === '/argo/api/native-session' && req.method === 'POST') {
         const body = await readJsonBody(req)

@@ -187,7 +187,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 2. **搜索工具 + `wide_research` 并行研究编排**（子包）。
 3. **接管宿主 `web_search` / `web_fetch` 接缝**（在 web profile 中需显式指定 provider pin，避免 `WEB_PROVIDER_AMBIGUOUS`，详见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)）。
 
-内置 **Argo 搜索工作台** 提供浏览器端五大模式（全网搜索、热点分析、深度研究、本机检索、定时搜索）、首页自适应推荐与「左文右证」核验视图；图形设置中心覆盖 **18 个原生一级工具开关**、**41 个行为开关**，并与宿主原生共享 `DEEPSEEK_API_KEY` 凭据库（永不明文回显）：
+内置 **Argo 搜索与情报工作台** 提供浏览器端五大搜索模式（全网搜索、热点分析、深度研究、本机检索、定时搜索）、首页自适应推荐、「左文右证」核验视图、**零 iframe 双视图内嵌 DSH 原生会话**，以及**本地优先情报追踪中心**（主题增量去重追踪、自定义 Prompt 日报汇总、公司全量信息库与友商横向对比分析，自动归档为可检索 Markdown 档案，零飞书/微信强绑定）；图形设置中心采用 4 主 Tab 精简视图，覆盖 **18 个原生一级工具开关**、**41 个行为开关**，并与宿主原生共享 `DEEPSEEK_API_KEY` 凭据库（永不明文回显）：
 
 <table>
   <tr>

@@ -50,6 +50,18 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 
 模型侧的桌面操作由 DSH 内置「自动电脑操作」提供（DSH 0.3.0-rc.2+，默认关闭，在「插件 → 内置插件配置」开启并授予系统权限）；本插件不重复实现桌面控制，只提供检索与核验工具。同一条任务里两者可并行调用（原生工具声明 `host: 'independent'` 与 `isConcurrencySafe`）。其他 MCP 客户端（Claude Code、Cursor、OpenCode 等）可用 `argo mcp inject --client <id> --cua` 一键接入 `dsh_cua`（`DSH_CUA_CONSENT` 默认 `elicit`），详见仓内 `references/cua.md`。
 
+## 搜索与情报追踪工作台（`/argo`）
+
+在浏览器端侧栏「Argo 搜索」或划词浮层打开，采用同进程轻量架构（零独立端口、零 iframe、静态资源 `ETag/304` 缓存、`requestAnimationFrame` 流式帧合并），把**即时核验**与**持续情报追踪**整合在同一个工作台：
+
+- **双视图内嵌 DSH 原生会话**：结果页支持「证据摘要」与「DSH 原生会话」原地切换——左栏直接内嵌宿主 `conversation.content`（自动绑定 `Argo Research` 专用工作区并注入已核验来源账本），右栏「证据与原文出处」常驻对照；老版本宿主自动降级切入宿主对话页。
+- **情报追踪中心（本地优先 Markdown 档案库，零飞书/微信强绑定）**：
+  1. **主题追踪**：定制主题词、关注要求与周期，内置 URL 指纹增量去重，区分新增动态与历史背景，支持失败/待更主题一键重试与历史快报回溯；
+  2. **日报汇总**：一键将全部已追踪主题的最新快报合并为结构化每日总览，支持自定义汇总 Prompt、历史汇总回溯与本地 Markdown 归档；
+  3. **公司全量信息库**：按公司多源取证、增量合并维护独立档案（产品技术、商业化定价、客户生态、融资风险），自动落盘 `$ARGO_STATE_DIR/intel/reports/companies/<slug>.md`，可被 `argo_local_search` 直接二次检索；
+  4. **友商横向对比**：勾选 ≥ 2 家已建档公司与自定义维度，基于实证档案一键生成结构化对比矩阵，并可一键带入 DSH 原生会话继续深挖。
+- **桌面端本机检索增强**：在 DSH 桌面版 `local` 模式下复用宿主路径桥接直接点选本机文件；API 路由默认接入宿主 `auth: 'required'` 与 loopback 双层防线。
+
 ## 设置界面
 
 插件自带浏览器端设置页，两个入口：
