@@ -435,16 +435,15 @@ window.__ModuleLoader__.load({
         return () => { for (const off of offs) off(); };
       }, [props.remote]);
       useEffect(() => {
-        const manager = props.remote && props.remote.pluginManager;
-        if (!manager || typeof manager.listVersions !== 'function') return undefined;
-        let disposed = false; const controller = new AbortController();
-        Promise.resolve(manager.listVersions(PACKAGE_NAME, {}, controller.signal)).then((res) => {
+        if (typeof props.checkUpdate !== 'function') return undefined;
+        let disposed = false; const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        Promise.resolve(props.checkUpdate(controller ? controller.signal : undefined)).then((res) => {
           if (disposed || !res || !res.ok || res.value?.status !== 'listed' || !Array.isArray(res.value.versions)) return;
           const next = res.value.versions.find((v) => typeof v?.version === 'string' && v.bundle === true && v.prerelease === false && v.incompatible === undefined && v.deprecated === undefined);
           if (next) setUpdateVersion(next.version);
         }).catch(() => {});
-        return () => { disposed = true; controller.abort(); };
-      }, [props.remote]);
+        return () => { disposed = true; if (controller) controller.abort(); };
+      }, [props.checkUpdate]);
       const edit = (key, text) => { dirty.current.add(key); setDraft((p) => ({ ...p, [key]: text })); };
       const report = (ok, text) => { setError(!ok); setMessage(text); };
       const runSave = async (key, fn) => {
@@ -827,10 +826,29 @@ window.__ModuleLoader__.load({
           else console.warn('[argo-dsh] 无法打开工作台：宿主未提供 layout.selectPanel');
         } catch (err) { try { console.warn('[argo-dsh] 打开工作台失败：', err?.message || err); } catch {} }
       };
+      let pluginManager = null;
+      if (typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['remote.pluginManager', 'remoteAccess'], (scope) => {
+            const setActive = () => {
+              pluginManager = scope.remote ? scope.remote.pluginManager : null;
+              return () => { pluginManager = null; };
+            };
+            if (typeof scope.remoteAccess?.whenAccess === 'function') {
+              return scope.remoteAccess.whenAccess('pluginManager/listVersions', setActive);
+            }
+            return setActive();
+          });
+        } catch {}
+      }
+      const checkUpdate = (signal) => {
+        if (!pluginManager || typeof pluginManager.listVersions !== 'function') return Promise.resolve(null);
+        return Promise.resolve(pluginManager.listVersions(PACKAGE_NAME, {}, signal));
+      };
       const openBundleDetails = () => {
         try { ctx.get?.('pluginNavigation')?.openBundle?.(PACKAGE_NAME); } catch {}
       };
-      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale, openWorkbench, openBundleDetails });
+      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale, openWorkbench, openBundleDetails, checkUpdate });
       ctx.effect(() => ctx.configForms.whileServed([NS], () => {
         const offs = [
           ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: SECTION_ID, order: 26, label, inject: injected }, SafeArgoPanel)),

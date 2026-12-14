@@ -191,7 +191,7 @@ export function mountArgoWorkbench(ctx, react) {
         const data = await res.json().catch(() => ({}))
         if (!res.ok || !data.sessionId) throw new Error(data.message || data.error || `HTTP ${res.status}`)
         if (turnRev !== sessionRevRef.current) return
-        const sessionsSvc = ctx?.sessions ?? ctx?.get?.('sessions')
+        const sessionsSvc = typeof ctx?.get === 'function' ? ctx.get('sessions') : ctx?.sessions
         if (SessionProvider && renderSlot && typeof sessionsSvc?.retain === 'function') {
           const prevLease = sessionLeaseRef.current; sessionLeaseRef.current = null
           if (prevLease && !prevLease.released) { prevLease.released = true; try { prevLease.value?.release?.() } catch {} }

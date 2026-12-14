@@ -115,6 +115,7 @@ test('client bundle: registers both settings seats for the wide-research namespa
     assert.equal(typeof injected.mutate, 'function')
     assert.equal(typeof injected.openWorkbench, 'function')
     assert.equal(typeof injected.openBundleDetails, 'function')
+    assert.equal(typeof injected.checkUpdate, 'function')
   }
   const actionSeat = registered.find((entry) => entry.options.name === 'plugins.detail.actions')
   assert.equal(actionSeat.options.id, 'argo-dsh-github')
@@ -876,4 +877,40 @@ test('workbench-client sidebar.panellist label uses locale-aware thunk (no hardc
     'sidebar.panellist 的 label 应使用随 locale 切换的函数，而非硬编码中文字符串')
   assert.match(src, /id:\s*'argo-workbench'[^}]*label:\s*\(\)\s*=>/,
     'sidebar.panellist 应提供 label thunk 供 DSH resolveSlotLabel 响应语言切换')
+})
+
+test('ArgoPanel never touches uninjected props.remote.pluginManager (Cordis Proxy guard)', () => {
+  const definition = loadBundle()
+  const { react, hooks, reset } = statefulReact()
+  const effects = []
+  react.useEffect = (fn) => { effects.push(fn) }
+  const mod = definition.factory((id) => {
+    if (id === 'react') return react
+    throw new Error(`unexpected require: ${id}`)
+  })
+  const strictRemote = new Proxy({ $on: () => () => {} }, {
+    get(target, prop) {
+      if (prop === 'pluginManager') {
+        throw new Error('cannot get property "remote.pluginManager" without inject')
+      }
+      return target[prop]
+    },
+  })
+  const props = {
+    useArgoForm: (select) => select({ status: 'ready', writable: true, value: { nativeTools: [], keyRefs: [], argoEnv: [] } }),
+    set: async () => true,
+    mutate: async () => true,
+    credentials: { describe: async () => ({ ok: true, value: {} }) },
+    remote: strictRemote,
+    locale: { getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} },
+    checkUpdate: async () => ({ ok: true, value: { status: 'listed', versions: [] } }),
+  }
+  reset()
+  hooks.length = 0
+  const tree = mod.ArgoPanel(props)
+  assert.ok(tree && tree.type === 'div')
+  for (const eff of effects) {
+    const cleanup = eff()
+    if (typeof cleanup === 'function') cleanup()
+  }
 })
