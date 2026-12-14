@@ -304,8 +304,16 @@ class QuotaManager:
         """一次读取并返回所有硬耗尽引擎，供路由批量排除，避免逐引擎重复刷新状态。"""
         with self._lock:
             self._fresh_locked(); now = time.time(); down: set[str] = set()
-            for engine in set(self._profiles) | set(self._state):
-                if not isinstance(engine, str): continue
+            # 只检查有次数/预算上限或带远端耗尽标记的引擎：无上限引擎不可能硬耗尽。
+            candidates: set[str] = {
+                engine for engine, profile in self._profiles.items()
+                if isinstance(engine, str) and isinstance(profile, dict)
+                and (profile.get("limit") is not None or profile.get("budget_amount") is not None)
+            }
+            for engine, st in self._state.items():
+                if isinstance(engine, str) and isinstance(st, dict) and "remote_exhausted" in st:
+                    candidates.add(engine)
+            for engine in candidates:
                 st = self._state.get(engine); st = st if isinstance(st, dict) else {}
                 profile = self._profiles.get(engine); profile = profile if isinstance(profile, dict) else {}
                 mark = st.get("remote_exhausted")

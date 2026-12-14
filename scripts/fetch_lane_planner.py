@@ -46,6 +46,38 @@ _LANE_PRIORS: dict[int, float] = {1: 0.78, 2: 0.58, 3: 0.48, 4: 0.35}
 _STATS_LATENCY_CAP = 20
 
 
+# 声明式车道注册表：名称、层级、成本、最小预算（秒）；顺序即 L1 竞速先后。
+# 具体可用性与抓取函数由 fetch_v3 按请求上下文注入 build_lane_specs。
+_LANE_DECLS: tuple[tuple[str, int, float, float], ...] = (
+    ("mobile", 1, 0.10, 0.0),
+    ("tls_spoof", 1, 0.05, 0.0),
+    ("jina", 1, 0.15, 0.0),
+    ("tinyfish", 2, 0.80, 0.0),
+    ("crawl4ai", 2, 0.50, 10.0),
+    ("browser", 3, 1.00, 0.0),
+)
+
+
+def build_lane_specs(
+    eligibility: dict[str, bool],
+    fns: dict[str, Callable[[], dict[str, Any] | None]],
+    default_is_winner: Callable[[dict[str, Any]], bool],
+    winner_by_lane: dict[str, Callable[[dict[str, Any]], bool]] | None = None,
+) -> dict[str, LaneSpec]:
+    """按声明表装配本次请求可用的车道：只登记 eligibility 为真的车道。"""
+    overrides = winner_by_lane or {}
+    specs: dict[str, LaneSpec] = {}
+    for name, tier, cost, min_budget_s in _LANE_DECLS:
+        if not eligibility.get(name):
+            continue
+        specs[name] = LaneSpec(
+            name, tier, cost, fns[name],
+            min_budget_s=min_budget_s,
+            is_winner=overrides.get(name, default_is_winner),
+        )
+    return specs
+
+
 def _memory_path() -> Path:
     return _paths.state_path("fetch-lane-memory.json")
 

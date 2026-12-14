@@ -30,25 +30,37 @@ def _expand_local_search(engine_list: list[str], features: dict | None = None) -
     return result
 def _breaker_blocked(engine_id: str) -> bool:
     try:
+        from router_select import current_session
+        session = current_session()
+    except Exception:
+        session = None
+    if session is not None and engine_id in session.combo_breakers:
+        return session.combo_breakers[engine_id]
+    try:
         from circuit_breaker import get_breaker
         breaker = get_breaker(); st = breaker.status(engine_id)
     except Exception as _exc:
         import logging
         logging.getLogger("unified_search").debug(f"breaker.status 读取失败，按健康处理: {_exc!r}")
-        return False
-    import engine_states
-    state = st.get("state")
-    if not engine_states.is_breaker_routable(state):
-        if state == engine_states.BREAKER_DISABLED:
-            try:
-                if hasattr(breaker, "try_reenable_disabled"): breaker.try_reenable_disabled(engine_id)
-                else:
-                    breaker.allow(engine_id)
-            except Exception as _exc:  # 翻转失败不阻塞路由，但留痕（防再吞成静默）
-                import logging
-                logging.getLogger("unified_search").debug(f"breaker.allow({engine_id!r}) 探测翻转失败，按 disabled 处理: {_exc!r}")
-        return True
-    return int(st.get("cooldown_remain") or 0) > 0
+        result = False
+    else:
+        import engine_states
+        state = st.get("state")
+        if not engine_states.is_breaker_routable(state):
+            if state == engine_states.BREAKER_DISABLED:
+                try:
+                    if hasattr(breaker, "try_reenable_disabled"): breaker.try_reenable_disabled(engine_id)
+                    else:
+                        breaker.allow(engine_id)
+                except Exception as _exc:  # 翻转失败不阻塞路由，但留痕（防再吞成静默）
+                    import logging
+                    logging.getLogger("unified_search").debug(f"breaker.allow({engine_id!r}) 探测翻转失败，按 disabled 处理: {_exc!r}")
+            result = True
+        else:
+            result = int(st.get("cooldown_remain") or 0) > 0
+    if session is not None:
+        session.combo_breakers[engine_id] = result
+    return result
 def _filter_breaker_blocked(engine_list: list[str]) -> list[str]:
     if not engine_list: return engine_list
     return [e for e in engine_list if not _breaker_blocked(e)]
@@ -71,7 +83,14 @@ def build_refill_pool(engines_combo: list[str], mode: str, depth: str, context: 
     return pool
 def _hard_down_blocked(engine_id: str) -> bool:
     try:
-        return bool(get_quota_manager().is_hard_down(engine_id))
+        from router_select import current_session, quota_state
+        session = current_session()
+        manager = get_quota_manager()
+        if session is not None and (session.quota_manager is None or session.quota_manager is manager):
+            if not session.quota_loaded:
+                quota_state(manager)
+            return engine_id in session.hard_down
+        return bool(manager.is_hard_down(engine_id))
     except Exception:
         return False
 def _dep_ready(engine_id: str, specs: dict | None = None) -> bool:
@@ -80,10 +99,30 @@ def _dep_ready(engine_id: str, specs: dict | None = None) -> bool:
     requires = spec.get("requires")
     if not requires: return True
     try:
+        from router_select import _dep_status, current_session
+        if current_session() is not None:
+            return _dep_status(spec, engine_id)[0]
         from engine_requires import requires_status
         return bool(requires_status(spec).get("dep_ready", True))
     except Exception:
         return True
+def _is_quarantined(engine_id: str) -> bool:
+    try:
+        from router_select import current_session
+        session = current_session()
+    except Exception:
+        session = None
+    if session is not None:
+        if session.quarantined is None:
+            try:
+                from source_lifecycle import quarantined_engines
+                session.quarantined = set(quarantined_engines())
+            except Exception:
+                pass
+        if session.quarantined is not None:
+            return engine_id in session.quarantined
+    from source_lifecycle import is_quarantined
+    return is_quarantined(engine_id)
 def is_engine_routable(engine_id: str, *, enabled: set[str] | None = None, check_breaker: bool = True, check_hard_down: bool = True, check_dead: bool = False, check_deps: bool = True, lang: str = "", specs: dict | None = None) -> bool:
     """单一引擎路由准入谓词：统一收口 enabled / 依赖 / 熔断 / 配额硬耗尽 / 死源 / 语言可达 / 源隔离。"""
     if enabled is not None and engine_id not in enabled: return False
@@ -92,8 +131,7 @@ def is_engine_routable(engine_id: str, *, enabled: set[str] | None = None, check
     if check_dead and engine_is_dead(engine_id): return False
     if check_breaker and _breaker_blocked(engine_id): return False
     if check_hard_down and _hard_down_blocked(engine_id): return False
-    from source_lifecycle import is_quarantined
-    return not is_quarantined(engine_id)
+    return not _is_quarantined(engine_id)
 def backfill_after_breaker(combo: list[str], enabled: set[str], features: dict | None = None, query: str = "", skip_aux: bool = False, refill_pool: list[str] | None = None) -> list[str]:
     """breaker_filter + 熔断槽位回填（combo 定稿的最后一道）。"""
     target_len = len(combo); combo = breaker_filter(combo, enabled, features=features, query=query, skip_aux=skip_aux)

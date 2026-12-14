@@ -319,3 +319,179 @@ def test_research_auto_hop_on_sparse_round(monkeypatch):
     monkeypatch.setenv("ARGO_RESEARCH_AUTO_HOP", "0")
     report2 = research.deep_research("星辰集团 新项目", num_sub_queries=1, max_results=2, depth="balanced", mode="auto")
     assert "bridge_hop" not in report2 or report2.get("bridge_hop", {}).get("triggered") is False
+
+
+def test_build_lane_specs_declaration_order_eligibility_and_overrides():
+    import fetch_lane_planner as flp
+
+    names = ("mobile", "tls_spoof", "jina", "tinyfish", "crawl4ai", "browser")
+    fns = {name: (lambda n=name: {"lane": n}) for name in names}
+    default_winner = lambda r: bool(r.get("success"))
+    custom_winner = lambda r: False
+    specs = flp.build_lane_specs(
+        {"browser": True, "jina": True, "crawl4ai": True},
+        fns,
+        default_winner,
+        {"crawl4ai": custom_winner},
+    )
+    assert list(specs) == ["jina", "crawl4ai", "browser"]
+    assert (specs["jina"].tier, specs["jina"].cost, specs["jina"].min_budget_s) == (1, 0.15, 0.0)
+    assert (specs["crawl4ai"].tier, specs["crawl4ai"].cost, specs["crawl4ai"].min_budget_s) == (2, 0.50, 10.0)
+    assert specs["crawl4ai"].is_winner is custom_winner
+    assert specs["browser"].is_winner is default_winner
+    assert specs["browser"].fn() == {"lane": "browser"}
+    assert flp.build_lane_specs({}, fns, default_winner) == {}
+
+
+def test_route_combo_session_reuses_quarantine_breaker_quota_and_deps(monkeypatch):
+    import circuit_breaker
+    import engine_requires
+    import engine_states
+    import route_combo
+    import router_select
+    import source_lifecycle
+
+    counts = {"quarantine": 0, "breaker": 0, "hard_down": 0, "requires": 0}
+
+    def fake_quarantined():
+        counts["quarantine"] += 1
+        return {"bad"}
+
+    monkeypatch.setattr(source_lifecycle, "quarantined_engines", fake_quarantined)
+
+    class _Breaker:
+        def status(self, engine):
+            counts["breaker"] += 1
+            return {"state": engine_states.BREAKER_CLOSED, "cooldown_remain": 0}
+
+    monkeypatch.setattr(circuit_breaker, "get_breaker", lambda: _Breaker())
+
+    class _Quota:
+        def remote_exhausted_marks(self):
+            return {}
+
+        def hard_down_engines(self):
+            counts["hard_down"] += 1
+            return {"quota_bad"}
+
+        def is_hard_down(self, engine):
+            return engine in {"quota_bad"}
+
+    quota_obj = _Quota()
+    monkeypatch.setattr(route_combo, "get_quota_manager", lambda: quota_obj)
+    monkeypatch.setattr(
+        engine_requires,
+        "requires_status",
+        lambda spec: (counts.__setitem__("requires", counts["requires"] + 1) or {"dep_ready": False}),
+    )
+
+    specs = {"dep_eng": {"requires": ["missing_bin"]}}
+    with router_select.selection_session():
+        assert route_combo.is_engine_routable("ok", check_deps=False) is True
+        assert route_combo.is_engine_routable("ok", check_deps=False) is True
+        assert route_combo.is_engine_routable("bad", check_deps=False) is False
+        assert route_combo.is_engine_routable("quota_bad", check_deps=False) is False
+        assert route_combo.is_engine_routable("dep_eng", specs=specs) is False
+        assert route_combo.is_engine_routable("dep_eng", specs=specs) is False
+
+    assert counts["quarantine"] == 1
+    assert counts["hard_down"] == 1
+    assert counts["breaker"] == 3
+    assert counts["requires"] == 1
+
+
+def test_route_combo_hard_down_falls_back_for_other_quota_manager(monkeypatch):
+    import route_combo
+    import router_select
+
+    calls = []
+
+    class _Quota:
+        def is_hard_down(self, engine):
+            calls.append(engine)
+            return engine == "other_down"
+
+    with router_select.selection_session() as session:
+        session.quota_loaded = True
+        session.quota_manager = object()
+        session.hard_down = {"cached_down"}
+        monkeypatch.setattr(route_combo, "get_quota_manager", lambda: _Quota())
+        assert route_combo._hard_down_blocked("cached_down") is False
+        assert route_combo._hard_down_blocked("other_down") is True
+        assert calls == ["cached_down", "other_down"]
+
+
+def test_breaker_disabled_reenable_probed_once_per_session(monkeypatch):
+    import circuit_breaker
+    import engine_states
+    import route_combo
+    import router_select
+
+    probes = []
+
+    class _Breaker:
+        def status(self, engine):
+            return {"state": engine_states.BREAKER_DISABLED, "cooldown_remain": 0}
+
+        def try_reenable_disabled(self, engine):
+            probes.append(engine)
+            return True, "half_open_reenable"
+
+    monkeypatch.setattr(circuit_breaker, "get_breaker", lambda: _Breaker())
+    with router_select.selection_session():
+        assert route_combo._breaker_blocked("disabled_eng") is True
+        assert route_combo._breaker_blocked("disabled_eng") is True
+    assert probes == ["disabled_eng"]
+
+    route_combo._breaker_blocked("disabled_eng")
+    assert probes == ["disabled_eng", "disabled_eng"]
+
+
+def test_quota_hard_down_engines_matches_expected_candidates():
+    import threading
+    import time
+    import quota
+
+    now = time.time()
+    qm = quota.QuotaManager.__new__(quota.QuotaManager)
+    qm._lock = threading.RLock()
+    qm._profiles = {
+        "limit_down": {"limit": 2, "period": "day"},
+        "limit_ok": {"limit": 5, "period": "day"},
+        "budget_down": {"budget_amount": 1.0, "period": "month"},
+        "unlimited": {},
+        "remote_down": {},
+    }
+    qm._state = {
+        "limit_down": {"used": 2, "cost_used": 0.0, "last_reset": now},
+        "limit_ok": {"used": 1, "cost_used": 0.0, "last_reset": now},
+        "budget_down": {"used": 0, "cost_used": 1.5, "last_reset": now},
+        "unlimited": {"used": 999999, "cost_used": 999999.0, "last_reset": now},
+        "remote_down": {"used": 0, "cost_used": 0.0, "last_reset": now,
+                        "remote_exhausted": {"until": now + 3600, "reason": "quota"}},
+    }
+    qm._fresh_locked = lambda engine=None: None
+    assert qm.hard_down_engines() == {"limit_down", "budget_down", "remote_down"}
+
+
+def test_stamp_ttl_file_cache_keeps_env_precedence(monkeypatch):
+    import config
+    import engine_env
+
+    config._stamp_ttl_file_cache = None
+    monkeypatch.delenv("ARGO_CONFIG_STAMP_TTL_S", raising=False)
+    calls = []
+
+    def fake_get_env(name):
+        calls.append(name)
+        return "2"
+
+    monkeypatch.setattr(engine_env, "get_env", fake_get_env)
+    assert config._stamp_ttl() == 2.0
+    assert config._stamp_ttl() == 2.0
+    assert calls == ["ARGO_CONFIG_STAMP_TTL_S"]
+
+    monkeypatch.setenv("ARGO_CONFIG_STAMP_TTL_S", "0.5")
+    assert config._stamp_ttl() == 0.5
+    assert calls == ["ARGO_CONFIG_STAMP_TTL_S"]
+    config._stamp_ttl_file_cache = None

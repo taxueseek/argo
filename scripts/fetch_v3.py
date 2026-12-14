@@ -840,15 +840,12 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             return min(requested, max(_budget_left(), 1.0))
         host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled() and (_mobile_first_host(url) or _identity_is_mobile(host)))
         result = None; _is_clean_win = lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r); _is_cloud_win = lambda r: bool(r.get("success")) and len((r.get("content") or "").strip()) >= 100
-        _lane_specs: dict[str, _lane_planner.LaneSpec] = {}
-        # 声明式抓取车道注册表：新增车道只在此处登记 (name, tier, cost, fn)，排序与记忆统一由 fetch_lane_planner 负责。
-        if _mobile_branch_enabled() and not gated:
-            _lane_specs["mobile"] = _lane_planner.LaneSpec("mobile", 1, 0.10, lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_clean_win)
-        if not gated and _impersonate_enabled(): _lane_specs["tls_spoof"] = _lane_planner.LaneSpec("tls_spoof", 1, 0.05, lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_clean_win)
-        if not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host): _lane_specs["jina"] = _lane_planner.LaneSpec("jina", 1, 0.15, lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)), is_winner=_is_clean_win)
-        if use_browser_fallback and not need_html and _tinyfish_enabled(): _lane_specs["tinyfish"] = _lane_planner.LaneSpec("tinyfish", 2, 0.80, lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_cloud_win)
-        if use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host): _lane_specs["crawl4ai"] = _lane_planner.LaneSpec("crawl4ai", 2, 0.50, lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), min_budget_s=10.0, is_winner=_is_cloud_win)
-        if use_browser_fallback: _lane_specs["browser"] = _lane_planner.LaneSpec("browser", 3, 1.00, lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0)), is_winner=lambda r: bool(r.get("success")))
+        # 声明式车道：层级/成本/预算见 fetch_lane_planner._LANE_DECLS，此处只给可用性与执行函数。
+        _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host),
+            "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled(), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
+        _lane_fns = {"mobile": lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), "tls_spoof": lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), "jina": lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)),
+            "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0))}
+        _lane_specs = _lane_planner.build_lane_specs(_lane_eligible, _lane_fns, _is_clean_win, {"tinyfish": _is_cloud_win, "crawl4ai": _is_cloud_win, "browser": lambda r: bool(r.get("success"))})
         _tried_mem_lane = None
         _mem_specs = {k: v for k, v in _lane_specs.items() if k != "mobile" or _identity_memory_enabled()}
         if not gated and not need_html: _tried_mem_lane, result = _lane_planner.try_remembered_lane(host, _mem_specs, budget_left=_budget_left, default_is_winner=_is_clean_win)

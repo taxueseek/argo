@@ -90,16 +90,20 @@ def _load_cost_profiles() -> dict:
     except (json.JSONDecodeError, OSError):
         data = {}
     _cost_profiles_cache = data if isinstance(data, dict) else {}; _cost_profiles_mtime = mtime; return _cost_profiles_cache
+_cost_factor_tiers: dict | None = None
 def _cost_factor(engine: str, profiles: dict | None = None) -> float:
+    global _cost_factor_tiers
     if profiles is None: profiles = _load_cost_profiles()
     profile = profiles.get(engine, {})
     if not isinstance(profile, dict): return 1.0
     tier = profile.get("cost_tier", "free")
-    try:
-        from config import _COST_FACTOR_BY_TIER
-        return _COST_FACTOR_BY_TIER.get(tier, 1.0)
-    except Exception:
-        return 1.0
+    if _cost_factor_tiers is None:
+        try:
+            from config import _COST_FACTOR_BY_TIER
+            _cost_factor_tiers = _COST_FACTOR_BY_TIER
+        except Exception:
+            _cost_factor_tiers = {}
+    return _cost_factor_tiers.get(tier, 1.0)
 class SemanticRouter:
     """TF-IDF 语义路由引擎（v2 增强版）。"""
     def __init__(self):
@@ -166,6 +170,36 @@ class SemanticRouter:
                 tmp.replace(cache_path)
             except Exception:
                 pass
+    def _score_engine(self, name: str, q_lower: str, sim: float,
+                      quota_aware: bool, quota_state: dict, cost_profiles: dict) -> tuple[float, str]:
+        parts = []; boost = 1.0; hit_kws = []; kw_entries = self._boost_kw_norm.get(name)
+        if kw_entries is not None:
+            for kw, kw_low, delta in kw_entries:
+                if kw_low in q_lower: boost += delta; hit_kws.append(kw)
+        else:
+            for kw, weight in self.boost_keywords.get(name, {}).items():
+                if kw.lower() in q_lower: boost += weight - 1.0; hit_kws.append(kw)
+        if hit_kws: parts.append(f"boost关键词:{','.join(hit_kws)}")
+        hit_combos = []; combo_entries = self._boost_combo_norm.get(name)
+        if combo_entries is not None:
+            for combo, words_low, bonus in combo_entries:
+                if all(w in q_lower for w in words_low): boost += bonus; hit_combos.append(combo)
+        else:
+            for combo, bonus in self.boost_combos.get(name, {}).items():
+                if all(w.lower() in q_lower for w in combo.split()): boost += bonus; hit_combos.append(combo)
+        if hit_combos: parts.append(f"combo:{','.join(hit_combos)}")
+        final_score = sim * boost; cf = _cost_factor(name, cost_profiles)
+        if cf < 1.0: final_score *= cf; parts.append(f"cost={cf}")
+        if quota_aware and quota_state:
+            qr = _quota_ratio(name, quota_state, cost_profiles)
+            if qr < 0.2:
+                final_score *= qr * 2
+                parts.append(f"配额紧张({qr:.0%})")
+            elif qr < 0.5:
+                final_score *= 0.5 + qr
+                parts.append(f"配额偏低({qr:.0%})")
+        reason = f"sim={sim:.3f}" + (f", {', '.join(parts)}" if parts else "")
+        return round(final_score, 4), reason
     def route(self, query: str, top_k: int = 3, quota_aware: bool = True) -> list[tuple[str, float, str]]:
         """路由查询到最匹配的引擎（AC-IGTR 倒排稀疏张量积 + 信息增益特异性共振）。"""
         self._ensure_loaded()
@@ -179,43 +213,40 @@ class SemanticRouter:
                 if not posts: continue
                 q_unit = qv * inv_qn
                 for eng_name, e_unit in posts: sim_by_eng[eng_name] = sim_by_eng.get(eng_name, 0.0) + q_unit * e_unit
-        scores = []; quota_state = _load_quota_state() if quota_aware else {}; cost_profiles = _load_cost_profiles()
+        quota_state = _load_quota_state() if quota_aware else {}; cost_profiles = _load_cost_profiles()
         q_lower = query.lower()  # 一次即可，避免每个引擎重复 lower
         use_postings = bool(self._postings)
-        for name in self.engine_names:
-            if use_postings: sim = sim_by_eng.get(name, 0.0)
-            else:
-                sim = cosine_similarity(query_vec, self.engine_vectors.get(name, {}))
-            parts = []; boost = 1.0; hit_kws = []; kw_entries = self._boost_kw_norm.get(name)
-            if kw_entries is not None:
-                for kw, kw_low, delta in kw_entries:
-                    if kw_low in q_lower: boost += delta; hit_kws.append(kw)
-            else:
-                for kw, weight in self.boost_keywords.get(name, {}).items():
-                    if kw.lower() in q_lower: boost += weight - 1.0; hit_kws.append(kw)
-            if hit_kws: parts.append(f"boost关键词:{','.join(hit_kws)}")
-            hit_combos = []; combo_entries = self._boost_combo_norm.get(name)
-            if combo_entries is not None:
-                for combo, words_low, bonus in combo_entries:
-                    if all(w in q_lower for w in words_low): boost += bonus; hit_combos.append(combo)
-            else:
-                for combo, bonus in self.boost_combos.get(name, {}).items():
-                    if all(w.lower() in q_lower for w in combo.split()): boost += bonus; hit_combos.append(combo)
-            if hit_combos: parts.append(f"combo:{','.join(hit_combos)}")
-            final_score = sim * boost; cf = _cost_factor(name, cost_profiles)
-            if cf < 1.0: final_score *= cf; parts.append(f"cost={cf}")
-            if quota_aware and quota_state:
-                qr = _quota_ratio(name, quota_state, cost_profiles)
-                if qr < 0.2:
-                    final_score *= qr * 2
-                    parts.append(f"配额紧张({qr:.0%})")
-                elif qr < 0.5:
-                    final_score *= 0.5 + qr
-                    parts.append(f"配额偏低({qr:.0%})")
-            reason = f"sim={sim:.3f}" + (f", {', '.join(parts)}" if parts else "")
-            scores.append((name, round(final_score, 4), reason))
-        scores.sort(key=lambda x: -x[1])
-        return scores[:top_k]
+        # 零相似度引擎分数恒为 0：只对 sim 非零的引擎算分，零分条目按需惰性补齐。
+        pos: dict[int, tuple[str, float, str]] = {}
+        for idx, name in enumerate(self.engine_names):
+            sim = sim_by_eng.get(name, 0.0) if use_postings else cosine_similarity(query_vec, self.engine_vectors.get(name, {}))
+            if sim:
+                pos[idx] = (name, *self._score_engine(name, q_lower, sim, quota_aware, quota_state, cost_profiles))
+        ranked = sorted(((entry[1], idx, entry) for idx, entry in pos.items()), key=lambda x: (-x[0], x[1]))
+        if len(ranked) >= top_k and ranked[top_k - 1][0] > 0:
+            return [(entry[0], score, entry[2]) for score, _, entry in ranked[:top_k]]
+        out = [(score, idx, entry) for score, idx, entry in ranked if score > 0][:top_k]
+        if len(out) < top_k:
+            zeros = []
+            for idx, name in enumerate(self.engine_names):
+                if len(out) + len(zeros) >= top_k: break
+                entry = pos.get(idx)
+                if entry is None:
+                    zeros.append((0.0, idx, (name, 0.0, None)))
+                elif entry[1] == 0:
+                    zeros.append((0.0, idx, entry))
+            out.extend(zeros)
+        if len(out) < top_k:
+            negs = [(score, idx, entry) for score, idx, entry in ranked if score < 0]
+            out.extend(negs[:top_k - len(out)])
+        result = []
+        for score, _, entry in out:
+            name, sc, reason = entry
+            if reason is None:
+                sc, reason = self._score_engine(name, q_lower, 0.0, quota_aware, quota_state, cost_profiles)
+            result.append((name, sc, reason))
+        return result
+
     def should_parallel(self, query: str, scores: list[tuple[str, float, str]]) -> bool:
         """判断是否需要多路并行搜索。"""
         research_signals = ["分析", "研究", "格局", "趋势", "深度", "全面", "详细", "research", "analysis", "comprehensive", "deep", "对比", "评测", "推荐", "review", "comparison"]

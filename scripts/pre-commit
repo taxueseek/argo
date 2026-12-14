@@ -208,15 +208,18 @@ if ! "$PY" scripts/sync_backends.py --check; then
     exit 1
 fi
 
-# 子技能快门禁（2026-11-21 方案 B 补盲）：ego-search 回归测试耗时 <1s，
-# 纳入本地快门禁消除子技能门禁真空带。
-if [ -d sub-skills/ego-search/tests ]; then
+# 子技能快门禁（2026-11-21 方案 B 补盲）：ego-search 回归测试耗时 <1s；
+# 2026-12-14 改按改动触发（与 local-seek 同口径），未触及子技能目录时不占墙钟。
+if [ -d sub-skills/ego-search/tests ] \
+        && git diff --cached --name-only -- sub-skills/ego-search | grep -q .; then
     "$PY" -m pytest -q -p no:cacheprovider sub-skills/ego-search/tests
 fi
 
-# DSH 插件全量 Node 测试（2026-11-21 方案 B 补盲）：含 workbench / concurrency /
-# client / index / diagnostics / config / size-gate，136 用例实测 ~2.5s。
-if command -v node >/dev/null 2>&1 && [ -d packages/dsh-plugin/test ]; then
+# DSH 插件 Node 测试（2026-11-21 方案 B 补盲）：含 workbench / concurrency /
+# client / index / diagnostics / config / size-gate；2026-12-14 改按改动触发
+# （插件目录、入口 bin/argo.js 或宿主槽位契约变化时才跑）。
+if command -v node >/dev/null 2>&1 && [ -d packages/dsh-plugin/test ] \
+        && git diff --cached --name-only -- packages/dsh-plugin bin/argo.js contracts/host-slots.json | grep -q .; then
     node --test packages/dsh-plugin/test/*.test.js
 fi
 

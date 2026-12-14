@@ -65,6 +65,8 @@ class _SelectionSession:
     env_allowed: dict[str, bool] = field(default_factory=dict)
     missing_env: dict[str, tuple[str, ...]] = field(default_factory=dict)
     deps: dict[str, tuple[bool, tuple[str, ...]]] = field(default_factory=dict)
+    quarantined: set[str] | None = None
+    combo_breakers: dict[str, bool] = field(default_factory=dict)
     families: dict[str, str] = field(default_factory=dict)
     langs: dict[tuple[str, str], bool] = field(default_factory=dict)
     costs: dict[str, float] = field(default_factory=dict)
@@ -608,15 +610,20 @@ def _build_views(
             session.exhausted, session.hard_down, session.quota_loaded = exhausted, hard_down, True
         else:
             exhausted, hard_down = quota_state()
-    try:
-        from source_lifecycle import quarantined_engines
-
-        quarantined = quarantined_engines()
-    except Exception:
-        _note_failed_read("quarantine")
-        quarantined = set()
-    views: list[SourceView] = []
     view_session = _ACTIVE_SESSION.get()
+    if view_session is not None and view_session.quarantined is not None:
+        quarantined = view_session.quarantined
+    else:
+        try:
+            from source_lifecycle import quarantined_engines
+
+            quarantined = quarantined_engines()
+        except Exception:
+            _note_failed_read("quarantine")
+            quarantined = set()
+        if view_session is not None:
+            view_session.quarantined = quarantined
+    views: list[SourceView] = []
     for engine in names:
         vkey = (engine, mode, lang, domain, purpose)
         if view_session is not None and vkey in view_session.views and prior_fn is None and score_fn is None:

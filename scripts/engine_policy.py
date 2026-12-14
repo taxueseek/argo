@@ -34,8 +34,8 @@ def get_engine_tier(engine_id: str, spec: dict[str, Any] | None = None) -> str:
     return "daily_core"
 def _tier_lookup() -> Callable[[str], str]:
     try:
-        from config import get_engines, load_config
-        engines = get_engines(load_config())
+        from config import get_engines
+        engines = get_engines()
     except Exception:
         engines = {}  # 配置加载失败：退回空引擎表，tier 查询退化为默认值
     def _t(eid: str) -> str: return get_engine_tier(eid, engines.get(eid) if isinstance(engines, dict) else None)

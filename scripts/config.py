@@ -200,14 +200,22 @@ def _external_engines_scan() -> tuple[float, int, int, str]:
     _ext_scan_cache, value = _ttl_memo(_ext_scan_cache, _stamp_ttl(), _external_engines_scan_uncached); return value
 def _external_engines_mtime() -> float: return _external_engines_scan()[0]
 _stamp_cache: tuple[float, float] | None = None  # (monotonic 时刻, stamp)
+_stamp_ttl_file_cache: tuple[float, str] | None = None  # envfile fallback 的短 TTL 解析缓存
 def _stamp_ttl() -> float:
+    global _stamp_ttl_file_cache
     name = "ARGO_CONFIG_STAMP_TTL_S"; raw = os.environ.get(name, "")
     if not raw.strip():
-        try:
-            from engine_env import get_env
-            raw = get_env(name)
-        except Exception:
-            raw = ""
+        now = time.monotonic()
+        cached = _stamp_ttl_file_cache
+        if cached is not None and now - cached[0] < 1.0:
+            raw = cached[1]
+        else:
+            try:
+                from engine_env import get_env
+                raw = get_env(name)
+            except Exception:
+                raw = ""
+            _stamp_ttl_file_cache = (now, raw)
     try:
         return float(raw or 1.0)
     except ValueError:
