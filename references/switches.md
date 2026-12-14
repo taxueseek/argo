@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 172 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 176 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（46）
+### 能力开关（50）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -18,7 +18,7 @@
 | `ARGO_ALLOW_PRIVATE_URLS` | SSRF 安全防护放行开关（私有/内网 IP 请求） | 默认 0（阻止私有地址）；=1 放行（用于本地网关与抓取对拍测试） |
 | `ARGO_ALLOW_RECOMPUTE` | research 深度研究可复算脚本执行受限授权 | 默认 0（拒绝执行子进程）；=1 允许调度器调用执行器 |
 | `ARGO_CONFIG_CACHE` | 配置解析与合并结果的文件缓存 | 默认开；=0/false/no/off 关闭并回退实时解析 |
-| `ARGO_CONFIG_STAMP_TTL_S` | 配置时间戳与签名缓存的有效期（秒） | 默认 5s；设 0 即关闭记忆、每次即时扫描 |
+| `ARGO_CONFIG_STAMP_TTL_S` | 配置时间戳与签名缓存的有效期（秒） | 默认 1s；设 0 即关闭记忆、每次即时扫描 |
 | `ARGO_CONTACT_EMAIL` | Crossref/OpenAlex 礼貌池联系方式（运行时注入 mailto 查询参数，真源 engines_http.contact_email） | 可选；未配置则 mailto 参数整体不发送，礼貌池降级为普通池（发保留域假邮箱会被官方降权，故诚实缺省） |
 | `ARGO_CONTENT_RISK_GATE` | 内容风险安全门禁（高风险正文隔离清洗替换） | 默认开；=0 放行高风险内容（应急排障用） |
 | `ARGO_CONTENT_RISK_THRESHOLD` | 内容风险判定阈值（risk_score ≥ 此值即隔离清洗） | 默认 0.5 |
@@ -31,7 +31,11 @@
 | `ARGO_USER_ENGINES_DIR` | 用户级自定义外置引擎目录的绝对路径 | 默认读取 ~/.config/argo/engines（Windows 为 %APPDATA%\argo\engines），优先级高于仓库 engines/specs/ |
 | `ARGO_FULLTEXT` | 网页抓取全文持久化存档开关 | 随 CLI --full 默认开启；=0 关闭存档 |
 | `ARGO_HTTP_POOL` | HTTP keep-alive 连接池 | 默认开，同主机复用 TCP+TLS；=0 每次新建连接（对拍/应急用） |
-| `ARGO_IDENTITY_MEMORY` | 客户端身份识别持久化记忆 | 默认开；=0 关闭 |
+| `ARGO_IDENTITY_MEMORY` | 移动端身份/车道记忆（统一落盘到 fetch-lane-memory，默认开） | 默认开；=0 关闭（不再记忆/命中移动端身份） |
+| `ARGO_PATTERN_SEEDS` | 显式专用源的确定性模式种子（DOI→doi、App Store→appstore、数学→zbmath、AI 实验室→ai_labs、社科→ncpssd、知乎→zhihu_questions/kb） | 默认开；=0 关闭模式种子（explicit_only 仍仅显式 `--engine`） |
+| `ARGO_AUTO_VERIFY` | 高后果域自动核验（fetch_required 且非 fast/budget 时自动 `--verify 2`） | 默认开；=0 关闭；墙钟仍受 `ARGO_VERIFY_BUDGET_S` 约束 |
+| `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（industry/academic 预设自动开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto；=0 关闭，=1 强制开启 |
+| `ARGO_RESEARCH_AUTO_HOP` | 深度研究自动桥接跳（常规档、无工作包且首轮稀疏/有失败子查询时执行 1 轮） | 默认开；=0 关闭；fast/budget 档不启用 |
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |
 | `ARGO_LOCAL_IMAGE` | 本地图片检索能力（local-image 子命令） | 具备 macOS+swiftc+numpy 时自动启用；=0 强制关闭，=1 强制开启 |
 | `ARGO_LOCAL_RERANK` | 本地五维重排算子（相关性/权威度/时效/完整性/多样性） | 默认开；=0 关闭 |
@@ -109,7 +113,7 @@
 | `ARGO_ADAPTIVE_GRACE` | 对冲宽限窗按主引擎历史 P75 自适应收窄（只缩不放） | 默认开；=0 关闭（回固定 base 窗，作消融对照）。v2 冻结期 A/B 曾判未证实收益，c52b7d4 起转默认启用 |
 | `ARGO_GENERAL_FALLBACK_LEAD` | 通用兜底链领队覆盖（传引擎名，提到首位） | 默认空=按 `source_selection` 实测先验排序；=anysearch 复现旧顺位。会钉住顺序，用于交错 A/B |
 | `ARGO_PAID_SEARCH` | 付费搜索对冲开关 | 默认 `auto`：在 english_tech / intl_news_flash / global_event 的付费位插入 DeepSeek（预算用完回落 TinyFish）；`off` 关闭。见 `scripts/paid_policy.py` |
-| `ARGO_PAID_HEDGE_DEFER` | english_tech 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=常驻第二位（2026-10-26 四臂实测：p50 打平，均值 967 vs 1246ms、权威覆盖 0.83 vs 0.50）；=1 省 75% DeepSeek 调用，适合预算紧张。新闻域始终第二位 |
+| `ARGO_PAID_HEDGE_DEFER` | english_tech/general_search 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=预算充足时第二位；DeepSeek 剩余预算 <25% 自动降位；=1 强制降位，=0 禁止自动降位。新闻域始终第二位 |
 | `ARGO_BUDGET_DEEPSEEK_SEARCH` | DeepSeek 月度预算（元） | 默认 5（≈1000 次成功调用）；0=关闭自动使用。也可用 `argo budget set deepseek_search 5` 写共享文件 |
 | `ARGO_GROK_BASE_URL` | Grok Responses API 基础地址 | 默认 `https://api.x.ai/v1`，使用 `XAI_API_KEY`；只接受 HTTPS，自动追加 `/responses` |
 | `ARGO_GROK_API_KEY` | 自定义地址专用密钥 | 只与下列绑定地址配套使用，不能代替官方密钥 |

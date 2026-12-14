@@ -344,3 +344,60 @@ class TestEngineStateViewWiring:
         plain = engine_status.engine_detail("x", spec={"enabled": True}, tiers={"free": ["x"]},
                                             quota_marks={}, include_state_view=False)
         assert "state_view" not in plain
+
+
+class TestSessionAndFilterCandidates:
+    def test_filter_candidates_drops_quota_and_breaker_blocked(self, monkeypatch):
+        import circuit_breaker
+
+        class _Quota:
+            def __init__(self):
+                self.hard_down_calls = 0
+            def remote_exhausted_marks(self):
+                return {}
+            def hard_down_engines(self):
+                self.hard_down_calls += 1
+                return set()
+            def is_available(self, engine, mode="auto"):
+                return engine != "quota_down"
+
+        class _Breaker:
+            def status(self, engine):
+                if engine == "open_cooling":
+                    return {"state": "open", "cooldown_remain": 30}
+                if engine == "open_probe":
+                    return {"state": "open", "cooldown_remain": 0}
+                return {"state": "closed", "cooldown_remain": 0}
+
+        qm = _Quota()
+        monkeypatch.setattr(circuit_breaker, "get_breaker", lambda: _Breaker())
+        with router_select.selection_session() as sess:
+            out = router_select.filter_candidates(
+                ["a", "quota_down", "open_cooling", "open_probe", "b"],
+                enabled={"a", "quota_down", "open_cooling", "open_probe", "b"},
+                mode="auto", quota_manager=qm,
+            )
+            assert out == ["a", "open_probe", "b"]
+            assert qm.hard_down_calls == 1
+            # 同一会话第二次过滤不再读配额状态
+            router_select.filter_candidates(["a", "b"], enabled={"a", "b"}, mode="auto", quota_manager=qm)
+            assert qm.hard_down_calls == 1
+            assert len(sess.views) >= 5
+
+    def test_final_order_reuses_session_views(self, monkeypatch):
+        """路由会话内 filter_candidates 建过的视图，收尾排序直接复用。"""
+        import engine_state_view
+        calls = {"n": 0}
+        real = engine_state_view.latency_p75
+        def spy(engine, *a, **kw):
+            calls["n"] += 1
+            return real(engine, *a, **kw)
+        monkeypatch.setattr(engine_state_view, "latency_p75", spy)
+        with router_select.selection_session():
+            out = router_select.filter_candidates(
+                ["a", "b"], enabled={"a", "b"}, mode="auto", lang="en", domain="general_search",
+            )
+            assert out == ["a", "b"]
+            before = calls["n"]
+            router_select.final_order(out, mode="auto", lang="en", domain="general_search", seeds=("a",))
+            assert calls["n"] == before, "收尾排序不应重新读取引擎延迟状态"

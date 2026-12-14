@@ -19,6 +19,7 @@ if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
 import fetch_v3  # noqa: E402
+import fetch_lane_planner as _flp  # noqa: E402
 
 # 全篇用 docs.example.com 这类假域名：DNS 解析结果随环境变（本地可能被
 # 劫持成公网 IP，CI 上是 NXDOMAIN），SSRF 会 fail-closed 成 blocked。
@@ -28,11 +29,11 @@ pytestmark = pytest.mark.usefixtures("allow_fake_hosts")
 
 @pytest.fixture(autouse=True)
 def isolated_identity(tmp_path, monkeypatch):
-    """身份记忆指向临时文件，测试不污染真实 ~/.cache。"""
-    monkeypatch.setattr(fetch_v3, "_IDENTITY_PATH",
-                        str(tmp_path / "identity.json"))
-    monkeypatch.setattr(fetch_v3, "_identity_mem", {})
-    monkeypatch.setattr(fetch_v3, "_identity_loaded", True)
+    """身份/车道记忆是单一真源：每个用例重置进程内状态，不触真实状态目录。"""
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    _flp.reset_lane_memory()
+    yield
+    _flp.reset_lane_memory()
 
 
 # ─── .md 变体探测：URL 规则 ──────────────────────────────────────────────────
@@ -349,10 +350,10 @@ def test_fetch_v3_gated_fail_skips_tls(monkeypatch, no_robots):
 
 
 def test_identity_memory_routes_mobile_first(monkeypatch, no_robots):
-    """非门控 host 但记忆命中 → 移动首发。"""
+    """非门控 host 但车道记忆命中 mobile → 移动首发。"""
     monkeypatch.setenv("ARGO_FETCH_MD_VARIANT", "0")
-    monkeypatch.setattr(fetch_v3, "_identity_mem",
-                        {"learned.example.com": time.time() + 3600})
+    _flp.reset_lane_memory()
+    _flp.remember_lane("learned.example.com", "mobile")
 
     def _no_desktop(url, max_chars=8000, timeout=8.0, **kwargs):
         raise AssertionError("身份记忆命中应移动首发，不发桌面请求")
@@ -365,6 +366,7 @@ def test_identity_memory_routes_mobile_first(monkeypatch, no_robots):
                             skip_cache=True)
     assert out["fetch_method"] == "http_mobile"
     assert out.get("ua_profile") == "mobile"
+    assert _flp.best_lane("learned.example.com") == "mobile"
 
 
 def test_generic_mobile_win_remembers_host(monkeypatch, no_robots):
@@ -386,17 +388,25 @@ def test_generic_mobile_win_remembers_host(monkeypatch, no_robots):
 
 
 def test_identity_persist_and_expiry(tmp_path, monkeypatch):
-    p = tmp_path / "id.json"
-    monkeypatch.setattr(fetch_v3, "_IDENTITY_PATH", str(p))
-    monkeypatch.setattr(fetch_v3, "_identity_loaded", False)
-    monkeypatch.setattr(fetch_v3, "_identity_mem", {})
-    monkeypatch.setattr(fetch_v3, "_identity_last_flush", 0.0)
+    """记忆落在统一车道记忆文件；过期条目被过滤；ARGO_IDENTITY_MEMORY=0 可关。"""
+    _flp.reset_lane_memory()
     fetch_v3._identity_remember_mobile("a.example.com")
-    assert p.exists()
-    # 重载后仍命中
-    monkeypatch.setattr(fetch_v3, "_identity_loaded", False)
+    assert fetch_v3._identity_is_mobile("a.example.com")
+    _flp.flush_lane_memory()
+    mem_file = tmp_path / "state" / "fetch-lane-memory.json"
+    assert mem_file.exists()
+    _flp.reset_lane_memory()
     assert fetch_v3._identity_is_mobile("a.example.com")
     # 过期条目被过滤
-    p.write_text('{"b.example.com": 1}')
-    monkeypatch.setattr(fetch_v3, "_identity_loaded", False)
+    import json
+    raw = json.loads(mem_file.read_text(encoding="utf-8"))
+    raw["b.example.com"] = ["mobile", 1]
+    mem_file.write_text(json.dumps(raw), encoding="utf-8")
+    _flp.reset_lane_memory()
     assert not fetch_v3._identity_is_mobile("b.example.com")
+    # 开关关闭后不再记忆/命中
+    monkeypatch.setenv("ARGO_IDENTITY_MEMORY", "0")
+    assert not fetch_v3._identity_is_mobile("a.example.com")
+    fetch_v3._identity_remember_mobile("c.example.com")
+    monkeypatch.delenv("ARGO_IDENTITY_MEMORY", raising=False)
+    assert not fetch_v3._identity_is_mobile("c.example.com")

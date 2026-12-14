@@ -216,3 +216,15 @@ def test_skipped_sources_names_the_culprit():
         {"engine": "x", "status": "timeout"},
     ])
     assert names == ["bocha", "zhihu"]
+
+
+def test_auto_verify_high_consequence_non_fast(monkeypatch):
+    monkeypatch.delenv("ARGO_AUTO_VERIFY", raising=False)
+    payload = {"fetch_required": True, "results": [{"url": "https://a.com/1"}]}
+    assert search_cli._auto_verify_k(payload, None, "auto") == 2
+    assert search_cli._auto_verify_k(payload, None, "deep") == 2
+    assert search_cli._auto_verify_k(payload, None, "fast") is None
+    assert search_cli._auto_verify_k(payload, 3, "auto") is None
+    assert search_cli._auto_verify_k({"fetch_required": False, "results": payload["results"]}, None, "auto") is None
+    monkeypatch.setenv("ARGO_AUTO_VERIFY", "0")
+    assert search_cli._auto_verify_k(payload, None, "auto") is None

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """route_policy.py — 预算与保留策略（combo 定稿的最后一道）。"""
 from __future__ import annotations
+import os
+import re
 from typing import Any
 GROK_ENGINES = frozenset({"grok_web", "grok_x"})
 GROK_TIMEOUT_CAP = 120
@@ -129,3 +131,130 @@ def build_domain_must_keep(domain: dict[str, Any], features: dict[str, Any] | No
         if domain.get("name") == "geo_places" and "local_openstreetmap" in enabled:
             if "local_openstreetmap" not in must_keep: must_keep.append("local_openstreetmap")
     return must_keep
+
+
+# ─── 显式专用源的确定性模式种子 ──────────────────────────────────────────────
+# explicit_only 的免费源不进口碑候选池（防误触发），但「命中明确形态」时
+# 应被自动带入：DOI、应用商店评分、数学文献、AI 实验室公告、中文社科。
+# 只在匹配对应模式且环境就绪时启用；ARGO_PATTERN_SEEDS=0 可整体关闭。
+_PATTERN_SEED_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "engine": "doi",
+        "match": re.compile(r"(?<![\w/])10\.\d{4,9}/[^\s]+", re.I),
+        "unless": re.compile(r"(被引|施引|谁引用|引用了|参考文献|cited\s+by|citing|references)", re.I),
+    },
+    {
+        "engine": "unpaywall",
+        "match": re.compile(r"(?<![\w/])10\.\d{4,9}/[^\s]+", re.I),
+        "requires": re.compile(r"(免费全文|开放获取|open\s*access|full\s*text|免费下载|\boa\b)", re.I),
+        "unless": re.compile(r"(被引|施引|谁引用|引用了|参考文献|cited\s+by|citing|references)", re.I),
+    },
+    {
+        "engine": "appstore",
+        "match": re.compile(
+            r"(?i)(?:app\s*store|应用商店|苹果商店)|(?:(?:ios|iphone|ipad|mac\s*app).{0,24}(?:评分|评论|版本|排行|应用))"
+        ),
+    },
+    {
+        "engine": "zbmath",
+        "match": re.compile(r"(?i)(?:数学|mathematics?|math|algebra|topology|number\s+theory|geometry|数论|几何|代数|拓扑)"),
+        "requires": re.compile(r"(?i)(?:论文|文献|定理|期刊|paper|journal|theorem|survey)"),
+    },
+    {
+        "engine": "ai_labs",
+        "match": re.compile(r"(?i)(?:openai|deepmind|anthropic|huggingface|meta\s*ai|apple\s*ml|google\s*ai|ai\s*lab)"),
+        "requires": re.compile(r"(?i)(?:博客|blog|公告|发布|研究|论文|模型|release|announcement|research)"),
+    },
+    {
+        "engine": "ncpssd",
+        "match": re.compile(r"(?i)(?:哲学社会科学|社科文献|cssci|中文核心期刊|国家哲学社会科学)"),
+    },
+    {
+        "engine": "zhihu_questions",
+        "match": re.compile(r"(?i)(?:知乎).{0,30}(?:问题|讨论|怎么看|如何评价|推荐问题)|(?:如何评价).{0,30}知乎"),
+        "domains": frozenset({"zhihu_content"}),
+    },
+    {
+        "engine": "zhihu_kb",
+        "match": re.compile(r"(?i)(?:知乎).{0,20}(?:知识库|专栏|收藏|我的)"),
+        "domains": frozenset({"zhihu_content"}),
+    },
+)
+
+
+def pattern_seeds_enabled() -> bool:
+    try:
+        from engine_env import env_flag
+        return bool(env_flag("ARGO_PATTERN_SEEDS", default=True))
+    except Exception:
+        raw = str(os.environ.get("ARGO_PATTERN_SEEDS", "")).strip().lower() if "os" in globals() else ""
+        return raw not in ("0", "false", "no", "off", "disable", "disabled")
+
+
+def pattern_seed_engines(
+    query: str,
+    domain_name: str = "",
+    enabled: set[str] | None = None,
+    specs: dict[str, dict[str, Any]] | None = None,
+    mode: str = "auto",
+) -> list[str]:
+    """按确定性模式把显式专用源作为种子带入（只返回环境就绪且未隔离的源）。"""
+    if not query or not pattern_seeds_enabled():
+        return []
+    try:
+        from config import get_engines
+        specs_map = specs if isinstance(specs, dict) and specs else (get_engines() or {})
+    except Exception:
+        specs_map = specs if isinstance(specs, dict) else {}
+    if not specs_map:
+        return []
+    try:
+        from engine_env import missing_env_for
+        from source_lifecycle import is_quarantined
+    except Exception:
+        missing_env_for = None  # type: ignore
+        is_quarantined = None  # type: ignore
+    seeds: list[str] = []
+    for rule in _PATTERN_SEED_RULES:
+        engine = str(rule["engine"])
+        if engine in seeds or engine in (enabled or set()):
+            continue
+        allowed_domains = rule.get("domains")
+        if allowed_domains and domain_name not in allowed_domains:
+            continue
+        spec = specs_map.get(engine)
+        if not isinstance(spec, dict) or not spec.get("enabled", True):
+            continue
+        if not rule["match"].search(query):
+            continue
+        requires = rule.get("requires")
+        if requires is not None and not requires.search(query):
+            continue
+        unless = rule.get("unless")
+        if unless is not None and unless.search(query):
+            continue
+        if missing_env_for is not None:
+            try:
+                if missing_env_for(engine, spec):
+                    continue
+            except Exception:
+                continue
+        if is_quarantined is not None:
+            try:
+                if is_quarantined(engine):
+                    continue
+            except Exception:
+                pass
+        seeds.append(engine)
+    return seeds
+
+
+def insert_pattern_seeds(combo: list[str], seeds: list[str]) -> list[str]:
+    """把模式种子插在主源之后（不改变原主源与成员相对顺序）。"""
+    out = list(combo or [])
+    for seed in reversed(list(seeds or [])):
+        if seed in out or not seed:
+            continue
+        pos = 1 if out else 0
+        out.insert(min(pos, len(out)), seed)
+    return out

@@ -181,7 +181,7 @@ def _select_sub_engines(sub_engines: list[str], features: dict | None = None) ->
         except Exception:
             _available = set()
         return [e for e in ["local_bing", "marginalia", "wiby", "searchmysite"] if e in sub_engines or e in _available]
-def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "auto", features: dict | None = None) -> list[str]:
+def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "auto", features: dict | None = None, query: str = "") -> list[str]:
     _adaptive_learner = _get_learner(); _dom_name = str(domain.get("name") or ""); _feats = features or {}; _q_lang = str(_feats.get("lang_override") or _feats.get("effective_lang") or _feats.get("primary_lang") or "")
     _score_memo: dict[str, float] = {}
     def _score_of(e: str) -> float:
@@ -211,16 +211,14 @@ def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "a
         filtered = [e for e in engines if e in enabled]
     if fallback and fallback != primary and fallback in enabled and fallback not in filtered: filtered.append(fallback)
     if "local_search" in filtered: filtered = _expand_local_search(filtered, features)
-    try:
-        _qm = get_quota_manager()
-        if filtered:
-            _alive = [e for e in filtered if not _qm.is_hard_down(e)]
-            if _alive: filtered = _alive
-    except Exception:
-        pass
     if filtered:
-        quota_mgr = get_quota_manager(); _avail = [e for e in filtered if quota_mgr.is_available(e, mode=mode)]
-        if _avail or mode in ("fast", "budget"): filtered = _avail
+        # 选源准入统一走 router_select：enabled → 配额 → 熔断一次收口，
+        # 同一路由会话内 SourceView 只建一次，收尾排序直接复用。
+        from router_select import filter_candidates
+        filtered = filter_candidates(
+            filtered, enabled=enabled, mode=mode, lang=_q_lang, domain=_dom_name,
+            quota_manager=get_quota_manager(),
+        )
     if mode in ("fast", "budget"): free_locals = [e for e in filtered if e.startswith("local_")]; others = [e for e in filtered if not e.startswith("local_")]; filtered = free_locals + others
     _VERTICAL_PROTECT = frozenset({"film_search", "sports_search", "geo_places", "org_entity", "media_search", "modal_card", "video", "zhihu_content", "soil_agri", "world_news"})
     primary = domain.get("primary"); domain_name = domain.get("name")
@@ -275,29 +273,6 @@ def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "a
         if healthy: filtered = healthy
     except Exception:
         pass
-    usable, unusable = [], []
-    for e in filtered:
-        ok = True
-        try:
-            if not get_quota_manager().is_available(e, mode=mode): ok = False
-        except Exception:
-            pass
-        if ok:
-            try:
-                from circuit_breaker import get_breaker
-                _bk = get_breaker()
-                if hasattr(_bk, "is_dispatchable"):
-                    if not _bk.is_dispatchable(e): ok = False
-                else:
-                    allowed, _reason = _bk.allow(e)
-                    if not allowed: ok = False
-            except ImportError:
-                pass
-            except Exception:
-                pass
-        (usable if ok else unusable).append(e)
-    if unusable and usable: filtered = usable
-    elif unusable and not usable: filtered = []
     try:
         from engine_families import dedupe_by_family, complement_refill
         specs = get_engines()
@@ -308,6 +283,16 @@ def _get_engines_combo(domain: dict[str, Any], enabled: set[str], mode: str = "a
                 filtered = deduped
     except ImportError:
         pass
+    if query:
+        try:
+            from route_policy import pattern_seed_engines
+            for _seed in reversed(pattern_seed_engines(query, _dom_name, enabled, get_engines(), mode=mode)):
+                if _seed in filtered:
+                    continue
+                _pos = 1 if filtered else 0
+                filtered.insert(min(_pos, len(filtered)), _seed)
+        except Exception:
+            pass
     return filtered
 def intent_squeeze(combo: list[str], features: dict | None, domain: dict | None, mode: str, parallel: bool, must_keep: list[str]) -> tuple[list[str], bool]:
     """definition/fact 意图下收紧 combo（幂等二次施加）。"""

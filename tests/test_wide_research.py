@@ -765,3 +765,16 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_wide_cite_bind_auto_by_preset_and_env(monkeypatch):
+    import wide_research as wr
+    monkeypatch.delenv("ARGO_WIDE_CITE_BIND", raising=False)
+    assert wr._cite_bind_enabled(False, "industry") is True
+    assert wr._cite_bind_enabled(False, "academic") is True
+    assert wr._cite_bind_enabled(False, "tech") is False
+    assert wr._cite_bind_enabled(True, "tech") is True
+    monkeypatch.setenv("ARGO_WIDE_CITE_BIND", "0")
+    assert wr._cite_bind_enabled(False, "industry") is False
+    monkeypatch.setenv("ARGO_WIDE_CITE_BIND", "1")
+    assert wr._cite_bind_enabled(False, "tech") is True

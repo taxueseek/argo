@@ -99,3 +99,20 @@ def test_explicit_engine_flag_still_dispatches():
     assert out["engines"] == [_EXPLICIT_ONLY], (
         f"显式指定被误伤：{out['engines']}")
     assert out.get("reason", "").startswith("用户指定"), out.get("reason")
+
+
+def test_pattern_seeds_enable_doi_only_for_bare_doi(monkeypatch):
+    import route_policy
+
+    monkeypatch.delenv("ARGO_PATTERN_SEEDS", raising=False)
+    assert route_policy.pattern_seed_engines("10.1145/3442188.3445922", "general_search") == ["doi"]
+    assert route_policy.pattern_seed_engines("10.1145/3442188.3445922 被引 多少次", "citation_graph") == []
+    assert route_policy.pattern_seed_engines("iPhone 应用商店 评分 排行", "general_search") == ["appstore"]
+    monkeypatch.setenv("ARGO_PATTERN_SEEDS", "0")
+    assert route_policy.pattern_seed_engines("10.1145/3442188.3445922", "general_search") == []
+
+
+def test_pattern_seed_injected_without_stealing_primary():
+    out = route_query("10.1145/3442188.3445922")
+    assert "doi" in out["engines_combo"]
+    assert out["engines_combo"][0] != "doi", "模式种子不得抢占原主源"

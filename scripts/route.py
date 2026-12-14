@@ -153,7 +153,12 @@ class _RouteCtx:
 def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dict[str, Any]]) -> dict[str, Any]:
     query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
     engines_boost, lang_engines = ctx.engines_boost, ctx.lang_engines; tfidf_best, tfidf_best_score = ctx.tfidf_best, ctx.tfidf_best_score; tfidf_scores = ctx.tfidf_scores; _done = ctx.done
-    is_catch_all = not domain.get("patterns", []); engines_combo = _get_engines_combo(domain, enabled, mode, features)
+    is_catch_all = not domain.get("patterns", []); engines_combo = _get_engines_combo(domain, enabled, mode, features, query=query)
+    try:
+        from route_policy import pattern_seed_engines
+        _pattern_seeds = pattern_seed_engines(query, str(domain.get("name") or ""), enabled, get_engines(), mode=mode)
+    except Exception:
+        _pattern_seeds = []
     if features.get("primary_lang") in ("ja", "ko") and engines_combo:
         _drop = set(engines_not_for_lang(engines_combo, features.get("primary_lang") or "ja", _specs_snapshot())); _filtered = [e for e in engines_combo if e not in _drop]
         engines_combo = _filtered or [e for e in ["anysearch"] if e in enabled] or engines_combo
@@ -191,6 +196,8 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     if mode == "fast": parallel = False
     engines_combo, parallel = _apply_intent_parallelism(engines_combo, features, domain, mode, parallel); must_keep = build_domain_must_keep(domain, features, enabled, _pure_combo, engine_is_dead)
     if not _pure_combo: must_keep.extend(_lang_must_keep(features, enabled, engines_combo, query))
+    for _seed in _pattern_seeds:
+        if _seed in engines_combo and _seed not in must_keep: must_keep.append(_seed)
     pre_policy_pool = build_refill_pool(engines_combo, mode, depth, context)
     engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep)
     engines_combo = _filter_lang_bound_family(engines_combo, features, _specs_snapshot(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, domain, mode, parallel, must_keep)
@@ -244,10 +251,18 @@ def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
     domain = None  # 能走到这里说明没有域命中（含兜底域）
     engines_combo = tfidf_lead_combo(tfidf_best, tfidf_best_score, enabled, **general_kwargs(features, mode, depth, context)); engines_combo = _expand_local_search(engines_combo, features)
     engines_combo = _merge_language_engines(engines_combo, features, lang_engines); engines_combo = _maybe_add_geo_engine(engines_combo, features, enabled)
+    try:
+        from route_policy import insert_pattern_seeds, pattern_seed_engines
+        _pattern_seeds = pattern_seed_engines(query, "general_search", enabled, get_engines(), mode=mode)
+        engines_combo = insert_pattern_seeds(engines_combo, _pattern_seeds)
+    except Exception:
+        _pattern_seeds = []
     if mode == "fast": parallel = False
     else:
         parallel = len(engines_combo) > 1
     engines_combo, parallel = _apply_intent_parallelism(engines_combo, features, None, mode, parallel); must_keep = geo_lang_must_keep(features, enabled, engines_combo, query)
+    for _seed in _pattern_seeds:
+        if _seed in engines_combo and _seed not in must_keep: must_keep.append(_seed)
     engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep)
     engines_combo = _filter_lang_bound_family(engines_combo, features, _specs_snapshot(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, None, mode, parallel, must_keep)
     engines_combo = _inject_multilingual_backup(engines_combo, enabled, features); engines_combo = breaker_filter(engines_combo, enabled, features=features, query=query)
@@ -278,13 +293,28 @@ def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
             fallback_combo = non_local or fallback_combo
     else:
         fallback_combo = _expand_local_search(fallback_combo, features)
-    fallback_combo = _merge_language_engines(fallback_combo, features, lang_engines); fallback_combo = _maybe_add_geo_engine(fallback_combo, features, enabled); must_keep_fb = geo_lang_must_keep(features, enabled, fallback_combo, query)
+    fallback_combo = _merge_language_engines(fallback_combo, features, lang_engines); fallback_combo = _maybe_add_geo_engine(fallback_combo, features, enabled)
+    try:
+        from route_policy import insert_pattern_seeds, pattern_seed_engines
+        _seed_fb = pattern_seed_engines(query, "general_search", enabled, get_engines(), mode=mode)
+        fallback_combo = insert_pattern_seeds(fallback_combo, _seed_fb)
+    except Exception:
+        _seed_fb = []
+    must_keep_fb = geo_lang_must_keep(features, enabled, fallback_combo, query)
+    for _seed in _seed_fb:
+        if _seed in fallback_combo and _seed not in must_keep_fb: must_keep_fb.append(_seed)
     fallback_combo = _apply_engine_policy(fallback_combo, mode=mode, depth=depth, context=context, engines_boost=engines_boost, enabled=enabled, must_keep=must_keep_fb)
     fallback_combo = breaker_filter(fallback_combo, enabled, empty=("anysearch",)); fallback_combo, _demoted = promote_executable_primary(fallback_combo, enabled=enabled)
     low = tfidf_scores and all(s[1] < TFIDF_MIN_SCORE for s in tfidf_scores); reason = (f"TF-IDF 低分回退通用引擎 → {_engine_display(fallback_combo[0])}" if low else f"无匹配域，回退 {_engine_display(fallback_combo[0])}")
     return _done(engine=fallback_combo[0], engines=fallback_combo, engines_combo=fallback_combo, engines_fallback=[], reason=reason, confidence=0.35 if low else 0.3, features=features, domain="general_search", parallel=False if mode == "fast" else len(fallback_combo) > 1, tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best else [], mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None))
 def route_query(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
-    """路由决策主函数。"""
+    """路由决策主函数（一次请求共享同一份选源状态快照）。"""
+    from router_select import selection_session
+    with selection_session():
+        return _route_query_impl(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override)
+
+
+def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
     start = time.perf_counter()
     def _done(**kw: Any) -> dict[str, Any]:
         try:
@@ -311,14 +341,22 @@ def route_query(query: str, engine_override: str = "auto", mode: str = "auto", d
         from source_lifecycle import quarantined_engines
         quarantined = quarantined_engines(); enabled = {k for k, s in get_engines().items() if not s.get("explicit_only") and k not in quarantined}
     quota_mgr = get_quota_manager()  # 预算过滤 + auto/deep 硬耗尽剔除（fail-open）
-    if mode in ("fast", "budget"): enabled = {e for e in enabled if quota_mgr.is_available(e, mode=mode)}
-    else:
-        try:
-            bulk_hard_down = getattr(quota_mgr, "hard_down_engines", None)
-            hard_down = bulk_hard_down() if callable(bulk_hard_down) else {e for e in enabled if quota_mgr.is_hard_down(e)}
-        except Exception:
-            hard_down = {e for e in enabled if quota_mgr.is_hard_down(e)}
-        if hard_down: enabled = (enabled - hard_down) or enabled
+    try:
+        from router_select import quota_available, quota_state
+        _exhausted, hard_down = quota_state(quota_mgr)
+        if mode in ("fast", "budget"):
+            enabled = {e for e in enabled if quota_available(e, mode, quota_mgr)}
+        elif hard_down:
+            enabled = (enabled - hard_down) or enabled
+    except Exception:
+        if mode in ("fast", "budget"): enabled = {e for e in enabled if quota_mgr.is_available(e, mode=mode)}
+        else:
+            try:
+                bulk_hard_down = getattr(quota_mgr, "hard_down_engines", None)
+                hard_down = bulk_hard_down() if callable(bulk_hard_down) else {e for e in enabled if quota_mgr.is_hard_down(e)}
+            except Exception:
+                hard_down = {e for e in enabled if quota_mgr.is_hard_down(e)}
+            if hard_down: enabled = (enabled - hard_down) or enabled
     domains_cfg = get_domains(cfg); _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
     secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
     hard_domain = bool(domain and domain.get("patterns")); tfidf_best = None; tfidf_best_score = 0.0

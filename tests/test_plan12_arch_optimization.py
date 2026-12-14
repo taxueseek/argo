@@ -274,3 +274,48 @@ def test_bm25_long_query_activated_for_finance_and_legal(monkeypatch):
     assert rank_signals.relevance_bm25_enabled("finance", query_units={"a", "b", "c", "d"}) is True
     assert rank_signals.relevance_bm25_enabled("legal", query_units={"a", "b", "c", "d"}) is True
     assert rank_signals.relevance_bm25_enabled("finance", query_units={"a", "b"}) is False
+
+
+def test_fetch_lane_utility_deprioritizes_failing_lane(tmp_path, monkeypatch):
+    """期望效用排序：连续失败的贵车道让位给可靠的低成本车道。"""
+    import fetch_lane_planner as flp
+
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    flp.reset_lane_memory()
+    for _ in range(3):
+        flp.record_lane_outcome("crawl4ai", False, 900.0)
+    specs = [
+        flp.LaneSpec("crawl4ai", 2, 0.50, lambda: {"success": True, "content": "x" * 200, "fetch_method": "crawl4ai"}),
+        flp.LaneSpec("tinyfish", 2, 0.80, lambda: {"success": True, "content": "x" * 200, "fetch_method": "tinyfish"}),
+    ]
+    assert flp.lane_utility(specs[1]) > flp.lane_utility(specs[0])
+    win, _res = flp.run_cost_ordered_lanes(
+        "spa.example.com", specs, budget_left=lambda: 30.0,
+        default_is_winner=lambda r: bool(r.get("success")),
+    )
+    assert win == "tinyfish"
+
+
+def test_research_auto_hop_on_sparse_round(monkeypatch):
+    """常规档未显式指定 adaptive_hop 且首轮稀疏时自动执行 1 轮桥接跳；=0 可关闭。"""
+    import research
+
+    calls = {"n": 0}
+    def fake_collect(sub_queries, *a, **kw):
+        calls["n"] += 1
+        rows = [{"title": "星辰集团动态", "url": f"https://example.com/{calls['n']}", "snippet": "星辰集团 发布 新产品", "source": "mock", "score": 0.8}]
+        return {
+            "merged_results": list(rows),
+            "sub_results": [{"sub_query": sq["query"], "intent": sq["intent"], "strategy": sq["strategy"], "results": rows} for sq in sub_queries],
+            "engines_used": ["mock"], "total_results": len(rows), "elapsed_ms": 1,
+        }
+    monkeypatch.setattr(research, "collect_sources", fake_collect)
+    monkeypatch.delenv("ARGO_RESEARCH_AUTO_HOP", raising=False)
+    report = research.deep_research("星辰集团 新项目", num_sub_queries=1, max_results=2, depth="balanced", mode="auto")
+    assert report.get("bridge_hop", {}).get("auto") is True
+    assert calls["n"] >= 2
+
+    calls["n"] = 0
+    monkeypatch.setenv("ARGO_RESEARCH_AUTO_HOP", "0")
+    report2 = research.deep_research("星辰集团 新项目", num_sub_queries=1, max_results=2, depth="balanced", mode="auto")
+    assert "bridge_hop" not in report2 or report2.get("bridge_hop", {}).get("triggered") is False

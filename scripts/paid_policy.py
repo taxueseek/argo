@@ -14,9 +14,29 @@ def _flag(name: str, default: bool = False) -> bool:
         raw = os.environ.get(name)
         if raw is None: return default
         return raw.strip().lower() not in ("", "0", "false", "no", "off")
+def _budget_tight(engine: str = "deepseek_search", threshold: float = 0.25) -> bool:
+    """付费源剩余预算比例低于阈值时返回 True（读失败按不紧张处理）。"""
+    try:
+        from quota import get_quota_manager
+        return float(get_quota_manager().get_remaining_ratio(engine)) < float(threshold)
+    except Exception:
+        return False
+
+
 def _hedge_position(domain: str) -> int:
-    if _flag("ARGO_PAID_HEDGE_DEFER") and str(domain or "") in _DEFER_DOMAINS: return 2
-    return 1
+    """付费对冲位：显式 1 立即降位；显式 0 禁止自动降位；未设置时预算紧张自动降位。"""
+    if str(domain or "") not in _DEFER_DOMAINS:
+        return 1
+    try:
+        from engine_env import get_env
+        raw = str(get_env("ARGO_PAID_HEDGE_DEFER") or "").strip().lower()
+    except Exception:
+        raw = str(os.environ.get("ARGO_PAID_HEDGE_DEFER") or "").strip().lower()
+    if raw:
+        return 2 if raw in ("1", "true", "yes", "on") else 1
+    if _flag("ARGO_PAID_HEDGE_DEFER"):
+        return 2
+    return 2 if _budget_tight("deepseek_search") else 1
 def _enabled() -> bool:
     try:
         from engine_env import get_env

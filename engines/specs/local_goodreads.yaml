@@ -1,7 +1,7 @@
 engine_id: local_goodreads
 type: html
 enabled: false
-disabled_reason: 2026-12-06 实测：页面可达（HTTP 200、193KB、20 个 bookTitle 锚点），但 spec 未声明选择器也无专用 builder，通用 html builder 抽不出条目（临时 enabled=true 实测，结果全靠恢复链补搜）。重开需先补选择器声明或专用 builder，不能只翻 enabled
+disabled_reason: 选择器已登记在 sub-skills/local-search/parse_maps.yaml（tr.bookBox / a.bookTitle），但 2026-12-14 复测上游返回 HTTP 202 空体（bot 挑战），暂不可用；重开前需重测端点可达性
 label: Goodreads本地
 cost_tier: free
 qps: 2

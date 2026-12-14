@@ -18,6 +18,26 @@ def _resolve_module_timing() -> tuple[float, float]:
         t0 = getattr(main_mod, "_MODULE_T0", None); done = getattr(main_mod, "_IMPORTS_DONE", None)
         if isinstance(t0, float) and isinstance(done, float): return t0, done
     return _MODULE_T0, _IMPORTS_DONE
+def _auto_verify_k(results: Any, requested: int | None, mode: str) -> int | None:
+    """高后果域自动核验：未显式 --verify 时对非 fast/budget 的 fetch_required 结果核验 top 2。
+
+    可用 ARGO_AUTO_VERIFY=0 关闭。只走已有的 verify_results（受 ARGO_VERIFY_BUDGET_S 约束）。
+    """
+    if requested is not None:
+        return None
+    raw = str(os.environ.get("ARGO_AUTO_VERIFY", "") or "").strip().lower()
+    if raw in ("0", "false", "no", "off", "disable", "disabled"):
+        return None
+    if str(mode or "").lower() in ("fast", "budget"):
+        return None
+    if not isinstance(results, dict) or not results.get("fetch_required"):
+        return None
+    rows = results.get("results") or []
+    if not any(isinstance(r, dict) and r.get("url") for r in rows[:2]):
+        return None
+    return 2
+
+
 def _window_arg(value: str) -> str:
     if not is_valid_time_window(value): raise argparse.ArgumentTypeError(f"无法解析的时间窗 {value!r}：{WINDOW_FORMATS_HINT}")
     return value
@@ -242,10 +262,13 @@ def main():
         except Exception as e:
             print(f"  [archive error] {type(e).__name__}: {e}", file=sys.stderr)
     _t_verify0 = time.perf_counter()
-    if args.verify:
+    _auto_verify = _auto_verify_k(results, args.verify, args.mode)
+    _verify_k = args.verify or _auto_verify
+    if _verify_k:
         try:
             from evidence_loop import verify_results, reorder_by_evidence
-            v = verify_results(results.get("results") or [], args.query, top_k=args.verify); results["verify"] = v
+            v = verify_results(results.get("results") or [], args.query, top_k=_verify_k); results["verify"] = v
+            if _auto_verify: results["verify_auto"] = True
             try:
                 reorder = reorder_by_evidence(results.get("results") or [])
                 if reorder.get("reordered"): results["evidence_reorder"] = reorder
@@ -302,7 +325,7 @@ def main():
         except Exception as e:
             print(f"  [verify-with error] {type(e).__name__}: {e}", file=sys.stderr)
     if _timing is not None and "timing" in results:
-        if args.verify: _verify_ms = (time.perf_counter() - _t_verify0) * 1000.0; _merge_verify_timing(results["timing"], _verify_ms)
+        if _verify_k: _verify_ms = (time.perf_counter() - _t_verify0) * 1000.0; _merge_verify_timing(results["timing"], _verify_ms)
         if args.numverify: _numverify_ms = (time.perf_counter() - _t_numverify0) * 1000.0; _merge_verify_timing(results["timing"], _numverify_ms, stage="numverify")
         if args.verify_with is not None: _vw_ms = (time.perf_counter() - _t_verifywith0) * 1000.0; _merge_verify_timing(results["timing"], _vw_ms, stage="verify_with")
     if intent_res is not None:

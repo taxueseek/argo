@@ -36,10 +36,14 @@ class LaneSpec:
 
 _lock = threading.Lock()
 _mem: dict[str, tuple[str, float]] = {}
+_stats: dict[str, dict[str, Any]] = {}
 _loaded_path: str | None = None
 _dirty = False
 _last_flush = 0.0
 _atexit_registered = False
+
+_LANE_PRIORS: dict[int, float] = {1: 0.78, 2: 0.58, 3: 0.48, 4: 0.35}
+_STATS_LATENCY_CAP = 20
 
 
 def _memory_path() -> Path:
@@ -54,21 +58,35 @@ def _load_locked() -> None:
         return
     _loaded_path = p_str
     now = time.time()
+    global _stats
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             _mem = {
                 str(h): (str(v[0]), float(v[1]))
                 for h, v in raw.items()
-                if isinstance(v, (list, tuple))
+                if not str(h).startswith("_")
+                and isinstance(v, (list, tuple))
                 and len(v) == 2
                 and str(v[0]) in _VALID_REMEMBERED_LANES
                 and float(v[1]) > now
             }
+            raw_stats = raw.get("_stats")
+            _stats = {}
+            if isinstance(raw_stats, dict):
+                for lane, row in raw_stats.items():
+                    if not isinstance(row, dict):
+                        continue
+                    n = int(row.get("n") or 0)
+                    ok = int(row.get("ok") or 0)
+                    lats = [float(x) for x in (row.get("latencies") or []) if isinstance(x, (int, float)) and float(x) >= 0]
+                    if n > 0 and str(lane):
+                        _stats[str(lane)] = {"n": max(n, ok), "ok": max(0, min(ok, n)), "latencies": lats[-_STATS_LATENCY_CAP:]}
             return
     except (*IO_BENIGN, ValueError, TypeError):
         pass
     _mem = {}
+    _stats = {}
 
 
 def flush_lane_memory() -> None:
@@ -77,32 +95,44 @@ def flush_lane_memory() -> None:
         if not _dirty:
             return
         snap = dict(_mem)
+        stat_snap = {k: {"n": v["n"], "ok": v["ok"], "latencies": list(v.get("latencies") or [])} for k, v in _stats.items()}
         p = _memory_path()
         _dirty = False
         _last_flush = time.monotonic()
     try:
         now = time.time()
         with _paths.file_lock(p):
-            merged: dict[str, list[Any]] = {}
+            merged: dict[str, Any] = {}
+            old_stats: dict[str, Any] = {}
             if p.exists():
                 raw = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     for h, v in raw.items():
+                        if str(h).startswith("_"):
+                            continue
                         if isinstance(v, list) and len(v) == 2 and float(v[1]) > now:
                             merged[str(h)] = v
+                    if isinstance(raw.get("_stats"), dict):
+                        old_stats = raw["_stats"]
             for h, (lane, exp) in snap.items():
                 if exp > now:
                     merged[h] = [lane, exp]
+            new_stats = {k: v for k, v in old_stats.items() if isinstance(v, dict)}
+            for lane, row in stat_snap.items():
+                new_stats[lane] = row
+            if new_stats:
+                merged["_stats"] = new_stats
             _paths.atomic_write_json(p, merged, indent=None)
     except (*IO_BENIGN, ValueError, TypeError):
         pass
 
 
 def reset_lane_memory() -> None:
-    """清空进程内车道记忆缓存（供测试隔离使用）。"""
-    global _loaded_path, _dirty
+    """清空进程内车道记忆与统计缓存（供测试隔离使用）。"""
+    global _loaded_path, _dirty, _stats
     with _lock:
         _mem.clear()
+        _stats = {}
         _loaded_path = None
         _dirty = False
 
@@ -157,6 +187,70 @@ def forget_lane(host: str, lane: str | None = None) -> None:
             _dirty = True
 
 
+def _ensure_loaded() -> None:
+    with _lock:
+        _load_locked()
+
+
+def record_lane_outcome(lane: str, success: bool, elapsed_ms: float = 0.0) -> None:
+    """记录一次车道结果（成功/失败 + 耗时），供期望效用排序使用。"""
+    global _dirty
+    if not lane:
+        return
+    with _lock:
+        _load_locked()
+        row = _stats.get(lane) or {"n": 0, "ok": 0, "latencies": []}
+        row["n"] = int(row.get("n") or 0) + 1
+        row["ok"] = int(row.get("ok") or 0) + (1 if success else 0)
+        lats = list(row.get("latencies") or [])
+        if elapsed_ms > 0:
+            lats.append(round(float(elapsed_ms), 1))
+            lats = lats[-_STATS_LATENCY_CAP:]
+        row["latencies"] = lats
+        _stats[lane] = row
+        _dirty = True
+
+
+def lane_stats(lane: str) -> dict[str, Any] | None:
+    """暴露车道统计（测试与诊断）；无样本返回 None。"""
+    with _lock:
+        _load_locked()
+        row = _stats.get(lane)
+        return dict(row) if row else None
+
+
+def _lane_p75(row: dict[str, Any]) -> float | None:
+    lats = sorted(float(x) for x in (row.get("latencies") or []) if isinstance(x, (int, float)))
+    if len(lats) < 2:
+        return lats[0] if lats else None
+    return lats[min(len(lats) - 1, int(round(0.75 * (len(lats) - 1))))]
+
+
+def lane_utility(spec: "LaneSpec") -> float:
+    """期望效用：Beta 后验成功率 × 延迟折扣 ÷ (成本 × 层级惩罚)。
+
+    无样本时与旧的 ``(tier, cost)`` 静态顺序一致（低层低成本在前）；
+    一旦有样本，连续失败的贵车道会被可靠/低成本车道反超，慢车道被
+    延迟折扣压低。与选源共用 engine_state_view.posterior_utility。
+    """
+    with _lock:
+        _load_locked()
+        row = dict(_stats.get(spec.name) or {})
+    n = int(row.get("n") or 0)
+    ok = int(row.get("ok") or 0)
+    prior = _LANE_PRIORS.get(int(spec.tier), 0.5)
+    score = (ok / n) if n else prior
+    p75 = _lane_p75(row) if n else None
+    try:
+        from engine_state_view import posterior_utility
+        base = posterior_utility(prior, score, n, p75_ms=p75, prior_strength=2.0)
+    except Exception:
+        base = score
+    cost_penalty = 1.0 + max(0.0, float(spec.cost))
+    tier_penalty = 1.0 + 0.25 * max(0, int(spec.tier) - 1)
+    return float(base) / (cost_penalty * tier_penalty)
+
+
 def race_hedged_lanes(
     lanes: list[tuple[str, Callable[[], dict[str, Any] | None]]],
     *,
@@ -189,10 +283,12 @@ def race_hedged_lanes(
         max_workers=min(len(lanes), 3), thread_name_prefix="argo-fetch-hedge"
     )
     fut_to_lane: dict[concurrent.futures.Future, str] = {}
+    start_times: dict[concurrent.futures.Future, float] = {}
     try:
         first_name, first_fn = lanes[0]
         first_fut = pool.submit(first_fn)
         fut_to_lane[first_fut] = first_name
+        start_times[first_fut] = time.monotonic()
 
         done, _ = concurrent.futures.wait([first_fut], timeout=max(0.0, hedge_delay_s))
         if first_fut in done:
@@ -200,6 +296,8 @@ def race_hedged_lanes(
                 res = first_fut.result()
             except Exception:
                 res = None
+            won = isinstance(res, dict) and (bool(res.get("stop_signal")) or is_winner(res))
+            record_lane_outcome(first_name, won, (time.monotonic() - start_times[first_fut]) * 1000.0)
             if isinstance(res, dict):
                 if res.get("stop_signal"):
                     return first_name, res, True
@@ -208,7 +306,9 @@ def race_hedged_lanes(
             fut_to_lane.pop(first_fut, None)
 
         for name, fn in lanes[1:]:
-            fut_to_lane[pool.submit(fn)] = name
+            fut = pool.submit(fn)
+            fut_to_lane[fut] = name
+            start_times[fut] = time.monotonic()
 
         pending = set(fut_to_lane.keys())
         stop_result: tuple[str, dict[str, Any]] | None = None
@@ -221,7 +321,10 @@ def race_hedged_lanes(
                 try:
                     res = fut.result()
                 except Exception:
+                    record_lane_outcome(lane_name, False, (time.monotonic() - start_times.get(fut, time.monotonic())) * 1000.0)
                     continue
+                won = isinstance(res, dict) and (bool(res.get("stop_signal")) or is_winner(res))
+                record_lane_outcome(lane_name, won, (time.monotonic() - start_times.get(fut, time.monotonic())) * 1000.0)
                 if not isinstance(res, dict):
                     continue
                 if res.get("stop_signal") and stop_result is None:
@@ -253,14 +356,19 @@ def try_remembered_lane(
     left = budget_left()
     if left <= 0 or (spec.min_budget_s > 0 and left < spec.min_budget_s):
         return None, None
+    t0 = time.monotonic()
     cand = spec.fn()
     check = spec.is_winner or default_is_winner
+    elapsed = (time.monotonic() - t0) * 1000.0
     if isinstance(cand, dict):
         if cand.get("stop_signal"):
+            record_lane_outcome(lane_name, True, elapsed)
             return lane_name, cand
         if check(cand):
+            record_lane_outcome(lane_name, True, elapsed)
             cand["lane_memory_hit"] = lane_name
             return lane_name, cand
+    record_lane_outcome(lane_name, False, elapsed)
     forget_lane(host, lane_name)
     return None, None
 
@@ -273,10 +381,15 @@ def run_cost_ordered_lanes(
     default_is_winner: Callable[[dict[str, Any]], bool],
     skip_lane: str | None = None,
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """按 (tier, cost) 升序执行降级车道，首个胜出者即写入 Host 记忆并返回。"""
+    """按期望效用降序执行降级车道，首个胜出者即写入 Host 记忆并返回。
+
+    效用 = Beta 后验成功率(含延迟折扣) ÷ (成本 × 层级惩罚)。无样本时
+    退化回 (tier, cost) 静态顺序；有失败/耗时样本时自动让位给更可靠、
+    更快的车道。函数名保留以兼容既有调用与测试。
+    """
     ordered = sorted(
         (s for s in specs if s.name != skip_lane),
-        key=lambda s: (s.tier, s.cost),
+        key=lambda s: (-lane_utility(s), s.tier, s.cost, s.name),
     )
     fallback_last: tuple[str, dict[str, Any]] | None = None
     for spec in ordered:
@@ -285,19 +398,28 @@ def run_cost_ordered_lanes(
             break
         if spec.min_budget_s > 0 and left < spec.min_budget_s:
             continue
+        t0 = time.monotonic()
         cand = spec.fn()
+        elapsed = (time.monotonic() - t0) * 1000.0
         if not isinstance(cand, dict):
+            record_lane_outcome(spec.name, False, elapsed)
             continue
         if cand.get("stop_signal"):
+            record_lane_outcome(spec.name, True, elapsed)
             return spec.name, cand
         check = spec.is_winner or default_is_winner
         if check(cand):
+            record_lane_outcome(spec.name, True, elapsed)
             remember_lane(host, spec.name)
             return spec.name, cand
+        record_lane_outcome(spec.name, False, elapsed)
         fallback_last = (spec.name, cand)
     if fallback_last is not None:
         return fallback_last[0], fallback_last[1]
     return None, None
+
+
+run_ordered_lanes = run_cost_ordered_lanes
 
 
 def attach_cached_schema(url: str, result: dict[str, Any]) -> None:

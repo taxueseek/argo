@@ -25,7 +25,7 @@ argo/
 │   ├── route_policy.py   # 预算截断与保留策略（谁必须留下）
 │   ├── route_cache.py    # 路由决策缓存（存储层）
 │   ├── route_log.py      # 路由决策采样落本地日志（旁路，失败静默；「遥测」已正名为本地使用日志）
-│   ├── router_select.py  # 选源代数（SourceView → 硬门禁 → 效用 → 家族 MMR；默认影子）
+│   ├── router_select.py  # 选源代数（SourceView → 硬门禁 → 效用 → 家族 MMR；默认 on，路由会话内单次快照）
 │   ├── stop_control.py   # 停止/继续判据唯一决策表（搜索/研究/爬取共用原因词表）
 │   ├── tfidf_router.py   # TF-IDF 语义路由
 │   ├── engine_families.py # 能力族分类（25 族，MECE；以 FAMILY_LABELS 为准）
@@ -133,9 +133,11 @@ final        = 0.35·selection + 0.30·absorption + 0.15·freshness + 0.10·engi
 
 完整交叉验证：`python3 scripts/evidence.py --stdin --json`。
 
-## 选源代数（默认影子）
+## 选源代数（默认 on）
 
-`scripts/router_select.py` 把选源收成一次视图和一次排序：
+`scripts/router_select.py` 把选源收成一次视图和一次排序（`route_query` 用
+`selection_session` 建一次会话：`filter_candidates` 的准入过滤与收尾排序
+共用同一批 `SourceView`，配额/熔断/评分/环境状态每引擎只读一次）：
 
 1. `SourceView`：enabled、密钥、依赖、配额、熔断、隔离、语言、能力族、覆盖、成本、P75、自适应分与样本数；
 2. `gate_reason`：硬门禁按固定顺序返回第一个拒绝原因，词表与 `engine_states` 的 CLI 展示词共用；

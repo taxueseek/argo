@@ -21,14 +21,16 @@ if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
 import fetch_v3  # noqa: E402
+import fetch_lane_planner as _flp  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def isolated_identity(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetch_v3, "_IDENTITY_PATH",
-                        str(tmp_path / "identity.json"))
-    monkeypatch.setattr(fetch_v3, "_identity_mem", {})
-    monkeypatch.setattr(fetch_v3, "_identity_loaded", True)
+    """身份/车道记忆已统一到 fetch_lane_planner；隔离状态目录并重置进程内记忆。"""
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    _flp.reset_lane_memory()
+    yield
+    _flp.reset_lane_memory()
 
 
 def _resp(text, ctype="text/markdown; charset=utf-8", status=200, url=""):

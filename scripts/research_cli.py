@@ -16,7 +16,7 @@ def main() -> None:
     parser.add_argument("--depth", choices=["fast", "balanced", "deep"], default=None); parser.add_argument("--mode", choices=["fast", "auto", "deep", "budget", "social-sentiment"], default="auto")
     parser.add_argument("--budget", type=int, default=None, help="子查询工具调用上限"); parser.add_argument("--route-strategy", choices=["local_first", "cost_aware", "full"], default=None)
     parser.add_argument("--work-packages", default=None, help="工作包 JSON 文件路径或内联 JSON 数组；有则跳过扩词、按 depends_on 分阶段"); parser.add_argument("--broaden", action="store_true", help="第一轮来源不足 15 个时自动追加英文/学术方向补充搜索")
-    parser.add_argument("--adaptive-hop", action="store_true", help="从首轮高置信证据中激活桥接词并执行第 2 跳补充检索（零外部模型依赖）"); parser.add_argument("--platforms", type=str, default=None, help="社交平台，逗号分隔")
+    parser.add_argument("--adaptive-hop", action="store_true", default=None, help="从首轮高置信证据中激活桥接词并执行第 2 跳补充检索（默认自动：常规档且首轮稀疏时启用；ARGO_RESEARCH_AUTO_HOP=0 关闭）"); parser.add_argument("--platforms", type=str, default=None, help="社交平台，逗号分隔")
     parser.add_argument("--topic", type=str, default=None, help="选题类型。--topic help 列出全部"); parser.add_argument("--no-auto-topic", action="store_true"); parser.add_argument("--json", action="store_true")
     parser.add_argument("--pointer-only", action="store_true", help="将完整 dossier 落盘并仅向 stdout 返回极简指针 JSON（省主会话上下文）"); parser.add_argument("--straggler-grace", type=float, default=5.0, help="子查询达 75%% 法定人数后对滞后项的宽限秒数（默认 5.0，0 禁用）")
     parser.add_argument("--no-archive", action="store_true"); parser.add_argument("--archive-dir", type=str, default=None); parser.add_argument("--archive-tag", default=None); parser.add_argument("--archive-note", default=None)

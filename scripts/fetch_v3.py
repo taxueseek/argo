@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
 """fetch_v3.py — 抓取降级链（零外部依赖，纯 stdlib + 系统 Chrome）"""
 from __future__ import annotations
-import atexit
 import json
 import os
 import re
 import signal
 import sys
-import threading
-import time
 import traceback
 import urllib.parse
 import uuid
 from html.parser import HTMLParser
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -32,7 +28,6 @@ except ImportError:
         return raw.decode("utf-8", errors="replace")
 from clock_bridge import clock  # 统一时钟（测试=虚拟；生产=monotonic）
 import fetch_quality as _quality
-import argo_paths as _paths
 from net_proxy import open_url  # 出口调度唯一入口（issue #13 同类修复）
 from engine_env import env_flag, get_env  # env_flag 判开关；get_env 读密钥（os.environ 优先，env 文件热读保底）
 from fetch_cli_output import print_result
@@ -326,83 +321,23 @@ def _mobile_first_host(url: str) -> bool:
         if host == marker or host.endswith("." + marker):
             return True
     return False
-_IDENTITY_TTL = 86400
-_identity_lock = threading.Lock()
+def _identity_memory_enabled() -> bool:
+    """客户端身份/车道记忆开关：默认开启，ARGO_IDENTITY_MEMORY=0 关闭。"""
+    raw = str(get_env("ARGO_IDENTITY_MEMORY", "") or "").strip().lower()
+    return raw not in ("0", "false", "no", "off", "disable", "disabled")
 
-def _identity_path() -> str:
-    """身份记忆文件路径：模块属性（测试 monkeypatch 的真名）优先，否则按当前 env 解析。"""
-    patched = globals().get("_IDENTITY_PATH")
-    if patched is not None:
-        return patched
-    return os.environ.get("ARGO_IDENTITY_MEMORY", str(_paths.state_path("fetch-identity.json")))
-
-def __getattr__(name: str):
-    """`_IDENTITY_PATH` 每次访问按当前 ARGO_IDENTITY_MEMORY 解析（PEP 562）。"""
-    if name == "_IDENTITY_PATH":
-        return _identity_path()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-_identity_mem: dict[str, float] = {}
-_identity_loaded = False
-_identity_dirty = False
-_identity_last_flush = 0.0
-_IDENTITY_FLUSH_INTERVAL = 30.0
-_identity_atexit_registered = False
-
-def _identity_load_locked() -> None:
-    global _identity_loaded, _identity_mem
-    if _identity_loaded:
-        return
-    _identity_loaded = True
-    try:
-        raw = json.loads(Path(_identity_path()).read_text(encoding="utf-8")); now = time.time()
-        _identity_mem = {str(h): float(t) for h, t in raw.items() if isinstance(t, (int, float)) and float(t) > now}
-    except Exception:
-        _identity_mem = {}
-
-def _identity_flush() -> None:
-    global _identity_dirty, _identity_last_flush
-    with _identity_lock:
-        if not _identity_dirty:
-            return
-        snap, p = dict(_identity_mem), Path(_identity_path()); _identity_dirty, _identity_last_flush = False, time.monotonic()
-    try:
-        now = time.time()
-        with _paths.file_lock(p):
-            raw = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-            merged = {str(h): float(t) for h, t in raw.items() if isinstance(t, (int, float)) and float(t) > now} if isinstance(raw, dict) else {}
-            merged.update({h: exp for h, exp in snap.items() if exp > max(now, merged.get(h, 0.0))})
-            _paths.atomic_write_json(p, merged, indent=None)
-    except (*IO_BENIGN, ValueError):
-        pass
 
 def _identity_remember_mobile(host: str) -> None:
-    """记录「该 host 移动端身份成功过」；生产统一落盘到 fetch_lane_planner，测试 patch 路径时保持兼容。"""
-    global _identity_dirty, _identity_atexit_registered
-    if not host:
+    """记录该 host 移动端身份成功过（统一落盘到 fetch_lane_planner 车道记忆）。"""
+    if not host or not _identity_memory_enabled():
         return
     _lane_planner.remember_lane(host, "mobile")
-    with _identity_lock:
-        _identity_load_locked()
-        if len(_identity_mem) >= 512:
-            _identity_mem.pop(next(iter(_identity_mem)), None)
-        _identity_mem[host] = time.time() + _IDENTITY_TTL; _identity_dirty = True
-        if not _identity_atexit_registered:
-            atexit.register(_identity_flush); _identity_atexit_registered = True
-        need_flush = (
-            (globals().get("_IDENTITY_PATH") is not None or bool(os.environ.get("ARGO_IDENTITY_MEMORY")))
-            and (_identity_last_flush == 0.0 or (time.monotonic() - _identity_last_flush) >= _IDENTITY_FLUSH_INTERVAL)
-        )
-    if need_flush:
-        _identity_flush()
+
 
 def _identity_is_mobile(host: str) -> bool:
-    """该 host 近 24h/7d 内移动身份是否成功过（兼容 _identity_mem 与统一车道记忆）。"""
-    if not host:
+    """该 host 是否记忆过移动端成功车道（单一真源：fetch_lane_planner）。"""
+    if not host or not _identity_memory_enabled():
         return False
-    with _identity_lock:
-        _identity_load_locked()
-        if _identity_mem.get(host, 0) > time.time():
-            return True
     return _lane_planner.best_lane(host) == "mobile"
 
 def _mobile_http_fetch(url: str, max_chars: int = 8000,
@@ -906,13 +841,17 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled() and (_mobile_first_host(url) or _identity_is_mobile(host)))
         result = None; _is_clean_win = lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r); _is_cloud_win = lambda r: bool(r.get("success")) and len((r.get("content") or "").strip()) >= 100
         _lane_specs: dict[str, _lane_planner.LaneSpec] = {}
-        if not gated and _impersonate_enabled(): _lane_specs["tls_spoof"] = _lane_planner.LaneSpec("tls_spoof", 1, 0.05, lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)))
-        if not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host): _lane_specs["jina"] = _lane_planner.LaneSpec("jina", 1, 0.15, lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)))
+        # 声明式抓取车道注册表：新增车道只在此处登记 (name, tier, cost, fn)，排序与记忆统一由 fetch_lane_planner 负责。
+        if _mobile_branch_enabled() and not gated:
+            _lane_specs["mobile"] = _lane_planner.LaneSpec("mobile", 1, 0.10, lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_clean_win)
+        if not gated and _impersonate_enabled(): _lane_specs["tls_spoof"] = _lane_planner.LaneSpec("tls_spoof", 1, 0.05, lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_clean_win)
+        if not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host): _lane_specs["jina"] = _lane_planner.LaneSpec("jina", 1, 0.15, lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)), is_winner=_is_clean_win)
         if use_browser_fallback and not need_html and _tinyfish_enabled(): _lane_specs["tinyfish"] = _lane_planner.LaneSpec("tinyfish", 2, 0.80, lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), is_winner=_is_cloud_win)
         if use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host): _lane_specs["crawl4ai"] = _lane_planner.LaneSpec("crawl4ai", 2, 0.50, lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), min_budget_s=10.0, is_winner=_is_cloud_win)
         if use_browser_fallback: _lane_specs["browser"] = _lane_planner.LaneSpec("browser", 3, 1.00, lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0)), is_winner=lambda r: bool(r.get("success")))
         _tried_mem_lane = None
-        if not gated and not need_html: _tried_mem_lane, result = _lane_planner.try_remembered_lane(host, _lane_specs, budget_left=_budget_left, default_is_winner=_is_clean_win)
+        _mem_specs = {k: v for k, v in _lane_specs.items() if k != "mobile" or _identity_memory_enabled()}
+        if not gated and not need_html: _tried_mem_lane, result = _lane_planner.try_remembered_lane(host, _mem_specs, budget_left=_budget_left, default_is_winner=_is_clean_win)
         if result is None:
             if gated:
                 result = _mobile_http_fetch(url, max_chars, timeout)
@@ -926,12 +865,11 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 if md is not None:
                     md["md_variant"] = True; md["http_fallback"] = True; result = md
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):
-                l1_lanes: list[tuple[str, Any]] = []
-                if _mobile_branch_enabled() and not gated and result.get("fetch_method") != engine_states.FETCH_HTTP_MOBILE:
-                    l1_lanes.append(("mobile", lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout))))
-                for _lname in ("tls_spoof", "jina"):
-                    if _lname in _lane_specs and _lname != _tried_mem_lane:
-                        l1_lanes.append((_lname, _lane_specs[_lname].fn))
+                l1_lanes: list[tuple[str, Any]] = [
+                    (s.name, s.fn) for s in _lane_specs.values()
+                    if s.tier == 1 and s.name != _tried_mem_lane
+                    and not (s.name == "mobile" and result.get("fetch_method") == engine_states.FETCH_HTTP_MOBILE)
+                ]
                 win_lane, win_res, hit_stop = _lane_planner.race_hedged_lanes(
                     l1_lanes, is_winner=_is_clean_win,
                 )

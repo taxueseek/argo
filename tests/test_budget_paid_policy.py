@@ -309,3 +309,26 @@ def test_octen_prior_aligned_with_ab_evidence():
     """
     from source_selection import GENERAL_PRIORS, DEFAULT_PRIOR
     assert GENERAL_PRIORS["octen"] >= DEFAULT_PRIOR
+
+
+def test_hedge_auto_defers_when_budget_tight(monkeypatch):
+    """预算剩余不足 25% 时自动降位；显式 =0 可禁止自动降位。"""
+    import route_combo
+
+    monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
+    monkeypatch.delenv("ARGO_PAID_HEDGE_DEFER", raising=False)
+    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
+    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
+    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
+    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
+    monkeypatch.setattr(route_combo, "_breaker_blocked", lambda e: False)
+
+    monkeypatch.setattr(paid_policy, "_budget_tight", lambda engine="deepseek_search", threshold=0.25: True)
+    assert paid_policy.insert_hedge(
+        ["anysearch", "exa"], "english_tech", "auto", enabled={"tinyfish"}
+    ) == ["anysearch", "exa", "deepseek_search"]
+
+    monkeypatch.setenv("ARGO_PAID_HEDGE_DEFER", "0")
+    assert paid_policy.insert_hedge(
+        ["anysearch", "exa"], "english_tech", "auto", enabled={"tinyfish"}
+    ) == ["anysearch", "deepseek_search", "exa"]

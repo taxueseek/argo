@@ -2479,7 +2479,7 @@
     {
       "name": "route:R_ml_models",
       "status": "PASS",
-      "detail": "domain=ml_models eng=huggingface combo=['huggingface', 'github'] lang=zh",
+      "detail": "domain=ml_models eng=huggingface combo=['huggingface', 'ai_labs'] lang=zh",
       "meta": {
         "id": "R_ml_models",
         "q": "huggingface 预训练模型 开源模型",
@@ -2489,7 +2489,7 @@
         "engine": "huggingface",
         "combo": [
           "huggingface",
-          "github"
+          "ai_labs"
         ],
         "primary_lang": "zh"
       }
@@ -2918,7 +2918,7 @@
     {
       "name": "route:R_zhihu_content",
       "status": "PASS",
-      "detail": "domain=zhihu_content eng=zhihu combo=['zhihu', 'zhihu_global'] lang=zh",
+      "detail": "domain=zhihu_content eng=zhihu combo=['zhihu', 'zhihu_questions'] lang=zh",
       "meta": {
         "id": "R_zhihu_content",
         "q": "知乎 怎么看待 如何评价",
@@ -2928,7 +2928,7 @@
         "engine": "zhihu",
         "combo": [
           "zhihu",
-          "zhihu_global"
+          "zhihu_questions"
         ],
         "primary_lang": "zh"
       }

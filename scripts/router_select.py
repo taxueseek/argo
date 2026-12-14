@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
 import math
@@ -40,6 +41,100 @@ def _note_failed_read(layer: str) -> None:
     bucket = _FAILED_READS.get()
     if bucket is not None:
         bucket.add(layer)
+
+
+@dataclass
+class _SelectionSession:
+    """一次路由请求内的状态快照：同一引擎只读一次配额/熔断/评分/环境。
+
+    没有会话时（单测、诊断入口）仍逐次读取，行为与旧版一致；路由入口
+    `route_query` 用 `selection_session()` 建一个，`_get_engines_combo`
+    的过滤与收尾排序共用同一批视图，不再各读一遍。
+    """
+
+    specs: dict[str, dict[str, Any]] | None = None
+    quota_manager: Any = None
+    quota_loaded: bool = False
+    exhausted: set[str] = field(default_factory=set)
+    hard_down: set[str] = field(default_factory=set)
+    available: dict[tuple[str, str], bool] = field(default_factory=dict)
+    breakers: dict[str, tuple[bool, str]] = field(default_factory=dict)
+    scores: dict[tuple[str, str, str, str], tuple[float, int]] = field(default_factory=dict)
+    p75: dict[str, float | None] = field(default_factory=dict)
+    views: dict[tuple[str, str, str, str], SourceView] = field(default_factory=dict)
+    env_allowed: dict[str, bool] = field(default_factory=dict)
+    missing_env: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    deps: dict[str, tuple[bool, tuple[str, ...]]] = field(default_factory=dict)
+    families: dict[str, str] = field(default_factory=dict)
+    langs: dict[tuple[str, str], bool] = field(default_factory=dict)
+    costs: dict[str, float] = field(default_factory=dict)
+
+
+_ACTIVE_SESSION: contextvars.ContextVar[_SelectionSession | None] = contextvars.ContextVar(
+    "router_select_session", default=None
+)
+
+
+@contextlib.contextmanager
+def selection_session():
+    """为一次路由请求建立共享状态快照的作用域。"""
+    token = _ACTIVE_SESSION.set(_SelectionSession())
+    try:
+        yield _ACTIVE_SESSION.get()
+    finally:
+        _ACTIVE_SESSION.reset(token)
+
+
+def current_session() -> _SelectionSession | None:
+    return _ACTIVE_SESSION.get()
+
+
+def _specs_for_session(specs: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+    session = _ACTIVE_SESSION.get()
+    if specs is not None:
+        return specs
+    if session is not None and session.specs is not None:
+        return session.specs
+    loaded = _safe_specs(None)
+    if session is not None:
+        session.specs = loaded
+    return loaded
+
+
+def quota_state(manager: Any = None) -> tuple[set[str], set[str]]:
+    """批量读取 (远程耗尽, 硬降级)；同一路由会话内只真读一次。"""
+    session = _ACTIVE_SESSION.get()
+    if session is not None and session.quota_loaded:
+        return session.exhausted, session.hard_down
+    exhausted, hard_down = _quota_state(manager)
+    if session is not None:
+        session.exhausted = exhausted
+        session.hard_down = hard_down
+        session.quota_loaded = True
+        if manager is not None:
+            session.quota_manager = manager
+    return exhausted, hard_down
+
+
+def quota_available(engine: str, mode: str, manager: Any = None) -> bool:
+    """配额可用性（同一会话按引擎缓存）；无 manager 时沿用全局单例。"""
+    session = _ACTIVE_SESSION.get()
+    key = (engine, mode)
+    if session is not None and manager is None and session.quota_manager is not None:
+        manager = session.quota_manager
+    if session is not None and key in session.available:
+        return session.available[key]
+    try:
+        if manager is None:
+            from quota import get_quota_manager
+            manager = get_quota_manager()
+        ok = bool(manager.is_available(engine, mode=mode))
+    except Exception:
+        _note_failed_read("quota")
+        ok = True
+    if session is not None:
+        session.available[key] = ok
+    return ok
 
 
 # 硬门禁原因：前四个复用 CLI 展示词表（engine_states），其余是本层新增的拒绝原因。
@@ -159,57 +254,90 @@ def _safe_specs(specs: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, 
 
 
 def _missing_env(engine: str, spec: dict[str, Any]) -> tuple[str, ...]:
+    session = _ACTIVE_SESSION.get()
+    if session is not None and engine in session.missing_env:
+        return session.missing_env[engine]
     try:
         from engine_env import missing_env_for
 
-        return tuple(str(x) for x in (missing_env_for(engine, spec) or ()))
+        result = tuple(str(x) for x in (missing_env_for(engine, spec) or ()))
     except Exception:
         _note_failed_read("env")
-        return ()
+        result = ()
+    if session is not None:
+        session.missing_env[engine] = result
+    return result
 
 
 def _env_allowed(engine: str) -> bool:
+    session = _ACTIVE_SESSION.get()
+    if session is not None and engine in session.env_allowed:
+        return session.env_allowed[engine]
     try:
         from engine_env import is_engine_allowed_by_env
 
-        return bool(is_engine_allowed_by_env(engine))
+        result = bool(is_engine_allowed_by_env(engine))
     except Exception:
         _note_failed_read("env")
-        return True
+        result = True
+    if session is not None:
+        session.env_allowed[engine] = result
+    return result
 
 
-def _dep_status(spec: dict[str, Any]) -> tuple[bool, tuple[str, ...]]:
+def _dep_status(spec: dict[str, Any], engine: str = "") -> tuple[bool, tuple[str, ...]]:
     if not spec.get("requires"):
         return True, ()
+    session = _ACTIVE_SESSION.get()
+    if engine and session is not None and engine in session.deps:
+        return session.deps[engine]
     try:
         from engine_requires import requires_status
 
         status = requires_status(spec)
-        return bool(status.get("dep_ready", True)), tuple(str(x) for x in (status.get("missing_deps") or ()))
+        result = (bool(status.get("dep_ready", True)), tuple(str(x) for x in (status.get("missing_deps") or ())))
     except Exception:
         _note_failed_read("deps")
-        return True, ()
+        result = (True, ())
+    if engine and session is not None:
+        session.deps[engine] = result
+    return result
 
 
 def _breaker_status(engine: str) -> tuple[bool, str]:
+    session = _ACTIVE_SESSION.get()
+    if session is not None and engine in session.breakers:
+        return session.breakers[engine]
     try:
         from circuit_breaker import get_breaker
 
-        status = get_breaker().status(engine)
+        breaker = get_breaker()
+        status = breaker.status(engine)
         state = str(status.get("state") or engine_states.BREAKER_CLOSED)
-        routable = engine_states.is_breaker_routable(state) and int(status.get("cooldown_remain") or 0) <= 0
-        return routable, state
+        if hasattr(breaker, "is_dispatchable"):
+            # 只读判定（不推进 half-open 探测槽）：与 route_combo 的选源准入同口径。
+            routable = bool(breaker.is_dispatchable(engine))
+        elif state in (engine_states.BREAKER_OPEN, engine_states.BREAKER_DISABLED):
+            # 冷却到期即保留 half-open 探测资格；冷却中才剔除。
+            routable = int(status.get("cooldown_remain") or 0) <= 0
+        else:
+            routable = engine_states.is_breaker_routable(state) and int(status.get("cooldown_remain") or 0) <= 0
+        result = (routable, state)
     except Exception:
         _note_failed_read("breaker")
-        return True, engine_states.BREAKER_CLOSED
+        result = (True, engine_states.BREAKER_CLOSED)
+    if session is not None:
+        session.breakers[engine] = result
+    return result
 
 
-def _quota_state() -> tuple[set[str], set[str]]:
+def _quota_state(manager: Any = None) -> tuple[set[str], set[str]]:
     """返回 (远程耗尽集合, 硬降级集合)，一次读取供整批视图复用。"""
     try:
-        from quota import get_quota_manager
+        if manager is None:
+            from quota import get_quota_manager
 
-        manager = get_quota_manager()
+            manager = get_quota_manager()
         exhausted: set[str] = set()
         try:
             exhausted = set((manager.remote_exhausted_marks() or {}).keys())
@@ -230,35 +358,61 @@ def _quota_state() -> tuple[set[str], set[str]]:
 
 
 def _family(engine: str, spec: dict[str, Any]) -> str:
+    session = _ACTIVE_SESSION.get()
+    if session is not None and engine in session.families:
+        return session.families[engine]
     try:
         from engine_families import family_of
 
-        return str(family_of(engine, spec) or "web_general")
+        result = str(family_of(engine, spec) or "web_general")
     except Exception:
         _note_failed_read("family")
-        return str(spec.get("family") or "web_general")
+        result = str(spec.get("family") or "web_general")
+    if session is not None:
+        session.families[engine] = result
+    return result
 
 
 def _lang_allowed(engine: str, lang: str, spec: dict[str, Any]) -> bool:
     if not lang:
         return True
+    session = _ACTIVE_SESSION.get()
+    key = (engine, lang)
+    if session is not None and key in session.langs:
+        return session.langs[key]
     try:
         from engine_families import lang_allows
 
-        return bool(lang_allows(engine, lang, spec))
+        result = bool(lang_allows(engine, lang, spec))
     except Exception:
         _note_failed_read("lang")
-        return True
+        result = True
+    if session is not None:
+        session.langs[key] = result
+    return result
 
 
-def _cost_factor(engine: str) -> float:
-    try:
-        from config import get_cost_factor
+_COST_BY_TIER = {"free": 1.0, "low": 0.85, "api": 1.0, "paid": 0.6}
 
-        return float(get_cost_factor(engine))
-    except Exception:
-        _note_failed_read("cost")
-        return 1.0
+
+def _cost_factor(engine: str, spec: dict[str, Any] | None = None) -> float:
+    session = _ACTIVE_SESSION.get()
+    if session is not None and engine in session.costs:
+        return session.costs[engine]
+    tier = str((spec or {}).get("cost_tier") or "")
+    if tier in _COST_BY_TIER:
+        result = _COST_BY_TIER[tier]
+    else:
+        try:
+            from config import get_cost_factor
+
+            result = float(get_cost_factor(engine))
+        except Exception:
+            _note_failed_read("cost")
+            result = 1.0
+    if session is not None:
+        session.costs[engine] = result
+    return result
 
 
 def build_views(
@@ -303,6 +457,123 @@ def build_views(
     return views
 
 
+def _session_quota(manager: Any) -> tuple[set[str], set[str]]:
+    """按会话缓存 (远程耗尽, 硬降级)；兼容只实现部分方法的测试替身。"""
+    session = _ACTIVE_SESSION.get()
+    if session is not None and session.quota_loaded:
+        return session.exhausted, session.hard_down
+    if manager is None:
+        try:
+            from quota import get_quota_manager
+            manager = get_quota_manager()
+        except Exception:
+            _note_failed_read("quota")
+            return set(), set()
+    exhausted: set[str] = set()
+    marks = getattr(manager, "remote_exhausted_marks", None)
+    if callable(marks):
+        try:
+            exhausted = set((marks() or {}).keys())
+        except Exception:
+            _note_failed_read("quota")
+    hard: set[str] = set()
+    bulk = getattr(manager, "hard_down_engines", None)
+    if callable(bulk):
+        try:
+            hard = set(bulk() or ())
+        except Exception:
+            _note_failed_read("hard_down")
+    elif hasattr(manager, "is_hard_down"):
+        try:
+            hard = {e for e in (_specs_for_session(None) or {}) if manager.is_hard_down(e)}
+        except Exception:
+            _note_failed_read("hard_down")
+    if session is not None:
+        session.exhausted = exhausted
+        session.hard_down = hard
+        session.quota_loaded = True
+        session.quota_manager = manager
+    return exhausted, hard
+
+
+def _is_available(engine: str, mode: str, manager: Any) -> bool:
+    session = _ACTIVE_SESSION.get()
+    key = (engine, mode)
+    if session is not None and key in session.available:
+        return session.available[key]
+    if manager is None:
+        try:
+            from quota import get_quota_manager
+            manager = get_quota_manager()
+        except Exception:
+            return True
+    try:
+        ok = bool(manager.is_available(engine, mode=mode)) if hasattr(manager, "is_available") else True
+    except Exception:
+        ok = True
+    if session is not None:
+        session.available[key] = ok
+    return ok
+
+
+def filter_candidates(
+    candidates: Iterable[str],
+    *,
+    enabled: set[str],
+    mode: str = "auto",
+    lang: str = "",
+    domain: str = "general_search",
+    purpose: str = "daily",
+    quota_manager: Any = None,
+    specs: dict[str, dict[str, Any]] | None = None,
+    build_view_cache: bool = True,
+) -> list[str]:
+    """选源准入的唯一过滤入口：enabled → 配额 → 熔断，一步收口。
+
+    `_get_engines_combo` 过去把这三层各写一遍、之后 `final_order` 再读一遍
+    配额/熔断/自适应。现在同一路由会话里只构建一次 SourceView，过滤与
+    收尾排序共用。测试或诊断直接调用（无会话）时仍即时读取，结果等价。
+    """
+    names = list(dict.fromkeys(str(e) for e in (candidates or ()) if str(e)))
+    if not names:
+        return []
+    specs_map = _specs_for_session(specs)
+    exhausted, hard_down = _session_quota(quota_manager)
+    if build_view_cache:
+        views = build_views(names, specs=specs_map, enabled=enabled, mode=mode, lang=lang, domain=domain, purpose=purpose)
+        by_name = {v.engine: v for v in views}
+    else:
+        by_name = {}
+    out = [e for e in names if e in enabled]
+    if not out:
+        return []
+    alive = [e for e in out if e not in exhausted and e not in hard_down]
+    if alive:
+        out = alive
+    available: list[str] = []
+    for e in out:
+        view = by_name.get(e)
+        if quota_manager is None and view is not None:
+            ok = not (view.quota_exhausted or view.hard_down)
+        else:
+            ok = _is_available(e, mode, quota_manager)
+        if ok:
+            available.append(e)
+    if not available:
+        return []
+    usable: list[str] = []
+    for e in available:
+        view = by_name.get(e)
+        if view is not None:
+            routable = view.breaker_routable and not view.quarantined
+        else:
+            routable, _state = _breaker_status(e)
+            routable = bool(routable)
+        if routable:
+            usable.append(e)
+    return usable
+
+
 def _build_views(
     engines: Iterable[str],
     *,
@@ -316,7 +587,7 @@ def _build_views(
     score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None,
 ) -> list[SourceView]:
     """把引擎名单收成只读视图；顺序与输入一致，重复项保留一次。"""
-    specs_map = _safe_specs(specs)
+    specs_map = _specs_for_session(specs)
     names: list[str] = []
     seen: set[str] = set()
     for name in engines:
@@ -328,7 +599,15 @@ def _build_views(
     if not names:
         return []
     enabled_set = set(names) if enabled is None else set(enabled)
-    exhausted, hard_down = _quota_state()
+    session = _ACTIVE_SESSION.get()
+    if session is not None and session.quota_loaded:
+        exhausted, hard_down = session.exhausted, session.hard_down
+    else:
+        if session is not None and session.quota_manager is not None:
+            exhausted, hard_down = _quota_state(session.quota_manager)
+            session.exhausted, session.hard_down, session.quota_loaded = exhausted, hard_down, True
+        else:
+            exhausted, hard_down = quota_state()
     try:
         from source_lifecycle import quarantined_engines
 
@@ -337,33 +616,38 @@ def _build_views(
         _note_failed_read("quarantine")
         quarantined = set()
     views: list[SourceView] = []
+    view_session = _ACTIVE_SESSION.get()
     for engine in names:
+        vkey = (engine, mode, lang, domain, purpose)
+        if view_session is not None and vkey in view_session.views and prior_fn is None and score_fn is None:
+            cached_view = view_session.views[vkey]
+            if (engine in enabled_set) == cached_view.enabled:
+                views.append(cached_view)
+                continue
         spec = specs_map.get(engine) or {}
-        dep_ready, missing_deps = _dep_status(spec)
+        dep_ready, missing_deps = _dep_status(spec, engine)
         breaker_routable, _breaker_state = _breaker_status(engine)
         score, samples = 0.5, 0
         p75_ms: float | None = None
-        try:
-            from engine_state_view import snapshot_engine
-
-            snapshot = snapshot_engine(
-                engine,
-                enabled=enabled_set,
-                mode=mode,
-                domain=domain,
-                lang=lang,
-                purpose=purpose,
-                score_fn=score_fn,
-            )
-            score, samples, p75_ms = snapshot.score, snapshot.samples, snapshot.p75_ms
-        except Exception:
+        skey = (engine, domain, lang, purpose)
+        if session is not None and skey in session.scores:
+            score, samples = session.scores[skey]
+            p75_ms = session.p75.get(engine)
+        else:
             try:
-                from adaptive import get_learner
-
-                score, samples = get_learner().get_score_with_samples(engine, domain, lang, purpose)
+                if score_fn is not None:
+                    score, samples = score_fn(engine, domain, lang, purpose)
+                else:
+                    from adaptive import get_learner
+                    score, samples = get_learner().get_score_with_samples(engine, domain, lang, purpose)
+                from engine_state_view import latency_p75
+                p75_ms = latency_p75(engine)
             except Exception:
                 _note_failed_read("score")
                 score, samples = 0.5, 0
+            if session is not None:
+                session.scores[skey] = (float(score), int(samples or 0))
+                session.p75[engine] = p75_ms
         prior = 0.5
         if prior_fn is not None:
             try:
@@ -371,28 +655,29 @@ def _build_views(
             except Exception:
                 _note_failed_read("prior")
                 prior = 0.5
-        views.append(
-            SourceView(
-                engine=engine,
-                enabled=engine in enabled_set,
-                env_allowed=_env_allowed(engine),
-                missing_env=_missing_env(engine, spec),
-                missing_deps=(() if dep_ready else missing_deps),
-                quota_exhausted=engine in exhausted,
-                hard_down=engine in hard_down,
-                breaker_routable=breaker_routable,
-                quarantined=engine in quarantined,
-                explicit_only=bool(spec.get("explicit_only")),
-                family=_family(engine, spec),
-                lang_allowed=_lang_allowed(engine, lang, spec),
-                coverage=tuple(str(x) for x in (spec.get("coverage") or ())),
-                cost_factor=_cost_factor(engine),
-                prior=prior,
-                score=float(score),
-                samples=int(samples or 0),
-                p75_ms=p75_ms,
-            )
+        view = SourceView(
+            engine=engine,
+            enabled=engine in enabled_set,
+            env_allowed=_env_allowed(engine),
+            missing_env=_missing_env(engine, spec),
+            missing_deps=(() if dep_ready else missing_deps),
+            quota_exhausted=engine in exhausted,
+            hard_down=engine in hard_down,
+            breaker_routable=breaker_routable,
+            quarantined=engine in quarantined,
+            explicit_only=bool(spec.get("explicit_only")),
+            family=_family(engine, spec),
+            lang_allowed=_lang_allowed(engine, lang, spec),
+            coverage=tuple(str(x) for x in (spec.get("coverage") or ())),
+            cost_factor=_cost_factor(engine, spec),
+            prior=prior,
+            score=float(score),
+            samples=int(samples or 0),
+            p75_ms=p75_ms,
         )
+        if view_session is not None and prior_fn is None and score_fn is None:
+            view_session.views[vkey] = view
+        views.append(view)
     return views
 
 

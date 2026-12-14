@@ -406,6 +406,26 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
         "sources": sources, "disagreements": [], "gaps": gaps, "error": raw_err,
     }, track["id"])
 
+def _cite_bind_enabled(requested: bool, preset_key: str) -> bool:
+    """引用句绑定门禁：显式开启 > 环境开关 > 预设条件（industry/academic 自动开启）。
+
+    环境变量 ARGO_WIDE_CITE_BIND：``0`` 强制关闭，``1`` 强制开启，空/auto 按预设。
+    自动开启只降结论上限、不让 CLI 以非零退出（显式 --cite-bind 才作为硬门）。
+    """
+    if requested:
+        return True
+    try:
+        from engine_env import get_env
+        raw = str(get_env("ARGO_WIDE_CITE_BIND", "") or "").strip().lower()
+    except Exception:
+        raw = str(os.environ.get("ARGO_WIDE_CITE_BIND", "") or "").strip().lower()
+    if raw in ("0", "false", "no", "off", "disable", "disabled"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    return (preset_key or "").strip().lower() in ("industry", "academic")
+
+
 def run_wide_research(
     question: str,
     *,
@@ -432,11 +452,12 @@ def run_wide_research(
     preset_key = (preset or "").strip().lower()
     planned = normalize_tracks(tracks, max_tracks) if tracks else build_preset_tracks(preset_key or "general", q, min(max_tracks, 4))
     if len(planned) < 2: raise ValueError("wide_research run 至少需要 2 条有效轨道")
+    effective_cite_bind = _cite_bind_enabled(cite_bind, preset_key)
     no_cache = use_cache is False or os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes")
     in_pytest = use_cache is None and bool(os.environ.get("PYTEST_CURRENT_TEST"))
     ckey = None
     if not no_cache and not in_pytest and not run_dir and not write_report and not write_html and not pointer_only:
-        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(cite_bind)], ensure_ascii=False).encode("utf-8")).hexdigest()
+        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind)], ensure_ascii=False).encode("utf-8")).hexdigest()
     inflight_ev: threading.Event | None = None
     if ckey is not None:
         while True:
@@ -535,7 +556,7 @@ def run_wide_research(
                 block.append(f"- {f}" + (f" [{sk}]" if sk else ""))
             answer_blocks.append("\n".join(block))
         answer = "\n\n".join(answer_blocks)
-        cb = check_report("\n".join(p for p in (summary, answer) if p), sources) if cite_bind else None
+        cb = check_report("\n".join(p for p in (summary, answer) if p), sources) if effective_cite_bind else None
         extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset_key == "industry" else None
         gates = evaluate_gates(sources, ledger, caveats, unanswered, cb, independence, extra_warnings=extra_warnings)
         warnings = [*stage_warnings, *(w["detail"] for w in gates["warnings"])]
@@ -549,6 +570,7 @@ def run_wide_research(
             "executive_summary": summary, "conclusion_cap": gates["conclusion_cap"], "passed": gates["passed"],
             "stats": stats, "warnings": warnings, "quality_gate_results": gates,
             "report_path": report_path, "html_report_path": html_report_path,
+            "cite_bind_auto": bool(effective_cite_bind and not cite_bind),
         }
         if not (pointer_only and report_path):
             payload.update({"sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "source_independence": independence, "cite_bind": cb, "report": report_text})
@@ -579,7 +601,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"wide_research run: {exc}", file=sys.stderr); return 2
     print(dumps(payload))
     cb = payload.get("cite_bind")
-    return 1 if (isinstance(cb, dict) and cb.get("hard_failure")) else 0
+    # 自动引用绑定只降结论上限；显式 --cite-bind 才作为非零退出硬门。
+    return 1 if (bool(getattr(args, "cite_bind", False)) and isinstance(cb, dict) and cb.get("hard_failure")) else 0
 
 def cmd_followup(args: argparse.Namespace) -> int:
     tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)

@@ -152,6 +152,27 @@ def _restore_argo_env():
 
 
 @pytest.fixture(autouse=True)
+def _isolate_shared_cache():
+    """进程级 SearchCache 单例每用例复位（与 ARGO_STATE_DIR / conn_pool 同一理由）。
+
+    单例以 argo_paths.db_path() 为键缓存实例；某用例 patch `cache.SearchCache`
+    重定向临时库时，若此前用例已建过实例，get_shared_cache() 会返回旧实例，
+    导致写入落到会话库、断言读临时库恒为空（全量跑才红、单跑绿）。
+    """
+    try:
+        import cache as _cache_mod
+    except ImportError:
+        yield
+        return
+    def _drop():
+        with _cache_mod._SHARED_CACHE_LOCK:
+            _cache_mod._SHARED_CACHE = None
+    _drop()
+    yield
+    _drop()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_adaptive_and_breaker(tmp_path_factory, monkeypatch):
     """自适应成绩与熔断状态都是**跨用例共享的进程级/磁盘状态**。
 

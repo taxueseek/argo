@@ -68,10 +68,11 @@ def _dossier_cache_key(
             ).hexdigest()[:16]
         except Exception:
             return None
+    hop_key = "auto" if adaptive_hop is None else bool(adaptive_hop)
     raw = json.dumps([
         (query or "").strip().lower(), num_sub_queries, max_results, depth, mode,
         prof_key, budget, route_strategy or "", wp_sig,
-        bool(broaden), bool(cross_lingual_trace), bool(adaptive_hop),
+        bool(broaden), bool(cross_lingual_trace), hop_key,
     ], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 _ACADEMIC_QUERY_RE = re.compile(
@@ -572,6 +573,22 @@ def _attach_evidence_loop(report: dict[str, Any], collection: dict[str, Any]) ->
             "研究证据门控跳过: %s（fetch_required/pending_fetch 本次不可用）",
             type(e).__name__)
 
+def _auto_hop_wanted(collection: dict[str, Any], mode: str, depth: str) -> bool:
+    """未显式指定 adaptive_hop 时的自动判据：常规档且首轮证据稀疏/有失败子查询。"""
+    raw = os.environ.get("ARGO_RESEARCH_AUTO_HOP", "").strip().lower()
+    if raw in ("0", "false", "no", "off", "disable", "disabled"):
+        return False
+    if str(mode or "").lower() in ("fast", "budget") or str(depth or "").lower() == "fast":
+        return False
+    merged = collection.get("merged_results") or []
+    if not merged:
+        return False
+    subs = collection.get("sub_results") or []
+    sparse = len(merged) < 3 or any(len(sr.get("results") or []) < 2 for sr in subs)
+    failed = any(not (sr.get("results") or []) and sr.get("error") for sr in subs)
+    return bool(sparse or failed)
+
+
 def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
                   timeout: int = 15, depth: str = "balanced",
                   mode: str = "auto",
@@ -583,7 +600,7 @@ def deep_research(query: str, num_sub_queries: int = 4, max_results: int = 5,
                   broaden: bool = False,
                   cross_lingual_trace: bool = False,
                   straggler_grace_s: float = 5.0,
-                  adaptive_hop: bool = False,
+                  adaptive_hop: bool | None = None,
                   use_cache: bool | None = None) -> dict[str, Any]:
     """执行取证。有工作包则按依赖分阶段；否则扩词检索。产出 dossier。"""
     ckey = None if allow_recompute else _dossier_cache_key(
@@ -638,7 +655,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
                         broaden: bool = False,
                         cross_lingual_trace: bool = False,
                         straggler_grace_s: float = 5.0,
-                        adaptive_hop: bool = False) -> dict[str, Any]:
+                        adaptive_hop: bool | None = None) -> dict[str, Any]:
     """deep_research 内部实现（由 L1 缓存与单飞去重包裹）。"""
     import time as _time
     _deadline = _time.time() + timeout * 3; original_query = query; engines_priority = list((profile or {}).get("engines_priority") or []); vertical_engines = list((profile or {}).get("vertical_engines") or [])
@@ -694,6 +711,9 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             route_strategy=route_strategy,
             straggler_grace_s=straggler_grace_s,
         )
+    hop_auto = adaptive_hop is None
+    if hop_auto:
+        adaptive_hop = _auto_hop_wanted(collection, mode, depth)
     bridge_hop_info: dict[str, Any] | None = None
     if adaptive_hop and not packages and _time.time() < _deadline and collection.get("merged_results"):
         existing_qs = {sq["query"] for sq in sub_queries}
@@ -738,6 +758,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             _backfill_collection_counts(collection, hop_collection, total_before_cap)
         bridge_hop_info = {
             "enabled": True,
+            "auto": hop_auto,
             "triggered": bool(bridge_subs),
             "bridge_terms": bridge_terms,
             "sub_queries_added": [sq["query"] for sq in bridge_subs],
