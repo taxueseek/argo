@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "version": 1,
   "host": "deepseek-harness",
-  "supportedVersions": ["0.2.2-rc.1", "0.2.2-rc.2", "0.2.2-rc.5", "0.2.3", "0.3.0-rc.1"],
+  "supportedVersions": ["0.2.2-rc.1", "0.2.2-rc.2", "0.2.2-rc.5", "0.2.3", "0.3.0-rc.1", "0.3.0-rc.2"],
   "slots": [
     {"name": "main", "kind": "keyed", "option": "key", "owner": "@deepseek-ai/dsh-client-ui"},
     {"name": "shell.overlay", "kind": "list", "option": "id", "owner": "@deepseek-ai/dsh-client-ui-layout"},

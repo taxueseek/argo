@@ -1,5 +1,3 @@
-import { CSS, renderMarkdown } from '/argo/workbench-md.js'
-import { createIntelWorkbenchView } from '/argo/workbench-intel.js'
 const STATE_KEY = 'argo-workbench:state.v1'
 const CONFIG_NS = 'wide-research'
 const REFRESH_TIME_OPTIONS = ['07:00', '08:00', '08:30', '09:00', '12:00', '18:00', '20:00', '22:00']
@@ -68,9 +66,24 @@ const TOPIC_CARDS = [
 ]
 const pickSample = (samples) => samples[Math.floor(Math.random() * samples.length)]
 const ALL_MODES = [...CORE_MODES, ...TOPIC_CARDS]
+let mdModule = null; let mdPromise = null
+let intelViewFactory = null; let intelPromise = null
 function injectStyle() {
-  if (typeof document === 'undefined') return; if (document.getElementById('argo-wb-style')) return; const el = document.createElement('style'); el.id = 'argo-wb-style'
-  el.textContent = CSS; document.head.appendChild(el)
+  if (typeof document === 'undefined' || !mdModule) return; if (document.getElementById('argo-wb-style')) return; const el = document.createElement('style'); el.id = 'argo-wb-style'
+  el.textContent = mdModule.CSS; document.head.appendChild(el)
+}
+function loadMdModule() {
+  if (mdModule) { injectStyle(); return Promise.resolve(mdModule) }
+  if (!mdPromise) mdPromise = import('/argo/workbench-md.js').then((mod) => { mdModule = mod; injectStyle(); return mod }).catch((err) => { mdPromise = null; throw err })
+  return mdPromise
+}
+function loadIntelViewFactory(react) {
+  if (intelViewFactory) return Promise.resolve(intelViewFactory)
+  if (!intelPromise) intelPromise = import('/argo/workbench-intel.js').then((mod) => { intelViewFactory = mod.createIntelWorkbenchView(react); return intelViewFactory }).catch((err) => { intelPromise = null; throw err })
+  return intelPromise
+}
+function renderMarkdownLazy(h, markdown, cards, onCite) {
+  return mdModule && typeof mdModule.renderMarkdown === 'function' ? mdModule.renderMarkdown(h, markdown, cards, onCite) : markdown
 }
 function readStorage(key, fallback) {
   try {
@@ -106,9 +119,20 @@ function formatTime(iso) {
   } catch { return iso }
 }
 export function mountArgoWorkbench(ctx, react) {
-  injectStyle(); const h = react.createElement
+  const h = react.createElement
   const { useState, useEffect, useRef } = react
-  const IntelWorkbenchView = createIntelWorkbenchView(react)
+  // 侧栏/划词槽位在此同步注册；md 与 intel 只做按需动态导入，不再阻塞入口模块链
+  void loadMdModule().catch(() => {})
+  function LazyIntelView(props) {
+    const [View, setView] = useState(null)
+    useEffect(() => {
+      let alive = true
+      loadIntelViewFactory(react).then((factory) => { if (alive) setView(() => factory) }).catch(() => {})
+      return () => { alive = false }
+    }, [])
+    if (!View) return h('div', { className: 'aw-root' }, h('div', { style: { padding: '24px', color: 'var(--aw-text-3)', fontSize: '13px' } }, props.lang === 'en' ? 'Loading Intelligence Hub…' : '正在加载情报追踪…'))
+    return h(View, props)
+  }
   let pendingExternal = null; const listeners = new Set()
   const requestSearch = (query, mode = 'general') => {
     const clean = String(query || '').trim(); if (!clean) return false
@@ -122,8 +146,15 @@ export function mountArgoWorkbench(ctx, react) {
   function WorkbenchApp(slotProps = {}) {
     const { SessionProvider, renderSlot } = slotProps
     const [initialSaved] = useState(() => readStorage(STATE_KEY, null)); const [pillOn, setPillOn] = useState(() => readSwitch(ctx, 'selectionPill', true))
+    const [mdReady, setMdReady] = useState(() => Boolean(mdModule))
     useEffect(() => {
       const form = configForm(ctx); if (!form || typeof form.subscribe !== 'function') return undefined; return form.subscribe(() => setPillOn(readSwitch(ctx, 'selectionPill', true)))
+    }, [])
+    useEffect(() => {
+      if (mdModule) { setMdReady(true); return undefined }
+      let alive = true
+      loadMdModule().then(() => { if (alive) setMdReady(true) }).catch(() => {})
+      return () => { alive = false }
     }, [])
     const [lang, setLang] = useState(resolveLang); const [view, setView] = useState('home'); const [input, setInput] = useState(''); const [activeQuery, setActiveQuery] = useState(() => initialSaved?.query || '')
     const [mode, setMode] = useState('general'); const [topicSamples, setTopicSamples] = useState(() => Object.fromEntries(TOPIC_CARDS.map(t => [t.id, pickSample(t.samples)])))
@@ -488,7 +519,7 @@ export function mountArgoWorkbench(ctx, react) {
               }, watchBusyId === w.id ? '执行中…' : '立即执行'),
               h('button', { type: 'button', className: 'aw-filter', onClick: () => deleteWatch(w.id) }, '删除')))))
     if (view === 'intel') {
-      return h(IntelWorkbenchView, {
+      return h(LazyIntelView, {
         lang,
         onBack: () => setView(activeQuery && cards.length > 0 ? 'result' : 'home'),
         onOpenNativeSession: (payload) => {
@@ -750,7 +781,7 @@ export function mountArgoWorkbench(ctx, react) {
                 ...turns.map((turn, idx) => h('div', { key: idx, className: 'aw-turn' },
                   turn.role === 'user'
                     ? h('div', { className: 'aw-turn-q' }, turn.text)
-                    : h('div', { className: 'aw-md' }, renderMarkdown(h, turn.text, cards, scrollToCard)))),
+                    : h('div', { className: 'aw-md' }, mdReady ? renderMarkdownLazy(h, turn.text, cards, scrollToCard) : turn.text))),
                 !loading && cards.length > 0 ? h('form', { key: 'followup', className: 'aw-followup', onSubmit: handleFollowup },
                   h('input', {
                     value: followup,

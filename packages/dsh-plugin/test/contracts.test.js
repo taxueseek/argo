@@ -133,13 +133,21 @@ test('客户端 import 的模块路径与 Host 实际挂的路由同源', () => 
     [...readFileSync(join(DSH_DIR, 'workbench.js'), 'utf8')
       .matchAll(/path === ['"](\/argo\/[\w.-]+)['"]/g)].map((m) => m[1]),
   )
-  const imported = [
-    ...readFileSync(join(DSH_DIR, 'client.js'), 'utf8').matchAll(/import\(\s*['"](\/argo\/[\w.-]+)['"]/g),
-    ...readFileSync(join(DSH_DIR, 'workbench-client.js'), 'utf8').matchAll(/from\s+['"](\/argo\/[\w.-]+)['"]/g),
-  ].map((m) => m[1])
+  const imported = []
+  for (const file of clientFiles()) {
+    const text = readFileSync(file, 'utf8')
+    for (const m of text.matchAll(/(?:from\s+|import\(\s*)['"](\/argo\/[\w.-]+)['"]/g)) imported.push(m[1])
+  }
 
   const unserved = imported.filter((path) => !served.has(path))
   assert.deepEqual(unserved, [], `客户端要加载的模块没有对应路由，加载失败会被吞掉：\n  ${unserved.join('\n  ')}`)
+})
+
+test('工作台入口不静态导入 md/intel，侧栏注册不被附属模块链阻塞', () => {
+  const wb = readFileSync(join(DSH_DIR, 'workbench-client.js'), 'utf8')
+  assert.doesNotMatch(wb, /^import\s.+\bfrom\s+['"][^'"]+['"]/m, 'workbench-client.js 顶层不得有静态导入：侧栏/划词注册必须先于 md 与 intel 视图送达')
+  assert.match(wb, /import\(\s*['"]\/argo\/workbench-md\.js['"]\s*\)/, 'markdown 与样式应改为按需动态导入')
+  assert.match(wb, /import\(\s*['"]\/argo\/workbench-intel\.js['"]\s*\)/, '情报追踪视图应改为按需动态导入')
 })
 
 test('热点刷新默认时刻在服务端与客户端只允许一个值', () => {
