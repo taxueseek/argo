@@ -49,11 +49,14 @@ argo mcp inject --all           # 注入所有已安装客户端（原子写 + �
 argo mcp inject --cursor        # 注入指定客户端（支持逗号分隔）
 argo mcp undo --all             # 还原（精确移除 entry 或从备份回滚）
 argo mcp inject --all --dry-run # 只预览不写
+argo mcp inject --client claude-code --cua  # 注入 DSH 自动电脑操作 MCP（dsh_cua）
+argo mcp status --cua           # 查看 dsh_cua 配置状态
+argo mcp undo --client claude-code --cua    # 精确移除 dsh_cua
 ```
 
 跨客户端单一真源：所有注入客户端统一共用 `~/.config/argo/env`（`ARGO_ENV_FILE` 可覆盖），无需在各个客户端重复配置环境变量；底层支持文件指纹感知，配置修改免重启即时热生效。安全可逆：写入前备份到 `~/.argo/mcp-backup/`（带时间戳），atomic_write（同目录 temp+rename），含密钥配置 0600 权限；TOML 走行级 append section 不破坏手写注释。支持 Claude Code / Cursor / Windsurf / Codex / OpenCode / Cline / WorkBuddy 等。
 
-细节见 `docs/MCP_SETUP.md`。
+CUA（自动电脑操作）协同见 `references/cua.md`：DSH 内置 CUA 在插件页开启；外部客户端用 `argo mcp --cua` 接 `dsh --profile cua-mcp`。细节见 `docs/MCP_SETUP.md`。
 
 ## DeepSeek Harness 插件接入
 
@@ -75,6 +78,17 @@ argo 的 `deepseek_search` 引擎（默认开启，按次计费 5 元/千次成�
 - 安全：key 值只经内存进 argo 子进程 env，不读 key 文件、不落盘、不打日志
 - 无 credentials 服务的旧宿主静默跳过，argo 侧该引擎按缺 key 停用
 - 取用方式：`argo_search` 的 `engine` 参数显式指定 `deepseek_search`（新闻时事类查询优先，结果带 authority 权威分级 / rerank_score / 发布时间）；自动路由不含它，日常查询不烧额度
+
+### 新宿主 / 新模型适配清单（自明、可批量）
+
+每次 DSH 或模型版本更新，按这道清单一次跑完（全部有机械门禁或命令，不靠记忆）：
+
+1. `dsh --version` 与 `packages/dsh-plugin/package.json` 的 `engines.dsh` / `dsh.compatibility.dsh` / `dshReleases` 对齐；插件 README 对照表补一行。
+2. `dsh --profile web --dump-config` 能展开 `@taxueseek/argo-dsh` 行；`dsh web` 启动日志无 `[argo-dsh]` 警告。
+3. 工具契约：原生工具与 `wide_research` 保留 `isConcurrencySafe`（并行工具调用）与 `host: 'independent'`（远程执行主机 / PTC 可调用）。
+4. 面板开关：`specs.js` 的 `ARGO_ENV_SPECS`、`client.js` 的 `ENGINE_TOGGLES`、`switches.md` 与 6 份 README 计数同步。
+5. CUA：DSH 内置自动电脑操作开关与系统权限由用户授予；外部客户端 `argo mcp --cua` 可逆注入。
+6. 验证：`node --test packages/dsh-plugin/test/*.test.js`、`pytest tests/test_dsh_plugin_env_gate.py tests/test_mcp_setup.py tests/test_mcp_transport_guard.py tests/test_context_budget.py`、`bash scripts/pre-commit`。
 
 ## 配额与引擎
 

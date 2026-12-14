@@ -527,19 +527,44 @@ export async function nativeViaMcpPool(config, kind, argsObj, timeoutMs, signal)
   return JSON.stringify(result ?? {})
 }
 const CORE_MCP_TOOLS = new Set(['argo_search', 'argo_fetch', 'argo_research', 'argo_screenshot'])
+export function argoEnvValue(config, name) {
+  const raw = config?.argoEnv
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (typeof entry !== 'string') continue
+      const eq = entry.indexOf('='); if (eq <= 0) continue
+      if (entry.slice(0, eq).trim() === name) return entry.slice(eq + 1).trim()
+    }
+    return undefined
+  }
+  if (raw && typeof raw === 'object' && typeof raw[name] === 'string') return raw[name].trim()
+  return undefined
+}
+export function mcpToolExposed(config, kind) {
+  if (CORE_MCP_TOOLS.has(kind)) return true
+  const raw = String(argoEnvValue(config, 'ARGO_MCP_TOOLS') ?? process.env.ARGO_MCP_TOOLS ?? '').trim().toLowerCase()
+  if (raw === 'all' || raw === '*') return true
+  if (raw === '' || raw === 'core' || raw === 'default') return false
+  const short = kind.startsWith('argo_') ? kind.slice(5) : kind
+  return raw.split(',').some((part) => {
+    const name = part.trim(); if (name === '') return false
+    return name === kind || name === short || name === `argo_${short}`
+  })
+}
 export function makeNativeTool(config, kind, deps = {}) {
   const spec = NATIVE_TOOL_SPECS[kind]
   if (!spec) {
     throw new Error(`argo-dsh: unknown native tool "${kind}" (known: ${Object.keys(NATIVE_TOOL_SPECS).join(', ')})`)
   }
   const spawnRun = deps.run ?? runNativeCall; const mcpCall = deps.mcpCall ?? nativeViaMcpPool; const forceSpawn = deps.run !== undefined && deps.mcpCall === undefined
-  const allowMcpFirst = deps.mcpCall !== undefined || CORE_MCP_TOOLS.has(kind) || String(config?.argoEnv?.ARGO_MCP_TOOLS ?? process.env.ARGO_MCP_TOOLS ?? '').trim().toLowerCase() === 'all'
+  const allowMcpFirst = deps.mcpCall !== undefined || mcpToolExposed(config, kind)
   const currentTimeout = () => { const value = Number(config.nativeTimeoutMs); return Number.isFinite(value) && value > 0 ? value : DEFAULTS.nativeTimeoutMs }
   const currentMaxChars = () => { const value = Number(config.nativeMaxChars); return Number.isFinite(value) && value > 0 ? value : DEFAULTS.nativeMaxChars }
   return {
     name: kind,
     description: spec.description,
     parameters: spec.parameters,
+    host: 'independent',
     isConcurrencySafe: () => true,
     output: {
       schema: { type: 'object' },

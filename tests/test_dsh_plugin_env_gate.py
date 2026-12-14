@@ -121,3 +121,33 @@ def test_five_language_readmes_switch_count_matches_code():
                     drift.append(f"{rel}: 写 {val}，实际 ARGO_ENV_SPECS={count}（/{pat}/）")
         assert matched > 0, f"{rel} 缺少行为开关计数锚点，请核对"
     assert not drift, "5 语 README 行为开关计数与 ARGO_ENV_SPECS 不一致：\n  " + "\n  ".join(drift)
+
+
+def test_dsh_compat_metadata_covers_listed_releases():
+    """DSH 运行时契约：engines.dsh 与 compatibility 同源，覆盖所有登记 release。"""
+    import json
+    pkg = json.loads((ROOT / "packages" / "dsh-plugin" / "package.json").read_text(encoding="utf-8"))
+    compat = pkg["dsh"]["compatibility"]
+    range_str = compat["dsh"]
+    releases = compat["dshReleases"]
+    assert pkg["engines"].get("dsh") == range_str, "engines.dsh 必须与 dsh.compatibility.dsh 一致（DSH 0.3 运行时只认 engines.dsh/peer）"
+    assert releases.get("0.3.0-rc.2") == "compatible", "最新验证版本 0.3.0-rc.2 未登记"
+    tokens = [tok.strip() for tok in range_str.split("||") if tok.strip()]
+    for rel in releases:
+        base = rel.split("-")[0]
+        short = ".".join(base.split(".")[:2])
+        assert any(tok.startswith("^" + base) or tok.startswith("^" + short) for tok in tokens), (
+            f"dshReleases 登记了 {rel}，但 compatibility 范围没有覆盖它: {range_str}"
+        )
+    readme = (ROOT / "packages" / "dsh-plugin" / "README.md").read_text(encoding="utf-8")
+    assert "0.3.0-rc.2" in readme, "插件 README 兼容对照表未登记 0.3.0-rc.2"
+
+
+def test_allowlist_exposes_mcp_tools_and_host_contract():
+    """ARGO_MCP_TOOLS 进白名单；工具声明 host=independent + isConcurrencySafe。"""
+    assert "ARGO_MCP_TOOLS" in _plugin_allowlist(), "ARGO_MCP_TOOLS 未进面板白名单（profile 配置会被忽略并告警）"
+    runner = (ROOT / "packages" / "dsh-plugin" / "dsh" / "runner.js").read_text(encoding="utf-8")
+    wide = (ROOT / "packages" / "dsh-plugin" / "dsh" / "wide-research.js").read_text(encoding="utf-8")
+    for name, src in (("runner.js", runner), ("wide-research.js", wide)):
+        assert "host: 'independent'" in src, f"{name} 缺 host: 'independent'（PTC/远程执行主机会报 HOST_UNSUPPORTED）"
+        assert "isConcurrencySafe" in src, f"{name} 缺 isConcurrencySafe（并行工具调用会被串行化）"

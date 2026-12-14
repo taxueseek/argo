@@ -189,5 +189,40 @@ class TestReloadDrainsInflight:
         assert reload_saw_finished == [True], "self_exec 在途 tools/call 未排空即被调用"
 
 
+class TestParallelToolCalls:
+    """并行工具调用（DeepSeek-V4.1-Flash-1214 默认行为）：并发 tools/call 响应不串线、不抛错。"""
+
+    def test_concurrent_tools_call_matches_requests(self, monkeypatch):
+        import concurrent.futures
+
+        monkeypatch.setenv("ARGO_MCP_TOOLS", "all")
+        sample = json.dumps({"results": [
+            {"title": "Python docs", "url": "https://docs.python.org",
+             "snippet": "Official Python documentation", "source": "wikipedia", "score": 0.9},
+            {"title": "Some blog", "url": "https://random-blog.com/python",
+             "snippet": "Python tutorial", "source": "byted", "score": 0.6},
+        ]})
+
+        def call(i):
+            if i % 2 == 0:
+                return mcp_transport.handle_rpc("tools/call", {
+                    "name": "argo_evidence",
+                    "arguments": {"query": f"q-{i}", "results_json": sample},
+                })
+            return mcp_transport.handle_rpc("tools/call", {
+                "name": "argo_clarify",
+                "arguments": {"query": f"Python 吞苹果 兼容吗 {i}"},
+            })
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            outs = list(pool.map(call, range(16)))
+        assert len(outs) == 16
+        for i, resp in enumerate(outs):
+            assert isinstance(resp, dict) and "content" in resp, f"第 {i} 路返回异常: {resp!r}"
+            text = resp["content"][0]["text"]
+            if i % 2 == 1:
+                assert f"Python 吞苹果 兼容吗 {i}" in text, "并发响应串线：clarify 结果不属于本请求"
+
+
 if __name__ == "__main__":
     import unittest  # noqa: F401  — pytest 收集，保留 main 以便单独直跑

@@ -46,6 +46,10 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 
 日常一问用 `argo_search`；单代理取证用 `argo_research`；多视角对比、要引用账本用 `wide_research`。worker 默认只能调 argo 取证工具，不会再调 `argo_research`（硬保护，用户层放行也无效）。
 
+### CUA（自动电脑操作）协同
+
+模型侧的桌面操作由 DSH 内置「自动电脑操作」提供（DSH 0.3.0-rc.2+，默认关闭，在「插件 → 内置插件配置」开启并授予系统权限）；本插件不重复实现桌面控制，只提供检索与核验工具。同一条任务里两者可并行调用（原生工具声明 `host: 'independent'` 与 `isConcurrencySafe`）。其他 MCP 客户端（Claude Code、Cursor、OpenCode 等）可用 `argo mcp inject --client <id> --cua` 一键接入 `dsh_cua`（`DSH_CUA_CONSENT` 默认 `elicit`），详见仓内 `references/cua.md`。
+
 ## 设置界面
 
 插件自带浏览器端设置页，两个入口：
@@ -57,7 +61,7 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 
 - **接入**：`web_search` / `web_fetch` seam 开关；引擎入口命令与参数（npx 或本机 `mcp_server.py`）；搜索/抓取超时、正文上限、连接空闲回收、并发连接数
 - **工具**：18 个原生一等工具的勾选（即 MCP 全量 19 个剔除长耗时编排 `argo_research`，默认只开 `argo_search` / `argo_fetch`）；单次调用超时与返回文本上限
-- **引擎**：argo 本体的行为开关（原环境变量，curated 白名单 40 个，分九组：Grok / 缓存与排序 / 抓取层 / 语义与自适应 / 引擎启停 / 网络出口 / 本机检索 / **额度与预算** / 其他）。「缓存与排序」组第一项是**测试模式（关闭结果缓存）**，默认关、日常结果缓存 1 小时；只有改进 Skill/插件、需要实时结果时才打开。「额度与预算」组把免费与付费源放在同一套 QuotaManager 下：金额计费的源设月度预算（DeepSeek 元 / Exa 美元），按次数限额的源设日/月次数上限（AnySearch / 知乎按日，元宝默认 2000/月、Tavily 按月）；博查按量付费，不设固定次数上限，由服务商侧结算。额度或预算用尽后该源自动跳过并回落免费源。开关类即时生效，数字 / 文本 / 名单类分组保存；未配置行显示 argo 默认态并标注「默认」。授权类开关（可复算执行、内网 URL）刻意不进面板
+- **引擎**：argo 本体的行为开关（原环境变量，curated 白名单 41 个，分九组：Grok / 缓存与排序 / 抓取层 / 语义与自适应 / 引擎启停 / 网络出口 / 本机检索 / **额度与预算** / 其他）。「缓存与排序」组第一项是**测试模式（关闭结果缓存）**，默认关、日常结果缓存 1 小时；只有改进 Skill/插件、需要实时结果时才打开。「额度与预算」组把免费与付费源放在同一套 QuotaManager 下：金额计费的源设月度预算（DeepSeek 元 / Exa 美元），按次数限额的源设日/月次数上限（AnySearch / 知乎按日，元宝默认 2000/月、Tavily 按月）；博查按量付费，不设固定次数上限，由服务商侧结算。额度或预算用尽后该源自动跳过并回落免费源。开关类即时生效，数字 / 文本 / 名单类分组保存；未配置行显示 argo 默认态并标注「默认」。授权类开关（可复算执行、内网 URL）刻意不进面板
 - **密钥**：常用引擎 key 的填写、更新、清除；显示「已配置 / 未配置 + 来源层（凭证库 / 启动环境 / .env）+ 只读态」，明文不回显；每行可勾选「转发」，等价于把引用名加进 `keyRefs`
 - **研究**：worker / 轨道 / 每轨信源 / token 上限与报告落盘目录
 - **高级**：界面开关（划词浮层、侧栏「Argo 搜索」图标）与「打开搜索工作台」按钮、worker 工具 allow / deny 名单、凭证转发名单
@@ -100,7 +104,7 @@ argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，
 - 安全：插件不读 key 文件、不落盘、不打日志；key 值只经内存进入 argo 子进程 env，任何输出与错误信息都不含它
 - 旧宿主无 credentials 服务时静默跳过：argo 侧该引擎按缺 key 停用，其余源不受影响
 - `keyRefs: []` 可整体关闭转发；后续要转发别的宿主凭证（如 `ARGO_EXA_API_KEY`），把引用名加进数组即可，entry 必须是 POSIX 标识符（apply 期 loud fail）
-- `argoEnv`（设置页「引擎」分区写入）：argo 行为开关，一行一个 `KEY=VALUE`，名字限 curated 白名单（specs.js 的 `ARGO_ENV_SPECS`，40 个；白名单外 apply 期 loud fail，防拼错静默失效）；授权位与路径 / 状态类变量刻意不收。与 `keyRefs` 的分工：`keyRefs` 管密钥（凭证库），`argoEnv` 管行为开关（插件配置），两者都不落明文
+- `argoEnv`（设置页「引擎」分区写入）：argo 行为开关，一行一个 `KEY=VALUE`，名字限 curated 白名单（specs.js 的 `ARGO_ENV_SPECS`，41 个；白名单外告警跳过，格式损坏 apply 期 loud fail）；授权位与路径 / 状态类变量刻意不收。与 `keyRefs` 的分工：`keyRefs` 管密钥（凭证库），`argoEnv` 管行为开关（插件配置），两者都不落明文
 
 ## 依赖
 
@@ -111,13 +115,14 @@ argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，
 
 ## Compatibility（DSH Harness 版本对照）
 
-本机 `dsh --version` 与插件 `package.json` 的 `dsh.compatibility` 是版本真源；下表只保留历史验证记录，不声明「当前」版本。
+本机 `dsh --version` 与插件 `package.json` 的 `engines.dsh` / `dsh.compatibility` 是版本真源；下表只保留历史验证记录，不声明「当前」版本。
 
 | argo-dsh | DSH Harness | 说明 |
 |----------|-------------|------|
-| 2.16.0（当前） | 0.2.2-rc.5（本机运行中） | 新增路由感知 `web_search` 装饰器（未 pin `searchProvider` 时 DeepSeek 路由透传官方免费搜索，其余路由自动转交 argo）；补齐 `WebSearchProvider` / `WebFetchProvider` 的 `title`/`description`/`ready` 契约；新增 `/argo` 搜索分析工作台（8 专题模式 + 左答右证 SSE + 多轮追问 + 定时监控） |
+| 2.26.0（当前） | 0.3.0-rc.2 | 对齐 DSH 0.3.0-rc.2：原生工具与 `wide_research` 声明 `host: 'independent'`（远程执行主机 / PTC 下可用）与 `isConcurrencySafe`；`ARGO_MCP_TOOLS` 进面板白名单并修复 `argoEnv` 数组读取；新增 CUA 协同接入（`argo mcp --cua` + `references/cua.md`） |
+| 2.16.0 | 0.2.2-rc.5 | 新增路由感知 `web_search` 装饰器（未 pin `searchProvider` 时 DeepSeek 路由透传官方免费搜索，其余路由自动转交 argo）；补齐 `WebSearchProvider` / `WebFetchProvider` 的 `title`/`description`/`ready` 契约；新增 `/argo` 搜索分析工作台（8 专题模式 + 左答右证 SSE + 多轮追问 + 定时监控） |
 | 2.11.2 | 0.2.2-rc.1 | `package.json` 的 compatibility 已含该版本；`wide_research` 与原生工具走既有工具面，插件侧无需改动 |
-| 2.9.9（上一版，兼容） | 0.2.1-rc.2（当前，运行中） | 自带设置页（接入 / 工具 / API 密钥 / 研究 / 高级）新增路由观测卡片（getRouteHealth 只读本机 usage_log / route.jsonl 汇总最近路由决策，无日志不假装有数据）与工具推荐组合（按场景一键套用工具勾选，中英双语）；双栈入口 `startActivation({provider, label, request, signal, delivery})`；rc.2 移除 `toolFilter` 启动期字段后由插件内 tool guard 阻止 worker 嵌套调用 `wide_research`；`wide_research` 端到端实测通过（planner → 2 worker → synthesis，passed=true / 14 sources） |
+| 2.9.9（上一版，兼容） | 0.2.1-rc.2 | 自带设置页（接入 / 工具 / API 密钥 / 研究 / 高级）新增路由观测卡片（getRouteHealth 只读本机 usage_log / route.jsonl 汇总最近路由决策，无日志不假装有数据）与工具推荐组合（按场景一键套用工具勾选，中英双语）；双栈入口 `startActivation({provider, label, request, signal, delivery})`；rc.2 移除 `toolFilter` 启动期字段后由插件内 tool guard 阻止 worker 嵌套调用 `wide_research`；`wide_research` 端到端实测通过（planner → 2 worker → synthesis，passed=true / 14 sources） |
 | 2.9.7（上一版，兼容） | 0.2.1-alpha.1（实测，兼容） | 旧宿主走 `start(provider, request)` 分支，`toolFilter` 启动期字段仍认；该分支由插件单测覆盖，未在 alpha.x 上重跑端到端 |
 | 2.9.2 | 0.2.1-alpha.1（实测） | 上一轮适配验证基线；rc.2 的新入口与 tool guard 自 2.9.4 起进入 |
 

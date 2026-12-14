@@ -448,6 +448,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
   const { toolName, providerName, trackChild, buildChildToolFilters } = options
   return {
     name: toolName,
+    host: 'independent',
     description: 'Run an evidence-first, bounded parallel research workflow. It plans complementary research tracks, dispatches independent subagents, builds a source ledger, and synthesizes a report with uncertainty disclosed. Use this for broad, factual, comparative, or multi-source questions; do not use it for simple questions, irreversible actions, or tasks that do not need external evidence. For industry, sector, or value-chain research pass preset=industry (same MECE tracks, falsification gate, and quant-basis gate as wide_research.py --preset industry). Pass write_html=true to also write the offline HTML report.',
     parameters: {
       type: 'object',

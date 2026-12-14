@@ -15,6 +15,8 @@
 #
 # 注入形态：当前全部为 stdio（command=mcp_launch.sh），由 mcp_setup._mcp_command
 # 统一生成；HTTP/远程形态是未来能力，尚未实现——字段表里不设占位。
+# 另有 opt-in 的 `--cua`：写第二个 entry `dsh_cua`（dsh --profile cua-mcp，
+# DSH_CUA_CONSENT 默认 elicit），与 argo entry 互不覆盖，见 references/cua.md。
 #
 # 运行：
 #   python3 scripts/mcp_setup.py status             # 诊断各客户端

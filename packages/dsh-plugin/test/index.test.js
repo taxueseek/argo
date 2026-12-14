@@ -18,11 +18,13 @@ import {
   extractValues,
   startStructured,
   providerSupportsStructured,
+  createWideResearchTool,
 } from '../dsh/wide-research.js'
 import {
   mapArgoToWebResult,
   resolveNativeSpawn,
   makeNativeTool,
+  mcpToolExposed,
   nativeViaMcpPool,
   disposeSharedMcp,
   fetchViaArgo,
@@ -2028,4 +2030,39 @@ test('pool: asynchronous stdin EPIPE rejects pending requests and evicts the con
       }
     })
   }
+})
+
+test('DSH 0.3 contract: native tools are host-independent and concurrency-safe', () => {
+  const tool = makeNativeTool({}, 'argo_search', { run: async () => '{}' })
+  assert.equal(tool.host, 'independent')
+  assert.equal(tool.isConcurrencySafe({ query: 'q' }), true)
+})
+
+test('mcpToolExposed: ARGO_MCP_TOOLS in argoEnv array enables MCP-first for non-core tools', async () => {
+  const seen = []
+  const mcpCall = async (_config, kind) => { seen.push(kind); return JSON.stringify({ content: [{ type: 'text', text: '{"ok":true}' }] }) }
+  const run = async () => { throw new Error('should not spawn when ARGO_MCP_TOOLS exposes the tool') }
+  const cfg = { argoEnv: ['ARGO_MCP_TOOLS=all', 'ARGO_NO_CACHE=1'], nativeTimeoutMs: 1000 }
+  assert.equal(mcpToolExposed(cfg, 'argo_search'), true)
+  assert.equal(mcpToolExposed(cfg, 'argo_pdf'), true)
+  assert.equal(mcpToolExposed({ argoEnv: ['ARGO_MCP_TOOLS=pdf'] }, 'argo_pdf'), true)
+  assert.equal(mcpToolExposed({ argoEnv: ['ARGO_MCP_TOOLS=pdf'] }, 'argo_crawl'), false)
+  assert.equal(mcpToolExposed({ argoEnv: [] }, 'argo_pdf'), false)
+  const tool = makeNativeTool(cfg, 'argo_pdf', { mcpCall, run })
+  await tool.execute({ url: 'https://example.com/a.pdf' })
+  assert.deepEqual(seen, ['argo_pdf'])
+})
+
+test('resolveArgoEnv passes ARGO_MCP_TOOLS from argoEnv to the argo subprocess', async () => {
+  const env = await resolveArgoEnv({ argoEnv: ['ARGO_MCP_TOOLS=all'], keyRefs: [] })
+  assert.equal(env.ARGO_MCP_TOOLS, 'all')
+})
+
+test('wide_research declares host independent and concurrency-safe for PTC/parallel calls', () => {
+  const tool = createWideResearchTool({}, {}, {
+    toolName: 'wide_research', providerName: 'spawn',
+    trackChild: () => () => {}, buildChildToolFilters: () => ({ allow: [], deny: [] }),
+  })
+  assert.equal(tool.host, 'independent')
+  assert.equal(tool.isConcurrencySafe({ question: 'q' }), true)
 })

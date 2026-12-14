@@ -294,5 +294,113 @@ class TestPlatformAndNewClients(TestMcpSetupBase):
         self.assertIn("env", zed["command"])
 
 
+class TestCuaMcpInjection(TestMcpSetupBase):
+    """CUA 协同：dsh_cua entry 的注入/还原/状态，opt-in 且不动 argo entry。"""
+
+    def setUp(self):
+        super().setUp()
+        self._old_consent = os.environ.pop("DSH_CUA_CONSENT", None)
+        self._old_which = ms.shutil.which
+
+    def tearDown(self):
+        ms.shutil.which = self._old_which
+        if self._old_consent is not None:
+            os.environ["DSH_CUA_CONSENT"] = self._old_consent
+        else:
+            os.environ.pop("DSH_CUA_CONSENT", None)
+        super().tearDown()
+
+    def _fake_dsh(self):
+        ms.shutil.which = lambda name: "/usr/local/bin/dsh" if name == "dsh" else self._old_which(name)
+
+    def test_cua_command_defaults_to_elicit_and_uses_absolute_dsh(self):
+        self._fake_dsh()
+        entry = ms._cua_command({"id": "cursor"})
+        self.assertEqual(entry["command"], "/usr/local/bin/dsh")
+        self.assertEqual(entry["args"], ["--profile", "cua-mcp"])
+        self.assertEqual(entry["env"], {"DSH_CUA_CONSENT": "elicit"})
+        os.environ["DSH_CUA_CONSENT"] = "allow"
+        self.assertEqual(ms._cua_command({"id": "cursor"})["env"]["DSH_CUA_CONSENT"], "allow")
+        oc = ms._cua_command({"id": "opencode"})
+        self.assertEqual(oc["command"], ["/usr/local/bin/dsh", "--profile", "cua-mcp"])
+        zed = ms._cua_command({"id": "zed"})
+        self.assertEqual(zed["command"]["path"], "/usr/local/bin/dsh")
+
+    def test_cua_inject_and_undo_json_preserve_argo_and_siblings(self):
+        self._fake_dsh()
+        cfg = Path(self.tmp) / ".cursor" / "mcp.json"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({"mcpServers": {"argo": {"command": "x"}, "other": {"url": "y"}}}), encoding="utf-8")
+        self.assertEqual(ms.main(["inject", "--client", "cursor", "--cua"]), 0)
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        self.assertIn("dsh_cua", data["mcpServers"])
+        self.assertIn("argo", data["mcpServers"])
+        self.assertIn("other", data["mcpServers"])
+        self.assertEqual(data["mcpServers"]["dsh_cua"]["args"], ["--profile", "cua-mcp"])
+        self.assertEqual(ms.main(["undo", "--client", "cursor", "--cua"]), 0)
+        data2 = json.loads(cfg.read_text(encoding="utf-8"))
+        self.assertNotIn("dsh_cua", data2["mcpServers"])
+        self.assertIn("argo", data2["mcpServers"])
+        self.assertIn("other", data2["mcpServers"])
+
+    def test_cua_inject_and_undo_toml_preserve_argo(self):
+        self._fake_dsh()
+        cfg = Path(self.tmp) / ".codex" / "config.toml"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text("# note\n[mcp_servers.argo]\ncommand = \"x\"\n", encoding="utf-8")
+        self.assertEqual(ms.main(["inject", "--client", "codex", "--cua"]), 0)
+        text = cfg.read_text(encoding="utf-8")
+        self.assertIn("[mcp_servers.dsh_cua]", text)
+        self.assertIn("[mcp_servers.argo]", text)
+        self.assertIn('DSH_CUA_CONSENT = "elicit"', text)
+        self.assertEqual(ms.main(["undo", "--client", "codex", "--cua"]), 0)
+        text2 = cfg.read_text(encoding="utf-8")
+        self.assertNotIn("[mcp_servers.dsh_cua]", text2)
+        self.assertIn("[mcp_servers.argo]", text2)
+
+    def test_cua_missing_dsh_fails_loud_without_writing(self):
+        from io import StringIO
+        ms.shutil.which = lambda name: None
+        cfg = Path(self.tmp) / ".cursor" / "mcp.json"
+        cfg.parent.mkdir(parents=True)
+        original = json.dumps({"mcpServers": {}})
+        cfg.write_text(original, encoding="utf-8")
+        buf = StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            self.assertEqual(ms.main(["inject", "--client", "cursor", "--cua"]), 0)
+        finally:
+            sys.stdout = old_stdout
+        self.assertIn("未找到 dsh", buf.getvalue())
+        self.assertEqual(cfg.read_text(encoding="utf-8"), original)
+
+    def test_default_inject_still_writes_only_argo(self):
+        self._fake_dsh()
+        cfg = Path(self.tmp) / ".cursor" / "mcp.json"
+        cfg.parent.mkdir(parents=True)
+        self.assertEqual(ms.main(["inject", "--client", "cursor"]), 0)
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        self.assertIn("argo", data["mcpServers"])
+        self.assertNotIn("dsh_cua", data["mcpServers"])
+
+    def test_cua_status_reports_entry_state(self):
+        from io import StringIO
+        self._fake_dsh()
+        cfg = Path(self.tmp) / ".cursor" / "mcp.json"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({"mcpServers": {"dsh_cua": {"command": "x"}}}), encoding="utf-8")
+        buf = StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            self.assertEqual(ms.main(["status", "--cua"]), 0)
+        finally:
+            sys.stdout = old_stdout
+        out = buf.getvalue()
+        self.assertIn("DSH CUA MCP 客户端状态", out)
+        self.assertIn("dsh_cua 已注入", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -97,6 +97,20 @@ Argo 遵循 **Single Source of Truth** 设计哲学：
   - **主包**（`mcp-argo`，由根目录 patch 提供）：纯 MCP 客户端形态，默认注入 CORE 4 个工具（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`），全量 19 个按需开启，不带客户端设置页面；
   - **子包**（`@taxueseek/argo-dsh`，由 `packages/dsh-plugin` 提供）：DSH 深度集成形态，含 7 槽位 React 设置与仪表盘看板、原生工具与 `wide_research`。如需图形设置页，请安装子包。
 
+## 7.1 CUA 自动电脑操作（dsh_cua）协同
+
+DeepSeek Harness 0.3.0-rc.2+ 内置自动电脑操作（Computer Use）MCP，可被 Claude Code、Cursor、OpenCode 等 MCP 客户端复用。`argo mcp` 提供 opt-in 的第二 entry 注入（默认 `inject` 仍只写 `argo` entry，行为不变）：
+
+```bash
+argo mcp inject --client claude-code --cua  # 写入 dsh_cua：dsh 绝对路径 + --profile cua-mcp
+argo mcp status --cua                       # 诊断 dsh_cua 配置状态
+argo mcp undo --client claude-code --cua    # 只移除 dsh_cua，保留 argo 与兄弟 entry
+```
+
+- `DSH_CUA_CONSENT` 默认 `elicit`（逐应用询问）；仅用户明确同意无人值守放行时才在环境里设 `allow`。
+- 缺少 `dsh` 可执行文件时 fail-loud，不写配置；写入同样走备份 + 原子写，JSON/TOML 均保留兄弟 entry。
+- Codex / DSH 自身使用内置 CUA，不需要注入 `dsh_cua`；细节与任务纪律见 `references/cua.md`。
+
 ## 8. 明确不做 / 边界
 
 - **不做 keyless / 认证管理**：本模块只写 MCP server entry，不涉及 API key 的登录/存储（那是
@@ -118,6 +132,7 @@ Argo 遵循 **Single Source of Truth** 设计哲学：
 - [x] 单测 `tests/test_mcp_setup.py`（15 例）全过。
 - [x] 客户端矩阵补全：Claude Code、Claude Desktop、Cursor、Windsurf、Codex、Zed、Roo Code、Cline、OpenCode、WorkBuddy。
 - [x] 跨平台声明支持：针对 macOS / Windows / Linux 支持 `config_path_*` 与 `detect_*` 平台适配。
+- [x] `--cua`：`dsh_cua` entry 的注入 / 状态 / 精确移除（JSON 与 TOML；默认 `elicit`，缺 `dsh` 不写盘）。
 
 ## 9. 输出字段语义备忘（消费者注意）
 

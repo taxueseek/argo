@@ -11,6 +11,7 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 ENTRY_NAME = "argo"
+CUA_ENTRY_NAME = "dsh_cua"
 def _backup_dir() -> Path: return _home() / ".argo" / "mcp-backup"
 def _clients_file() -> Path:
     override = os.environ.get("ARGO_CLIENTS_PATH", "").strip()
@@ -64,6 +65,31 @@ def _mcp_command(client: dict[str, Any]) -> dict[str, Any]:
     if cid == "zed":
         return {"command": {"path": cmd, "args": args, "env": env}}
     return {"command": cmd, "args": args, "env": env}
+def _dsh_bin() -> str:
+    """定位 dsh 可执行文件（官方要求写绝对路径）；缺失时 fail-loud。"""
+    found = shutil.which("dsh")
+    if not found: raise FileNotFoundError("未找到 dsh 命令：请先安装 DeepSeek Harness 并把 dsh 加入 PATH，或手动在客户端配置 dsh --profile cua-mcp")
+    return str(Path(found).absolute())
+def _cua_command(client: dict[str, Any]) -> dict[str, Any]:
+    """DSH 自动电脑操作 MCP（dsh --profile cua-mcp）的客户端条目。
+
+    默认 DSH_CUA_CONSENT=elicit（每个应用逐次询问）；仅当用户显式设
+    DSH_CUA_CONSENT=allow 时才写入无人值守放行。形态复用 argo 条目的
+    opencode/zed/通用三套 schema。
+    """
+    _dsh_bin()
+    consent = "allow" if os.environ.get("DSH_CUA_CONSENT", "").strip().lower() == "allow" else "elicit"
+    env = {"DSH_CUA_CONSENT": consent}
+    if sys.platform == "win32":
+        cmd, args = "cmd", ["/c", "dsh", "--profile", "cua-mcp"]
+    else:
+        cmd, args = _dsh_bin(), ["--profile", "cua-mcp"]
+    cid = str(client.get("id") or "")
+    if cid == "opencode":
+        return {"type": "local", "command": [cmd, *args], "environment": env, "enabled": True}
+    if cid == "zed":
+        return {"command": {"path": cmd, "args": args, "env": env}}
+    return {"command": cmd, "args": args, "env": env}
 def backup_file(path: Path) -> Path | None:
     """写入前备份原文件（带时间戳）。成功返回备份路径，原文件不存在返回 None。"""
     if not path.exists(): return None
@@ -85,35 +111,35 @@ def _json_read(path: Path) -> dict[str, Any]:
         raise ValueError(f"配置非法 JSON（未修改）: {path}: {e}") from e
     if not isinstance(data, dict): raise ValueError(f"配置根非对象（未修改）: {path}")
     return data
-def _inject_json(client: dict[str, Any], entry: dict[str, Any]) -> str:
+def _inject_json(client: dict[str, Any], entry: dict[str, Any], entry_name: str = ENTRY_NAME) -> str:
     path = _resolve(_client_config_path(client)); config = _json_read(path); servers_key = client["servers_key"]
     if not isinstance(config.get(servers_key), dict): config[servers_key] = {}
-    config[servers_key][ENTRY_NAME] = entry; return dumps_pretty(config) + "\n"
-def _remove_json(client: dict[str, Any]) -> str | None:
+    config[servers_key][entry_name] = entry; return dumps_pretty(config) + "\n"
+def _remove_json(client: dict[str, Any], entry_name: str = ENTRY_NAME) -> str | None:
     path = _resolve(_client_config_path(client))
     if not path.exists(): return None
     config = _json_read(path); servers = config.get(client["servers_key"])
-    if isinstance(servers, dict) and ENTRY_NAME in servers:
-        del servers[ENTRY_NAME]
+    if isinstance(servers, dict) and entry_name in servers:
+        del servers[entry_name]
         return dumps_pretty(config) + "\n"
     return None
 def _toml_escape(s: str) -> str: return s.replace("\\", "\\\\").replace('"', '\\"')
-def _toml_block(client: dict[str, Any], entry: dict[str, Any]) -> str:
-    servers_key = client["servers_key"]; lines = [f"[{servers_key}.{ENTRY_NAME}]", f'command = "{_toml_escape(entry["command"])}"']; args = entry.get("args") or []
+def _toml_block(client: dict[str, Any], entry: dict[str, Any], entry_name: str = ENTRY_NAME) -> str:
+    servers_key = client["servers_key"]; lines = [f"[{servers_key}.{entry_name}]", f'command = "{_toml_escape(entry["command"])}"']; args = entry.get("args") or []
     args_repr = ", ".join(f'"{_toml_escape(a)}"' for a in args); lines.append(f"args = [{args_repr}]"); env = entry.get("env") or {}
     if env: pairs = ", ".join(f'{k} = "{_toml_escape(v)}"' for k, v in env.items()); lines.append(f"env = {{ {pairs} }}")
     return "\n".join(lines)
-def _inject_toml(client: dict[str, Any], entry: dict[str, Any]) -> str:
-    path = _resolve(_client_config_path(client)); existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""; servers_key = client["servers_key"]; marker = f"[{servers_key}.{ENTRY_NAME}]"
-    if marker in existing: raise ValueError(f"TOML 已含 argo 配置（若需更新请先 undo）: {path}")
-    block = _toml_block(client, entry)
+def _inject_toml(client: dict[str, Any], entry: dict[str, Any], entry_name: str = ENTRY_NAME) -> str:
+    path = _resolve(_client_config_path(client)); existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""; servers_key = client["servers_key"]; marker = f"[{servers_key}.{entry_name}]"
+    if marker in existing: raise ValueError(f"TOML 已含 {entry_name} 配置（若需更新请先 undo）: {path}")
+    block = _toml_block(client, entry, entry_name)
     if existing and not existing.endswith("\n"): existing += "\n\n"
     elif existing: existing += "\n"
     return existing + block + "\n"
-def _remove_toml(client: dict[str, Any]) -> str | None:
+def _remove_toml(client: dict[str, Any], entry_name: str = ENTRY_NAME) -> str | None:
     path = _resolve(_client_config_path(client))
     if not path.exists(): return None
-    text = path.read_text(encoding="utf-8-sig"); servers_key = client["servers_key"]; marker = f"[{servers_key}.{ENTRY_NAME}]"
+    text = path.read_text(encoding="utf-8-sig"); servers_key = client["servers_key"]; marker = f"[{servers_key}.{entry_name}]"
     if marker not in text: return None
     lines = text.splitlines(keepends=True)
     out: list[str] = []
@@ -124,18 +150,18 @@ def _remove_toml(client: dict[str, Any]) -> str | None:
         if not in_target: out.append(line)
         i += 1
     result = "".join(out).rstrip("\n") + "\n"; return result
-def _entry_present(client: dict[str, Any]) -> bool:
+def _entry_present(client: dict[str, Any], entry_name: str = ENTRY_NAME) -> bool:
     path = _resolve(_client_config_path(client))
     if not path.exists(): return False
     fmt = client.get("format", "json")
-    if fmt == "toml": return f"[{client['servers_key']}.{ENTRY_NAME}]" in path.read_text(encoding="utf-8-sig")
+    if fmt == "toml": return f"[{client['servers_key']}.{entry_name}]" in path.read_text(encoding="utf-8-sig")
     try:
         config = _json_read(path)
     except ValueError:
         return False
-    servers = config.get(client["servers_key"]); return isinstance(servers, dict) and ENTRY_NAME in servers
-def _status_line(client: dict[str, Any]) -> str:
-    id_ = client["id"]; name = client["name"]; installed = detect(client); configured = _entry_present(client); state = ("已配置（argo 已注入）" if configured else "已安装（argo 未注入）" if installed else "未安装")
+    servers = config.get(client["servers_key"]); return isinstance(servers, dict) and entry_name in servers
+def _status_line(client: dict[str, Any], entry_name: str = ENTRY_NAME) -> str:
+    id_ = client["id"]; name = client["name"]; installed = detect(client); configured = _entry_present(client, entry_name); state = (f"已配置（{entry_name} 已注入）" if configured else f"已安装（{entry_name} 未注入）" if installed else "未安装")
     return f"  {id_:<12} {name:<14} {state}"
 def _get_shared_env_file() -> Path:
     override = os.environ.get("ARGO_ENV_FILE", "").strip()
@@ -180,12 +206,13 @@ def cmd_config(as_path: bool = False) -> None:
         print(f"\n  已配置行为开关 ({len(other_switches)} 个):")
         for k in other_switches: print(f"    - {k:<24} : {data[k]}")
     print(f"\n  编辑命令: vim {env_path}")
-def cmd_status(clients: list[dict[str, Any]]) -> None:
-    print("Argo MCP 客户端状态\n")
-    for c in clients: print(_status_line(c))
+def cmd_status(clients: list[dict[str, Any]], cua: bool = False) -> None:
+    entry_name = CUA_ENTRY_NAME if cua else ENTRY_NAME
+    print(("DSH CUA MCP 客户端状态\n" if cua else "Argo MCP 客户端状态\n"))
+    for c in clients: print(_status_line(c, entry_name))
     env_path = _get_shared_env_file()
     print(f"\n统一配置真源: {env_path} ({'已配置' if env_path.exists() else '待创建'}，所有客户端共享)")
-    print("\n可用: inject [--all|--client ...] | undo [--all|--client ...] | config [--path] | status")
+    print("\n可用: inject [--all|--client ...] [--cua] | undo [--all|--client ...] [--cua] | config [--path] | status [--cua]")
 def _select(clients: list[dict[str, Any]], flags: list[str]) -> list[dict[str, Any]]:
     if not flags: return []
     expanded: list[str] = []
@@ -194,29 +221,36 @@ def _select(clients: list[dict[str, Any]], flags: list[str]) -> list[dict[str, A
     wanted = set(expanded); unknown = wanted - {c["id"] for c in clients}
     if unknown: print(f"  （忽略未知客户端: {', '.join(sorted(unknown))}）")
     return [c for c in clients if c["id"] in wanted]
-def cmd_inject(clients: list[dict[str, Any]], flags: list[str], dry_run: bool) -> None:
+def cmd_inject(clients: list[dict[str, Any]], flags: list[str], dry_run: bool, cua: bool = False) -> None:
     targets = _select(clients, flags)
     if not targets: print("未找到匹配的已安装客户端。可执行 status 查看，或用 --all。"); return
-    print(f"将注入 {', '.join(c['name'] for c in targets)} ...\n")
-    for c in targets:
-        path = _resolve(_client_config_path(c)); fmt = c.get("format", "json"); entry = _mcp_command(c)
-        try:
-            if dry_run: new_content = (_inject_toml(c, entry) if fmt == "toml" else _inject_json(c, entry)); print(f"  [dry-run] {c['name']} → {path}"); continue
-            backup = backup_file(path); new_content = _inject_toml(c, entry) if fmt == "toml" else _inject_json(c, entry); atomic_write(path, new_content, secret=True); note = f"（备份 {backup.name}）" if backup else ""
-            print(f"  ✔ 已注入 {c['name']} → {path} {note}")
-        except (OSError, ValueError) as e:
-            print(f"  ✘ {c['name']}: {e}")
-    if not dry_run: env_file = _get_shared_env_file(); print(f"\n💡 提示：所有已注入客户端自动共享配置真源 {env_file}，直接在文件中配置 API Key 即全局生效，无需各客户端重复填写。")
-def cmd_undo(clients: list[dict[str, Any]], flags: list[str], dry_run: bool) -> None:
-    targets = _select(clients, flags)
-    if not targets: print("未找到匹配的客户端。可用 status 查看，或用 --all。"); return
-    print(f"将还原 {', '.join(c['name'] for c in targets)} ...\n")
+    entry_name = CUA_ENTRY_NAME if cua else ENTRY_NAME
+    print(f"将注入 {', '.join(c['name'] for c in targets)}{' 的 DSH CUA MCP' if cua else ''} ...\n")
     for c in targets:
         path = _resolve(_client_config_path(c)); fmt = c.get("format", "json")
         try:
-            if dry_run: print(f"  [dry-run] {c['name']} → 移除 argo entry (或从备份回滚)"); continue
-            new_content = _remove_toml(c) if fmt == "toml" else _remove_json(c)
+            entry = _cua_command(c) if cua else _mcp_command(c)
+            if dry_run: new_content = (_inject_toml(c, entry, entry_name) if fmt == "toml" else _inject_json(c, entry, entry_name)); print(f"  [dry-run] {c['name']} → {path}"); continue
+            backup = backup_file(path); new_content = _inject_toml(c, entry, entry_name) if fmt == "toml" else _inject_json(c, entry, entry_name); atomic_write(path, new_content, secret=True); note = f"（备份 {backup.name}）" if backup else ""
+            print(f"  ✔ 已注入 {c['name']} → {path} {note}")
+        except (OSError, ValueError) as e:
+            print(f"  ✘ {c['name']}: {e}")
+    if not dry_run and not cua: env_file = _get_shared_env_file(); print(f"\n💡 提示：所有已注入客户端自动共享配置真源 {env_file}，直接在文件中配置 API Key 即全局生效，无需各客户端重复填写。")
+    if cua and not dry_run: print("\n提示：dsh_cua 走 DSH 自动电脑操作（需 dsh --version ≥ 0.3.0-rc.2）；首次操作需在系统设置授予辅助功能与屏幕录制权限，默认 DSH_CUA_CONSENT=elicit 逐应用询问。")
+def cmd_undo(clients: list[dict[str, Any]], flags: list[str], dry_run: bool, cua: bool = False) -> None:
+    targets = _select(clients, flags)
+    if not targets: print("未找到匹配的客户端。可用 status 查看，或用 --all。"); return
+    entry_name = CUA_ENTRY_NAME if cua else ENTRY_NAME
+    print(f"将还原 {', '.join(c['name'] for c in targets)}{' 的 DSH CUA MCP' if cua else ''} ...\n")
+    for c in targets:
+        path = _resolve(_client_config_path(c)); fmt = c.get("format", "json")
+        try:
+            if dry_run: print(f"  [dry-run] {c['name']} → 移除 {entry_name} entry" + ("" if cua else " (或从备份回滚)")); continue
+            new_content = _remove_toml(c, entry_name) if fmt == "toml" else _remove_json(c, entry_name)
             if new_content is None:
+                if cua:
+                    print(f"  - {c['name']} 无 {entry_name} entry，无需还原")
+                    continue
                 backups = list_backups(path.name)
                 if backups: shutil.copy2(backups[0], path); print(f"  ↺ 从备份恢复 {c['name']} → {backups[0].name}")
                 else:
@@ -228,17 +262,20 @@ def cmd_undo(clients: list[dict[str, Any]], flags: list[str], dry_run: bool) -> 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Argo 多客户端 MCP 注入/诊断/还原"); sub = parser.add_subparsers(dest="command", required=True); p_status = sub.add_parser("status", help="诊断各客户端")
     p_inject = sub.add_parser("inject", help="注入 MCP 配置"); p_inject.add_argument("--all", action="store_true", help="所有已安装客户端"); p_inject.add_argument("--client", action="append", default=[], help="指定客户端 id（可多次）")
-    p_inject.add_argument("--dry-run", action="store_true", help="只预览不写"); p_undo = sub.add_parser("undo", help="还原 MCP 配置"); p_undo.add_argument("--all", action="store_true", help="所有客户端")
-    p_undo.add_argument("--client", action="append", default=[], help="指定客户端 id（可多次）"); p_undo.add_argument("--dry-run", action="store_true", help="只预览不写"); p_config = sub.add_parser("config", help="查看跨客户端共享的 MCP 配置中心")
+    p_inject.add_argument("--dry-run", action="store_true", help="只预览不写"); p_inject.add_argument("--cua", action="store_true", help="改为注入 DSH 自动电脑操作 MCP（dsh_cua）而不是 argo entry")
+    p_undo = sub.add_parser("undo", help="还原 MCP 配置"); p_undo.add_argument("--all", action="store_true", help="所有客户端")
+    p_undo.add_argument("--client", action="append", default=[], help="指定客户端 id（可多次）"); p_undo.add_argument("--dry-run", action="store_true", help="只预览不写"); p_undo.add_argument("--cua", action="store_true", help="改为移除 DSH 自动电脑操作 MCP（dsh_cua）entry")
+    p_status.add_argument("--cua", action="store_true", help="查看 DSH 自动电脑操作 MCP（dsh_cua）配置状态")
+    p_config = sub.add_parser("config", help="查看跨客户端共享的 MCP 配置中心")
     p_config.add_argument("--path", action="store_true", help="仅输出配置文件绝对路径"); args = parser.parse_args(argv)
     try:
         clients = load_clients()
     except Exception as e:
         print(f"加载客户端真源失败: {e}", file=sys.stderr)
         return 1
-    if args.command == "status": cmd_status(clients)
+    if args.command == "status": cmd_status(clients, args.cua)
     elif args.command == "config": cmd_config(args.path)
-    elif args.command == "inject": cmd_inject(clients, (["all"] if args.all else args.client), args.dry_run)
-    elif args.command == "undo": cmd_undo(clients, (["all"] if args.all else args.client), args.dry_run)
+    elif args.command == "inject": cmd_inject(clients, (["all"] if args.all else args.client), args.dry_run, args.cua)
+    elif args.command == "undo": cmd_undo(clients, (["all"] if args.all else args.client), args.dry_run, args.cua)
     return 0
 if __name__ == "__main__": raise SystemExit(main())

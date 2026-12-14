@@ -23,6 +23,9 @@ triggers:
   - fetch
   - crawl
   - research
+  - 电脑操作
+  - computer use
+  - CUA
 ---
 
 # Argo — Unified Search & Evidence Verification
@@ -122,4 +125,5 @@ argo ego-search status|search|fetch|merge  # Logged-in professional search (requ
 | Engine panorama: vertical / social / academic / local engine tables + routing rules | `references/engines.md` |
 | Academic retrieval: query construction, five-factor relevance ranking, evidence grading | `references/academic-query.md` |
 | Architecture: file structure, evidence pipeline, output JSON Schema | `references/architecture.md` |
+| CUA / desktop tasks / DSH host adaptation | `references/cua.md` |
 | **Search-source documentation**: full inventory + special capabilities | `docs/ENGINE_CATALOG.md` (generated — do not hand-edit) |

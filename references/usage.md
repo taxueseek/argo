@@ -786,6 +786,9 @@ argo mcp inject --all           # 注入所有已安装客户端（原子写 + �
 argo mcp inject --cursor        # 注入指定客户端（支持逗号分隔，如 --client codex,cursor）
 argo mcp inject --all --dry-run # 只预览改动，不写盘
 argo mcp undo --all             # 安全还原（精确移除 entry 或从备份回滚）
+argo mcp inject --client claude-code --cua  # 改为注入 DSH 自动电脑操作 MCP（entry 名 dsh_cua）
+argo mcp status --cua           # 查看各客户端 dsh_cua 配置状态
+argo mcp undo --client claude-code --cua    # 精确移除 dsh_cua（保留 argo 主条目）
 ```
 
 ### 运行机制与核心原则
@@ -797,6 +800,7 @@ argo mcp undo --all             # 安全还原（精确移除 entry 或从备份
   - `atomic_write` 保证同目录临时文件原子替换，避免半截写入；
   - 含密钥文件严格采用 `0600` 权限；
   - TOML 采用行级精确追加/删除（`[mcp_servers.argo]` 独立 section），绝不破坏手写配置与已有注释。
+- **CUA 协同（`--cua`）**：`dsh_cua` entry 指向 `dsh --profile cua-mcp`（`DSH_CUA_CONSENT` 默认 `elicit`，逐应用询问）；同目录配置保留 `argo` entry。详细用法与安全边界见 `references/cua.md`。
 
 ## argo budget — 月度预算（原生币种）
 

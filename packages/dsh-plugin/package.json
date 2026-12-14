@@ -31,18 +31,20 @@
       ]
     },
     "compatibility": {
-      "dsh": "^0.2.0-rc.1 || ^0.2.1 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.1",
+      "dsh": "^0.2.0-rc.1 || ^0.2.1 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.1 || ^0.3.0-rc.2",
       "dshReleases": {
         "0.2.2-rc.1": "compatible",
         "0.2.2-rc.2": "compatible",
         "0.2.2-rc.5": "compatible",
         "0.2.3": "compatible",
-        "0.3.0-rc.1": "compatible"
+        "0.3.0-rc.1": "compatible",
+        "0.3.0-rc.2": "compatible"
       }
     }
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=18",
+    "dsh": "^0.2.0-rc.1 || ^0.2.1 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.1 || ^0.3.0-rc.2"
   },
   "optionalDependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
