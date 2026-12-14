@@ -134,7 +134,7 @@ def search_browser(query: str, n: int, timeout: float, sort: str = "latest") -> 
         raise FileNotFoundError("ego-browser CLI 不存在")
     proc = subprocess.run(
         ["ego-browser", "nodejs", "-e", _build_js(query, n, "top" if sort == "top" else "live")],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if proc.returncode:
         raise RuntimeError(f"ego-browser rc={proc.returncode}")
     data = _extract_json(proc.stdout) or _extract_json(proc.stderr)

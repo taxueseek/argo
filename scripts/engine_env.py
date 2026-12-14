@@ -271,7 +271,8 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
     if engine_id in OPTIONAL_ENV_ENGINES and not spec.get("require_api_key"): return []
     missing: list[str] = []
     explicit = spec.get("required_env")
-    if engine_id in ("grok_web", "grok_x") and explicit:
+    from route_policy import GROK_ENGINES
+    if engine_id in GROK_ENGINES and explicit:
         # 两组密钥分别对应不同地址，不能互相替代，也不要求同时存在。
         base = get_env(["ARGO_GROK_BASE_URL"], GROK_OFFICIAL).strip().rstrip("/")
         if base == GROK_OFFICIAL:

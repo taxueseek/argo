@@ -43,7 +43,7 @@ def curl_get(url: str, timeout: float, headers: dict[str, str]) -> dict:
     for k, v in headers.items(): cmd.extend(["-H", f"{k}: {v}"])
     cmd.append(final_url)
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=curl_proc_timeout(eff_to)); status, effective_url, text = _parse_output((r.stdout or b"").strip(), url)
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=curl_proc_timeout(eff_to)); status, effective_url, text = _parse_output((r.stdout or b"").strip(), url)
         return {"status": status, "headers": {}, "text": text, "url": effective_url, "elapsed_ms": int((time.time() - start) * 1000), "from_cache": False, "via_curl": True}
     except Exception as e:
         return {"status": 0, "headers": {}, "text": "", "url": url, "elapsed_ms": 0, "error": str(e)[:200]}

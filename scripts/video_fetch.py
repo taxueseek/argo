@@ -59,7 +59,7 @@ def _run_asr(url: str, timeout: float) -> str:
     else:
         parts.append(url)
     try:
-        proc = subprocess.run(parts, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(timeout, 30.0))
+        proc = subprocess.run(parts, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(timeout, 30.0))
     except (OSError, subprocess.SubprocessError):
         return ""
     return proc.stdout.strip() if proc.returncode == 0 else ""

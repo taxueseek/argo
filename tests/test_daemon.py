@@ -819,3 +819,14 @@ def test_shared_cache_singleton_and_isolation(tmp_path, monkeypatch):
     monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "s2"))
     c3 = cache_mod.get_shared_cache()
     assert c3 is not c1
+
+
+def test_requests_grok_engine_parsing_boundaries():
+    """daemon 识别显式 Grok 参数（含短选项、等号、逗号组合），且不越过 -- 分隔符。"""
+    assert daemon_mod._requests_grok_engine(["q", "--engine", "grok_x"]) is True
+    assert daemon_mod._requests_grok_engine(["q", "-e=grok_web"]) is True
+    assert daemon_mod._requests_grok_engine(["q", "-egrok_x"]) is True
+    assert daemon_mod._requests_grok_engine(["q", "--engine=grok_x,tavily"]) is True
+    assert daemon_mod._requests_grok_engine(["q", "--explain", "grok_x"]) is False
+    assert daemon_mod._requests_grok_engine(["q", "--", "--engine", "grok_x"]) is False
+    assert daemon_mod._requests_grok_engine(["q", "--engine", "tavily"]) is False

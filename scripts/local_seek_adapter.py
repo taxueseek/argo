@@ -24,7 +24,7 @@ def _run_seek_inprocess(seek_py: Path | str, argv: list[str], budget_s: float = 
     return None
 def _run_seek_subprocess(seek_py: Path, argv: list[str], timeout_s: float = 15.0) -> dict | None:
     try:
-        proc = subprocess.run([sys.executable, str(seek_py), *argv, "--json"], capture_output=True, text=True, timeout=timeout_s, encoding="utf-8", errors="replace")
+        proc = subprocess.run([sys.executable, str(seek_py), *argv, "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_s, encoding="utf-8", errors="replace")
         if proc.returncode == 0 and proc.stdout: return json.loads(proc.stdout)
     except (subprocess.TimeoutExpired, ValueError, OSError):
         return None

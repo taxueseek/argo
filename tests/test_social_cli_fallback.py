@@ -76,6 +76,58 @@ with patch('subprocess.run') as run:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)[0]['social_meta']['note_id'], 'fixture')
 
+    def test_all_social_engine_scripts_importable_without_pythonpath(self):
+        # 锁死全部社交引擎脚本的顶层导入顺序：无 PYTHONPATH 隔离模式下均须可加载。
+        scripts = sorted((SCRIPT_DIR / "social_engines").glob("*_engine.py"))
+        self.assertGreaterEqual(len(scripts), 6)
+        probe = (
+            "import runpy, sys\n"
+            "for p in sys.argv[1:]:\n"
+            "    runpy.run_path(p, run_name='_probe')\n"
+        )
+        with tempfile.TemporaryDirectory() as cwd:
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", "-c", probe, *(str(s) for s in scripts)],
+                cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=20,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_runtime_subprocess_calls_isolate_stdin(self):
+        # AST 门禁：MCP 运行态热路径的所有非交互 subprocess.run 必须显式隔离 stdin/input。
+        import ast
+        guarded = (
+            "engines_base.py",
+            "engines_twitter_cli.py",
+            "http_curl.py",
+            "local_seek_adapter.py",
+            "local_image.py",
+            "wechat_article.py",
+            "video_fetch.py",
+            "x_search.py",
+            "x_trending.py",
+            "sogou_weixin_browser.py",
+            "digup_bridge.py",
+            "engine_requires.py",
+            "social_engines/xiaohongshu_engine.py",
+            "social_engines/reddit_engine.py",
+        )
+        offenders: list[str] = []
+        for rel in guarded:
+            path = SCRIPT_DIR / rel
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "run"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "subprocess"
+                ):
+                    kws = {k.arg for k in node.keywords}
+                    if "stdin" not in kws and "input" not in kws:
+                        offenders.append(f"{rel}:{node.lineno}")
+        self.assertEqual(offenders, [], f"运行态非交互子进程未隔离 stdin: {offenders}")
+
 
 class TestXhsJsonFlag(unittest.TestCase):
     """xhs-cli 的 --json 必须出现在实际下发的命令行里。"""

@@ -43,7 +43,7 @@ def _sogou_fallback(url: str) -> dict:
         except Exception:
             pass
         if not title: return {"ok": False, "error": "无法获取标题，搜狗兜底失败"}
-        result = subprocess.run(_sogou_cmd(title), capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+        result = subprocess.run(_sogou_cmd(title), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
         if result.returncode != 0: return {"ok": False, "error": f"搜狗搜索失败: {result.stderr[:200]}"}
         try:
             items = loads(result.stdout)

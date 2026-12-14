@@ -952,14 +952,12 @@ test('resolveArgoEnv: resolves host credential refs into the child env', async (
 test('Grok only forwards the selected credential and never accepts a config-supplied binding', async () => {
   const base = 'https://api.example.test/v1'
   const config = { keyRefs: ['XAI_API_KEY', 'ARGO_GROK_API_KEY'], argoEnv: ['ARGO_GROK_BASE_URL=https://api.x.ai/v1/'] }
-  const officialFixture = 'test-official'
-  const unboundFixture = 'test-unbound'
-  const values = { XAI_API_KEY: officialFixture, ARGO_GROK_API_KEY: unboundFixture }
+  const values = { XAI_API_KEY: 'test-official', ARGO_GROK_API_KEY: 'test-unbound' }
   const credentials = { resolve: async ref => ({ value: values[ref], source: 'file' }) }
   const env = await resolveArgoEnv(config, { credentials })
   assert.equal(env.XAI_API_KEY, 'test-official')
   assert.equal(env.ARGO_GROK_API_KEY, undefined)
-  config.argoEnv = [`ARGO_GROK_BASE_URL=${base}`, `ARGO_GROK_KEY_BASE_URL=${base}`, ['ARGO_GROK_API_KEY', 'test-inline'].join('=')]
+  config.argoEnv = [`ARGO_GROK_BASE_URL=${base}`, `ARGO_GROK_KEY_BASE_URL=${base}`, 'ARGO_GROK_API_KEY=test-inline']
   const custom = await resolveArgoEnv(config, { credentials })
   assert.equal(custom.XAI_API_KEY, undefined)
   assert.equal(custom.ARGO_GROK_API_KEY, undefined)

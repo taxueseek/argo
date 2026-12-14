@@ -65,7 +65,7 @@ def search(query: str, n: int, bin_path: str, index_dir: str | None) -> list[dic
     cmd = [bin_path, "search", query, "--json", "-n", str(n)]
     if index_dir: cmd += ["--index", index_dir]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_DIGUP_TIMEOUT_S)
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_DIGUP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         print(f"digup_bridge: digup 超时(>{_DIGUP_TIMEOUT_S}s)", file=sys.stderr)
         return []

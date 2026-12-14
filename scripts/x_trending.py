@@ -99,7 +99,7 @@ def main(argv: list | None = None) -> int:
     try:
         proc = subprocess.run(
             ["ego-browser", "nodejs", "-e", _build_js(args.n)],
-            capture_output=True, text=True, encoding="utf-8",
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=args.timeout)
     except subprocess.TimeoutExpired:
         print(f"x_trending: ego-browser 超时（>{args.timeout:.0f}s）", file=sys.stderr)

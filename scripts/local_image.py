@@ -90,7 +90,7 @@ def ensure_probe() -> Path:
     _log(f"编译 Vision 辅助（首次，约 2 秒）…")
     r = subprocess.run(
         ["swiftc", "-O", str(_PROBE_SRC), "-o", str(_PROBE_BIN)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=180,
     )
     if r.returncode != 0 or not _PROBE_BIN.exists():

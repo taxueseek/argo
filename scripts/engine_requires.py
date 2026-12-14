@@ -11,7 +11,7 @@ def _probe_version(bin_path: str, timeout: float = 3.0) -> str | None:
         try:
             r = subprocess.run(
                 [bin_path, arg],
-                capture_output=True, text=True,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
                 encoding="utf-8", errors="replace",  # Windows GBK 下防乱码/崩溃
                 timeout=timeout,
             )

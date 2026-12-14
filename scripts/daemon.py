@@ -198,6 +198,22 @@ def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
         try: m2 = max(m2, os.stat(os.path.join(p, rel)).st_mtime_ns)
         except OSError: pass
     return m1, m2
+def _requests_grok_engine(args: list[str]) -> bool:
+    """判断 search CLI 参数是否显式请求了 Grok 引擎（含逗号组合）。"""
+    from route_policy import GROK_ENGINES
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        option, _, value = arg.partition("=")
+        if arg.startswith("-e"):
+            value = arg[2:].removeprefix("=")
+        elif not (option.startswith("--en") and "--engine".startswith(option)):
+            continue
+        if not value and i + 1 < len(args):
+            value = args[i + 1]
+        if any(part.strip() in GROK_ENGINES for part in value.split(",")):
+            return True
+    return False
 def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "") -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
@@ -376,21 +392,9 @@ class _Server:
         script = req.get("script"); args = req.get("args") or []
         ckey = _UNSET
         if isinstance(args, list) and all(isinstance(a, str) for a in args):
-            if script == "search":
+            if script == "search" and _requests_grok_engine(args):
                 # 付费请求只在调用者进程执行：避开常驻环境、响应缓存及断线后的二次计费。
-                from route_policy import GROK_ENGINES
-                for i, arg in enumerate(args):
-                    if arg == "--":
-                        break
-                    option, _, value = arg.partition("=")
-                    if arg.startswith("-e"):
-                        value = arg[2:].removeprefix("=")
-                    elif not (option.startswith("--") and "--engine".startswith(option)):
-                        continue
-                    if not value and i + 1 < len(args):
-                        value = args[i + 1]
-                    if value in GROK_ENGINES:
-                        return {"ok": False, "busy": True, "error": "Grok 搜索须由客户端单次执行"}
+                return {"ok": False, "busy": True, "error": "Grok 搜索须由客户端单次执行"}
             ckey = _resp_cache_key(script or "", args, req.get("env"), req.get("cwd") or "")
             if ckey is not None:
                 with _CACHE_LOCK:

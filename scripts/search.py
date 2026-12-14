@@ -211,8 +211,9 @@ def _search_grok_web(query, n, timeout, since, until, include_domains, exclude_d
     if norm["errors"] and norm["errors"][0].get("error_kind"):
         outcome["error_kind"] = norm["errors"][0]["error_kind"]
     hits = norm["items"][:n]
+    errors = [f"grok_web: {e['error']}" for e in norm["errors"]]
     return {"engine": "grok_web", "engines_used": ["grok_web"], "domain": "web", "results": hits,
-            "count": len(hits), "errors": _collect_errors({"grok_web": rows}),
+            "count": len(hits), "errors": errors,
             "engine_outcomes": [outcome], "elapsed_ms": elapsed}
 
 def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = False,

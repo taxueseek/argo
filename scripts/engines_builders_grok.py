@@ -12,6 +12,7 @@ from engine_env import GROK_OFFICIAL, env_flag, get_env, is_engine_allowed_by_en
 from engines_twitter_cli import matches_x_constraints, parse_x_constraints
 from grok_results import parse_results
 from http_client import HttpClient
+from route_policy import GROK_ENGINES
 
 def _endpoint():
     base = get_env(["ARGO_GROK_BASE_URL"], GROK_OFFICIAL).strip().rstrip("/")
@@ -93,7 +94,7 @@ def build_grok_engine(spec):
 
     def search(query, n=5, timeout=None, *, since=None, until=None, include_domains=None,
                exclude_domains=None, grok_explicit=False, **kwargs):
-        if not grok_explicit or engine not in ("grok_x", "grok_web"):
+        if not grok_explicit or engine not in GROK_ENGINES:
             return error("Select a single Grok engine explicitly", st.PLUGIN_UNAVAILABLE)
         if not (spec.get("enabled", True) and is_engine_allowed_by_env(engine) and env_flag("ARGO_PAID_SEARCH")):
             return error("Grok or paid search disabled", st.PLUGIN_UNAVAILABLE)

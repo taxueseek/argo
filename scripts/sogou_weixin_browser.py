@@ -199,7 +199,7 @@ def main(argv: list | None = None) -> int:
         try:
             proc = subprocess.run(
                 ["ego-browser", "nodejs", "-e", js],
-                capture_output=True, text=True, encoding="utf-8",
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=SUBPROC_TIMEOUT)
         except subprocess.TimeoutExpired:
             print(f"sogou_weixin_browser: ego-browser 超时（>{SUBPROC_TIMEOUT}s）",
