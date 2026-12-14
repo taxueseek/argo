@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """社交引擎 CLI 静默失效回归（2026-11-03 issue #36 / PR #37）。
 
-守一件事：`xiaohongshu` 的 `search()` 必须给 `xhs` 传 `--json`。不传时
+非交互搜索不得继承宿主的标准输入。`xiaohongshu` 的 `search()` 必须给 `xhs` 传 `--json`。不传时
 xhs-cli 只打印人类可读文本，`_parse_xhs_output` 的 json.loads 失败 → 静默
 返回空列表，与「查了没有」同形，是最难查的一类故障。
 
@@ -17,7 +17,10 @@ tests/test_fxtwitter.py 守。
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -37,6 +40,43 @@ class _FakeProc:
         self.stderr = stderr
 
 
+class TestCliStdin(unittest.TestCase):
+    def test_cli_leaves_next_request_for_host(self):
+        # 预放下一条请求，跨平台验证 CLI 看到 EOF，宿主仍能读到完整请求。
+        host = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from engines_base import _run
+child = 'import sys; print(repr(sys.stdin.read()))'
+print(_run([sys.executable, '-c', child]).strip())
+print(sys.stdin.read())
+"""
+        result = subprocess.run(
+            [sys.executable, '-I', '-X', 'utf8', '-c', host, str(SCRIPT_DIR)],
+            input='next-request', capture_output=True, encoding='utf-8', check=True, timeout=15,
+        )
+        self.assertEqual(result.stdout.splitlines(), ["''", 'next-request'])
+
+    def test_xhs_script_resolves_engine_env_without_pythonpath(self):
+        # 直接运行声明式引擎的脚本入口。仅替换外部命令，不依赖 xhs 或账户。
+        launch = """
+import runpy, sys
+from unittest.mock import patch
+sys.argv = [sys.argv[1], 'search', 'test', '--json']
+with patch('subprocess.run') as run:
+    run.return_value.returncode = 0
+    run.return_value.stdout = '{"items":[{"id":"fixture"}]}'
+    runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        with tempfile.TemporaryDirectory() as cwd:
+            result = subprocess.run(
+                [sys.executable, '-I', '-X', 'utf8', '-c', launch, xhs.__file__], cwd=cwd,
+                stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', timeout=15,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)[0]['social_meta']['note_id'], 'fixture')
+
+
 class TestXhsJsonFlag(unittest.TestCase):
     """xhs-cli 的 --json 必须出现在实际下发的命令行里。"""
 
@@ -46,6 +86,11 @@ class TestXhsJsonFlag(unittest.TestCase):
             xhs.search("测试", n=3)
         argv = m.call_args[0][0]
         self.assertIn("--json", argv)
+
+    def test_xhs_does_not_inherit_mcp_stdin(self):
+        with patch.object(xhs.subprocess, 'run', return_value=_FakeProc(0, '{}')) as run:
+            xhs.search('test')
+        self.assertEqual(run.call_args.kwargs.get('stdin'), subprocess.DEVNULL)
 
     def test_not_authenticated_surfaces_error(self):
         with patch.object(xhs.subprocess, "run",

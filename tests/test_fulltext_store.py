@@ -17,8 +17,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -27,16 +29,19 @@ import fetch_v3  # noqa: E402
 import fulltext_store as fs  # noqa: E402
 
 
-class TestFulltextStore(unittest.TestCase):
+class _IsolatedStore(unittest.TestCase):
     def setUp(self):
-        import tempfile
-        self.dir = tempfile.mkdtemp(prefix="argo-ft-")
-        os.environ["ARGO_FULLTEXT_DIR"] = self.dir
-
-    def tearDown(self):
-        os.environ.pop("ARGO_FULLTEXT_DIR", None)
+        directory = tempfile.TemporaryDirectory(prefix="argo-ft-")
+        self.addCleanup(directory.cleanup)
+        self.dir = directory.name
+        env = patch.dict(os.environ, ARGO_FULLTEXT_DIR=self.dir, ARGO_ENV_FILE=os.devnull)
+        env.start()
+        self.addCleanup(env.stop)
         os.environ.pop("ARGO_FULLTEXT", None)
+        os.environ.pop("FULLTEXT", None)
 
+
+class TestFulltextStore(_IsolatedStore):
     def test_roundtrip(self):
         url = "https://example.com/a"
         body = "正文。" * 5000
@@ -154,44 +159,30 @@ class TestFulltextStore(unittest.TestCase):
 
     def test_save_never_raises(self):
         """写盘失败不得上抛——存档是增值能力，不是抓取的前置条件。"""
-        os.environ["ARGO_FULLTEXT_DIR"] = "/proc/nonexistent-dir/x"
+        blocked = Path(self.dir) / "not-a-directory"
+        blocked.write_text("sentinel", encoding="utf-8")
+        os.environ["ARGO_FULLTEXT_DIR"] = str(blocked)
         self.assertIsNone(fs.save("https://x.com/f", "body" * 100, "text"))
+        self.assertEqual(blocked.read_text(encoding="utf-8"), "sentinel")
 
     def test_pipeline_version_isolates_cached_fetches(self):
         """正文提取升级后，旧管线缓存必须自然失联。"""
-        import tempfile
         import cache
         from cache import SearchCache
-        old_state = os.environ.get("ARGO_STATE_DIR")
         old_version = cache.FETCH_PIPELINE_VERSION
-        os.environ["ARGO_STATE_DIR"] = tempfile.mkdtemp(prefix="argo-pv-")
-        try:
-            cache.FETCH_PIPELINE_VERSION = old_version - 1
-            url = "https://example.com/pipeline-version"
+        os.environ["ARGO_STATE_DIR"] = self.dir
+        url = "https://example.com/pipeline-version"
+        with patch.object(cache, "FETCH_PIPELINE_VERSION", old_version - 1):
             SearchCache().set_fetch(url, {
                 "url": url, "success": True, "content": "old body",
                 "length": len("old body"), "_max_chars": 8000,
             }, ttl=600)
-            cache.FETCH_PIPELINE_VERSION = old_version
-            self.assertIsNone(SearchCache().get_fetch(url),
-                              "旧管线缓存仍能被当前版本命中")
-        finally:
-            cache.FETCH_PIPELINE_VERSION = old_version
-            if old_state is None:
-                os.environ.pop("ARGO_STATE_DIR", None)
-            else:
-                os.environ["ARGO_STATE_DIR"] = old_state
+            self.assertIsNotNone(SearchCache().get_fetch(url))
+        self.assertIsNone(SearchCache().get_fetch(url),
+                          "旧管线缓存仍能被当前版本命中")
 
 
-class TestTruncationSignals(unittest.TestCase):
-    def setUp(self):
-        import tempfile
-        self.dir = tempfile.mkdtemp(prefix="argo-ft-")
-        os.environ["ARGO_FULLTEXT_DIR"] = self.dir
-
-    def tearDown(self):
-        os.environ.pop("ARGO_FULLTEXT_DIR", None)
-
+class TestTruncationSignals(_IsolatedStore):
     def test_truncation_is_visible(self):
         """只给一部分就必须说明还有多少，否则调用方会当全文用。"""
         text = "# 标题\n\n" + "正文段落。" * 2000
@@ -253,7 +244,7 @@ class TestTruncationSignals(unittest.TestCase):
         r = {
             "url": "https://x.com/no-archive", "success": True,
             "content": "short", "length": 5, "truncated": True,
-            "full_length": 5000, "full_text_path": "/nonexistent/fulltext.txt",
+            "full_length": 5000, "full_text_path": str(Path(self.dir) / "missing.txt"),
         }
         out = fetch_v3._assess_quality(r)
         self.assertEqual(out["quality_basis"], "delivered")

@@ -79,8 +79,11 @@ class TestCacheStillBest(unittest.TestCase):
 class TestPickPythonIgnoresStaleCache(unittest.TestCase):
     def test_pick_python_ignores_stale_cache_when_managed_venv_exists(self):
         ns = _load_entry()
-        ns["_cached_python"] = lambda: "/usr/bin/python3.12"      # 旧缓存：能用但不是最优
-        ns["_venv_python"] = lambda: "/venv/bin/python"
+        # Windows 上不带盘符的 /venv/... 会被当作命令名，进而查找宿主 PATH。
+        managed = str(ROOT / "test-venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+        ns["_cached_python"] = lambda: sys.executable  # 旧缓存：能用但不是最优
+        ns["_venv_python"] = lambda: managed
+        ns["_which_python"] = lambda name: ""
         ns["_managed_uv_venv_python"] = lambda: ""
         ns["_read_shared_exe"] = lambda: ""
         ns["_text_cache_fresh"] = lambda: True
@@ -93,7 +96,7 @@ class TestPickPythonIgnoresStaleCache(unittest.TestCase):
         finally:
             if old is not None:
                 os.environ["ARGO_PYTHON"] = old
-        self.assertEqual(picked, "/venv/bin/python",
+        self.assertEqual(picked, managed,
                          "缓存命中就直接返回 = 补了加速包也永远用不上")
 
 

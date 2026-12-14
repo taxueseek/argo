@@ -1,0 +1,16 @@
+engine_id: grok_x
+type: grok_x
+label: Grok X Search
+desc: Grok 服务端检索 X 帖子，返回引用和生成摘要，按获取量和模型用量计费。
+enabled: true
+explicit_only: true
+recommended: false
+family: social
+coverage: [social, english]
+cost_tier: paid
+cost_unit: usd
+qps: 1
+period: month
+timeout: 60
+canary_query: 'from:xai Grok'
+required_env: [[XAI_API_KEY], [ARGO_GROK_API_KEY]]

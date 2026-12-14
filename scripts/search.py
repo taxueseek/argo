@@ -193,8 +193,30 @@ def execute_search(query: str, decision: dict[str, Any], max_results: int, timeo
     if prepared.cached is not None: return prepared.cached
     run = dispatch(prepared.req, prepared.run, hooks); run = postprocess(prepared.req, run, hooks); return finalize(prepared.req, run, hooks)
 from local_seek import resolve_include_local as _resolve_include_local
+
+def _search_grok_web(query, n, timeout, since, until, include_domains, exclude_domains):
+    """单次计费：不进入多源管线的补搜、重试和恢复链。"""
+    from engines import get_registry
+    from search_outcome import make_error_outcome, normalize_engine_rows
+    start = time.monotonic()
+    handler = get_registry().get("grok_web")
+    if handler is None:
+        rows = make_error_outcome("grok_web", "grok_web not enabled or available", error_kind=engine_states.PLUGIN_UNAVAILABLE)
+    else:
+        rows = handler(query, n, timeout=timeout, since=since, until=until, grok_explicit=True,
+                       include_domains=include_domains, exclude_domains=exclude_domains)
+    elapsed = round((time.monotonic() - start) * 1000)
+    outcome = _classify_engine_outcome("grok_web", rows, elapsed)
+    norm = normalize_engine_rows("grok_web", rows)
+    if norm["errors"] and norm["errors"][0].get("error_kind"):
+        outcome["error_kind"] = norm["errors"][0]["error_kind"]
+    hits = norm["items"][:n]
+    return {"engine": "grok_web", "engines_used": ["grok_web"], "domain": "web", "results": hits,
+            "count": len(hits), "errors": _collect_errors({"grok_web": rows}),
+            "engine_outcomes": [outcome], "elapsed_ms": elapsed}
+
 def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = False,
-                 skip_cache: bool = False, timeout: int = 10,
+                 skip_cache: bool = False, timeout: int | None = None,
                  depth: str = "fast", mode: str = "auto", local_first: bool = False,
                  rewrite: bool = True, cache: Any = None,
                  on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None,
@@ -218,6 +240,17 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
                  quiet: bool = False,
                  timing: StageTiming | None = None) -> dict[str, Any]:
     """统一搜索便捷入口。"""
+    from route_policy import GROK_ENGINES, GROK_TIMEOUT_CAP, grok_route_error
+    grok = engine in GROK_ENGINES
+    error = grok_route_error(engine)
+    if grok and (local_first or video_only):
+        error = f"{engine} 不支持 --local-first 或 --video"
+    if error:
+        return {"query": query, "engine": engine, "engines_used": [], "results": [], "count": 0, "errors": [error]}
+    if timeout is None:
+        timeout = GROK_TIMEOUT_CAP if grok else 10
+    elif grok:
+        timeout = min(timeout, GROK_TIMEOUT_CAP)
     original_query = query
     try:
         from query_operators import parse_query_operators
@@ -232,7 +265,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         from plan import (URL_INPUT_ENGINES, build_plan, classify_input_kind, execution_tier, should_attach_plan)
         kind = classify_input_kind(query, input_kind); tier = execution_tier(mode, depth, context)
         if plan_only: return build_plan(query, mode=mode, depth=depth, max_results=n, engine=engine if not local_first else "local_search", input_kind=input_kind, context=context, timing=timing)
-        if kind == "known-url" and not force_search and (engine or "").strip() not in URL_INPUT_ENGINES:
+        if kind == "known-url" and not grok and not force_search and (engine or "").strip() not in URL_INPUT_ENGINES:
             plan_info = build_plan(query, mode=mode, depth=depth, max_results=n, engine=engine, input_kind="known-url", context=context)
             out = {
                 "query": query,
@@ -281,7 +314,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         if timing is not None: out["timing"] = timing.summary()
         return out
     rewrite_result = None; original_query = search_query if decision_operators else query
-    if rewrite and not local_first:
+    if rewrite and not local_first and not grok:
         rewritten, rewrite_result = _apply_query_rewrite(original_query)
         if rewrite_result and rewrite_result.get("rewritten"): search_query = rewritten
     if decision_operators: since = since or (str(decision_operators["after"]) if decision_operators.get("after") else since); until = until or (str(decision_operators["before"]) if decision_operators.get("before") else until)
@@ -310,11 +343,15 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     _local_seek_intent_skipped = (_include_local_requested and not include_local)
     from x_keyword_route import is_x_request, search_x_keywords
     x_route = not local_first and not video_only and is_x_request(engine, query, decision)
-    if x_route: include_local = _local_seek_intent_skipped = False
+    if x_route or grok:
+        include_local = _local_seek_intent_skipped = False
     _local_seek_future = None
     if include_local: _local_seek_future = _get_local_seek_executor().submit(_run_local_seek, query, n, warn=_local_seek_explicit, echo=not quiet)
-    if x_route:
-        result = search_x_keywords(query, n, engine=engine, since=since, until=until, timeout=timeout)
+    if x_route or engine == "grok_web":
+        if x_route:
+            result = search_x_keywords(query, n, engine=engine, since=since, until=until, timeout=timeout)
+        else:
+            result = _search_grok_web(query, n, timeout, since, until, include_domains, exclude_domains)
         from time_utils import sort_results_by_time
         result['results'] = sort_results_by_time(result['results'], sort); result.update(mode=mode, depth=depth)
     else:

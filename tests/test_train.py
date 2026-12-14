@@ -192,7 +192,7 @@ class TestRegistration(unittest.TestCase):
         # 引擎以子进程方式执行且不设 cwd，相对路径在非仓库根目录下会失败。
         cmd = spec.get("cmd") or []
         self.assertEqual(cmd[0], "python3")
-        self.assertTrue(cmd[-1].endswith("scripts/train.py"), cmd)
+        self.assertEqual(Path(cmd[-1]).parts[-2:], ("scripts", "train.py"), cmd)
 
     def test_spec_and_script_exist(self) -> None:
         self.assertTrue((SKILL_DIR / "engines" / "specs" / "train.yaml").is_file())
@@ -690,7 +690,8 @@ class TestCliEngine(unittest.TestCase):
             stderr = ""
 
         def fake_run(cmd, capture_output, text, timeout, encoding=None,
-                     errors=None, env=None):
+                     errors=None, env=None, stdin=None):
+            self.assertEqual(stdin, subprocess.DEVNULL)
             captured["cmd"] = cmd
             return _R()
 
@@ -698,7 +699,7 @@ class TestCliEngine(unittest.TestCase):
             results = engine("北京到上海", n=5)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["title"], "G531 北京南 06:08→上海虹桥 12:04")
-        self.assertTrue(any(str(c).endswith("scripts/train.py") for c in captured["cmd"]), captured["cmd"])
+        self.assertTrue(any(Path(c).parts[-2:] == ("scripts", "train.py") for c in captured["cmd"]), captured["cmd"])
         self.assertIn("北京到上海", captured["cmd"])
 
     def test_engine_search_integration_via_registry(self) -> None:

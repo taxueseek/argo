@@ -17,8 +17,11 @@ cron / agent 调用**正是 argo 的主战场**，全都在这一类里。实测
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +34,22 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import cli_io  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _cli_env(monkeypatch, tmp_path):
+    for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(key, str(tmp_path))
+    monkeypatch.setenv("ARGO_ENV_FILE", str(tmp_path / "no-env"))
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ARGO_PYTHON", sys.executable)
+    monkeypatch.setenv("ARGO_NO_DAEMON", "1")
+    monkeypatch.setenv("PYTHONUTF8", "1")
+
+
+def _evidence(*args, entry=ROOT / "bin" / "argo", **kwargs):
+    return subprocess.run([sys.executable, str(entry), "evidence", *args],
+                          capture_output=True, encoding="utf-8", timeout=30, **kwargs)
 
 
 class TestStdinPredicate:
@@ -82,9 +101,8 @@ class TestStdinPredicate:
 class TestIsattyIsNotAStdinPredicate:
     """类级别封堵：`isatty` 只允许出现在 cli_io.py 里。"""
 
-    def test_only_cli_io_may_use_isatty(self):
+    def _offenders(self, targets):
         offenders = {}
-        targets = list(SCRIPTS.glob("*.py")) + [ROOT / "bin" / "argo"]
         for path in targets:
             if path.name == "cli_io.py":
                 continue
@@ -96,26 +114,21 @@ class TestIsattyIsNotAStdinPredicate:
             stripped = re.sub(r"^\s*#.*$", "", stripped, flags=re.M)
             if "isatty" in stripped:
                 offenders[path.name] = [
-                    f"L{i}" for i, l in enumerate(stripped.splitlines(), 1)
-                    if "isatty" in l]
+                    f"L{i}" for i, line in enumerate(stripped.splitlines(), 1)
+                    if "isatty" in line]
+        return offenders
+
+    def test_only_cli_io_may_use_isatty(self):
+        offenders = self._offenders([*SCRIPTS.glob("*.py"), ROOT / "bin" / "argo"])
         assert not offenders, (
             "isatty 不是「stdin 有没有数据」的判据（/dev/null 与非交互空 stdin "
             f"也不是 tty）。请改用 cli_io.stdin_is_piped()：{offenders}")
 
     def test_gate_has_teeth(self, tmp_path):
         """故意造错验证：在别处塞一处 isatty，检查扫描必须报红。"""
-        target = SCRIPTS / "wx.py"
-        src = target.read_text(encoding="utf-8")
-        target.write_text(src + "\n\ndef _m():\n    import sys\n    return sys.stdin.isatty()\n",
-                          encoding="utf-8")
-        try:
-            s = target.read_text(encoding="utf-8")
-            assert "isatty" in s, "造错样本没生效"
-            # 复刻检查的扫描逻辑
-            found = [l for l in s.splitlines() if "isatty" in l]
-            assert found, "造错之后检查没抓住——等于没检查"
-        finally:
-            target.write_text(src, encoding="utf-8")
+        target = tmp_path / "wx.py"
+        target.write_text("import sys\nprint(sys.stdin.isatty())\n", encoding="utf-8")
+        assert self._offenders([target]) == {"wx.py": ["L2"]}
 
 
 class TestArgoUsagePositionalsWork:
@@ -124,13 +137,13 @@ class TestArgoUsagePositionalsWork:
     def test_extract_accepts_positional_url(self):
         """`argo extract <url>`（usage 写法）不得再报 --url required。"""
         r = subprocess.run([sys.executable, str(SCRIPTS / "extract.py"), "--help"],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, encoding="utf-8", timeout=60)
         assert r.returncode == 0
         assert "[URL]" in r.stdout, f"位置参数未注册：{r.stdout[:200]}"
 
     def test_extract_without_any_url_gives_friendly_error(self):
         r = subprocess.run([sys.executable, str(SCRIPTS / "extract.py")],
-                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                           capture_output=True, encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL)
         assert r.returncode == 2
         assert "需要 URL" in (r.stderr or ""), f"缺参提示不友好：{r.stderr[:200]}"
 
@@ -145,12 +158,8 @@ class TestArgoUsagePositionalsWork:
 class TestEvidenceFlowDoesNotCrash:
     """`argo evidence` 在非交互环境（无管道）下不得崩。"""
 
-    def _argo(self, args, stdin=subprocess.DEVNULL, timeout=180):
-        return subprocess.run(["argo"] + args, capture_output=True, text=True,
-                              timeout=timeout, stdin=stdin)
-
     def test_no_args_no_pipe_prints_hint_not_traceback(self):
-        r = self._argo(["evidence"])
+        r = _evidence(stdin=subprocess.DEVNULL)
         out = (r.stdout or "") + (r.stderr or "")
         assert "Traceback" not in out, f"仍然崩溃：{out[-300:]}"
         assert r.returncode == 1
@@ -158,12 +167,12 @@ class TestEvidenceFlowDoesNotCrash:
 
     def test_piped_input_still_works(self):
         payload = '{"results":[{"title":"t","url":"https://e.com","snippet":"s"}]}'
-        r = self._argo(["evidence"], stdin=subprocess.PIPE)
-        # 用 communicate 方式重跑以传入 stdin
-        r = subprocess.run(["argo", "evidence"], input=payload,
-                           capture_output=True, text=True, timeout=180)
+        r = _evidence(input=payload)
         out = (r.stdout or "") + (r.stderr or "")
         assert "Traceback" not in out, f"管道模式回归：{out[-300:]}"
+        assert r.returncode == 0, out[-300:]
+        row = json.loads(r.stdout)["results"][0]
+        assert row["title"] == "t" and "credibility" in row
 
 
 class TestEmptyOpenPipeDoesNotHang:
@@ -211,27 +220,31 @@ class TestEmptyOpenPipeDoesNotHang:
         # 首字节期限 0.25s；读 stdin 本身不该超过它太多
         assert elapsed < 1.0, f"空管道仍被阻塞：{elapsed:.2f}s"
 
-    def test_argo_evidence_survives_open_pipe(self):
+    def test_argo_evidence_survives_open_pipe(self, tmp_path, monkeypatch):
         """端到端：`argo evidence <query>` 在空管道 stdin 下必须走自动搜索。"""
+        # 入口按自身路径定位脚本。仅替换活网搜索，保留真实入口、管道和评分器。
+        entry = tmp_path / "bin" / "argo"
+        entry.parent.mkdir()
+        scripts = tmp_path / "scripts"
+        scripts.mkdir()
+        shutil.copyfile(ROOT / "bin" / "argo", entry)
+        shutil.copyfile(SCRIPTS / "evidence.py", scripts / "evidence.py")
+        monkeypatch.setenv("PYTHONPATH", str(SCRIPTS))
+        (scripts / "search.py").write_text(
+            'import json, sys\n'
+            'print(json.dumps({"results": [{"title": sys.argv[1], "url": "https://example.org/"}]}))\n',
+            encoding="utf-8")
         r, w = os.pipe()
         try:
             with os.fdopen(r, "rb") as read_end:
-                res = subprocess.run(
-                    ["argo", "evidence", "python dataclass", "--json"],
-                    capture_output=True, text=True, timeout=90,
-                    stdin=read_end, cwd=str(ROOT))
+                res = _evidence("python dataclass", "--json", entry=entry, stdin=read_end)
         finally:
             os.close(w)
         err = res.stderr or ""
         assert "Python error" not in err and "Traceback" not in err, err[-300:]
-        # 本测试锁的是「空管道不挂起、走通自动搜索链路」，不锁引擎可用性：
-        # 免费引擎限流窗口（429 连发，全量套件的 live e2e 流量即可触发）下，
-        # 自动搜索合法地返回 0 结果，evidence 打印用法退出 1——那同样是
-        # 「分派正常」的证据。引擎可用性由 matrix live 套件另行覆盖。
-        assert res.returncode in (0, 1), f"rc={res.returncode} {err[-300:]}"
-        assert ("credibility" in res.stdout
-                or "需要提供搜索结果" in res.stdout), \
-            f"既没评估结果也没走到空结果分支：{res.stdout[:200]}"
+        assert res.returncode == 0, f"rc={res.returncode} {err[-300:]}"
+        row = json.loads(res.stdout)["results"][0]
+        assert row["title"] == "python dataclass" and "credibility" in row
 
     def test_no_daemon_reader_thread(self):
         """静态门：不许用「后台线程阻塞读」实现期限。
@@ -250,35 +263,23 @@ class TestEmptyOpenPipeDoesNotHang:
         assert "read1" not in stripped, (
             "不要用缓冲区 read1 阻塞读；非阻塞 os.read + 轮询才是这里的实现")
 
-    def test_socketpair_stdin_is_detected_and_read(self):
-        """macOS/Linux 下 Node.js libuv spawn 用 socketpair（S_ISSOCK）作 stdin：
-        stdin_is_piped 与 read_stdin_if_piped 均必须正确识别并读完数据。"""
-        import socket
-        if not hasattr(socket, "socketpair"):
-            pytest.skip("当前平台不支持 socketpair")
-        s_read, s_write = socket.socketpair()
-        try:
-            payload = '{"results":[{"title":"sock","url":"https://example.org/1"}]}'
-            s_write.sendall(payload.encode("utf-8"))
-            s_write.close()
-            r = subprocess.run(
-                [
-                    sys.executable, "-c",
-                    "import sys; sys.path.insert(0, 'scripts'); "
-                    "import cli_io; "
-                    "print(cli_io.stdin_is_piped(), cli_io.read_stdin_if_piped())",
-                ],
-                stdin=s_read,
-                capture_output=True,
-                text=True,
-                cwd=str(ROOT),
-                timeout=10,
-            )
-            assert r.returncode == 0, r.stderr
-            assert r.stdout.startswith("True "), r.stdout
-            assert '"title":"sock"' in r.stdout
-        finally:
-            s_read.close()
+    def test_stream_stdin_is_detected_and_read(self):
+        """POSIX 用 libuv 的 socketpair；Windows 的 Winsock 句柄不是可传给 stdin 的 CRT 文件描述符。"""
+        payload = '{"results":[{"title":"sock","url":"https://example.org/1"}]}'
+        cmd = [sys.executable, "-c",
+               f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); import cli_io; "
+               "print(cli_io.stdin_is_piped(), cli_io.read_stdin_if_piped())"]
+        if os.name == "nt":
+            # input= 让 subprocess 创建真正的匿名管道并在写完后关闭写端。
+            r = subprocess.run(cmd, input=payload, capture_output=True, encoding="utf-8", timeout=10)
+        else:
+            s_read, s_write = socket.socketpair()
+            with s_read:
+                with s_write:
+                    s_write.sendall(payload.encode("utf-8"))
+                r = subprocess.run(cmd, stdin=s_read, capture_output=True, encoding="utf-8", timeout=10)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout == f"True {payload}\n"
 
 
 if __name__ == "__main__":

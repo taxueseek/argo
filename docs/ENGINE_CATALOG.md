@@ -6,12 +6,12 @@
 
 ## 一、总量与口径
 
-- **收录 318 个源**（`engines/specs/*.yaml` 声明总数）
+- **收录 320 个源**（`engines/specs/*.yaml` 声明总数）
 - **开箱可用 264 个**：不需要你配任何密钥或装额外工具（其中显式专用源需 `--engine` 调用，见下方「显式专用」清单）
-- **需自备密钥 40 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`deepseek_search`、`em_miaoxiang`、`felo`、`fourget`、`google_lens`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
+- **需自备密钥 42 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`deepseek_search`、`em_miaoxiang`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
 - **需装后端工具 6 个**：`digup`、`reddit`、`twitter`、`twitter_cli`、`xiaohongshu`、`youtube`（装好并登录后即可用）
 - **已停用 8 个**：`ecosia`、`jikan`、`local_bing_news`、`local_goodreads`、`nbs_stats`、`qwant`、`realtime_index`、`soilgrids`
-- **显式专用 45 个**：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`ecosia`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`qwant`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`（设计上不进自动路由，按 `--engine` 或交接提示调用）
+- **显式专用 47 个**：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`ecosia`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`qwant`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`（设计上不进自动路由，按 `--engine` 或交接提示调用）
 
 自己核一遍（口径不同，别混用）：
 
@@ -27,13 +27,15 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 二、费用与密钥：哪些白用、哪些要钱
 
 - **免费档 295 个**（含已停用）：无需密钥，或只需免费注册的密钥；其中 18 个要自备密钥（免费额度）：em_miaoxiang、fourget、keenable、opencorporates、qweather、saucenao、searxng、tinyfish、tinyfish_news、tinyfish_paper、unpaywall、weread、wolframalpha、zhihu、zhihu_hot、zhihu_kb、zhihu_questions、zhihu_user
-- **计费档 23 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
+- **计费档 25 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
 
 | 引擎 | 档位 | 是否进自动路由 | 需自备密钥 |
 |---|---|---|---|
 | `deepseek_search` | 付费 | 否，仅显式调用 | DEEPSEEK_API_KEY |
 | `felo` | 付费 | 是 | ARGO_FELO_API_KEY |
 | `google_lens` | 付费 | 否，仅显式调用 | ARGO_SERPAPI_API_KEY |
+| `grok_web` | 付费 | 否，仅显式调用 | XAI_API_KEY、ARGO_GROK_API_KEY |
+| `grok_x` | 付费 | 否，仅显式调用 | XAI_API_KEY、ARGO_GROK_API_KEY |
 | `helve` | 付费 | 否，仅显式调用 | HELVE_API_KEY |
 | `bocha` | 低价计费 | 是 | ARGO_BOCHA_API_KEY |
 | `bocha_ai` | 低价计费 | 是 | ARGO_BOCHA_API_KEY |
@@ -86,7 +88,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 
 状态含义：**可直接用** = 自动路由会用上；**需自配密钥 / 需装后端工具** = 配好后即可用；**被上游封锁** = 源站当前拒绝；**已停用** = 配置层面关闭。
 
-### 全网搜索（42）
+### 全网搜索（43）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
@@ -118,6 +120,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `ecosia` | 已停用 | 免费 | 不限 | — | 显式调用（--engine） | Ecosia（ecosia.org HTML 解析），环保隐私取向通用网页 |
 | `felo` | 需自备密钥 + 显式专用 | 付费 | 不限 | ARGO_FELO_API_KEY | 语义画像命中 | Felo AI 搜索 API（需自备 API key，显式指定 --engine felo 时生效） |
 | `fourget` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_FOURGET_URL | 显式调用（--engine） | 4get 极简无状态隐私元搜索引擎（支持自建节点，替代重型 SearXNG） |
+| `grok_web` | 需自备密钥 + 显式专用 | 付费 | 不限 | XAI_API_KEY、ARGO_GROK_API_KEY | 显式调用（--engine） | Grok 服务端网页检索，返回引用和生成摘要，按工具调用和模型用量计费。 |
 | `helve` | 需自备密钥 + 显式专用 | 付费 | 不限 | HELVE_API_KEY | 显式调用（--engine） | Helve web search API (/v1/search，按次付费，仅 --engine helve 显式调用) |
 | `keenable` | 需自备密钥 | 免费 | 100000/月 | ARGO_KEENABLE_API_KEY | 域 english_tech、语义画像命中 | Keenable 通用网页搜索（ranked results，含 published_at，按 credits 计费） |
 | `local_baidu` | 显式专用 | 免费 | 不限 | — | 语义画像命中 | 百度本地 |
@@ -244,6 +247,34 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `local_goodreads` | 已停用 | 免费 | 不限 | — | 经 local_search 展开 | Goodreads本地 |
 | `weread` | 需自备密钥 | 免费 | 不限 | ARGO_WEREAD_API_KEY | 域 book_search | 微信读书图书搜索（中文书目/评分/在读，需 WEREAD_API_KEY） |
 
+### 社区 UGC（23）
+
+| 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
+|---|---|---|---|---|---|---|
+| `bilibili` | 可直接用 | 免费 | 不限 | — | 域 social、域 video、语义画像命中 | B站 |
+| `csdn` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community | CSDN 搜索（so.csdn.net v3 JSON，免认证；标题与摘要的高亮标签、URL 追踪参数在引擎内清洗） |
+| `fxtwitter` | 可直接用 | 免费 | 不限 | — | 域 social | FxTwitter 公开 API：X/Twitter 推文搜索（零认证，含互动元数据；免登录稳定通道） |
+| `hackernews` | 可直接用 | 免费 | 不限 | — | 域 hackernews_search、域 social | Hacker News（Algolia API，科技新闻+讨论） |
+| `hatena_bookmark` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | 日本技术圈书签搜索（RDF RSS，带收藏日期） |
+| `juejin` | 可直接用 | 免费 | 不限 | — | 域 chinese_tech_deep、域 cn_tech_community | 掘金技术文章搜索（免认证） |
+| `linux_do` | 可直接用 | 免费 | 不限 | — | 语义画像命中 | linux.do 中文技术社区（Discourse 热帖池 + 本地相关性过滤，RSS 免人机门） |
+| `lobsters` | 可直接用 | 免费 | 不限 | — | 域 hackernews_search | Lobste.rs 极客社区（高质量底层系统、语言与架构一手讨论实时流，免 key） |
+| `qiita` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | Qiita 日本最大技术社区（匿名 60 req/h） |
+| `redskill` | 可直接用 | 免费 | 不限 | — | 域 redskill_search | 小红书 REDSkill 排行榜与全量技能检索（47650 技能，data.json 本地缓存，免认证） |
+| `sspai` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community | 少数派搜索（中文效率/数码/软件文章，免认证） |
+| `v2ex` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community、域 social、域 v2ex_search | V2EX（中文技术社区，官方 API 候选池 + 本地相关性过滤） |
+| `weibo` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | 微博 |
+| `x_nitter` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（轮换使用公开 Nitter 站点，免登录、不用密钥；会检查站点可用性、拆分多词查询并分页返回） |
+| `grok_x` | 需自备密钥 + 显式专用 | 付费 | 不限 | XAI_API_KEY、ARGO_GROK_API_KEY | 显式调用（--engine） | Grok 服务端检索 X 帖子，返回引用和生成摘要，按获取量和模型用量计费。 |
+| `reddit` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | Reddit |
+| `twitter` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（ego-browser 通道，原生布尔语法 from:/-is:retweet/lang:） |
+| `twitter_cli` | 需装后端工具 + 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | X 关键词只读搜索，按返回的作者及发布时间核验简单约束。 |
+| `twitter_syndication` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | X/Twitter 单条推文（syndication 通道，免登录零 key，含正文/作者/时间/媒体计数） |
+| `xiaohongshu` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | 小红书 |
+| `youtube` | 需装后端工具 | 免费 | 不限 | — | 域 video、语义画像命中 | YouTube 视频搜索（rsrc CLI 桥接，yt-dlp 后端，免 Key，带发布时间维度与频道名） |
+| `zhihu` | 需自备密钥 | 免费 | 5000/天 | ARGO_ZHIHU_ACCESS_SECRET | 域 shopping、域 social、域 zhihu_content、域 zhihu_hot_list、语义画像命中 | 知乎站内搜索（结构化 AuthorityLevel/赞同数/时间 + 纯问题自动下钻精选回答；需 ZHIHU_ACCESS_SECRET） |
+| `zhihu_questions` | 需自备密钥 + 显式专用 | 免费 | 100/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用（--engine） | 知乎主题荐题（question_recommendations，按关键词）与问题下回答摘要（question_answers，传 q:<id> 或 answers <问题URL>）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
+
 ### 代码 / 包 / 文档（22）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
@@ -270,33 +301,6 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `grepapp_mcp` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | GitHub 全网代码字面模式搜索，经 MCP 通用连接器接入 mcp.grep.app（免 key 匿名可用） |
 | `local_npm` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | NPM本地 |
 | `local_seek` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | 本机技能与文件检索（seek.py，rg/fd/Spotlight，毫秒级免网络） |
-
-### 社区 UGC（22）
-
-| 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
-|---|---|---|---|---|---|---|
-| `bilibili` | 可直接用 | 免费 | 不限 | — | 域 social、域 video、语义画像命中 | B站 |
-| `csdn` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community | CSDN 搜索（so.csdn.net v3 JSON，免认证；标题与摘要的高亮标签、URL 追踪参数在引擎内清洗） |
-| `fxtwitter` | 可直接用 | 免费 | 不限 | — | 域 social | FxTwitter 公开 API：X/Twitter 推文搜索（零认证，含互动元数据；免登录稳定通道） |
-| `hackernews` | 可直接用 | 免费 | 不限 | — | 域 hackernews_search、域 social | Hacker News（Algolia API，科技新闻+讨论） |
-| `hatena_bookmark` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | 日本技术圈书签搜索（RDF RSS，带收藏日期） |
-| `juejin` | 可直接用 | 免费 | 不限 | — | 域 chinese_tech_deep、域 cn_tech_community | 掘金技术文章搜索（免认证） |
-| `linux_do` | 可直接用 | 免费 | 不限 | — | 语义画像命中 | linux.do 中文技术社区（Discourse 热帖池 + 本地相关性过滤，RSS 免人机门） |
-| `lobsters` | 可直接用 | 免费 | 不限 | — | 域 hackernews_search | Lobste.rs 极客社区（高质量底层系统、语言与架构一手讨论实时流，免 key） |
-| `qiita` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | Qiita 日本最大技术社区（匿名 60 req/h） |
-| `redskill` | 可直接用 | 免费 | 不限 | — | 域 redskill_search | 小红书 REDSkill 排行榜与全量技能检索（47650 技能，data.json 本地缓存，免认证） |
-| `sspai` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community | 少数派搜索（中文效率/数码/软件文章，免认证） |
-| `v2ex` | 可直接用 | 免费 | 不限 | — | 域 cn_tech_community、域 social、域 v2ex_search | V2EX（中文技术社区，官方 API 候选池 + 本地相关性过滤） |
-| `weibo` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | 微博 |
-| `x_nitter` | 可直接用 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（轮换使用公开 Nitter 站点，免登录、不用密钥；会检查站点可用性、拆分多词查询并分页返回） |
-| `reddit` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | Reddit |
-| `twitter` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | X/Twitter 关键词搜索（ego-browser 通道，原生布尔语法 from:/-is:retweet/lang:） |
-| `twitter_cli` | 需装后端工具 + 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | X 关键词只读搜索，按返回的作者及发布时间核验简单约束。 |
-| `twitter_syndication` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | X/Twitter 单条推文（syndication 通道，免登录零 key，含正文/作者/时间/媒体计数） |
-| `xiaohongshu` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | 小红书 |
-| `youtube` | 需装后端工具 | 免费 | 不限 | — | 域 video、语义画像命中 | YouTube 视频搜索（rsrc CLI 桥接，yt-dlp 后端，免 Key，带发布时间维度与频道名） |
-| `zhihu` | 需自备密钥 | 免费 | 5000/天 | ARGO_ZHIHU_ACCESS_SECRET | 域 shopping、域 social、域 zhihu_content、域 zhihu_hot_list、语义画像命中 | 知乎站内搜索（结构化 AuthorityLevel/赞同数/时间 + 纯问题自动下钻精选回答；需 ZHIHU_ACCESS_SECRET） |
-| `zhihu_questions` | 需自备密钥 + 显式专用 | 免费 | 100/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用（--engine） | 知乎主题荐题（question_recommendations，按关键词）与问题下回答摘要（question_answers，传 q:<id> 或 answers <问题URL>）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
 
 ### 百科 / 实体（20）
 
@@ -635,7 +639,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 七、怎么自己查当前状态
 
 ```bash
-argo search --list-engines --detail | python3 -m json.tool | less   # 全部 318 个源的详情
+argo search --list-engines --detail | python3 -m json.tool | less   # 全部 320 个源的详情
 argo search --list-engines --detail --routable-only              # 只看现在能用的
 python3 scripts/matrix_search_eval.py --offline                   # 可达性门：有没有死源
 python3 scripts/engine_validate.py --engine <名> --stage all       # 单个源的健康+质量双阶段体检

@@ -376,6 +376,21 @@ class _Server:
         script = req.get("script"); args = req.get("args") or []
         ckey = _UNSET
         if isinstance(args, list) and all(isinstance(a, str) for a in args):
+            if script == "search":
+                # 付费请求只在调用者进程执行：避开常驻环境、响应缓存及断线后的二次计费。
+                from route_policy import GROK_ENGINES
+                for i, arg in enumerate(args):
+                    if arg == "--":
+                        break
+                    option, _, value = arg.partition("=")
+                    if arg.startswith("-e"):
+                        value = arg[2:].removeprefix("=")
+                    elif not (option.startswith("--") and "--engine".startswith(option)):
+                        continue
+                    if not value and i + 1 < len(args):
+                        value = args[i + 1]
+                    if value in GROK_ENGINES:
+                        return {"ok": False, "busy": True, "error": "Grok 搜索须由客户端单次执行"}
             ckey = _resp_cache_key(script or "", args, req.get("env"), req.get("cwd") or "")
             if ckey is not None:
                 with _CACHE_LOCK:

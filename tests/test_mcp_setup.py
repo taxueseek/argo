@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -194,9 +196,18 @@ class TestAtomicWrite(TestMcpSetupBase):
 
     def test_atomic_write_secret_mode(self):
         p = Path(self.tmp) / "secret.json"
-        ms.atomic_write(p, "x", secret=True)
-        mode = p.stat().st_mode & 0o777
-        self.assertEqual(mode, 0o600)
+        if os.name == "nt":
+            # Windows 的 chmod 只控制只读标志，stat 无法区分 0600 与 0666。
+            # 确认真正发布的临时文件收到 0600，而不是以可写性推断 ACL。
+            with patch.object(os, "chmod", wraps=os.chmod) as chmod, \
+                    patch.object(os, "replace", wraps=os.replace) as replace:
+                ms.atomic_write(p, "x", secret=True)
+            replace.assert_called_once()
+            chmod.assert_called_once_with(replace.call_args.args[0], 0o600)
+            self.assertFalse(p.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        else:
+            ms.atomic_write(p, "x", secret=True)
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
 
 
 class TestPlatformAndNewClients(TestMcpSetupBase):

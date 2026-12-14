@@ -100,19 +100,22 @@ def tail_verdict(a_ms: list[float], b_ms: list[float], *,
 
 
 def _run_once(cmd: str, query: str, keep_usage: bool) -> dict:
-    # {query} 由本函数负责加引号（shlex.quote）：含空格查询此前会把命令拆成
-    # 多个 argv，argparse 直接 rc=2——占位符两侧不要再自行加引号。
-    substituted = cmd.replace("{query}", shlex.quote(query))
+    # 占位符两侧不要另加引号。Windows 直接传递原生命令行，避免 cmd 再解释查询。
+    use_shell = os.name != "nt"
+    quoted = shlex.quote(query) if use_shell else subprocess.list2cmdline([query])
+    substituted = cmd.replace("{query}", quoted)
     env = dict(os.environ)
     if not keep_usage:
         env["ARGO_USAGE_LOG"] = "0"
     t0 = time.monotonic()
     try:
-        proc = subprocess.run(substituted, shell=True, capture_output=True,
+        proc = subprocess.run(substituted, shell=use_shell, capture_output=True,
                               text=True, encoding="utf-8", errors="replace",
                               timeout=_RUN_TIMEOUT_S, env=env)
     except subprocess.TimeoutExpired:
         return {"ok": False, "reason": f"timeout>{_RUN_TIMEOUT_S}s"}
+    except OSError as exc:
+        return {"ok": False, "reason": f"spawn: {exc}"}
     wall_ms = round((time.monotonic() - t0) * 1000)
     if proc.returncode != 0:
         return {"ok": False, "reason": f"rc={proc.returncode}",
@@ -199,7 +202,8 @@ def evaluate(cmd_a: str, cmd_b: str, query: str, pairs: int, seed: int | None,
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="交错 A/B 实测（随机化逐对顺序）")
+    ap = argparse.ArgumentParser(description="交错 A/B 实测（随机化逐对顺序）",
+                                 epilog="{query} 不加引号。Windows 直接启动可执行文件，不经 cmd；POSIX 使用 shell。")
     ap.add_argument("--cmd-a", required=True, help="A 变体命令，含 {query} 占位")
     ap.add_argument("--cmd-b", required=True, help="B 变体命令，含 {query} 占位")
     ap.add_argument("--query", required=True)

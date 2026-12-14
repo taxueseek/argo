@@ -64,6 +64,8 @@ tests/test_fetch_zhihu_answer.py
 tests/test_finance_geo_exemption.py
 tests/test_followup_fixes.py
 tests/test_gate_manifest.py
+tests/test_grok_engine.py
+tests/test_grok_results.py
 tests/test_grounding_and_next_actions.py
 tests/test_grounding_stall_and_smoke.py
 tests/test_health_gate_perf.py

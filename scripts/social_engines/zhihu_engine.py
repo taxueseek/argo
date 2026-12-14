@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """知乎搜索引擎（知乎开放平台 zhihu_search API）"""
 from __future__ import annotations
-from search_outcome import make_error_outcome
 import json, math, os, re, time, urllib.error, urllib.parse
 from typing import Any
 import sys as _sys
 _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from search_outcome import make_error_outcome  # noqa: E402
 from net_proxy import http_get  # noqa: E402
 from engines_http import UA  # noqa: E402
 ZHIHU_API = "https://developer.zhihu.com/api/v1/content/zhihu_search"

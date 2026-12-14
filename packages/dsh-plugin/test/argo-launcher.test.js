@@ -261,7 +261,7 @@ test('resolveRuntime: uses persistent cache with zero probes and invalidates on 
 test('resolveRuntime: shared runtime cache skips probes until 24h TTL', () => {
   const { resolveRuntime } = require(LAUNCHER_PATH)
   const files = new Map()
-  const sharedPath = '/cache/.argo_runtime.json'
+  const sharedPath = join('/cache', '.argo_runtime.json')
   const exe = '/usr/bin/python3.12'
   const savedAt = 50_000
   files.set(sharedPath, JSON.stringify({

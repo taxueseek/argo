@@ -105,15 +105,22 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         elif name == "argo_pdf": args = dict(arguments); args["mode"] = "pdf"; return execute_tool("argo_fetch", args)
         elif name == "argo_article": args = dict(arguments); args["mode"] = "article"; return execute_tool("argo_fetch", args)
         if name == "argo_search":
+            from route_policy import GROK_ENGINES, GROK_TIMEOUT_CAP, grok_route_error
             domain = arguments.get("domain", "web")
+            engine = arguments.get("engine", "auto")
+            error = grok_route_error(engine, domain)
+            if error:
+                return _err_is(error)
             if domain == "social":
                 platforms_str = arguments.get("platforms", "hackernews,zhihu,bilibili"); platforms = [p.strip() for p in platforms_str.split(",") if p.strip()]; query = arguments["query"]
                 n = _clamp_int(arguments.get("max_results", arguments.get("num", 5)), 5, 1, 20)
                 from x_keyword_route import X_ENGINES
-                engine = arguments.get("engine", "auto")
                 if engine in X_ENGINES: platforms = ["twitter"]
                 outcomes = []
-                platform_results, engines_used, errors = _search_social_platforms(platforms, query, n, x_engine=engine if engine in X_ENGINES else "auto", since=arguments.get("since"), until=arguments.get("until"), outcomes=outcomes)
+                timeout = 20
+                if engine == "grok_x":
+                    timeout = min(GROK_TIMEOUT_CAP, _env_int("ARGO_MCP_TIMEOUT", _int_param(arguments, "timeout", GROK_TIMEOUT_CAP)))
+                platform_results, engines_used, errors = _search_social_platforms(platforms, query, n, timeout=timeout, x_engine=engine if engine in X_ENGINES else "auto", since=arguments.get("since"), until=arguments.get("until"), outcomes=outcomes)
                 if str(arguments.get("mode", "text")).strip().lower() in ("sentiment", "social-sentiment"): research_mod = _lazy_cached("research"); output = research_mod.aggregate_social_sentiment(query=query, platforms=platforms, platform_results=platform_results)
                 else:
                     all_results: list = []
@@ -133,10 +140,10 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             search_mod = _lazy_cached("search")
             result = search_mod.super_search(
                 query=arguments["query"],
-                engine=arguments.get("engine", "auto"),
+                engine=engine,
                 n=arguments.get("max_results", 5),
                 skip_cache=_env_bool("ARGO_MCP_SKIP_CACHE", _env_bool("ARGO_NO_CACHE", False) or bool(arguments.get("skip_cache", False))),
-                timeout=_env_int("ARGO_MCP_TIMEOUT", _int_param(arguments, "timeout", 10)),
+                timeout=_env_int("ARGO_MCP_TIMEOUT", _int_param(arguments, "timeout", GROK_TIMEOUT_CAP if engine in GROK_ENGINES else 10)),
                 depth=arguments.get("depth", "fast"),
                 mode=arguments.get("mode", "auto"),
                 since=arguments.get("since"),

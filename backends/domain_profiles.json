@@ -3119,5 +3119,17 @@
       "X 上": 1.5
     },
     "boost_combos": {}
+  },
+  "grok_web": {
+    "label": "Grok Web Search",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "grok_x": {
+    "label": "Grok X Search",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
   }
 }

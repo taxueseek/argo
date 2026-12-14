@@ -60,6 +60,7 @@ export const DEFAULTS = Object.freeze({
     'BRAVE_API_KEY',
     'TINYFISH_API_KEY',
     'ANYSEARCH_API_KEY',
+    'ARGO_GROK_API_KEY',
     'ARGO_PIXIV_REFRESH_TOKEN',
     'EASTMONEY_APIKEY',
     'FELO_API_KEY',
@@ -84,6 +85,7 @@ export const DEFAULTS = Object.freeze({
     'WEB_SEARCH_API_KEY',
     'WEREAD_API_KEY',
     'WOLFRAM_APPID',
+    'XAI_API_KEY',
     'YDC_API_KEY',
     'ZHIHU_ACCESS_SECRET',
   ],
@@ -119,10 +121,12 @@ export async function resolveEnv(options = {}, config = undefined) {
   return undefined
 }
 export const mcpPool = []
+// 让在途请求自然结束；下一次获取连接时重新解析凭证，不把密钥放进池标识。
+let credentialRevision = 0
+export function invalidateMcpCredentials() { credentialRevision += 1 }
 export function dropFromPool(conn) { const index = mcpPool.indexOf(conn); if (index >= 0) mcpPool.splice(index, 1) }
 function computeConfigKey(options = {}) {
-  const cmd = String(options.command ?? ''); const args = Array.isArray(options.args) ? options.args.join('\0') : ''; const argoEnv = Array.isArray(options.config?.argoEnv) ? options.config.argoEnv.join('\0') : ''
-  return `${cmd}\0${args}\0${argoEnv}`
+  return JSON.stringify([options.command, options.args, options.config?.argoEnv, options.config?.keyRefs, credentialRevision])
 }
 export function createMcpConnection(options) {
   const { command, args, idleMs, env, envResolver } = options
@@ -552,7 +556,11 @@ export function makeNativeTool(config, kind, deps = {}) {
       if (!forceSpawn && allowMcpFirst) {
         try {
           return { stdout: await mcpCall(config, kind, argsObj, timeoutMs, signal) }
-        } catch (err) { if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err }
+        } catch (err) {
+          // 丢失响应并不表示上游未计费，不能再通过单发进程重放。
+          if (kind === 'argo_search' && (argsObj.engine === 'grok_x' || argsObj.engine === 'grok_web')) throw err
+          if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err
+        }
       }
       const spawnSpec = resolveNativeSpawn(config, kind, payload); const env = await resolveEnv(undefined, config)
       const stdout = await spawnRun(env !== undefined ? { ...spawnSpec, env } : spawnSpec, timeoutMs, signal)

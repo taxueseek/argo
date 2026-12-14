@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """V2EX 社区搜索引擎（公开网页，零密钥）"""
 from __future__ import annotations
-from search_outcome import make_error_outcome
 import json, re, urllib.parse
 from typing import Any
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from search_outcome import make_error_outcome  # noqa: E402
 from net_proxy import http_get  # noqa: E402
 def search(query: str, n: int = 5) -> list[dict[str, Any]]:
     """V2EX 站内搜索（q 参数 + 结果页解析）。"""

@@ -23,6 +23,7 @@ import {
   resetEnvResolver,
   makeNativeTool,
   disposeSharedMcp,
+  invalidateMcpCredentials,
   searchViaArgoMCP,
   fetchViaArgo,
   resolveEntry,
@@ -189,6 +190,11 @@ export function apply(ctx, providedConfig = {}) {
     console.warn(`[argo-dsh] argoEnv key "${name}" is not a known argo switch and will be ignored. Known: ${[...ARGO_ENV_NAMES].join(', ')}`)
   }
   const hostCredentials = readHostCredentials(ctx); setHostCredentials(hostCredentials); setActiveConfig(config)
+  if (typeof ctx.on === 'function') {
+    runEffect(ctx, () => ctx.on('credentials/reference-updated', ref => {
+      if (asStringArray(config.keyRefs, 64).includes(ref)) invalidateMcpCredentials()
+    }))
+  }
   runEffect(ctx, () => () => { disposeSharedMcp(); setHostCredentials(undefined); setActiveConfig(DEFAULTS) })
   const childIds = new Set()
   const trackChild = (id) => {

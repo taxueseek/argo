@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """微博搜索引擎"""
-from search_outcome import make_error_outcome
 import json, urllib.parse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from search_outcome import make_error_outcome  # noqa: E402
 from net_proxy import http_get  # noqa: E402
 def search(query: str, n: int = 5) -> list[dict]:
     """通过微博搜索 API 搜索"""

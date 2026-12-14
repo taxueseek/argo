@@ -15,6 +15,12 @@ export function buildChildToolFilters(config, toolName) {
   return { allow, deny }
 }
 export const ARGO_ENV_SPECS = Object.freeze([
+  { name: 'ARGO_GROK_BASE_URL', kind: 'str', group: 'grok', def: 'https://api.x.ai/v1', zh: 'Grok API 基础地址', en: 'Grok API base URL', hintZh: '自动追加 /responses。改用自定义地址后，请到「密钥」页重新保存专用密钥。', hintEn: 'Appends /responses. After changing the custom URL, save its dedicated key again under Keys.' },
+  { name: 'ARGO_GROK_MODEL', kind: 'str', group: 'grok', def: 'grok-4.7', zh: 'Grok 模型', en: 'Grok model', hintZh: '仅显式指定 grok_x 或 grok_web 时使用，可能产生费用。', hintEn: 'Only used for explicit grok_x or grok_web searches. Charges may apply.' },
+  { name: 'ARGO_GROK_MAX_TURNS', kind: 'num', group: 'grok', def: 2, min: 1, max: 5, step: 1, zh: '最大轮数', en: 'Maximum turns', hintZh: '每次请求的工具调用轮数上限。', hintEn: 'Maximum tool turns per request.' },
+  { name: 'ARGO_GROK_TIMEOUT', kind: 'num', group: 'grok', def: 60, min: 1, max: 120, step: 1, zh: 'Grok 超时（秒）', en: 'Grok timeout (s)', hintZh: '同时受原生工具超时限制。', hintEn: 'The native tool timeout also applies.' },
+  { name: 'ARGO_GROK_IMAGE_UNDERSTANDING', kind: 'bool', group: 'grok', def: false, zh: '图片理解', en: 'Image understanding', hintZh: '允许 Grok 分析搜索结果中的图片。', hintEn: 'Let Grok analyze images in search results.' },
+  { name: 'ARGO_GROK_VIDEO_UNDERSTANDING', kind: 'bool', group: 'grok', def: false, zh: '视频理解', en: 'Video understanding', hintZh: '允许 grok_x 分析帖子中的视频。', hintEn: 'Let grok_x analyze videos in posts.' },
   { name: 'ARGO_NO_CACHE', kind: 'bool', group: 'cache', def: false, zh: '测试模式（关闭结果缓存）', en: 'Test mode (disable result cache)', hintZh: '日常保持关闭：结果缓存 1 小时。改进 Skill/插件、需要看实时结果时再打开', hintEn: 'Off by default: results are cached for 1h. Enable only when developing the skill/plugin' },
   { name: 'ARGO_NUMBER_CROSSCHECK', kind: 'bool', group: 'cache', def: true, zh: '数值交叉校验', en: 'Number cross-check', hintZh: '对查询里的数值主张做跨源核对，默认开', hintEn: 'Cross-check numeric claims across sources, on by default' },
   { name: 'ARGO_MINHASH_DEDUPE', kind: 'bool', group: 'cache', def: true, zh: 'MinHash 去重', en: 'MinHash dedupe', hintZh: '近重复结果合并，默认开', hintEn: 'Merge near-duplicate results, on by default' },
@@ -72,18 +78,47 @@ export function argoEnvOverlay(config = activeConfig) {
   for (const entry of asStringArray(config?.argoEnv, 64)) { const parsed = parseArgoEnvLine(entry); if (parsed === null || !ARGO_ENV_NAMES.has(parsed.name)) continue; overlay[parsed.name] = parsed.value }
   return overlay
 }
+const GROK_DEFAULT = String(ARGO_ENV_SPECS.find(s => s.name === 'ARGO_GROK_BASE_URL').def)
+// 地址和专用密钥在凭证库内单次写入；更改 argoEnv 不能重绑已保存的密钥。
+function boundGrokKey(value, base) {
+  try {
+    const { baseUrl, key } = JSON.parse(value)
+    if (baseUrl !== base || typeof key !== 'string' || !key.trim()) return undefined
+    const url = new URL(base)
+    if (/^https:\/\/[^/]/i.test(base) && !url.username && !url.password && !/[?#\\\s]/.test(base)) return key
+  } catch { /* 非绑定凭证不可用于自定义地址 */ }
+  return undefined
+}
 export async function resolveArgoEnv(config, options = {}) {
   const cfg = config ?? activeConfig; const overlay = argoEnvOverlay(cfg); const refs = asStringArray(cfg?.keyRefs, 64)
+  const base = (overlay.ARGO_GROK_BASE_URL ?? process.env.ARGO_GROK_BASE_URL ?? GROK_DEFAULT).trim().replace(/\/+$/, '')
+  const official = base === GROK_DEFAULT
   if (refs.length > 0) {
     const provider = options.credentials ?? cfg?.credentials ?? hostCredentials
     if (provider !== undefined) {
       for (const ref of refs) {
+        if (ref === 'XAI_API_KEY' && !official) continue
+        if (ref.startsWith('ARGO_GROK_') && (ref !== 'ARGO_GROK_API_KEY' || official)) continue
         try {
           const resolved = await provider.resolve(ref)
+          if (ref === 'ARGO_GROK_API_KEY') {
+            const key = boundGrokKey(resolved?.value, base)
+            if (key) { overlay[ref] = key; overlay.ARGO_GROK_KEY_BASE_URL = base }
+            continue
+          }
           if (typeof resolved?.value === "string" && resolved.value !== "") {overlay[ref] = resolved.value}
         } catch {  }
       }
     }
   }
-  return Object.keys(overlay).length > 0 ? { ...process.env, ...overlay } : undefined
+  const grokActive = overlay.ARGO_GROK_BASE_URL !== undefined || refs.includes('XAI_API_KEY') || refs.includes('ARGO_GROK_API_KEY')
+  if (!Object.keys(overlay).length && !(grokActive && process.env.ARGO_GROK_BASE_URL)) return undefined
+  const env = { ...process.env, ...overlay }
+  if (!grokActive) return env
+  if (!official) delete env.XAI_API_KEY
+  if (official || env.ARGO_GROK_KEY_BASE_URL?.trim().replace(/\/+$/, '') !== base) {
+    delete env.ARGO_GROK_API_KEY
+    delete env.ARGO_GROK_KEY_BASE_URL
+  }
+  return env
 }

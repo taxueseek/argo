@@ -1110,6 +1110,26 @@
     "cost_tier": "free",
     "priority": 30
   },
+  "grok_web": {
+    "label": "Grok Web Search",
+    "qps": 1,
+    "limit": null,
+    "period": "month",
+    "cost_per_call": 0.0,
+    "cost_unit": "usd",
+    "cost_tier": "paid",
+    "priority": 50
+  },
+  "grok_x": {
+    "label": "Grok X Search",
+    "qps": 1,
+    "limit": null,
+    "period": "month",
+    "cost_per_call": 0.0,
+    "cost_unit": "usd",
+    "cost_tier": "paid",
+    "priority": 50
+  },
   "guardian_rss": {
     "label": "卫报 RSS",
     "qps": 1,

@@ -126,10 +126,11 @@ test('wide_research tool exposes preset, execution_mode, and write_html', () => 
   assert.match(tool.description, /write_html=true/)
 })
 
-test('wide_research execution_mode=fast parses runArgoCli object directly and works without subagent provider', async () => {
-  const { chmodSync, writeFileSync } = await import('node:fs')
+test('wide_research execution_mode=fast parses runArgoCli object directly and works without subagent provider', async (t) => {
+  const { rmSync, writeFileSync } = await import('node:fs')
   const dir = mkdtempSync(join(tmpdir(), 'argo-fast-wr-'))
-  const fakeBin = join(dir, 'fake-argo.mjs')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const fakeBin = join(dir, 'fake-argo.py')
   const payload = {
     question: 'RAG 架构',
     executive_summary: '完成 2/2 轨取证',
@@ -143,8 +144,11 @@ test('wide_research execution_mode=fast parses runArgoCli object directly and wo
     caveats: [],
     unanswered_questions: [],
   }
-  writeFileSync(fakeBin, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(payload))})\n`)
-  chmodSync(fakeBin, 0o755)
+  // Windows 由 resolveSpawnCommand 解释 .py；POSIX 通过 shebang 启动。
+  writeFileSync(fakeBin, `#!/usr/bin/env python3
+import sys
+sys.stdout.buffer.write(${JSON.stringify(JSON.stringify(payload))}.encode('utf-8'))
+`, { mode: 0o755 })
   const prevBin = process.env.ARGO_BIN
   process.env.ARGO_BIN = fakeBin
   try {

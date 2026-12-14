@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """B站搜索引擎"""
 from __future__ import annotations
-from search_outcome import make_error_outcome
 import html, json, os, re, sys, urllib.parse
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from search_outcome import make_error_outcome  # noqa: E402
 from net_proxy import http_get  # noqa: E402
 from video_meta import parse_duration_seconds  # noqa: E402
 _TZ_CN = timezone(timedelta(hours=8))

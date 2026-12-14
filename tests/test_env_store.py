@@ -7,11 +7,13 @@ import os
 import stat
 import sys
 from pathlib import Path
+from unittest.mock import ANY, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import pytest  # noqa: E402
 
+import argo_paths  # noqa: E402
 import env_store  # noqa: E402
 
 
@@ -89,16 +91,27 @@ def env_file(monkeypatch, tmp_path):
     return target, calls
 
 
+def _apply_and_check_mode(path, sets):
+    # Windows 只映射只读属性；核对交给原子写入器的目标和模式，并实际写盘。
+    with patch.object(argo_paths, "atomic_write_text", wraps=argo_paths.atomic_write_text) as write:
+        rep = env_store.apply_changes(sets=sets)
+    if os.name == "nt":
+        write.assert_any_call(path, ANY, mode=0o600)
+        assert not path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+    else:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    return rep
+
+
 def test_apply_backup_perm_cache_reset(env_file):
     target, calls = env_file
     target.write_text("ARGO_A_KEY=old-1234567890\n", encoding="utf-8")
     os.chmod(target, 0o600)
-    rep = env_store.apply_changes(sets={"ARGO_A_KEY": "new-0987654321"})
+    rep = _apply_and_check_mode(target, {"ARGO_A_KEY": "new-0987654321"})
     assert target.read_text(encoding="utf-8") == "ARGO_A_KEY=new-0987654321\n"
     bak = Path(rep["backup"])
     assert bak.name == "env.bak"
     assert "old-1234567890" in bak.read_text(encoding="utf-8")
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert calls == [1]  # 热读缓存已失效
     assert "new-0987654321" not in env_store.format_report(rep)  # 明文不出现在报告
 
@@ -139,6 +152,5 @@ def test_backup_is_0600(tmp_path, monkeypatch):
     envfile = tmp_path / "env"
     envfile.write_text("ARGO_X=old\n", encoding="utf-8")
     monkeypatch.setenv("ARGO_ENV_FILE", str(envfile))
-    rep = env_store.apply_changes(sets={"ARGO_X": "new"})
-    mode = stat.S_IMODE(os.stat(rep["backup"]).st_mode)
-    assert mode == 0o600
+    rep = _apply_and_check_mode(tmp_path / "env.bak", {"ARGO_X": "new"})
+    assert Path(rep["backup"]) == tmp_path / "env.bak"

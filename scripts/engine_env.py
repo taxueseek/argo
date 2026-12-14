@@ -11,6 +11,7 @@ ENV_ENV_FILE = "ARGO_ENV_FILE"
 ENV_USER_ENGINES_DIR = "ARGO_USER_ENGINES_DIR"
 ENV_XDG_CONFIG = "XDG_CONFIG_HOME"
 ENV_APPDATA = "APPDATA"
+GROK_OFFICIAL = "https://api.x.ai/v1"
 _LEGACY_ENVFILE = "~/.config/argo/env"
 _LEGACY_USER_ENGINES_DIR = "~/.config/argo/engines"
 def user_engines_dir(env: "os._Environ[str] | dict[str, str] | None" = None, platform: str | None = None) -> Path:
@@ -270,6 +271,14 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
     if engine_id in OPTIONAL_ENV_ENGINES and not spec.get("require_api_key"): return []
     missing: list[str] = []
     explicit = spec.get("required_env")
+    if engine_id in ("grok_web", "grok_x") and explicit:
+        # 两组密钥分别对应不同地址，不能互相替代，也不要求同时存在。
+        base = get_env(["ARGO_GROK_BASE_URL"], GROK_OFFICIAL).strip().rstrip("/")
+        if base == GROK_OFFICIAL:
+            return [] if get_env(["XAI_API_KEY"]) else ["XAI_API_KEY"]
+        if base != get_env(["ARGO_GROK_KEY_BASE_URL"]).strip().rstrip("/"):
+            return ["ARGO_GROK_KEY_BASE_URL"]
+        return [] if get_env(["ARGO_GROK_API_KEY"]) else ["ARGO_GROK_API_KEY"]
     if explicit:
         for item in explicit:
             if isinstance(item, list): candidates = item; display = item[0] if item else "?"

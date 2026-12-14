@@ -103,20 +103,43 @@ def status() -> list[dict]:
         m = _read_meta(d)
         out.append({"site": m.get("site") or d.name, "created": m.get("created"), "last_used": m.get("last_used"), "path": str(d)})
     return out
+def _lock_owner_alive(pid: int) -> bool:
+    if os.name == "nt":
+        # Windows 的 os.kill(pid, 0) 可能终止进程。只申请等待权限，不发送信号。
+        import _winapi
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 87:  # ERROR_INVALID_PARAMETER: PID 不存在
+                return False
+            raise
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) != _winapi.WAIT_OBJECT_0
+        finally:
+            _winapi.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
 def logout(url_or_host: str) -> dict:
     """删除站点 profile。Chrome 还开着该 profile 时拒绝（SingletonLock 探活）。"""
     host = site_host(url_or_host); d = _profile_dir(host)
     if not d.is_dir(): return {"ok": False, "site": host, "error": f"no profile for {host}"}
     lock = d / "SingletonLock"
     if lock.is_symlink():
-        pid = os.readlink(lock).rsplit("-", 1)[-1]
-        if pid.isdigit():
-            try:
-                os.kill(int(pid), 0)
-            except OSError:
-                pass  # 进程已死：锁是残骸，放行删除
-            else:
-                return {"ok": False, "site": host, "error": f"Chrome(pid {pid}) 正在使用该 profile，先关闭再 logout"}
+        try:
+            suffix = os.readlink(lock).rsplit("-", 1)[-1]
+            # Windows 的 DWORD 参数会截断超范围 PID，不能据此判定残锁。
+            if not suffix.isdecimal() or not 0 < int(suffix) <= 0xFFFFFFFF:
+                raise ValueError("invalid SingletonLock pid")
+            pid = int(suffix)
+            alive = _lock_owner_alive(pid)
+        except (OSError, ValueError, OverflowError):
+            return {"ok": False, "site": host, "error": "无法确认 Chrome 进程状态，保留该 profile"}
+        if alive:
+            return {"ok": False, "site": host, "error": f"Chrome(pid {pid}) 正在使用该 profile，先关闭再 logout"}
     shutil.rmtree(d)
     return {"ok": True, "site": host}
 def touch(url_or_host: str) -> None:

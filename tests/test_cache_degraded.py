@@ -7,7 +7,6 @@ SQLiteCache 应整层降级为 no-op（读恒未命中、写静默丢弃），�
 """
 
 import os
-import sqlite3
 import stat
 import sys
 
@@ -23,12 +22,18 @@ import cache  # noqa: E402
 
 @pytest.fixture()
 def readonly_dir(tmp_path):
-    """一个确实不可写的目录（模拟只读挂载 / 沙箱 / 权限受限）。"""
+    """让 SQLite 真实打开失败，即使当前用户可以写入只读目录。"""
     d = tmp_path / "ro-cache"
     d.mkdir()
-    os.chmod(d, stat.S_IRUSR | stat.S_IXUSR)  # r-x：不可写
-    yield str(d / "cache.db")
-    os.chmod(d, stat.S_IRWXU)  # 还原，保证 tmp_path 可清理
+    db = d / "cache.db"
+    d.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        # Windows 的目录只读属性不阻止创建文件。用同名目录占住数据库路径。
+        if os.access(d, os.W_OK):
+            db.mkdir()
+        yield str(db)
+    finally:
+        d.chmod(stat.S_IRWXU)
 
 
 # ─── 降级触发 ─────────────────────────────────────────────────────────────────
@@ -40,12 +45,20 @@ def test_construct_on_readonly_dir_degrades_instead_of_raising(readonly_dir):
     assert c.degraded_reason
 
 
-def test_readonly_db_file_degrades(tmp_path):
+def test_readonly_db_file_degrades(tmp_path, monkeypatch):
     """数据库文件本身只读：同样降级而非崩溃。"""
     db = tmp_path / "cache.db"
     db.touch()
     os.chmod(db, stat.S_IRUSR)  # 只读文件
     try:
+        # 特权用户可绕过文件模式；仅为目标文件模拟写权限检查。
+        access = os.access
+        if access(db, os.W_OK):
+            def check(path, mode, **kwargs):
+                if path == str(db) and mode == os.W_OK:
+                    return False
+                return access(path, mode, **kwargs)
+            monkeypatch.setattr(os, "access", check)
         c = cache.SQLiteCache(db_path=str(db))
         assert c.degraded is True
     finally:

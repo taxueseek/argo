@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 _ROOT = _SCRIPTS.parent
@@ -590,7 +592,6 @@ def _route_ok(case: dict[str, Any], d: dict[str, Any]) -> tuple[bool, str]:
 def run_offline_route(c: Checker) -> None:
     print("\n== offline: route matrix (lang × scenario) ==")
     from route import route_query
-    from unittest.mock import MagicMock, patch
 
     # 离线金标验的是「路由语义」，不是运行时健康——真实熔断/配额状态
     # 会随 live 探测漂移（bocha 曾被连续失败自动禁用致金标误报），
@@ -906,6 +907,16 @@ def run_offline_reachability(c: Checker) -> None:
             soft=True)
 
 
+# 金标按主源已配置的场景验路由。仅模拟凭据存在，保留真实的准入、排序与回退逻辑。
+# engine_env 导入时会读用户文件；可路由引擎缓存键不含进程内的凭据变化。
+@patch.dict(os.environ, {
+    "ARGO_ENV_FILE": os.devnull,
+    "ARGO_ADMISSION_TTL_S": "0",
+    "ARGO_YUANBAO_API_KEY": "offline-fixture",
+    "ARGO_BYTED_API_KEY": "offline-fixture",
+    "ARGO_BOCHA_API_KEY": "offline-fixture",
+    "ARGO_ZHIHU_ACCESS_SECRET": "offline-fixture",
+})
 def run_offline(c: Checker) -> None:
     run_offline_lang(c)
     run_offline_route(c)
@@ -1275,6 +1286,10 @@ def main() -> int:
     if args.offline or args.all:
         run_offline(c)
     if args.live or args.all:
+        # 同进程先跑过离线矩阵时，engine_env 已经在隔离环境中完成过导入。
+        if args.offline or args.all:
+            from engine_env import sync_envfile_to_environ
+            sync_envfile_to_environ()
         run_live(c)
 
     summary = _summarize(c)

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Reddit 搜索引擎"""
-from search_outcome import make_error_outcome
 import html as _html
 import json, re, subprocess, urllib.parse
 import xml.etree.ElementTree as ET
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from search_outcome import make_error_outcome  # noqa: E402
 from net_proxy import http_get  # noqa: E402
 from engines_http import UA  # noqa: E402
 _ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
@@ -35,6 +35,7 @@ def search(query: str, n: int = 5) -> list[dict]:
     try:
         result = subprocess.run(
             ["rdt", "search", query, "--limit", str(n), "--json"],
+            stdin=subprocess.DEVNULL,  # 非交互 CLI，避免继承常驻 MCP 标准输入
             capture_output=True, text=True, timeout=10,
             encoding="utf-8", errors="replace",  # Windows GBK locale 下 UTF-8 输出会解码崩
         )

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """小红书搜索引擎"""
-from search_outcome import make_error_outcome
-import json, os, subprocess
+import json, os, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from search_outcome import make_error_outcome  # noqa: E402
 _DEFAULT_TIMEOUT = 8
 def _subprocess_timeout() -> int:
     try:
@@ -25,6 +26,7 @@ def search(query: str, n: int = 5) -> list[dict]:
     try:
         result = subprocess.run(
             ["xhs", "search", "--json", query],
+            stdin=subprocess.DEVNULL,  # 社交入口直接调用 search()，不能让 xhs 继承 MCP 管道。
             capture_output=True, text=True, timeout=_subprocess_timeout(),
             encoding="utf-8", errors="replace",  # Windows GBK locale 下 UTF-8 输出会解码崩
             env=_child_env(),  # UTF-8 环境 + 剥 [::1]，见 _child_env（issue #36）
