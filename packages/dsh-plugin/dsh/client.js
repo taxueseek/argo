@@ -32,6 +32,10 @@ window.__ModuleLoader__.load({
       tabAdvanced: ['高级', 'Advanced'],
       tabDashboard: ['看板', 'Dashboard'],
       tabEngines: ['引擎', 'Engines'],
+      tabMore: ['更多设置', 'More'],
+      tabLess: ['收起', 'Less'],
+      updateAvailable: ['发现新版本', 'Update available'],
+      openUpdate: ['查看更新', 'View update'],
       dashboardTitle: ['运行监控与健康态看板', 'Runtime Monitoring & Health Dashboard'],
       routeHealthTitle: ['路由观测', 'Routing telemetry'],
       routeHealthHint: ['最近的路由决策与引擎状态（宿主提供时显示）。', 'Recent routing decisions and engine status (when provided by the host).'],
@@ -393,6 +397,7 @@ window.__ModuleLoader__.load({
       const [keyBusy, setKeyBusy] = useState(''); const [showAllKeys, setShowAllKeys] = useState(false);
       const [envDraft, setEnvDraft] = useState({});
       const [envBusy, setEnvBusy] = useState(''); const [engineFilter, setEngineFilter] = useState(''); const [keyFilter, setKeyFilter] = useState(''); const [routeHealth, setRouteHealth] = useState(null);
+      const [showMoreTabs, setShowMoreTabs] = useState(false); const [updateVersion, setUpdateVersion] = useState('');
       const dirty = useRef(new Set()); const credSeq = useRef(0);
       const grokDraftBase = useRef('');
       const liveValue = () => {
@@ -428,6 +433,17 @@ window.__ModuleLoader__.load({
           if (typeof offCreds === 'function') offs.push(offCreds); if (typeof offRoute === 'function') offs.push(offRoute);
         }
         return () => { for (const off of offs) off(); };
+      }, [props.remote]);
+      useEffect(() => {
+        const manager = props.remote && props.remote.pluginManager;
+        if (!manager || typeof manager.listVersions !== 'function') return undefined;
+        let disposed = false; const controller = new AbortController();
+        Promise.resolve(manager.listVersions(PACKAGE_NAME, {}, controller.signal)).then((res) => {
+          if (disposed || !res || !res.ok || res.value?.status !== 'listed' || !Array.isArray(res.value.versions)) return;
+          const next = res.value.versions.find((v) => typeof v?.version === 'string' && v.bundle === true && v.prerelease === false && v.incompatible === undefined && v.deprecated === undefined);
+          if (next) setUpdateVersion(next.version);
+        }).catch(() => {});
+        return () => { disposed = true; controller.abort(); };
       }, [props.remote]);
       const edit = (key, text) => { dirty.current.add(key); setDraft((p) => ({ ...p, [key]: text })); };
       const report = (ok, text) => { setError(!ok); setMessage(text); };
@@ -759,10 +775,20 @@ window.__ModuleLoader__.load({
         ...renderGroup('advanced'), saveBtn('advanced'), h('div', { key: 'div', style: S.divider }),
         h('div', { key: 'struct', style: col(4) }, [h('span', { key: 'l', style: S.label }, t('structural')), h('span', { key: 'h', style: S.sub }, t('structuralHint')), h('span', { key: 'm', style: S.sub }, t('mcpHint'))]),
       ]));
-      const tabs = [['dashboard', 'tabDashboard'], ['access', 'tabAccess'], ['tools', 'tabTools'], ['engines', 'tabEngines'], ['keys', 'tabKeys'], ['research', 'tabResearch'], ['advanced', 'tabAdvanced']];
+      const primaryTabs = [['dashboard', 'tabDashboard'], ['keys', 'tabKeys'], ['tools', 'tabTools'], ['engines', 'tabEngines']];
+      const secondaryTabs = [['access', 'tabAccess'], ['research', 'tabResearch'], ['advanced', 'tabAdvanced']];
+      const moreOpen = showMoreTabs || secondaryTabs.some(([id]) => id === tab);
+      const visibleTabs = moreOpen ? [...primaryTabs, ...secondaryTabs] : primaryTabs;
       return h('div', { style: S.wrap }, [
         h('div', {key: 'head', style: col(4)}, [h('h2', {key: 't', style: S.title}, t('title')), h('p', {key: 'i', style: S.hint}, t('intro')),]),
-        h('div', {key: 'tabs', style: S.tabs}, tabs.map(([id, lk]) => h('button', {key: id, type: 'button', style: S.tab(tab === id), onClick: () => setTab(id),}, t(lk)))),
+        updateVersion ? h('div', { key: 'upd', style: { ...S.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px' } }, [
+          h('span', { key: 'u', style: S.label }, `${t('updateAvailable')}: v${updateVersion}`),
+          props.openBundleDetails ? h('button', { key: 'b', type: 'button', style: S.btn, onClick: () => props.openBundleDetails() }, t('openUpdate')) : null,
+        ]) : null,
+        h('div', {key: 'tabs', style: S.tabs}, [
+          ...visibleTabs.map(([id, lk]) => h('button', {key: id, type: 'button', style: S.tab(tab === id), onClick: () => setTab(id),}, t(lk))),
+          h('button', { key: 'more', type: 'button', style: S.tab(false), onClick: () => setShowMoreTabs((v) => !v) }, moreOpen ? t('tabLess') : `${t('tabMore')} ▾`),
+        ]),
         message ? h('p', { style: error ? S.error : S.notice, role: 'status' }, message) : h('p', { style: S.status }, disabled ? t('readonly') : ''),
         ...panel,
       ]);
@@ -781,6 +807,17 @@ window.__ModuleLoader__.load({
       }
       : null;
     function SafeArgoPanel(props) { return PanelBoundary ? h(PanelBoundary, null, h(ArgoPanel, props)) : h(ArgoPanel, props); }
+    function GitHubAction({ subject }) {
+      if (!ownSubject(subject)) return null;
+      return h('a', {
+        href: 'https://github.com/taxueseek/argo', target: '_blank', rel: 'noopener noreferrer',
+        style: {
+          display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, padding: '0 8px', borderRadius: 6,
+          border: '1px solid var(--dsw-alias-line-default, var(--border, #9aa49d))', color: 'var(--dsw-alias-label-primary, currentColor)',
+          fontSize: 13, textDecoration: 'none',
+        },
+      }, 'GitHub', h('span', { 'aria-hidden': true }, '↗'));
+    }
     function apply(ctx) {
       const form = ctx.configForms.get(NS); const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined); const credentials = ctx.remote ? ctx.remote.credentials : undefined;
       const label = () => (locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'Argo Search' : 'Argo 搜索');
@@ -790,11 +827,15 @@ window.__ModuleLoader__.load({
           else console.warn('[argo-dsh] 无法打开工作台：宿主未提供 layout.selectPanel');
         } catch (err) { try { console.warn('[argo-dsh] 打开工作台失败：', err?.message || err); } catch {} }
       };
-      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale, openWorkbench });
+      const openBundleDetails = () => {
+        try { ctx.get?.('pluginNavigation')?.openBundle?.(PACKAGE_NAME); } catch {}
+      };
+      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale, openWorkbench, openBundleDetails });
       ctx.effect(() => ctx.configForms.whileServed([NS], () => {
         const offs = [
           ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: SECTION_ID, order: 26, label, inject: injected }, SafeArgoPanel)),
           ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: SECTION_ID, order: 100, label, inject: injected }, (p) => (ownSubject(p && p.subject) ? h(SafeArgoPanel, p) : null))),
+          ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({ name: 'plugins.detail.actions', id: 'argo-dsh-github', order: 40 }, GitHubAction)),
         ];
         return () => { for (const off of offs) if (typeof off === 'function') off(); };
       }), 'argo-dsh: settings page');

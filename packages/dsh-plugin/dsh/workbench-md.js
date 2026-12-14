@@ -224,6 +224,19 @@ body[data-ds-dark-theme] .aw-root {
   font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .aw-sel-pill:hover { border-color: #2563eb; color: #2563eb; }
+.aw-view-tabs {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--aw-border);
+}
+.aw-session-shell {
+  display: flex; flex-direction: column; min-height: 460px; max-height: calc(100vh - 210px);
+  border: 1px solid var(--aw-border); border-radius: 14px; background: var(--aw-layer); overflow: hidden;
+}
+.aw-session-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; border-bottom: 1px solid var(--aw-border); background: var(--aw-sunken); font-size: 12px;
+}
+.aw-session-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 `
 function renderInline(h, text, cards, onCite) {
   const parts = []

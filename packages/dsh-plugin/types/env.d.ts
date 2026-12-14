@@ -12,6 +12,9 @@ interface Window {
   __ModuleLoader__?: {
     load(def: { id: string; factory: (require: (id: string) => any) => any }): void;
   };
+  __DSH_HOST_PATHS__?: {
+    pathFor?: (file: any) => string;
+  };
 }
 
 declare function setTimeout(callback: (...args: any[]) => void, ms?: number, ...args: any[]): any;

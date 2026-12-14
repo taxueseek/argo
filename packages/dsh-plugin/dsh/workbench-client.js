@@ -117,7 +117,8 @@ export function mountArgoWorkbench(ctx, react) {
     const loc = ctx?.locale ?? (typeof ctx?.get === 'function' ? ctx.get('locale') : null); const active = loc?.getSnapshot?.()?.active || (typeof navigator !== 'undefined' ? navigator.language : 'zh')
     return String(active).toLowerCase().startsWith('en') ? 'en' : 'zh'
   }
-  function WorkbenchApp() {
+  function WorkbenchApp(slotProps = {}) {
+    const { SessionProvider, renderSlot } = slotProps
     const [initialSaved] = useState(() => readStorage(STATE_KEY, null)); const [pillOn, setPillOn] = useState(() => readSwitch(ctx, 'selectionPill', true))
     useEffect(() => {
       const form = configForm(ctx); if (!form || typeof form.subscribe !== 'function') return undefined; return form.subscribe(() => setPillOn(readSwitch(ctx, 'selectionPill', true)))
@@ -131,8 +132,87 @@ export function mountArgoWorkbench(ctx, react) {
     const [flashId, setFlashId] = useState(''); const [followup, setFollowup] = useState(''); const [popover, setPopover] = useState(null); const [diagItems, setDiagItems] = useState([])
     const [healthInfo, setHealthInfo] = useState(null); const [gateResult, setGateResult] = useState(null); const [clarifyInfo, setClarifyInfo] = useState(null)
     const [evidenceSummary, setEvidenceSummary] = useState(null); const [watches, setWatches] = useState([]); const [watchQuery, setWatchQuery] = useState(''); const [watchInterval, setWatchInterval] = useState(1440)
-    const [watchBusyId, setWatchBusyId] = useState(''); const inputRef = useRef(null); const esRef = useRef(null); const abortRef = useRef(null)
-    const modeRef = useRef(mode); const startSearchRef = useRef(null); const suggestSeqRef = useRef(0); modeRef.current = mode
+    const [watchBusyId, setWatchBusyId] = useState(''); const [leftTab, setLeftTab] = useState('summary')
+    const [nativeSession, setNativeSession] = useState(null); const [sessionBusy, setSessionBusy] = useState(false); const [sessionError, setSessionError] = useState('')
+    const inputRef = useRef(null); const esRef = useRef(null); const abortRef = useRef(null)
+    const modeRef = useRef(mode); const startSearchRef = useRef(null); const suggestSeqRef = useRef(0)
+    const sessionLeaseRef = useRef(null); const sessionRevRef = useRef(0)
+    const pendingDeltaRef = useRef(''); const rafRef = useRef(0)
+    modeRef.current = mode
+    const flushPendingDelta = () => {
+      if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0 }
+      const chunk = pendingDeltaRef.current; if (!chunk) return
+      pendingDeltaRef.current = ''
+      setTurns(prev => {
+        const next = [...prev]; const last = next[next.length - 1]
+        if (last && last.role === 'assistant') next[next.length - 1] = { ...last, text: last.text + chunk }
+        return next
+      })
+    }
+    const queueAnswerDelta = (delta) => {
+      if (!delta) return
+      pendingDeltaRef.current += delta
+      if (typeof requestAnimationFrame !== 'function') { flushPendingDelta(); return }
+      if (!rafRef.current) rafRef.current = requestAnimationFrame(flushPendingDelta)
+    }
+    const releaseNativeSession = () => {
+      sessionRevRef.current += 1
+      const lease = sessionLeaseRef.current; sessionLeaseRef.current = null
+      if (lease && !lease.released) { lease.released = true; try { lease.value?.release?.() } catch {} }
+      setNativeSession(null); setSessionError(''); setLeftTab('summary')
+    }
+    const pickLocalPath = () => {
+      const bridge = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__ : null
+      if (typeof bridge?.pathFor !== 'function') return
+      const el = document.createElement('input'); el.type = 'file'; el.style.display = 'none'
+      const cleanup = () => { try { el.remove() } catch {} }
+      el.addEventListener('cancel', cleanup, { once: true })
+      el.addEventListener('change', () => {
+        const file = el.files?.[0]; cleanup(); if (!file) return
+        try {
+          const p = bridge.pathFor(file)
+          if (typeof p === 'string' && p.trim()) { setInput(p.trim()); setMode('local'); inputRef.current?.focus?.() }
+        } catch {}
+      }, { once: true })
+      document.body.append(el); el.click()
+    }
+    const openNativeSession = async (extraQuestion = '') => {
+      if (!activeQuery || sessionBusy) return
+      if (nativeSession?.sessionId && !extraQuestion) { setLeftTab('session'); return }
+      const turnRev = ++sessionRevRef.current
+      setSessionBusy(true); setSessionError('')
+      try {
+        const firstAnswer = turns.find(t => t.role === 'assistant')?.text || ''
+        const res = await fetch('/argo/api/native-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: activeQuery, mode, answer: firstAnswer, cards, question: extraQuestion }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data.sessionId) throw new Error(data.message || data.error || `HTTP ${res.status}`)
+        if (turnRev !== sessionRevRef.current) return
+        const sessionsSvc = ctx?.sessions ?? ctx?.get?.('sessions')
+        if (SessionProvider && renderSlot && typeof sessionsSvc?.retain === 'function') {
+          const prevLease = sessionLeaseRef.current; sessionLeaseRef.current = null
+          if (prevLease && !prevLease.released) { prevLease.released = true; try { prevLease.value?.release?.() } catch {} }
+          const retained = sessionsSvc.retain(data.sessionId, { source: 'argo-workbench', facets: { conversation: true } })
+          const lease = { value: retained, released: false }
+          sessionLeaseRef.current = lease
+          await retained.ready
+          if (turnRev !== sessionRevRef.current) { if (!lease.released) { lease.released = true; retained.release?.() }; return }
+          setNativeSession({ sessionId: data.sessionId, title: data.title, reference: retained })
+          setLeftTab('session')
+        } else {
+          setNativeSession({ sessionId: data.sessionId, title: data.title, reference: null })
+          ctx?.get?.('uiSession')?.selectSession?.(data.sessionId)
+          ctx?.get?.('layout')?.selectPanel?.('conversation')
+        }
+      } catch (err) {
+        if (turnRev === sessionRevRef.current) setSessionError(err?.message || '无法打开 DSH 原生会话')
+      } finally {
+        if (turnRev === sessionRevRef.current) setSessionBusy(false)
+      }
+    }
     useEffect(() => {
       if (loading) return undefined
       const t = setTimeout(() => {
@@ -167,6 +247,8 @@ export function mountArgoWorkbench(ctx, react) {
       const q = String(qText || '').trim(); if (!q) return
       if (esRef.current) { esRef.current.close(); esRef.current = null }
       if (abortRef.current) { abortRef.current.abort(); abortRef.current = null }
+      pendingDeltaRef.current = ''; if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0 }
+      releaseNativeSession()
       setView('result'); setActiveQuery(q); setInput(q); setMode(targetMode)
       setCards([])
       setTurns([{ role: 'assistant', text: '' }])
@@ -182,17 +264,13 @@ export function mountArgoWorkbench(ctx, react) {
       es.addEventListener('gate', (ev) => { const d = parse(ev); if (typeof d.passed === 'boolean') setGateResult(d) })
       es.addEventListener('answer', (ev) => {
         const d = parse(ev); if (!d.delta) return
-        setTurns(prev => {
-          const next = [...prev]; const last = next[next.length - 1]
-          if (last && last.role === 'assistant') next[next.length - 1] = { ...last, text: last.text + d.delta }
-          return next
-        })
+        queueAnswerDelta(d.delta)
       })
       es.addEventListener('answer-status', (ev) => { const d = parse(ev); if (d.message) setStageText(d.message) })
-      es.addEventListener('done', () => { setLoading(false); setStageText(''); es.close(); esRef.current = null })
-      es.addEventListener('failure', (ev) => { const d = parse(ev); setLoading(false); setStageText(`检索出错：${d.message || '未知错误'}`); es.close(); esRef.current = null })
+      es.addEventListener('done', () => { flushPendingDelta(); setLoading(false); setStageText(''); es.close(); esRef.current = null })
+      es.addEventListener('failure', (ev) => { flushPendingDelta(); const d = parse(ev); setLoading(false); setStageText(`检索出错：${d.message || '未知错误'}`); es.close(); esRef.current = null })
       es.onerror = () => {
-        es.close()
+        flushPendingDelta(); es.close()
         if (esRef.current === es) { esRef.current = null; setLoading(false) }
       }
     }
@@ -203,7 +281,14 @@ export function mountArgoWorkbench(ctx, react) {
         startSearchRef.current?.(req.query, req.mode || modeRef.current)
       }
       listeners.add(handler); if (pendingExternal) handler(pendingExternal)
-      return () => { listeners.delete(handler); if (esRef.current) esRef.current.close(); if (abortRef.current) abortRef.current.abort() }
+      return () => {
+        listeners.delete(handler)
+        if (esRef.current) esRef.current.close()
+        if (abortRef.current) abortRef.current.abort()
+        if (rafRef.current) cancelAnimationFrame(rafRef.current)
+        const lease = sessionLeaseRef.current; sessionLeaseRef.current = null
+        if (lease && !lease.released) { lease.released = true; try { lease.value?.release?.() } catch {} }
+      }
     }, [])
     const handleFollowup = async (e) => {
       e.preventDefault(); const q = followup.trim(); if (!q || loading) return; setFollowup('')
@@ -232,16 +317,13 @@ export function mountArgoWorkbench(ctx, react) {
             let payload
             try { payload = JSON.parse(dataMatch[1]) } catch { continue }
             if (evName === 'answer' && payload.delta) {
-              setTurns(prev => {
-                const next = [...prev]; const last = next[next.length - 1]
-                if (last && last.role === 'assistant') next[next.length - 1] = { ...last, text: last.text + payload.delta }
-                return next
-              })
+              queueAnswerDelta(payload.delta)
             } else if (evName === 'failure' && payload.message) {
               failedMsg = `追问出错：${payload.message}`
             }
           }
         }
+        flushPendingDelta()
       } catch (err) {
         if (!ac.signal.aborted) {
           failedMsg = `追问连接中断：${err?.message || '网络异常'}`
@@ -450,6 +532,9 @@ export function mountArgoWorkbench(ctx, react) {
                   lockedTopic ? h('span', { className: 'aw-topic-chip' },
                     `${lang === 'en' ? 'Topic' : '主题'}：${lockedTopic.label}`,
                     h('button', { type: 'button', title: '取消特定主题', onClick: () => setMode('general') }, '×')) : null),
+                mode === 'local' && typeof window !== 'undefined' && typeof window.__DSH_HOST_PATHS__?.pathFor === 'function'
+                  ? h('button', { type: 'button', className: 'aw-mode-btn', onClick: pickLocalPath, title: '选择本机文件或路径' }, lang === 'en' ? 'Pick File' : '选文件')
+                  : null,
                 h('button', {
                   type: 'submit',
                   className: 'aw-send',
@@ -604,17 +689,50 @@ export function mountArgoWorkbench(ctx, react) {
           loading || stageText ? h('div', { className: 'aw-progress' },
             loading ? h('span', { className: 'aw-dot' }) : null,
             h('span', null, stageText || '处理中…')) : null,
-          turns.map((turn, idx) => h('div', { key: idx, className: 'aw-turn' },
-            turn.role === 'user'
-              ? h('div', { className: 'aw-turn-q' }, turn.text)
-              : h('div', { className: 'aw-md' }, renderMarkdown(h, turn.text, cards, scrollToCard)))),
-          !loading && cards.length > 0 ? h('form', { className: 'aw-followup', onSubmit: handleFollowup },
-            h('input', {
-              value: followup,
-              onChange: (e) => setFollowup(e.target.value),
-              placeholder: '基于当前检索证据继续追问细节…',
-            }),
-            h('button', { type: 'submit', className: 'aw-send', disabled: !followup.trim() }, '→')) : null),
+          !loading && activeQuery ? h('div', { className: 'aw-view-tabs' },
+            h('button', {
+              type: 'button',
+              className: `aw-filter ${leftTab === 'summary' ? 'active' : ''}`,
+              onClick: () => setLeftTab('summary'),
+            }, lang === 'en' ? 'Evidence Brief' : '证据摘要'),
+            h('button', {
+              type: 'button',
+              className: `aw-filter ${leftTab === 'session' ? 'active' : ''}`,
+              disabled: sessionBusy,
+              onClick: () => openNativeSession(''),
+            }, sessionBusy
+              ? (lang === 'en' ? 'Opening Session…' : '正在接入原生会话…')
+              : (nativeSession?.sessionId
+                  ? (lang === 'en' ? 'DSH Session' : 'DSH 原生会话')
+                  : (lang === 'en' ? 'Deep Dive in DSH Session ↗' : '在 DSH 原生会话中深挖 ↗'))),
+            sessionError ? h('span', { style: { fontSize: '12px', color: '#dc2626' } }, sessionError) : null) : null,
+          leftTab === 'session' && nativeSession?.reference && SessionProvider && renderSlot
+            ? h('div', { className: 'aw-session-shell' },
+                h('div', { className: 'aw-session-bar' },
+                  h('span', null, `${lang === 'en' ? 'DSH Native Session' : 'DSH 原生会话'} · ${nativeSession.title || activeQuery}`),
+                  h('button', {
+                    type: 'button',
+                    className: 'aw-filter',
+                    onClick: () => {
+                      ctx?.get?.('uiSession')?.selectSession?.(nativeSession.sessionId)
+                      ctx?.get?.('layout')?.selectPanel?.('conversation')
+                    },
+                  }, lang === 'en' ? 'Full View ↗' : '全屏对话 ↗')),
+                h('div', { className: 'aw-session-body' },
+                  h(SessionProvider, { session: nativeSession.reference }, renderSlot('argo.session', {}))))
+            : [
+                ...turns.map((turn, idx) => h('div', { key: idx, className: 'aw-turn' },
+                  turn.role === 'user'
+                    ? h('div', { className: 'aw-turn-q' }, turn.text)
+                    : h('div', { className: 'aw-md' }, renderMarkdown(h, turn.text, cards, scrollToCard)))),
+                !loading && cards.length > 0 ? h('form', { key: 'followup', className: 'aw-followup', onSubmit: handleFollowup },
+                  h('input', {
+                    value: followup,
+                    onChange: (e) => setFollowup(e.target.value),
+                    placeholder: '基于当前检索证据继续追问细节…',
+                  }),
+                  h('button', { type: 'submit', className: 'aw-send', disabled: !followup.trim() }, '→')) : null,
+              ]),
         h('div', null,
           h('div', { className: 'aw-right-head' },
             h('strong', { style: { fontSize: '13px' } }, '证据与原文出处'),
@@ -697,7 +815,15 @@ export function mountArgoWorkbench(ctx, react) {
     }, resolveLang() === 'en' ? 'Argo Analyze' : 'Argo 分析')
   }
   const offs = [
-    ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'argo-workbench' }, WorkbenchApp)),
+    ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main',
+      key: 'argo-workbench',
+      children: { 'argo.session': { kind: 'single', scope: 'session' } },
+    }, WorkbenchApp)),
+    ctx.slots.inject('argo.session', () => ctx.slots.register(
+      { name: 'argo.session' },
+      ({ renderFactorySlot }) => renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false }),
+    )),
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'argo-workbench-pill' }, SelectionPill)),
   ]
   let sidebarOff = null; let sidebarOn

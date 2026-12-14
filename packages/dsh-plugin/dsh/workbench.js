@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -23,6 +24,7 @@ import {buildSuggestions, createHotspotRefresher, loadHotspotStore, updateRefres
 import { checkLoopbackAndOrigin, resolveAuthStatusWithBgVerify } from './route-guard.js'
 import {deleteCustomSource, discoverHostMcpServers, listCustomSources, probeAndAdaptSource,} from './custom-sources.js'
 import {acquireStateFileLock, breakerFilePath, loadWatches, mergedLaunchdPath, mutateWatches, readStaticAssetCached, releaseStateFileLock, resolveArgoBin, runArgoCli, WATCH_STORE_FILE,} from './workbench-io.js'
+import { admitHostApiRequest, createNativeSessionManager } from './native-session.js'
 export { buildSearchCliArgs, summarizeTrackRuns } from './workbench-search.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CLIENT_FILE = join(HERE, 'workbench-client.js')
@@ -76,6 +78,27 @@ function readBreakerSummary() {
 export function createWorkbenchHandler(ctx, config, getCredentials, options = {}) {
   const authVerifyCache = new Map(); const authVerifyInflight = new Set(); const cache = new Map(); const inflight = new Map()
   const diagnostics = []; let watches = loadWatches(); let watchBusy = false
+  const nativeSessions = createNativeSessionManager(ctx, config)
+  const assetEtags = new Map()
+  const serveStaticJs = (req, res, filePath) => {
+    const source = readStaticAssetCached(filePath)
+    let entry = assetEtags.get(filePath)
+    if (!entry || entry.source !== source) {
+      const tag = `"${createHash('sha1').update(source).digest('hex').slice(0, 16)}"`
+      entry = { source, tag }
+      assetEtags.set(filePath, entry)
+    }
+    res.setHeader('ETag', entry.tag)
+    res.setHeader('Cache-Control', 'no-cache')
+    if (req?.headers?.['if-none-match'] === entry.tag) {
+      res.statusCode = 304
+      res.end()
+      return
+    }
+    res.statusCode = 200
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8')
+    res.end(source)
+  }
   const hotspotRefresher = createHotspotRefresher({
     buildRunner: async () => {
       const env = await resolveArgoEnv(config, { credentials: getCredentials?.() })
@@ -137,23 +160,28 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
     if (cache.size >= MAX_CACHE_ENTRIES) { const oldest = cache.keys().next().value; if (oldest) cache.delete(oldest) }
     cache.set(key, { ...value, ts: Date.now() })
   }
-  const workbenchHandler = async (req, res) => {
+  const workbenchHandler = async (req, res, peer) => {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1')
       const path = url.pathname
       if (path === '/argo/workbench-client.js' && req.method === 'GET') {
-        const source = readStaticAssetCached(CLIENT_FILE); res.statusCode = 200; res.setHeader('Content-Type', 'application/javascript; charset=utf-8'); res.setHeader('Cache-Control', 'no-store')
-        res.end(source)
+        serveStaticJs(req, res, CLIENT_FILE)
         return
       }
       if (path === '/argo/workbench-md.js' && req.method === 'GET') {
-        const source = readStaticAssetCached(MD_FILE); res.statusCode = 200; res.setHeader('Content-Type', 'application/javascript; charset=utf-8'); res.setHeader('Cache-Control', 'no-store')
-        res.end(source)
+        serveStaticJs(req, res, MD_FILE)
         return
       }
-      if (path.startsWith('/argo/api/') && !checkLoopbackAndOrigin(ctx, req)) {
-        sendJson(res, 403, { error: 'forbidden_origin' })
-        return
+      if (path.startsWith('/argo/api/')) {
+        const admission = admitHostApiRequest(ctx, req, peer)
+        if (!admission.allowed) {
+          sendJson(res, admission.statusCode, { error: 'unauthorized' })
+          return
+        }
+        if (!checkLoopbackAndOrigin(ctx, req)) {
+          sendJson(res, 403, { error: 'forbidden_origin' })
+          return
+        }
       }
       if (path === '/argo/api/auth-status' && req.method === 'GET') {
         const runCli = options.runAuthCli || (async (cliArgs) => {
@@ -237,12 +265,33 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         }
         return
       }
+      if (path === '/argo/api/native-session' && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        try {
+          const mode = MODES.has(body.mode) ? body.mode : 'general'
+          const result = await nativeSessions.createSession({
+            query: body.query,
+            modeLabel: MODE_LABELS[mode] || mode,
+            answer: body.answer,
+            cards: body.cards,
+            question: body.question,
+            autoPrompt: body.autoPrompt,
+          })
+          sendJson(res, 200, result)
+        } catch (err) {
+          const code = err?.code
+          const status = code === 'MISSING_QUERY' ? 400 : (code === 'NATIVE_SESSION_UNAVAILABLE' ? 503 : 500)
+          sendJson(res, status, { ok: false, error: code || 'native_session_failed', message: String(err?.message ?? err) })
+        }
+        return
+      }
       if (path === '/argo/api/health' && req.method === 'GET') {
         const hasLlm = Boolean(ctx.get?.('llm') && ctx.get?.('agentDefaultModel')?.currentSelection?.()?.model); const hs = loadHotspotStore()
         sendJson(res, 200, {
           ok: true,
           modes: Object.entries(MODE_LABELS).map(([id, label]) => ({ id, label })),
           hasLlm,
+          nativeSession: nativeSessions.capabilities(),
           egoSearch: readEgoSearchStatus(),
           breaker: readBreakerSummary(),
           hotspotSchedule: { refreshTime: hs.refreshTime, lastRefreshedAt: hs.lastRefreshedAt },
@@ -489,10 +538,13 @@ export function registerArgoWorkbench(ctx, config, getCredentials, options = {})
       webServer = targetCtx?.get?.('webServer') ?? targetCtx?.webServer
     } catch { return undefined }
     if (!webServer || typeof webServer.register !== 'function') return undefined; const handler = createWorkbenchHandler(targetCtx, config, getCredentials, options)
-    const off = webServer.register({ kind: 'prefix', path: '/argo', handler })
+    const offs = [
+      webServer.register({ kind: 'prefix', path: '/argo/api', auth: 'required', handler }),
+      webServer.register({ kind: 'prefix', path: '/argo', handler }),
+    ]
     return () => {
       handler.dispose?.()
-      if (typeof off === 'function') off()
+      for (const off of offs) if (typeof off === 'function') off()
     }
   }
   if (typeof ctx?.inject === 'function') {

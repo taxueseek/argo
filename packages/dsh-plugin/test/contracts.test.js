@@ -32,6 +32,19 @@ function clientFiles() {
     .map((name) => join(DSH_DIR, name))
 }
 
+function extractBalancedBraceBody(text, openBraceIndex) {
+  let depth = 0
+  for (let i = openBraceIndex; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(openBraceIndex + 1, i)
+    }
+  }
+  return ''
+}
+
 /** 抠出每一处槽位调用：形式（inject/register）、槽位名、options 文本、位置。 */
 function slotCalls(file) {
   const text = readFileSync(file, 'utf8')
@@ -41,12 +54,29 @@ function slotCalls(file) {
   for (const m of text.matchAll(/\.slots\.inject\(\s*['"]([^'"]+)['"]/g)) {
     calls.push({ where: `${rel}:${lineOf(m.index)}`, form: 'inject', name: m[1], options: '' })
   }
-  for (const m of text.matchAll(/\.slots\.register\(\s*\{([^{}]*)\}/g)) {
-    const named = /name:\s*['"]([^'"]+)['"]/.exec(m[1])
+  for (const m of text.matchAll(/\.slots\.register\(\s*\{/g)) {
+    const body = extractBalancedBraceBody(text, m.index + m[0].length - 1)
+    const named = /name:\s*['"]([^'"]+)['"]/.exec(body)
     if (named === null) continue
-    calls.push({ where: `${rel}:${lineOf(m.index)}`, form: 'register', name: named[1], options: m[1] })
+    calls.push({ where: `${rel}:${lineOf(m.index)}`, form: 'register', name: named[1], options: body })
   }
   return calls
+}
+
+/** 提取插件在父槽位 `children: { '<child>': { kind: 'single', ... } }` 中自声明的私有子槽位。 */
+function declaredChildSlots() {
+  const children = new Map()
+  for (const file of clientFiles()) {
+    const text = readFileSync(file, 'utf8')
+    for (const m of text.matchAll(/children:\s*\{/g)) {
+      const body = extractBalancedBraceBody(text, m.index + m[0].length - 1)
+      for (const entry of body.matchAll(/['"]([^'"]+)['"]\s*:\s*\{([^{}]*)\}/g)) {
+        const kindMatch = /kind:\s*['"]([^'"]+)['"]/.exec(entry[2])
+        children.set(entry[1], { name: entry[1], kind: kindMatch ? kindMatch[1] : 'single', child: true })
+      }
+    }
+  }
+  return children
 }
 
 function allCalls() {
@@ -54,8 +84,9 @@ function allCalls() {
 }
 
 test('槽位名必须在官方目录里：自造槽位不报错，只会静默不渲染（issue #60）', () => {
+  const childSlots = declaredChildSlots()
   const offenders = allCalls()
-    .filter((call) => !SLOTS_IN_USE.has(call.name))
+    .filter((call) => !SLOTS_IN_USE.has(call.name) && !childSlots.has(call.name))
     .map((call) => `${call.where}  ${call.form}(${JSON.stringify(call.name)})`)
 
   assert.deepEqual(offenders, [],
@@ -68,8 +99,9 @@ test('注册 option 与槽位 kind 对齐：list 给 id、keyed 给 key', () => 
   for (const call of allCalls()) {
     if (call.form !== 'register') continue
     const slot = SLOTS_IN_USE.get(call.name)
-    if (slot === undefined) continue // 未登记槽位由上一条用例负责报告
+    if (slot === undefined) continue // 私有 single 子槽位或未登记槽位（由上一条用例报告）
     const wanted = OPTION_BY_KIND[slot.kind]
+    if (!wanted) continue
     const wrong = slot.kind === 'list' ? 'key' : 'id'
     if (!new RegExp(`\\b${wanted}:`).test(call.options)) {
       offenders.push(`${call.where}  ${call.name}（${slot.kind} 需要 options.${wanted}）`)

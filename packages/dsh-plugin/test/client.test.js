@@ -102,9 +102,10 @@ test('client bundle: registers both settings seats for the wide-research namespa
   assert.equal(served, 1)
   assert.deepEqual(
     registered.map((entry) => entry.options.name).sort(),
-    ['plugins.detail.section', 'settings.section'],
+    ['plugins.detail.actions', 'plugins.detail.section', 'settings.section'],
   )
-  for (const entry of registered) {
+  const settingsSeats = registered.filter((entry) => entry.options.name !== 'plugins.detail.actions')
+  for (const entry of settingsSeats) {
     assert.equal(entry.options.id, 'argo')
     assert.equal(entry.options.order, entry.options.name === 'settings.section' ? 26 : 100)
     assert.equal(typeof entry.component, 'function')
@@ -113,7 +114,11 @@ test('client bundle: registers both settings seats for the wide-research namespa
     assert.equal(typeof injected.set, 'function')
     assert.equal(typeof injected.mutate, 'function')
     assert.equal(typeof injected.openWorkbench, 'function')
+    assert.equal(typeof injected.openBundleDetails, 'function')
   }
+  const actionSeat = registered.find((entry) => entry.options.name === 'plugins.detail.actions')
+  assert.equal(actionSeat.options.id, 'argo-dsh-github')
+  assert.equal(typeof actionSeat.component, 'function')
 })
 
 test('client TOOLS mirror native-tools.mjs (drift gate)', () => {
