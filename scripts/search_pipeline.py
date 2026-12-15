@@ -147,10 +147,13 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             _lg2.getLogger("unified_search.search").debug(f"噪声门兜底跳过: {_e2}")
     clean_lists, _variant_recalled = augment_with_variants(req, engine_search, clean_lists, max_results, ok_engines=responded_engines(engine_outcomes, engines))
     if len(clean_lists) > 1:
-        import _argo_rank_bridge  # noqa: F401
-        from argo_rank.rank.profiles import infer_rank_profile
-        _rp = infer_rank_profile(query, domain)
-        merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights if _rp.name != "general" else None)
+        if env_flag("ARGO_RANK_V2", default=True):
+            import _argo_rank_bridge  # noqa: F401
+            from argo_rank.rank.profiles import infer_rank_profile
+            _rp = infer_rank_profile(query, domain)
+            merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights)
+        else:
+            merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion)
     elif clean_lists:
         merged = deduplicate_by_url(clean_lists[0])
         for r in merged:
@@ -243,6 +246,15 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             merged = local_five_dim_rerank(query, merged, domain=domain, top_n=max_results); rank_method = "local_five_dim"
         except Exception as e:
             _log(f"本地五维 rerank 跳过: {type(e).__name__}")
+    _syndication_folded = 0
+    if merged and len(merged) >= 3 and mode != "fast" and depth != "fast" and domain != "hot_trending" and \
+            env_flag("ARGO_RANK_V2", default=True) and env_flag("ARGO_SYNDICATION_FOLD", default=True):
+        try:
+            import _argo_rank_bridge  # noqa: F401
+            from argo_rank.rank.five_dim import fold_syndicated_results
+            merged, _syndication_folded = fold_syndicated_results(merged)
+        except Exception as e:
+            _log(f"通稿折叠跳过: {type(e).__name__}")
     _tock(timing, "rerank", _tk_rerank); _tk_signals = _tick(timing); site_filtered = 0; _site_ops = (decision or {}).get("operators") or {}; _site_include = list(_site_ops.get("sites") or [])
     _site_exclude = list(_site_ops.get("exclude_sites") or [])
     if merged and (_site_include or _site_exclude):
@@ -270,6 +282,8 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         result_payload["site_filter"] = {"sites": _site_include, "exclude_sites": _site_exclude}
         result_payload["site_filtered"] = site_filtered
     result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped)  # 观测补账：均不在漏斗 returned 口径内
+    if _syndication_folded > 0:
+        result_payload["syndication_folded"] = _syndication_folded
     return replace(run, merged=merged, minhash_removed=minhash_removed, image_dup_removed=image_dup_removed, image_dropped=image_dropped, excluded_count=excluded_count, time_filtered=time_filtered, time_filter_warning=time_filter_warning, recovery_info=recovery_info, rank_method=rank_method, reranker_status=reranker_status, local_rerank_on=local_rerank_on, fact_alignment=fact_alignment, number_conflict=number_conflict, noise_dropped=_noise_dropped, funnel=funnel, result_payload=result_payload)
 def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]:
     """收尾：写缓存 → 自适应记账 → 语言偏好 → 装配对外响应。"""

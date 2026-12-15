@@ -287,10 +287,21 @@ def local_five_dim_rerank(
 
     W_PRIOR = 0.12
     _BASE = 1.0 - W_PRIOR
-    profile = infer_rank_profile(query, domain)
-    w = {k: round(float(v) * _BASE, 6) for k, v in profile.weights.items()}
-    clusters = detect_syndication_clusters(results)
-    cluster_sizes = {idx: info[1] for idx, info in clusters.items()} if clusters else None
+    v2_on = env_flag("ARGO_RANK_V2", default=True)
+    if v2_on:
+        profile = infer_rank_profile(query, domain)
+        w = {k: round(float(v) * _BASE, 6) for k, v in profile.weights.items()}
+        clusters = detect_syndication_clusters(results)
+        cluster_sizes = {idx: info[1] for idx, info in clusters.items()} if clusters else None
+    else:
+        profile = None
+        is_tech = domain in ("tech_deep", "code_search", "local_code", "academic")
+        if is_tech:
+            w = {"relevance": 0.40 * _BASE, "authority": 0.20 * _BASE, "freshness": 0.20 * _BASE, "completeness": 0.15 * _BASE, "novelty": 0.05 * _BASE}
+        else:
+            w = {"relevance": 0.30 * _BASE, "authority": 0.30 * _BASE, "freshness": 0.20 * _BASE, "completeness": 0.15 * _BASE, "novelty": 0.05 * _BASE}
+        clusters = {}
+        cluster_sizes = None
     priors = _consensus_prior(results, cluster_sizes=cluster_sizes)
     try:
         from evidence import score_authority, score_freshness
@@ -366,7 +377,7 @@ def local_five_dim_rerank(
         weights=w,
         prior_weight=W_PRIOR,
         profile=profile,
-        syndication_aware=True,
+        syndication_aware=v2_on,
         precomputed_clusters=clusters,
         explain=explain,
     )

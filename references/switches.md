@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 177 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 179 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（50）
+### 能力开关（52）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -39,6 +39,8 @@
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |
 | `ARGO_LOCAL_IMAGE` | 本地图片检索能力（local-image 子命令） | 具备 macOS+swiftc+numpy 时自动启用；=0 强制关闭，=1 强制开启 |
 | `ARGO_LOCAL_RERANK` | 本地五维重排算子（相关性/权威度/时效/完整性/多样性） | 默认开；=0 关闭 |
+| `ARGO_RANK_V2` | `argo-rank` v2 主链路（四档意图预设、口径加权交错与通稿独立性闭环） | 默认开；=0 回退静态权重与拼接 |
+| `ARGO_SYNDICATION_FOLD` | 通稿转载结果折叠（同簇保留最高分主条，其余折叠为 `syndicated_count` / `also_seen_on` 省 Token） | 默认开；=0 关闭 |
 | `ARGO_MAX_REDIRECTS` | 抓取与请求的最大重定向跳数 | 默认 5（合法范围 1-20，越界回落默认） |
 | `ARGO_MCPJOBS_DIR` | mcp-jobs 招聘工具与环境安装根目录 | 默认随平台缓存根 argo-mcpjobs |
 | `ARGO_MINHASH_DEDUPE` | 基于 MinHash 的近重复结果去重 | 默认开；=0 关闭 |

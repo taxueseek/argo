@@ -277,6 +277,8 @@ def merge_by_caliber(
             ),
             reverse=True,
         )
+        for r in deduped:
+            r.pop("_caliber_blend", None)
         return deduped
     out: list[dict[str, Any]] = []
     for cal in sorted(merged_by_caliber.keys(), key=lambda c: prio.get(c, 8)):

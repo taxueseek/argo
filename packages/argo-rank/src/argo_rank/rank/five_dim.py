@@ -14,6 +14,7 @@ from .profiles import RankProfile
 __all__ = [
     "consensus_prior",
     "detect_syndication_clusters",
+    "fold_syndicated_results",
     "five_dim_greedy_rerank",
 ]
 
@@ -74,6 +75,56 @@ def detect_syndication_clusters(
         for m in members:
             out[int(m)] = (cid, size)
     return out
+
+
+def fold_syndicated_results(
+    items: Sequence[dict[str, Any]],
+    *,
+    clusters: Mapping[int, tuple[int, int]] | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Fold syndicated wire duplicates into compact metadata on the top-ranked cluster representative.
+
+    Keeps the first (highest-ranked) item per multi-member syndication cluster and attaches
+    `syndicated_count` and `also_seen_on` (up to 4 unique hosts), eliminating redundant output tokens
+    without losing provenance visibility.
+    """
+    if len(items) < 3:
+        return list(items), 0
+    cl_map = detect_syndication_clusters(items) if clusters is None else clusters
+    if not cl_map:
+        return list(items), 0
+    from .signals import host_of
+
+    kept: list[dict[str, Any]] = []
+    rep_by_cid: dict[int, dict[str, Any]] = {}
+    hosts_by_cid: dict[int, list[str]] = {}
+    folded = 0
+    for idx, item in enumerate(items):
+        info = cl_map.get(idx)
+        if info is None:
+            kept.append(item)
+            continue
+        cid, _csize = info
+        if cid not in rep_by_cid:
+            rep = dict(item)
+            rep_by_cid[cid] = rep
+            hosts_by_cid[cid] = []
+            kept.append(rep)
+        else:
+            folded += 1
+            host = host_of(str(item.get("url") or ""))
+            rep_host = host_of(str(rep_by_cid[cid].get("url") or ""))
+            seen = hosts_by_cid[cid]
+            if host and host != rep_host and host not in seen and len(seen) < 4:
+                seen.append(host)
+    for cid, rep in rep_by_cid.items():
+        extra_hosts = hosts_by_cid[cid]
+        extra_n = sum(1 for info in cl_map.values() if info[0] == cid)
+        if extra_n >= 2:
+            rep["syndicated_count"] = extra_n
+            if extra_hosts:
+                rep["also_seen_on"] = extra_hosts
+    return kept, folded
 
 
 def consensus_prior(

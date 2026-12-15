@@ -14,7 +14,12 @@ from .caliber import (
     merge_cross_caliber_duplicates,
     merge_within_caliber,
 )
-from .five_dim import consensus_prior, detect_syndication_clusters, five_dim_greedy_rerank
+from .five_dim import (
+    consensus_prior,
+    detect_syndication_clusters,
+    five_dim_greedy_rerank,
+    fold_syndicated_results,
+)
 from .loop_rerank import (
     DEFAULT_BETA_NEG,
     DEFAULT_K_TOP,
@@ -66,6 +71,7 @@ __all__ = [
     "consensus_prior",
     "detect_syndication_clusters",
     "five_dim_greedy_rerank",
+    "fold_syndicated_results",
     "DEFAULT_BETA_NEG",
     "DEFAULT_K_TOP",
     "DEFAULT_LAMBDA",

@@ -302,3 +302,26 @@ def test_signals_bm25_length_norm_and_title_suffix() -> None:
     scores_b4 = bm25_relevance_scores("Rust async", [concise, bloated], b=0.4)
     assert scores_b0[0] == scores_b0[1]
     assert scores_b4[0] > scores_b4[1]
+
+
+def test_fold_syndicated_results_reduces_duplicates_and_preserves_provenance() -> None:
+    from argo_rank.rank import fold_syndicated_results
+
+    wire = (
+        "新华社北京12月15日电 国家统计局今日发布最新工业增加值与高技术制造业运行数据，"
+        "装备制造业和高技术制造业保持较快增长态势。"
+    )
+    items = [
+        {"url": "https://p1.example/a", "title": "高技术制造业保持较快增长", "snippet": wire, "score": 0.90},
+        {"url": "https://p2.example/b", "title": "高技术制造业保持较快增长 - 网易", "snippet": wire, "score": 0.85},
+        {"url": "https://p3.example/c", "title": "高技术制造业保持较快增长 - 搜狐", "snippet": wire, "score": 0.80},
+        {"url": "https://ind.example/d", "title": "独立研报：装备制造业订单周期拐点",
+         "snippet": "基于上市公司季报样本统计，机器人与半导体设备订单环比回升 14%。", "score": 0.82},
+    ]
+    kept, folded = fold_syndicated_results(items)
+    assert folded == 2
+    assert len(kept) == 2
+    assert kept[0]["url"] == "https://p1.example/a"
+    assert kept[0]["syndicated_count"] == 3
+    assert kept[0]["also_seen_on"] == ["p2.example", "p3.example"]
+    assert kept[1]["url"] == "https://ind.example/d"
