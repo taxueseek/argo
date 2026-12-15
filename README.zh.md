@@ -26,7 +26,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.26.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.27.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -234,6 +234,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 | 版本 | 核心更新 |
 | :--- | :--- |
+| **v2.27.0** | DSH 情报工作台与领域包大升级（适配 DSH 0.3.0-rc.2 与 CUA 协同）、`selectolax` 极速 HTML 解析 |
 | **v2.26.0** | 选源代数默认转正与冷启动探索、全车道声明式抓取与 Crawl4AI 云渲染、正文双轨与自适应爬取停机、Schema 驱动抽取、免登录 X |
 | **v2.25.0** | 并发 MCP 与缓存全链路提速、确定性并行广泛研究与多预设、空气质量实测卡片与 DOI 引用图谱、跨平台本地稀疏索引及 Windows  |
 | **v2.24.0** | 缓存与冷启动更快，隔离源退出自动组合，可在仓库外接入自己的源。 |
@@ -251,9 +252,11 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 | **v2.13.0** | 文档收口、22 台状态机单一真源、派发尾宽宽限 |
 
 <details>
-<summary>v2.26.0 版本摘要与当前能力</summary>
+<summary>v2.27.0 版本摘要与当前能力</summary>
 
-### 当前大致能力（v2.26.0）
+### 当前大致能力（v2.27.0）
+
+v2.27.0 全面升级 DSH 情报工作台（内置通用、科研学术、行业与公司、科技与开发、体育赛事五套领域包、统一每日热点与持续关注雷达、双视图内嵌原生会话、首帧秒显与按需加载，适配 DSH `0.3.0-rc.2` 并新增 `argo mcp inject|undo|status --cua` 协同接入）；引入 `selectolax` 加速 HTML 搜索解析（16.6–17.3x）与反爬检测（22.9–34.5x）并纳入 `fast` 加速档，新增 `trafilatura` 畸形页空结果兜底（`ARGO_TRAFILATURA_FALLBACK`）；落地诚实 `outcome`/`truncated` 信封契约与显式 Grok 原生搜索（`grok_x`/`grok_web`）；`ego-search` 升级 Tier-0 结构化 API 直取与 11 个 AI 网页平台并发检索（`--compact`）；设置页支持五语本地化（`--lang`/`ARGO_UI_LANG`）；原生快入口稳态缓存命中降至 2.95 ms，墙钟预算跨线程共用，脱敏失败改为 fail-closed，并补齐 Windows 快门禁 CI 与常驻 MCP 子进程输入隔离（感谢 @OMSociety 与 @Claude Code，PR #75–#79/#81）。
 
 v2.26.0 将统一选源代数默认转正（`ARGO_ROUTER_V2=on`、冷启动探索 `ARGO_SELECT_UCB=0.10`，新增 `argo stats router-shadow` 与路由缓存自动失效）；新增免登录 X/Twitter 搜索通道 `x_nitter`；抓取链集成 Crawl4AI 云渲染（`CRAWL4AI_API_KEY`、`ARGO_FETCH_CRAWL4AI`）与按成本排序的 L1–L3 全车道 Host 记忆（SPA 二次抓取由 171.3 ms / 3 次调用降至 64.6 ms / 1 次直跳）；新增正文双轨净化交付 `content_fit`（`ARGO_FETCH_DUAL_TRACK`）、爬取按批信息增益自适应停机、Host 缓存的 Schema 驱动抽取（`argo extract --schema-file`/`--describe` 且 `fetch` 命中缓存自动挂载 `structured`）；研究报告接入引用召回率与精确率双指标及独立一手簇覆盖判定；Daemon 默认自启（`ARGO_DAEMON`）并新增 `argo runtime` 诊断与空闲自愈，`finance`/`legal` 长查询自启 BM25 相关度，并适配 DSH `0.3.0-rc.1`。
 
@@ -273,9 +276,13 @@ v2.19.0 新增 Agent 紧凑 YAML 输出（`argo search --yaml`，实测体积再
 
 v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强：新增 `--agent` 单开关与 `--intent` 高层意图路由（`intent_router.py`）、统一专用抓取分发层（`fetch_dispatch.py` 覆盖微信、推文、arXiv 论文与 PDF）、`local-seek` 模块化精读（`--outline` 行跨度与 `--symbol-body` 符号直读）并直连 DSH 工作台（`local-inspect` 路径沙箱与 `note-study` 管道）、L2 变更感知增量选测（`affected_tests.py`）；完整吸纳社区贡献者 `@OMSociety` 4 项 PR（#52/#53/#54/#55：知乎指定回答精确抓取与 `--answer-offset` 续查、X 关键词核验选路与单帖 FxTwitter 补读、agent 档图片元数据保留、工作台状态锁目录修复；源 313→314）。
 
+### v2.27.0: DSH 情报工作台与领域包大升级（适配 DSH 0.3.0-rc.2 与 CUA 协同）、`selectolax` 极速 HTML 解析与 `trafilatu
+
+详见 [docs/RELEASE_NOTES_v2.27.0.md](docs/RELEASE_NOTES_v2.27.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+
 ### v2.26.0: 选源代数默认转正与冷启动探索、全车道声明式抓取与 Crawl4AI 云渲染、正文双轨与自适应爬取停机、Schema 驱动抽取、免登录 X 搜索、研究引用双率与 
 
-详见 [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+详见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.25.0: 并发 MCP 与缓存全链路提速、确定性并行广泛研究与多预设、空气质量实测卡片与 DOI 引用图谱、跨平台本地稀疏索引及 Windows 跨平台修复。
 

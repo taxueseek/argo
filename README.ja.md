@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.26.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.27.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
 </p>
@@ -86,6 +86,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 | バージョン | 主な変更点 |
 | :--- | :--- |
+| **v2.27.0** | Major DSH plugin & workbench upgrade (domain packs, hotspot & watch  |
 | **v2.26.0** | Smarter default source routing with cold-start exploration, full-tie |
 | **v2.25.0** | Faster concurrent MCP and daemon paths, deterministic parallel wide- |
 | **v2.24.0** | Faster cached calls, quarantined sources stay out of auto-routing. |
@@ -103,9 +104,11 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 | **v2.13.0** | ドキュメント統合、22 ステートマシン SSOT、ディスパッチ待機改善 |
 
 <details>
-<summary>v2.26.0 リリース概要・機能サマリー</summary>
+<summary>v2.27.0 リリース概要・機能サマリー</summary>
 
-### 現時点の能力概要（v2.26.0）
+### 現時点の能力概要（v2.27.0）
+
+v2.27.0 では DSH ワークベンチを大幅刷新し（汎用・学術・業界/企業・技術/開発・スポーツの 5 領域パック、デイリー注目・継続ウォッチレーダー、ネイティブ会話埋め込み、即時初回描画、DSH `0.3.0-rc.2` 対応と `argo mcp inject|undo|status --cua` 連携）、`selectolax` による HTML SERP 解析（16.6〜17.3 倍高速化）とアンチボット判定（22.9〜34.5 倍）を `fast` プロファイルへ統合し、破損 HTML 向け `trafilatura` フォールバック（`ARGO_TRAFILATURA_FALLBACK`）を追加しました。さらに `outcome`/`truncated` 誠実エンベロープ契約、明示的 Grok ネイティブ検索（`grok_x`/`grok_web`）、`ego-search` の Tier-0 直接 API と 11 AI ウェブ基盤並列検索（`--compact`）、5 言語設定 UI（`--lang`/`ARGO_UI_LANG`）、キャッシュ応答 2.95 ms 化、共通ウォールクロック予算、フェイルクローズ伏字化、Windows CI と MCP 子プロセス stdin 隔離を実装しました（@OMSociety・@Claude Code、PR #75〜#79/#81 に感謝）。
 
 v2.26.0 では統合ソース選択をデフォルト有効化し（`ARGO_ROUTER_V2=on`・コールドスタート探索 `ARGO_SELECT_UCB=0.10`・`argo stats router-shadow`・ルートキャッシュ自動失効）、ログイン不要の X/Twitter 検索 `x_nitter`、Crawl4AI クラウドレンダリング（`CRAWL4AI_API_KEY`・`ARGO_FETCH_CRAWL4AI`）とコスト順 L1–L3 ホスト記憶（SPA 再取得 171.3 ms / 3 回 → 64.6 ms / 1 回）、本文 2 系統配信 `content_fit`（`ARGO_FETCH_DUAL_TRACK`）、情報利得によるクロール適応停止、ホストキャッシュ付きスキーマ駆動抽出（`argo extract --schema-file`/`--describe` および `fetch` 自動付与）、研究レポートの引用再現率・適合率と独立一次クラスタ被覆判定、デーモン標準自動起動（`ARGO_DAEMON`）と `argo runtime` 診断、`finance`/`legal` 長文クエリ向け BM25 関連度、DSH `0.3.0-rc.1` 対応を追加しました。
 
@@ -125,13 +128,17 @@ v2.19.0 では Agent 向けコンパクト YAML 出力（`argo search --yaml`、
 
 v2.18.0 では Agent 向けエントリーポイント・専用 URL 取得・コミュニティ由来の SNS 検索を統合強化しました。`--agent` と `--intent` ルーティング（`intent_router.py`）、WeChat・X・arXiv・PDF を自動振り分けする `fetch_dispatch.py`、`local-seek` の `--outline` 範囲表示と `--symbol-body` 直読および Workbench 直結（`local-inspect`・`note-study`）、L2 変更検知テスト選択（`affected_tests.py`）を追加。さらに `@OMSociety` 氏による 4 件のコミュニティ PR（#52/#53/#54/#55：Zhihu 指定回答の本文・ページング要約取得、X キーワード検索検証と単体ポスト補完（313→314）、agent 出力での画像メタデータ保持、DSH 状態ロックディレクトリ初期化修正）を原作者署名付きで取り込みました。
 
+### v2.27.0: Major DSH plugin & workbench upgrade (domain packs, hotspot & watch radar, nativ
+
+See [docs/RELEASE_NOTES_v2.27.0.md](docs/RELEASE_NOTES_v2.27.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
 ### v2.26.0: Smarter default source routing with cold-start exploration, full-tier host-aware
 
-See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.25.0: Faster concurrent MCP and daemon paths, deterministic parallel wide-research wit
 
-See [docs/RELEASE_NOTES_v2.26.0.md](docs/RELEASE_NOTES_v2.26.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.24.0: Faster cached calls, quarantined sources stay out of auto-routing.
 
