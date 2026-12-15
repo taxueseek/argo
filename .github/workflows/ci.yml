@@ -133,7 +133,7 @@ jobs:
       - name: 依赖探针
         id: deps
         run: |
-          if .venv/bin/python -c "import bs4, curl_cffi, fitz, openpyxl, pdfplumber, pypdfium2, rapidocr" 2>/dev/null; then
+          if .venv/bin/python -c "import bs4, curl_cffi, fitz, openpyxl, pdfplumber, pypdfium2, rapidocr, selectolax" 2>/dev/null; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
             echo "venv 可用，跳过安装"
           else

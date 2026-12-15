@@ -169,7 +169,7 @@ python3 -m pytest --splits 4 --group 2 --durations-path tests/.test_durations --
 ```
 
 `requirements-dev.txt` 里除 pytest 插件外还有三件**测试自身要用**的可选依赖
-（`curl_cffi` / `bs4` / `lxml`）：一批用例用 mock 替换 `curl_cffi.requests`，
+（`curl_cffi` / `bs4` / `lxml` / `selectolax`）：一批用例用 mock 替换 `curl_cffi.requests`，
 补丁目标必须真实存在；HTML 引擎解析链缺 bs4 会让 keep 数归零、红成「解析坏了」。
 缺这些件的环境里，相关用例会 skip 并写明原因（`tests/_deps.py`），而不是报 import 错误。
 

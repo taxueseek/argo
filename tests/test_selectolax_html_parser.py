@@ -151,3 +151,25 @@ def test_selectolax_dedups_multi_class_comma_selector(monkeypatch):
 
     assert res_sx == res_bs4
     assert [r["url"] for r in res_sx] == ["https://example.com/a", "https://example.com/b"]
+
+
+def test_local_search_parsers_selectolax_matches_bs4(monkeypatch):
+    """sub-skills/local-search/parsers.py 的 _parse_html 在 selectolax 与 bs4 路径产出完全一致。"""
+    import importlib.util
+
+    parsers_path = ROOT / "sub-skills" / "local-search" / "parsers.py"
+    spec = importlib.util.spec_from_file_location("_argo_local_search_parsers", parsers_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    maps = engines_base._load_parse_maps()
+    engine_spec = {"_base": "https://www.bing.com/search", "url": "https://www.bing.com/search"}
+
+    res_sx = mod._parse_html("local_bing", SAMPLE_SERP_HTML, engine_spec, maps)
+    monkeypatch.setitem(sys.modules, "selectolax", None)
+    monkeypatch.setitem(sys.modules, "selectolax.lexbor", None)
+    res_bs4 = mod._parse_html("local_bing", SAMPLE_SERP_HTML, engine_spec, maps)
+
+    assert res_sx == res_bs4
+    assert len(res_sx) == 2
+    assert res_sx[0]["title"] == "PythonasyncioDocs"

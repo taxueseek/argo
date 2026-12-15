@@ -100,17 +100,17 @@ _PY_STRICT_CHECK = (
 )
 
 # 能力画像探测（方案 B 择优）：与 _PY_STRICT_CHECK 同源版本+真 import 判据，
-# 额外用 find_spec 检查可选加速包（curl_cffi / rapidfuzz）并输出单行 JSON。
+# 额外用 find_spec 检查可选加速包（curl_cffi / rapidfuzz / selectolax）并输出单行 JSON。
 _PY_PROFILE_CHECK = (
     "import sys, json, importlib.util as u\n"
     "if sys.version_info < (%s,): sys.exit(1)\n"
     "import yaml\n"
-    "fast = [m for m in ('curl_cffi', 'rapidfuzz') if u.find_spec(m) is not None]\n"
+    "fast = [m for m in ('curl_cffi', 'rapidfuzz', 'selectolax') if u.find_spec(m) is not None]\n"
     "print(json.dumps({'v': [sys.version_info[0], sys.version_info[1]], 'fast': fast}))\n"
     "sys.exit(0)" % _PY_MIN_VER
 )
 
-_OPTIMAL_PY_SCORE = 65  # >=3.12 (30) + curl_cffi (20) + rapidfuzz (15)
+_OPTIMAL_PY_SCORE = 75  # >=3.12 (30) + curl_cffi (20) + rapidfuzz (15) + selectolax (10)
 
 
 def _score_python_profile(ver, fast_pkgs, bonus: int = 0) -> int:
@@ -129,6 +129,8 @@ def _score_python_profile(ver, fast_pkgs, bonus: int = 0) -> int:
         score += 20
     if "rapidfuzz" in fast:
         score += 15
+    if "selectolax" in fast:
+        score += 10
     return score + bonus
 
 
@@ -362,7 +364,7 @@ def _managed_uv_venv_python() -> str:
 def _self_profile_score() -> int:
     """进程内计算当前解释器的性能分（零子进程）。"""
     import importlib.util as _util
-    fast = [m for m in ("curl_cffi", "rapidfuzz") if _util.find_spec(m) is not None]
+    fast = [m for m in ("curl_cffi", "rapidfuzz", "selectolax") if _util.find_spec(m) is not None]
     bonus = 10 if os.path.realpath(sys.executable) in (
         os.path.realpath(_venv_python()) if _venv_python() else "",
         os.path.realpath(_managed_uv_venv_python()) if _managed_uv_venv_python() else "",
@@ -463,7 +465,7 @@ def _resolve_python():
 _RUNTIME_PROBE = (
     "import sys, json, importlib.util as u\n"
     "print(json.dumps({'v': [sys.version_info[0], sys.version_info[1]],"
-    " 'fast': [m for m in ('curl_cffi', 'rapidfuzz') if u.find_spec(m) is not None],"
+    " 'fast': [m for m in ('curl_cffi', 'rapidfuzz', 'selectolax') if u.find_spec(m) is not None],"
     " 'numpy': u.find_spec('numpy') is not None,"
     " 'yaml': u.find_spec('yaml') is not None}))\n"
 )
@@ -481,7 +483,7 @@ def _runtime_report() -> dict:
         import importlib.util as _util
         info = {
             "v": [sys.version_info[0], sys.version_info[1]],
-            "fast": [m for m in ("curl_cffi", "rapidfuzz") if _util.find_spec(m) is not None],
+            "fast": [m for m in ("curl_cffi", "rapidfuzz", "selectolax") if _util.find_spec(m) is not None],
             "numpy": _util.find_spec("numpy") is not None,
             "yaml": _util.find_spec("yaml") is not None,
         }

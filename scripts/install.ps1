@@ -1,4 +1,4 @@
-# Argo 一键安装脚本（Windows PowerShell 版）
+﻿# Argo 一键安装脚本（Windows PowerShell 版）
 # 与 install.sh 对齐：克隆/更新真源 + 依赖 + 可选 Skill 链接
 # 用法：
 #   powershell -ExecutionPolicy RemoteSigned -File scripts/install.ps1
@@ -145,7 +145,7 @@ if (-not $SkipPip) {
             & $script:py -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pyyaml
         }
         if ($LASTEXITCODE -ne 0) { Write-Host "[warn] pip 安装 PyYAML 失败，可手动: pip install pyyaml" }
-        Write-Host "==> 安装可选增强 (curl_cffi: TLS 指纹伪造；rapidfuzz: 去重模糊近重复复核；缺失不影响核心功能)…"
+        Write-Host "==> 安装可选增强 (curl_cffi: TLS 指纹伪造；rapidfuzz: 去重模糊近重复复核；selectolax: HTML SERP 极速解析；缺失不影响核心功能)…"
         & $script:py -m pip install curl_cffi
         if ($LASTEXITCODE -ne 0) {
             & $script:py -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple curl_cffi
@@ -156,6 +156,11 @@ if (-not $SkipPip) {
             & $script:py -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple rapidfuzz
         }
         if ($LASTEXITCODE -ne 0) { Write-Host "[warn] pip 安装 rapidfuzz 失败（可选依赖，缺失时去重回退纯 minhash）" }
+        & $script:py -m pip install selectolax
+        if ($LASTEXITCODE -ne 0) {
+            & $script:py -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple selectolax
+        }
+        if ($LASTEXITCODE -ne 0) { Write-Host "[warn] pip 安装 selectolax 失败（可选依赖，缺失时 HTML 解析回退 BeautifulSoup）" }
     }
 }
 

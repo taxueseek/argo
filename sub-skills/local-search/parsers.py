@@ -72,26 +72,29 @@ def _fallback_extract(html: str, engine_name: str, base: str, default_score: flo
         out.append({"title": title, "url": url, "snippet": snippet, "score": round(max(default_score - len(out) * 0.05, 0.1), 3), "source": engine_name, "_fallback": True})
         if len(out) >= max_items: break
     return out
-def _parse_html(engine_name: str, html: str, spec: dict[str, Any], maps: dict[str, Any]) -> list[dict[str, Any]]:
-    html_maps = maps.get("html", {}); mapping = html_maps.get(engine_name, html_maps.get("default", {})); container_sel = mapping.get("container"); title_sel = mapping.get("title")
-    url_sel = mapping.get("url"); snippet_sel = mapping.get("snippet"); url_attr = mapping.get("url_attr", "href"); default_score = mapping.get("score", 0.5)
-    if not container_sel: return []
-    try:
-        from bs4 import BeautifulSoup, Comment
-        soup = BeautifulSoup(html, "html.parser")
-        for c in soup.find_all(string=lambda t: isinstance(t, Comment)): c.extract()
-        containers = _select_with_bs4(soup, container_sel)
-    except Exception:
-        return []
+def _parse_html_selectolax(engine_name: str, html: str, base: str, container_sel: str, title_sel: str | None, url_sel: str | None, snippet_sel: str | None, url_attr: str, default_score: float) -> list[dict[str, Any]]:
+    from selectolax.lexbor import LexborHTMLParser
+    tree = LexborHTMLParser(html)
+    raw_containers = tree.css(container_sel)
+    if "," in container_sel and len(raw_containers) > 1:
+        seen_ids: set[int] = set()
+        containers = []
+        for node in raw_containers:
+            mid = node.mem_id
+            if mid not in seen_ids:
+                seen_ids.add(mid)
+                containers.append(node)
+    else:
+        containers = raw_containers
     results: list[dict[str, Any]] = []
-    base = spec.get("_base", spec.get("url", ""))
     for idx, item in enumerate(containers):
         try:
-            title_el = _select_first_with_bs4(item, title_sel) if title_sel else None; url_el = _select_first_with_bs4(item, url_sel) if url_sel else None; snippet_el = _select_first_with_bs4(item, snippet_sel) if snippet_sel else None
-            title = title_el.get_text(strip=True)[:200] if title_el else ""
-            url = ""
-            if url_el and url_el.has_attr(url_attr): url = url_el[url_attr]
-            snippet = snippet_el.get_text(strip=True)[:300] if snippet_el else ""
+            title_el = item.css_first(title_sel) if title_sel else None
+            url_el = item.css_first(url_sel) if url_sel else None
+            snippet_el = item.css_first(snippet_sel) if snippet_sel else None
+            title = title_el.text(deep=True, separator="", strip=True)[:200] if title_el else ""
+            url = (url_el.attributes.get(url_attr) or "") if (url_el is not None and url_attr in url_el.attributes) else ""
+            snippet = snippet_el.text(deep=True, separator="", strip=True)[:300] if snippet_el else ""
             if not title and not url: continue
             if url and url.startswith("/"): url = urllib.parse.urljoin(base, url)
             if _is_spam_entry(url, title, snippet): continue
@@ -99,6 +102,44 @@ def _parse_html(engine_name: str, html: str, spec: dict[str, Any], maps: dict[st
             results.append({"title": title, "url": url, "snippet": snippet, "score": round(score, 3), "source": engine_name})
         except Exception:
             continue
+    return results
+
+
+def _parse_html(engine_name: str, html: str, spec: dict[str, Any], maps: dict[str, Any]) -> list[dict[str, Any]]:
+    html_maps = maps.get("html", {}); mapping = html_maps.get(engine_name, html_maps.get("default", {})); container_sel = mapping.get("container"); title_sel = mapping.get("title")
+    url_sel = mapping.get("url"); snippet_sel = mapping.get("snippet"); url_attr = mapping.get("url_attr", "href"); default_score = mapping.get("score", 0.5)
+    if not container_sel: return []
+    base = spec.get("_base", spec.get("url", ""))
+    results: list[dict[str, Any]] | None = None
+    try:
+        results = _parse_html_selectolax(engine_name, html, base, container_sel, title_sel, url_sel, snippet_sel, url_attr, default_score)
+    except ImportError:
+        results = None
+    except Exception:
+        results = None
+    if results is None:
+        try:
+            from bs4 import BeautifulSoup, Comment
+            soup = BeautifulSoup(html, "html.parser")
+            for c in soup.find_all(string=lambda t: isinstance(t, Comment)): c.extract()
+            containers = _select_with_bs4(soup, container_sel)
+        except Exception:
+            return []
+        results = []
+        for idx, item in enumerate(containers):
+            try:
+                title_el = _select_first_with_bs4(item, title_sel) if title_sel else None; url_el = _select_first_with_bs4(item, url_sel) if url_sel else None; snippet_el = _select_first_with_bs4(item, snippet_sel) if snippet_sel else None
+                title = title_el.get_text(strip=True)[:200] if title_el else ""
+                url = ""
+                if url_el and url_el.has_attr(url_attr): url = url_el[url_attr]
+                snippet = snippet_el.get_text(strip=True)[:300] if snippet_el else ""
+                if not title and not url: continue
+                if url and url.startswith("/"): url = urllib.parse.urljoin(base, url)
+                if _is_spam_entry(url, title, snippet): continue
+                score = max(default_score - idx * 0.05, 0.1)
+                results.append({"title": title, "url": url, "snippet": snippet, "score": round(score, 3), "source": engine_name})
+            except Exception:
+                continue
     if not results:
         try:
             fb = _fallback_extract(html, engine_name, base, default_score=0.45, max_items=8)

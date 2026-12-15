@@ -103,7 +103,7 @@ def generate_dev_txt(data: dict) -> str:
     lines.append("# 下面三件是「测试本身要用的可选依赖」，不是运行期依赖：")
     lines.append("#   curl_cffi  —— 一批用例用 mock 替换 curl_cffi.requests 验 TLS 指纹与 429 停止")
     lines.append("#                 轮换，补丁目标必须真实存在；缺件时这些用例会 skip（tests/_deps.py）")
-    lines.append("#   bs4 / lxml —— HTML 引擎解析链，缺件时 keep 数归零，用例会红成「解析坏了」")
+    lines.append("#   bs4 / lxml / selectolax —— HTML 引擎解析链（selectolax 优先、bs4 回退），缺件时用例会红成「解析坏了」")
     lines.append("# 装在这里的原因：CI 的 unit 作业要跑的是**真实行为**，不是跳过版。")
     lines.append("# 可选依赖全装的那档见 requirements-optional.txt 与 extras 作业。")
     lines.extend(test_deps)

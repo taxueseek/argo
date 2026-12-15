@@ -220,16 +220,16 @@ install_deps_with_pip() {
   local venv_dir="$INSTALL_DIR/.venv"
   if [[ "$DRY_RUN" == "1" ]]; then
     printf '    [dry-run] python3 -m venv %s\n' "$venv_dir"
-    printf '    [dry-run] %s/bin/pip install pyyaml curl_cffi rapidfuzz\n' "$venv_dir"
+    printf '    [dry-run] %s/bin/pip install pyyaml curl_cffi rapidfuzz selectolax\n' "$venv_dir"
     return 0
   fi
   if python3 -m venv "$venv_dir" 2>/dev/null; then
     info "创建虚拟环境: ${venv_dir}（依赖装在这里，不碰系统 Python）"
     "$venv_dir/bin/pip" install -q pyyaml \
       || warn "venv 内 PyYAML 安装失败，可手动: $venv_dir/bin/pip install pyyaml"
-    info "安装可选增强 (curl_cffi: TLS 指纹伪造；rapidfuzz: 去重模糊近重复复核)…"
-    "$venv_dir/bin/pip" install -q curl_cffi rapidfuzz 2>/dev/null \
-      || warn "可选增强安装失败（不影响核心功能）；需要时手动: $venv_dir/bin/pip install curl_cffi rapidfuzz"
+    info "安装可选增强 (curl_cffi: TLS 指纹伪造；rapidfuzz: 去重模糊近重复复核；selectolax: HTML SERP 极速解析)…"
+    "$venv_dir/bin/pip" install -q curl_cffi rapidfuzz selectolax 2>/dev/null \
+      || warn "可选增强安装失败（不影响核心功能）；需要时手动: $venv_dir/bin/pip install curl_cffi rapidfuzz selectolax"
     ok "依赖就绪（解释器 $("$venv_dir/bin/python" --version 2>&1)）"
   else
     warn "venv 创建失败（Debian/Ubuntu 需先 sudo apt install python3-venv），回退系统 pip 安装…"
@@ -240,6 +240,7 @@ install_deps_with_pip() {
       || warn "pip 安装 PyYAML 失败（PEP 668 环境属预期）。手动出路: python3 -m venv $venv_dir && $venv_dir/bin/pip install pyyaml"
     python3 -m pip install --user -q curl_cffi 2>/dev/null || python3 -m pip install -q curl_cffi 2>/dev/null || true
     python3 -m pip install --user -q rapidfuzz 2>/dev/null || python3 -m pip install -q rapidfuzz 2>/dev/null || true
+    python3 -m pip install --user -q selectolax 2>/dev/null || python3 -m pip install -q selectolax 2>/dev/null || true
   fi
 }
 
