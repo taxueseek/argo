@@ -52,9 +52,26 @@ export function normalizeCandidates(payload) {
   }
   return cards
 }
-export function buildSystemPrompt(mode) {
+export function annotateEvidenceTier(cards) {
+  if (!Array.isArray(cards)) return []
+  const domains = new Set(cards.map(c => c?.domain).filter(Boolean))
+  return cards.map((c) => {
+    if (!c || typeof c !== 'object') return c
+    let evidenceTier = 'unverified'
+    if (c.verified || (typeof c.credibility === 'number' && c.credibility >= 0.75)) {
+      evidenceTier = 'verified'
+    } else if (domains.size >= 2 && (typeof c.credibility === 'number' ? c.credibility >= 0.45 : Boolean(c.snippet))) {
+      evidenceTier = 'inferred'
+    }
+    return { ...c, evidenceTier }
+  })
+}
+export function buildSystemPrompt(mode, domainPack = null) {
   const spec = MODE_SPECS[mode] || MODE_SPECS.general
-  return `${CITATION_RULE}\n${spec.prompt}`
+  const domainHint = domainPack && domainPack.id !== 'general' && domainPack.promptHint
+    ? `\n当前垂直领域包「${domainPack.labelZh || domainPack.id}」口径：${domainPack.promptHint}`
+    : ''
+  return `${CITATION_RULE}\n${spec.prompt}${domainHint}`
 }
 export function normalizeLocalCards(payload) {
   const rawList = Array.isArray(payload?.matches)

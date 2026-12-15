@@ -25,15 +25,15 @@ window.__ModuleLoader__.load({
       openWorkbenchHint: ['工作台是独立面板，侧栏图标只是它的入口之一。', 'The workbench is its own panel; the sidebar icon is only one way in.'],
       showMore: ['显示更多', 'Show more'],
       showLess: ['收起', 'Show less'],
-      tabAccess: ['接入', 'Access'],
-      tabTools: ['工具', 'Tools'],
-      tabKeys: ['密钥', 'Keys'],
-      tabResearch: ['研究', 'Research'],
-      tabAdvanced: ['高级', 'Advanced'],
-      tabDashboard: ['看板', 'Dashboard'],
-      tabEngines: ['引擎', 'Engines'],
-      tabMore: ['更多设置', 'More'],
-      tabLess: ['收起', 'Less'],
+      tabAccess: ['底层接入', 'Access'],
+      tabTools: ['能力与工具', 'Tools'],
+      tabKeys: ['密钥与预算', 'Keys & Quota'],
+      tabResearch: ['领域与研究', 'Domains & Research'],
+      tabAdvanced: ['高级安全', 'Advanced'],
+      tabDashboard: ['概览与路由', 'Overview'],
+      tabEngines: ['开发者环境变量', 'Env Tuning'],
+      tabMore: ['开发者设置', 'Developer'],
+      tabLess: ['收起开发者', 'Less'],
       updateAvailable: ['发现新版本', 'Update available'],
       openUpdate: ['查看更新', 'View update'],
       dashboardTitle: ['运行监控与健康态看板', 'Runtime Monitoring & Health Dashboard'],
@@ -94,7 +94,8 @@ window.__ModuleLoader__.load({
       keySaved: ['密钥已保存，下一次新建 argo 连接生效。', 'Key saved. It takes effect on the next new argo connection.'],
       keyCleared: ['密钥已清除。', 'Key cleared.'],
       keyUnavailable: ['凭证服务不可用。', 'Credential service unavailable.'],
-      researchTitle: ['研究编排', 'Research'],
+      researchTitle: ['研究编排与领域包', 'Research & Domain Packs'],
+      researchHint: ['内置垂直领域包：通用、科研学术、商业行研、科技工程、体育赛事（支持在工作台或 /argo/api/domain-packs 扩展）。', 'Built-in Domain Packs: General, Academic, Industry, Tech, Sports (extend via workbench or /argo/api/domain-packs).'],
       workers: ['默认 worker 数', 'Default workers'],
       maxWorkers: ['worker 上限', 'Worker cap'],
       tracks: ['轨道上限', 'Track cap'],
@@ -761,7 +762,7 @@ window.__ModuleLoader__.load({
           ]),
         ]));
       }
-      if (tab === 'research') panel.push(h(Card, { key: 'research', title: t('researchTitle') }, [...renderGroup('research'), saveBtn('research')]));
+      if (tab === 'research') panel.push(h(Card, { key: 'research', title: t('researchTitle'), hint: t('researchHint') }, [...renderGroup('research'), saveBtn('research')]));
       if (tab === 'advanced') panel.push(h(Card, { key: 'ui', title: t('uiTitle'), hint: t('uiHint') }, [
         h(Switch, { key: 'pill', checked: value.selectionPill !== false, disabled, label: t('pillLabel'), hint: t('pillHint'), onChange: (n) => { void setField('selectionPill', n); } }),
         h(Switch, { key: 'side', checked: value.sidebarEntry !== false, disabled, label: t('sidebarLabel'), hint: t('sidebarHint'), onChange: (n) => { void setField('sidebarEntry', n); } }),
@@ -774,8 +775,8 @@ window.__ModuleLoader__.load({
         ...renderGroup('advanced'), saveBtn('advanced'), h('div', { key: 'div', style: S.divider }),
         h('div', { key: 'struct', style: col(4) }, [h('span', { key: 'l', style: S.label }, t('structural')), h('span', { key: 'h', style: S.sub }, t('structuralHint')), h('span', { key: 'm', style: S.sub }, t('mcpHint'))]),
       ]));
-      const primaryTabs = [['dashboard', 'tabDashboard'], ['keys', 'tabKeys'], ['tools', 'tabTools'], ['engines', 'tabEngines']];
-      const secondaryTabs = [['access', 'tabAccess'], ['research', 'tabResearch'], ['advanced', 'tabAdvanced']];
+      const primaryTabs = [['dashboard', 'tabDashboard'], ['research', 'tabResearch'], ['keys', 'tabKeys'], ['tools', 'tabTools']];
+      const secondaryTabs = [['engines', 'tabEngines'], ['access', 'tabAccess'], ['advanced', 'tabAdvanced']];
       const moreOpen = showMoreTabs || secondaryTabs.some(([id]) => id === tab);
       const visibleTabs = moreOpen ? [...primaryTabs, ...secondaryTabs] : primaryTabs;
       return h('div', { style: S.wrap }, [

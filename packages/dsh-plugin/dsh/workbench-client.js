@@ -2,70 +2,37 @@ const STATE_KEY = 'argo-workbench:state.v1'
 const CONFIG_NS = 'wide-research'
 const REFRESH_TIME_OPTIONS = ['07:00', '08:00', '08:30', '09:00', '12:00', '18:00', '20:00', '22:00']
 const DEFAULT_REFRESH_TIME = '08:30'
-const CORE_MODES = [
-  { id: 'general', label: '全网搜索', desc: '多源快查，先给结论再列出处', ph: '搜任何问题、概念、报错或资料（Enter 发送，Shift+Enter 换行）…' },
-  { id: 'hotspot', label: '热点分析', desc: '梳理近期事件脉络、争议与各方立场', ph: '输入热点事件、行业动态或争议话题，看多方观点…' },
-  { id: 'research', label: '深度研究', desc: '多维拆解、原文核验并生成研究报告', ph: '输入需要系统调研的复杂问题，生成带来源账本的报告…' },
+const DEPTH_AXES = [
+  { id: 'search', label: '快查', en: 'Search', desc: '秒级多源聚合，先给结论再列出处', ph: '搜任何问题、概念、报错或资料（Enter 发送，Shift+Enter 换行）…' },
+  { id: 'deep', label: '深研核验', en: 'Deep', desc: '单轨全文抓取、真假核验与交叉比对', ph: '输入需要核验真假或深入调研的问题…' },
+  { id: 'wide', label: '多轨广研', en: 'Wide', desc: '按垂直领域包拆解 MECE 多轨并行取证，附质量门封顶', ph: '输入需要系统多轨调研的复杂课题，生成带来源账本的报告…' },
 ]
-const TOPIC_CARDS = [
-  {
-    id: 'verify',
-    label: '真假核验',
-    desc: '抓取原文核对出处，给出可信度判断',
-    ph: '输入需要核验真假的传闻、数据或说法…',
-    samples: [
-      '核验某项公开行业统计数据的原始官方出处',
-      '核实近期热门科技传闻的官方公告与时间线',
-      '核对某软件开源协议或最新收费政策的官方条款',
-    ],
-  },
-  {
-    id: 'compare',
-    label: '选型对比',
-    desc: '多维度对比产品、方案优缺点与替代',
-    ph: '输入要对比的两个或多个产品、工具或方案…',
-    samples: [
-      '主流本地知识库方案对比：架构、成本与适用场景',
-      '常见全文检索与向量数据库选型优缺点对比',
-      '主流个人知识管理工具功能与迁移成本对比',
-    ],
-  },
-  {
-    id: 'academic',
-    label: '学术文献',
-    desc: '学术多源深挖，梳理方法与实验结论',
-    ph: '输入论文主题、研究方向或具体文献关键词…',
-    samples: [
-      '推理时计算扩展方法最新研究综述与实验对比',
-      '多智能体协作与检索增强生成前沿论文梳理',
-      '端侧模型量化与低延迟推理优化技术进展',
-    ],
-  },
-  {
-    id: 'plugin',
-    label: '插件评测',
-    desc: '汇总官方说明、社区口碑与安装注意',
-    ph: '输入想评估的工具、扩展或插件类型…',
-    samples: [
-      '热门效率工具与浏览器扩展的真实口碑与安全评估',
-      '常用代码编辑器高星插件生态对比与避坑指南',
-      '开源自动化工作流插件的局限性与替代方案',
-    ],
-  },
-  {
-    id: 'local',
-    label: '本机检索',
-    desc: '基于 local-seek 检索本机代码与文档',
-    ph: '输入要在本机检索的关键词、符号或文件名…',
-    samples: [
-      'circuit_breaker',
-      'engine_states',
-      'wide-research',
-    ],
-  },
+const SCOPE_AXES = [
+  { id: 'web', label: '全网', en: 'Web' },
+  { id: 'local', label: '本机', en: 'Local' },
+  { id: 'hybrid', label: '全网+本机', en: 'Hybrid' },
 ]
-const pickSample = (samples) => samples[Math.floor(Math.random() * samples.length)]
-const ALL_MODES = [...CORE_MODES, ...TOPIC_CARDS]
+const FALLBACK_DOMAIN_PACKS = [
+  { id: 'general', labelZh: '通用全网', labelEn: 'General', descZh: '多源快查、事实核验与跨语言交叉印证', samples: { zh: ['今日科技与 AI 行业重要进展', '核验某项公开行业统计数据的原始官方出处'] } },
+  { id: 'academic', labelZh: '科研学术', labelEn: 'Academic', descZh: '论文综述、方法基准、消融复现与开放问题', samples: { zh: ['推理时计算扩展方法最新研究综述与实验对比', '多智能体协作与检索增强生成前沿论文梳理'] } },
+  { id: 'industry', labelZh: '商业行研', labelEn: 'Industry', descZh: '市场规模、产业链利润、竞争格局与证伪条件', samples: { zh: ['AI 算力液冷赛道市场规模、毛利率与竞争格局', '中国低空经济产业链与商业化进度深度行研'] } },
+  { id: 'tech', labelZh: '科技工程', labelEn: 'Tech', descZh: '系统架构、性能基准、生产踩坑与技术选型', samples: { zh: ['主流本地全文检索与向量数据库选型对比', '开源 Agent 沙箱隔离方案架构与安全边界评测'] } },
+  { id: 'sports', labelZh: '体育赛事', labelEn: 'Sports', descZh: '赛程战报、技战术数据、伤病转会与交锋对位', samples: { zh: ['NBA 本周争冠热门球队伤病报告与季后赛对位分析', '英超争冠与欧冠席位最新积分走势与关键伤停盘点'] } },
+]
+const INTENT_CHIPS = [
+  { id: 'verify', label: '真假核验', depth: 'deep' },
+  { id: 'compare', label: '选型对比', depth: 'deep' },
+  { id: 'hotspot', label: '热点脉络', depth: 'search' },
+]
+const EVIDENCE_TIER_META = {
+  verified: { zh: '原文已核验', en: 'Verified', bg: '#ecfdf5', color: '#047857' },
+  inferred: { zh: '交叉推断', en: 'Corroborated', bg: '#eff6ff', color: '#1d4ed8' },
+  unverified: { zh: '单源待证', en: 'Unverified', bg: 'var(--aw-sunken)', color: 'var(--aw-text-3)' },
+}
+const pickSample = (samples) => {
+  const list = Array.isArray(samples) ? samples : (Array.isArray(samples?.zh) ? samples.zh : [])
+  return list.length ? list[Math.floor(Math.random() * list.length)] : ''
+}
 let mdModule = null; let mdPromise = null
 let intelViewFactory = null; let intelPromise = null
 function injectStyle() {
@@ -95,9 +62,15 @@ function writeStorage(key, value) {
     window.localStorage.setItem(key, JSON.stringify(value))
   } catch {  }
 }
+function safeGetService(ctx, key) {
+  try {
+    if (typeof ctx?.get === 'function') return ctx.get(key)
+    return ctx?.[key]
+  } catch { return undefined }
+}
 function configForm(ctx) {
   try {
-    const service = ctx?.configForms ?? (typeof ctx?.get === 'function' ? ctx.get('configForms') : undefined); return service?.get?.(CONFIG_NS)
+    return safeGetService(ctx, 'configForms')?.get?.(CONFIG_NS)
   } catch { return undefined }
 }
 function readSwitch(ctx, key, fallback) { const snapshot = configForm(ctx)?.getSnapshot?.(); const value = snapshot && snapshot.value ? snapshot.value[key] : undefined; return value === undefined ? fallback : value !== false }
@@ -139,7 +112,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
     for (const fn of listeners) fn(pendingExternal); return true
   }
   const resolveLang = () => {
-    const loc = ctx?.locale ?? (typeof ctx?.get === 'function' ? ctx.get('locale') : null); const active = loc?.getSnapshot?.()?.active || (typeof navigator !== 'undefined' ? navigator.language : 'zh')
+    const loc = safeGetService(ctx, 'locale'); const active = loc?.getSnapshot?.()?.active || (typeof navigator !== 'undefined' ? navigator.language : 'zh')
     return String(active).toLowerCase().startsWith('en') ? 'en' : 'zh'
   }
   function WorkbenchApp(slotProps = {}) {
@@ -163,7 +136,9 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
       return typeof externalBridge.subscribe === 'function' ? externalBridge.subscribe(trigger) : undefined
     }, [])
     const [lang, setLang] = useState(resolveLang); const [view, setView] = useState('home'); const [input, setInput] = useState(''); const [activeQuery, setActiveQuery] = useState(() => initialSaved?.query || '')
-    const [mode, setMode] = useState('general'); const [topicSamples, setTopicSamples] = useState(() => Object.fromEntries(TOPIC_CARDS.map(t => [t.id, pickSample(t.samples)])))
+    const [mode, setMode] = useState('general')
+    const [depth, setDepth] = useState('search'); const [domain, setDomain] = useState('general'); const [scope, setScope] = useState('web')
+    const [domainPacks, setDomainPacks] = useState(FALLBACK_DOMAIN_PACKS)
     const [suggestions, setSuggestions] = useState([])
     const [hotspotMeta, setHotspotMeta] = useState({ refreshTime: '08:30', lastRefreshedAt: '' })
     const [hotspotBusy, setHotspotBusy] = useState(false); const [hotspotNote, setHotspotNote] = useState(''); const [cards, setCards] = useState(() => initialSaved?.cards || [])
@@ -280,24 +255,33 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
       } catch {  }
     }
     useEffect(() => {
-      const loc = ctx?.locale ?? (typeof ctx?.get === 'function' ? ctx.get('locale') : null); if (!loc?.subscribe) return undefined; return loc.subscribe(() => setLang(resolveLang()))
+      const loc = safeGetService(ctx, 'locale'); if (!loc?.subscribe) return undefined; return loc.subscribe(() => setLang(resolveLang()))
     }, [])
     useEffect(() => {
       refreshSuggestions(mode, lang, false)
     }, [mode, lang])
-    useEffect(() => { refreshWatches() }, [])
-    const startSearch = (qText, targetMode = mode, refresh = false) => {
+    useEffect(() => {
+      refreshWatches()
+      fetch('/argo/api/domain-packs').then(r => r.json()).then(d => {
+        if (Array.isArray(d?.packs) && d.packs.length) setDomainPacks(d.packs)
+      }).catch(() => {})
+    }, [])
+    const startSearch = (qText, targetMode = mode, refresh = false, overrides = null) => {
       const q = String(qText || '').trim(); if (!q) return
+      const nextDepth = overrides?.depth || depth
+      const nextDomain = overrides?.domain || domain
+      const nextScope = overrides?.scope || scope
       if (esRef.current) { esRef.current.close(); esRef.current = null }
       if (abortRef.current) { abortRef.current.abort(); abortRef.current = null }
       pendingDeltaRef.current = ''; if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0 }
       releaseNativeSession()
       setView('result'); setActiveQuery(q); setInput(q); setMode(targetMode)
+      setDepth(nextDepth); setDomain(nextDomain); setScope(nextScope)
       setCards([])
       setTurns([{ role: 'assistant', text: '' }])
       setStageText('正在连接 Argo 多源检索引擎…'); setLoading(true); setFilter('all'); setPopover(null)
       setGateResult(null); setClarifyInfo(null); setEvidenceSummary(null); setFunnelInfo(null); setSearchWarnings([]); setExportNote('')
-      const url = `/argo/api/stream?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(targetMode)}&refresh=${refresh ? '1' : '0'}`
+      const url = `/argo/api/stream?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(targetMode)}&depth=${encodeURIComponent(nextDepth)}&domain=${encodeURIComponent(nextDomain)}&scope=${encodeURIComponent(nextScope)}&refresh=${refresh ? '1' : '0'}`
       const es = new EventSource(url); esRef.current = es
       const parse = (ev) => { try { return JSON.parse(ev.data) } catch { return {} } }
       es.addEventListener('status', (ev) => { const d = parse(ev); if (d.message) setStageText(d.message) })
@@ -422,7 +406,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
       const funnelText = funnelInfo
         ? `\n\n> 检索漏斗：${['routed', 'called', 'returned', 'deduped', 'serp_dropped', 'filtered', 'kept'].filter(k => k in funnelInfo).map(k => `${k} ${funnelInfo[k]}`).join(' → ')}`
         : ''
-      const md = `# ${activeQuery}\n\n- 模式：${currentModeObj.label}\n- 来源：${cards.length} 条${funnelText}\n\n## 结论\n\n${latestAnswer || '（无模型直出结果）'}\n\n## 来源账本\n\n${sourceLines.join('\n')}\n\n## 历史轮次\n\n${turns.map(t => `${t.role === 'user' ? '问' : '答'}：${t.text}`).join('\n\n')}\n`
+      const md = `# ${activeQuery}\n\n- 模式：${currentDepthObj.label} · ${currentDomainObj.labelZh}\n- 来源：${cards.length} 条${funnelText}\n\n## 结论\n\n${latestAnswer || '（无模型直出结果）'}\n\n## 来源账本\n\n${sourceLines.join('\n')}\n\n## 历史轮次\n\n${turns.map(t => `${t.role === 'user' ? '问' : '答'}：${t.text}`).join('\n\n')}\n`
       try {
         const res = await fetch('/argo/api/note-study', {
           method: 'POST',
@@ -514,60 +498,23 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
       } catch {  }
     }
     const toggleSelectionPref = async () => { const next = !pillOn; setPillOn(next); const ok = await writeSwitch(ctx, 'selectionPill', next); if (!ok) setPillOn(readSwitch(ctx, 'selectionPill', true)) }
-    const currentModeObj = ALL_MODES.find(m => m.id === mode) || CORE_MODES[0]; const lockedTopic = TOPIC_CARDS.find(t => t.id === mode) || null; const verifiedCount = cards.filter(c => c.verified).length
+    const currentDepthObj = DEPTH_AXES.find(d => d.id === depth) || DEPTH_AXES[0]
+    const currentDomainObj = domainPacks.find(p => p.id === domain) || domainPacks[0]
+    const verifiedCount = cards.filter(c => c.verified || c.evidenceTier === 'verified').length
     const visibleCards = filter === 'verified'
-      ? cards.filter(c => c.verified)
+      ? cards.filter(c => c.verified || c.evidenceTier === 'verified')
       : (filter === 'all' ? cards : cards.filter(c => c.source === filter))
     const sources = [...new Set(cards.map(c => c.source))]
-    const renderWatchDrawer = () => popover !== 'watch' ? null : h('div', { className: 'aw-popover' },
-      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' } },
-        h('strong', null, '主题追踪（定时）'),
-        h('button', { type: 'button', className: 'aw-filter', onClick: () => setPopover(null) }, '关闭')),
-      h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)', marginBottom: '8px' } }, '与「情报追踪」共用同一份主题；此处管理定时，完整编辑见情报页。'),
-      h('form', {
-        style: { display: 'flex', gap: '6px', marginBottom: '10px' },
-        onSubmit: (e) => { e.preventDefault(); createWatch(watchQuery || activeQuery || input, mode, watchInterval) },
-      },
-        h('input', {
-          className: 'aw-top-input',
-          style: { border: '1px solid var(--aw-border)', borderRadius: '8px', padding: '5px 8px', background: 'var(--aw-sunken)' },
-          placeholder: '输入要长期追踪的主题关键词…',
-          value: watchQuery,
-          onChange: (e) => setWatchQuery(e.target.value),
-        }),
-        h('select', {
-          className: 'aw-select',
-          style: { height: '28px' },
-          value: watchInterval,
-          onChange: (e) => setWatchInterval(Number(e.target.value)),
-        },
-          h('option', { value: 1440 }, '每日一次'),
-          h('option', { value: 10080 }, '每周一次'),
-          h('option', { value: 43200 }, '每月一次')),
-        h('button', { type: 'submit', className: 'aw-filter active' }, '添加')),
-      watches.length === 0
-        ? h('div', { style: { color: 'var(--aw-text-3)', padding: '8px 0' } }, '暂无追踪主题')
-        : watches.map(w => h('div', { key: w.id, className: 'aw-watch-row' },
-            h('div', { style: { fontWeight: 600 } }, `[${w.modeLabel || w.mode}] ${w.title || w.query}${w.domain ? ` · ${w.domain}` : ''}`),
-            h('div', { style: { color: 'var(--aw-text-3)' } }, `${formatInterval(w.intervalMinutes)} · 上次：${formatTime(w.lastRunAt)} · 下次：${w.enabled === false ? '已暂停' : formatTime(w.nextRunAt)} · 来源 ${w.lastCardCount || 0} · 新增 ${w.lastNewCount || 0}`),
-            h('div', { className: 'aw-watch-actions' },
-              w.lastSummary ? h('button', { type: 'button', className: 'aw-filter active', onClick: () => openWatchResult(w) }, '查看结果') : null,
-              h('button', {
-                type: 'button',
-                className: 'aw-filter',
-                onClick: () => setView('intel'),
-              }, '到情报页编辑'),
-              h('button', {
-                type: 'button',
-                className: 'aw-filter',
-                disabled: watchBusyId === w.id,
-                onClick: () => runWatchNow(w.id),
-              }, watchBusyId === w.id ? '执行中…' : '立即执行'),
-              h('button', { type: 'button', className: 'aw-filter', onClick: () => deleteWatch(w.id) }, '删除')))))
+    const addCurrentToRadar = async () => {
+      const q = (activeQuery || input).trim(); if (!q) return
+      await createWatch(q, depth === 'wide' ? 'research' : 'hotspot', watchInterval)
+      setExportNote('已加入关注雷达')
+    }
     if (view === 'intel') {
       return h(LazyIntelView, {
         lang,
         onBack: () => setView(activeQuery && cards.length > 0 ? 'result' : 'home'),
+        onStartSearch: (q, opts) => startSearch(q, opts?.mode || 'general', false, opts),
         onOpenNativeSession: (payload) => {
           const q = String(payload?.query || '').trim(); if (!q) return
           releaseNativeSession()
@@ -587,9 +534,9 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
               type: 'button',
               className: 'aw-mode-btn active',
               onClick: () => setView('intel'),
-            }, lang === 'en' ? 'Intelligence Hub' : '情报追踪 · 公司与友商'),
+            }, lang === 'en' ? `Radar & Vault (${watches.length})` : `热点与关注雷达 (${watches.length})`),
             h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: 'var(--aw-text-2)' } },
-              h('span', null, lang === 'en' ? 'Daily refresh' : '每日热点'),
+              h('span', null, lang === 'en' ? 'Daily hotspot' : '每日热点'),
               h('select', {
                 value: hotspotMeta.refreshTime || DEFAULT_REFRESH_TIME,
                 onChange: (e) => updateHotspotRefreshTime(e.target.value),
@@ -602,12 +549,10 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
               onClick: refreshHotspotsNow,
             }, hotspotBusy
               ? (lang === 'en' ? 'Refreshing…' : '刷新中…')
-              : (hotspotNote || (lang === 'en' ? 'Refresh Hotspots' : '刷新热点'))),
-            h('button', { type: 'button', className: 'aw-icon-btn', onClick: toggleWatchPanel }, `定时搜索 (${watches.length})`)),
-          renderWatchDrawer(),
+              : (hotspotNote || (lang === 'en' ? 'Refresh Hotspots' : '刷新热点')))),
           h('div', { className: 'aw-hero-inner' },
-            h('h1', { className: 'aw-slogan' }, lang === 'en' ? 'Search Wide, Verify Fast' : '搜得到，查得快'),
-            h('p', { className: 'aw-sub' }, lang === 'en' ? 'Multi-source search, hotspot brief, deep research & scheduled watch' : '全网搜索，热点分析，深度研究，定时搜索'),
+            h('h1', { className: 'aw-slogan' }, lang === 'en' ? 'Search Wide, Verify Fast' : '搜得到，查得准'),
+            h('p', { className: 'aw-sub' }, lang === 'en' ? 'Depth × Domain × Scope · Instant verification & continuous radar' : '深度 × 领域 × 范围正交检索 · 即时核验与持续关注雷达'),
             h('form', {
               className: 'aw-box',
               onSubmit: (e) => { e.preventDefault(); startSearch(input, mode) },
@@ -615,26 +560,35 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
               h('textarea', {
                 ref: inputRef,
                 className: 'aw-textarea',
-                placeholder: currentModeObj.ph,
+                placeholder: currentDepthObj.ph,
                 value: input,
                 onChange: (e) => setInput(e.target.value),
                 onKeyDown: (e) => {
                   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); startSearch(input, mode) }
                 },
               }),
-              h('div', { className: 'aw-box-foot' },
+              h('div', { className: 'aw-box-foot', style: { flexWrap: 'wrap', gap: '8px' } },
                 h('div', { className: 'aw-modes' },
-                  CORE_MODES.map(m => h('button', {
-                    key: m.id,
+                  DEPTH_AXES.map(d => h('button', {
+                    key: d.id,
                     type: 'button',
-                    title: m.desc,
-                    className: `aw-mode-btn ${mode === m.id ? 'active' : ''}`,
-                    onClick: () => setMode(m.id),
-                  }, m.label)),
-                  lockedTopic ? h('span', { className: 'aw-topic-chip' },
-                    `${lang === 'en' ? 'Topic' : '主题'}：${lockedTopic.label}`,
-                    h('button', { type: 'button', title: '取消特定主题', onClick: () => setMode('general') }, '×')) : null),
-                mode === 'local' && typeof window !== 'undefined' && typeof window.__DSH_HOST_PATHS__?.pathFor === 'function'
+                    title: d.desc,
+                    className: `aw-mode-btn ${depth === d.id ? 'active' : ''}`,
+                    onClick: () => setDepth(d.id),
+                  }, lang === 'en' ? d.en : d.label)),
+                  h('select', {
+                    className: 'aw-select',
+                    title: '选择垂直研究领域包',
+                    value: domain,
+                    onChange: (e) => setDomain(e.target.value),
+                  }, domainPacks.map(p => h('option', { key: p.id, value: p.id }, lang === 'en' ? p.labelEn : p.labelZh))),
+                  h('select', {
+                    className: 'aw-select',
+                    title: '选择检索知识范围',
+                    value: scope,
+                    onChange: (e) => setScope(e.target.value),
+                  }, SCOPE_AXES.map(s => h('option', { key: s.id, value: s.id }, lang === 'en' ? s.en : s.label)))),
+                scope !== 'web' && typeof window !== 'undefined' && typeof window.__DSH_HOST_PATHS__?.pathFor === 'function'
                   ? h('button', { type: 'button', className: 'aw-mode-btn', onClick: pickLocalPath, title: '选择本机文件或路径' }, lang === 'en' ? 'Pick File' : '选文件')
                   : null,
                 h('button', {
@@ -643,8 +597,14 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
                   disabled: !input.trim(),
                   title: '开始检索分析',
                 }, '→'))),
-            suggestions.length > 0 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '14px', alignItems: 'center' } },
-              suggestions.map((s, idx) => h('button', {
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px', alignItems: 'center' } },
+              INTENT_CHIPS.map(ch => h('button', {
+                key: ch.id,
+                type: 'button',
+                className: `aw-filter ${mode === ch.id ? 'active' : ''}`,
+                onClick: () => { setMode(mode === ch.id ? 'general' : ch.id); setDepth(ch.depth); inputRef.current?.focus?.() },
+              }, ch.label)),
+              suggestions.slice(0, 5).map((s, idx) => h('button', {
                 key: `${s.source}-${idx}`,
                 type: 'button',
                 className: 'aw-filter',
@@ -652,50 +612,52 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
                 onClick: () => startSearch(s.query, mode),
               },
                 h('span', { style: { opacity: 0.7, fontSize: '11px' } }, `[${s.tag}]`),
-                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '240px' } }, s.query))),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '220px' } }, s.query))),
               h('button', {
                 type: 'button',
                 className: 'aw-preset-try',
                 style: { color: 'var(--aw-text-3)', marginLeft: 'auto' },
                 onClick: () => refreshSuggestions(mode, lang, true),
-              }, lang === 'en' ? 'Shuffle' : '换一批')) : null,
+              }, lang === 'en' ? 'Shuffle' : '换一批')),
             h('div', { className: 'aw-sec-head' },
-              h('span', null, '特定主题'),
-              h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
-                activeQuery && cards.length > 0 ? h('button', {
-                  type: 'button',
-                  className: 'aw-preset-try',
-                  onClick: () => setView('result'),
-                }, `继续上次：${activeQuery.slice(0, 14)}${activeQuery.length > 14 ? '…' : ''} ↗`) : null,
-                h('button', {
-                  type: 'button',
-                  className: 'aw-preset-try',
-                  style: { color: 'var(--aw-text-3)' },
-                  onClick: () => setTopicSamples(Object.fromEntries(TOPIC_CARDS.map(t => [t.id, pickSample(t.samples)]))),
-                }, '换一批引导'))),
+              h('span', null, lang === 'en' ? 'Vertical Domain Packs' : '垂直领域包（深研 / 广研 / 雷达统一真源）'),
+              activeQuery && cards.length > 0 ? h('button', {
+                type: 'button',
+                className: 'aw-preset-try',
+                onClick: () => setView('result'),
+              }, `继续上次：${activeQuery.slice(0, 14)}${activeQuery.length > 14 ? '…' : ''} ↗`) : null),
             h('div', { className: 'aw-presets' },
-              TOPIC_CARDS.map(item => h('div', {
-                key: item.id,
-                className: `aw-preset ${mode === item.id ? 'selected' : ''}`,
-                onClick: () => { setMode(item.id); inputRef.current?.focus?.() },
+              domainPacks.map(pack => h('div', {
+                key: pack.id,
+                className: `aw-preset ${domain === pack.id ? 'selected' : ''}`,
+                onClick: () => { setDomain(pack.id); inputRef.current?.focus?.() },
               },
                 h('div', null,
-                  h('div', { className: 'aw-preset-tag' }, item.label),
-                  h('div', { className: 'aw-preset-desc', style: { marginTop: '4px' } }, item.desc)),
+                  h('div', { className: 'aw-preset-tag' }, `${lang === 'en' ? pack.labelEn : pack.labelZh}${pack.layer === 'user' ? ' · 自定义' : ''}`),
+                  h('div', { className: 'aw-preset-desc', style: { marginTop: '4px' } }, lang === 'en' ? pack.descEn : pack.descZh)),
                 h('button', {
                   type: 'button',
                   className: 'aw-preset-try',
-                  onClick: (e) => { e.stopPropagation(); startSearch(topicSamples[item.id] || pickSample(item.samples), item.id) },
-                }, '试一试 ↗')))))))
+                  onClick: (e) => {
+                    e.stopPropagation()
+                    const sample = pickSample(pack.samples)
+                    if (sample) startSearch(sample, 'general', false, { depth: 'wide', domain: pack.id, scope: 'web' })
+                  },
+                }, '多轨广研 ↗')))))))
     }
     return h('div', { className: 'aw-root' },
       h('div', { className: 'aw-topbar' },
         h('button', { type: 'button', className: 'aw-icon-btn', onClick: () => setView('home') }, '← 首页'),
         h('select', {
           className: 'aw-select',
-          value: mode,
-          onChange: (e) => { const nextMode = e.target.value; setMode(nextMode); if (activeQuery) startSearch(activeQuery, nextMode) },
-        }, ALL_MODES.map(m => h('option', { key: m.id, value: m.id }, m.label))),
+          value: depth,
+          onChange: (e) => { const next = e.target.value; setDepth(next); if (activeQuery) startSearch(activeQuery, mode, false, { depth: next }) },
+        }, DEPTH_AXES.map(d => h('option', { key: d.id, value: d.id }, lang === 'en' ? d.en : d.label))),
+        h('select', {
+          className: 'aw-select',
+          value: domain,
+          onChange: (e) => { const next = e.target.value; setDomain(next); if (activeQuery) startSearch(activeQuery, mode, false, { domain: next }) },
+        }, domainPacks.map(p => h('option', { key: p.id, value: p.id }, lang === 'en' ? p.labelEn : p.labelZh))),
         h('form', {
           className: 'aw-top-form',
           onSubmit: (e) => { e.preventDefault(); startSearch(input, mode) },
@@ -722,18 +684,16 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
         h('button', {
           type: 'button',
           className: 'aw-icon-btn',
-          title: '把当前查询加入定时追踪',
-          onClick: () => createWatch(activeQuery, mode, watchInterval),
-        }, '定时追踪'),
-        h('button', { type: 'button', className: 'aw-mode-btn active', onClick: () => setView('intel') }, lang === 'en' ? 'Intelligence' : '情报追踪'),
-        h('button', { type: 'button', className: 'aw-icon-btn', onClick: toggleWatchPanel }, `定时 (${watches.length})`),
+          title: '把当前查询加入热点与关注雷达',
+          onClick: addCurrentToRadar,
+        }, '+ 关注雷达'),
+        h('button', { type: 'button', className: 'aw-mode-btn active', onClick: () => setView('intel') }, lang === 'en' ? `Radar (${watches.length})` : `关注雷达 (${watches.length})`),
         h('button', { type: 'button', className: 'aw-icon-btn', onClick: openDebug }, 'DEBUG'),
         h('button', {
           type: 'button',
           className: 'aw-icon-btn',
           onClick: toggleSettingsPanel,
         }, '设置')),
-      renderWatchDrawer(),
       popover === 'debug' ? h('div', { className: 'aw-popover' },
         h('div', { style: { fontWeight: 600, marginBottom: '8px' } }, '最近 20 次工作台检索诊断'),
         healthInfo?.breaker ? h('div', { style: { padding: '6px 8px', marginBottom: '8px', borderRadius: '8px', background: 'var(--aw-sunken)', fontSize: '12px' } },
@@ -774,7 +734,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
         h('div', null,
           h('div', { className: 'aw-q-head' },
             h('h2', { className: 'aw-q-title' }, activeQuery),
-            h('span', { className: 'aw-badge' }, currentModeObj.label),
+            h('span', { className: 'aw-badge' }, `${currentDepthObj.label} · ${currentDomainObj.labelZh}`),
             evidenceSummary?.crossValidation ? h('span', {
               className: 'aw-badge',
               title: evidenceSummary.crossValidation.detail || '',
@@ -878,7 +838,14 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
                     h('span', { className: 'aw-card-src' },
                       h('span', { className: 'aw-idx' }, String(c.index)),
                       h('span', null, `${c.source}${c.domain ? ` · ${c.domain}` : ''}`)),
-                    c.verified ? h('span', { className: 'aw-verified' }, '已核验原文') : null),
+                    (() => {
+                      const tier = c.evidenceTier || (c.verified ? 'verified' : 'unverified')
+                      const tm = EVIDENCE_TIER_META[tier] || EVIDENCE_TIER_META.unverified
+                      return h('span', {
+                        className: 'aw-verified',
+                        style: { background: tm.bg, color: tm.color },
+                      }, lang === 'en' ? tm.en : tm.zh)
+                    })()),
                   h('p', { className: 'aw-card-quote' }, (c.verifiedText || c.snippet || '暂无摘录').slice(0, 220)),
                   h('a', {
                     className: 'aw-card-link',

@@ -11,8 +11,10 @@ import {
 } from './workbench-search.js'
 import { acquireStateFileLock, releaseStateFileLock } from './workbench-io.js'
 
+import { getDomainPack } from './domain-packs.js'
 const MAX_TOPICS = 30
 const MAX_HISTORY = 15
+const MAX_RUN_LOGS = 60
 const MAX_SEEN_URLS = 200
 const MAX_COMPANIES = 50
 const MAX_COMPARISONS = 20
@@ -22,8 +24,11 @@ const MAX_COMPARISONS = 20
 // 并在结果层标注实际命中来源。手动改任一字段即脱离模板（界面显示自定义，服务端只存字段）。
 export const TOPIC_TEMPLATES = {
   general: { label: '通用追踪', mode: 'hotspot', domain: '', dimensions: [], intervalMinutes: 1440 },
-  media: { label: '影音追踪', mode: 'hotspot', domain: 'video', dimensions: ['新作与更新', '口碑与评分变化', '播出与上线动态', '争议与热度'], intervalMinutes: 1440 },
   academic: { label: '科研学术', mode: 'academic', domain: 'academic', dimensions: ['新论文与预印本', '方法与实验结论', '引用与学术影响', '局限与争议'], intervalMinutes: 10080 },
+  industry: { label: '商业行研', mode: 'research', domain: 'industry', dimensions: ['财报与业绩口径', '竞争格局与定价变化', '监管政策与供应链', '证伪信号与风险'], intervalMinutes: 1440 },
+  tech: { label: '科技工程', mode: 'hotspot', domain: 'tech', dimensions: ['版本发布与变更', '基准与性能指标', '社区口碑与故障', '生态替代路线'], intervalMinutes: 1440 },
+  sports: { label: '体育赛事', mode: 'hotspot', domain: 'sports', dimensions: ['官方战报与积分', '伤病与轮换名单', '转会签约核验', '技战术对位前瞻'], intervalMinutes: 720 },
+  media: { label: '影音追踪', mode: 'hotspot', domain: 'video', dimensions: ['新作与更新', '口碑与评分变化', '播出与上线动态', '争议与热度'], intervalMinutes: 1440 },
   finance: { label: '财经追踪', mode: 'research', domain: 'finance', dimensions: ['业绩与财报', '公告与监管', '市场与资金流', '风险与事件'], intervalMinutes: 1440 },
   company: { label: '公司追踪', mode: 'research', domain: 'company', dimensions: ['产品与技术演进', '商业化与定价策略', '关键客户与生态合作', '融资、财报与风险动态'], intervalMinutes: 1440 },
   social: { label: '社媒舆情', mode: 'hotspot', domain: 'social', dimensions: ['核心结论与现状', '事件脉络', '各方立场与争议', '影响与后续'], intervalMinutes: 360 },
@@ -83,6 +88,7 @@ function emptyState() {
     digests: [],
     companies: [],
     comparisons: [],
+    runLogs: [],
   }
 }
 
@@ -116,6 +122,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
         digests: Array.isArray(parsed?.digests) ? parsed.digests : [],
         companies: Array.isArray(parsed?.companies) ? parsed.companies : [],
         comparisons: Array.isArray(parsed?.comparisons) ? parsed.comparisons : [],
+        runLogs: Array.isArray(parsed?.runLogs) ? parsed.runLogs : [],
         digestPrompt: typeof parsed?.digestPrompt === 'string' && parsed.digestPrompt.trim() ? parsed.digestPrompt : DEFAULT_DIGEST_PROMPT,
       }
     } catch {
@@ -166,6 +173,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
       digests: state.digests,
       companies: state.companies,
       comparisons: state.comparisons,
+      runLogs: Array.isArray(state.runLogs) ? state.runLogs : [],
       onboarding: {
         doneCount: onboarding.filter(s => s.done).length,
         total: onboarding.length,
@@ -174,27 +182,35 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     }
   }
 
-  function addTopic({ title, query, requirements = '', intervalMinutes, mode, domain, dimensions, template, enabled = true }) {
+  function addTopic({ title, query, requirements = '', intervalMinutes, mode, domain, dimensions, template, keywords, notifyOnChangeOnly = true, enabled = true }) {
     const cleanQuery = String(query || title || '').trim()
     const cleanTitle = String(title || cleanQuery).trim().slice(0, 60)
     if (!cleanQuery) throw Object.assign(new Error('missing_query'), { code: 'MISSING_QUERY' })
     const tpl = TOPIC_TEMPLATES[template] || null
+    const pack = !tpl && domain ? getDomainPack(domain) : null
     const mins = Math.max(60, Math.min(43200, Number(intervalMinutes) || tpl?.intervalMinutes || 1440))
+    const kwList = Array.isArray(keywords)
+      ? keywords.map(k => String(k || '').trim()).filter(Boolean).slice(0, 12)
+      : (typeof keywords === 'string' ? keywords.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean).slice(0, 12) : [])
     const item = {
       id: `tp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       title: cleanTitle,
       query: cleanQuery,
+      keywords: kwList,
       requirements: String(requirements || '').trim().slice(0, 400),
       mode: normalizeTopicMode(mode || tpl?.mode),
       domain: normalizeTopicDomain(domain !== undefined ? domain : tpl?.domain),
-      dimensions: normalizeDimensions(dimensions !== undefined ? dimensions : tpl?.dimensions),
+      dimensions: normalizeDimensions(dimensions !== undefined ? dimensions : (tpl?.dimensions || pack?.intelDimensions)),
       template: tpl ? template : '',
       intervalMinutes: mins,
+      notifyOnChangeOnly: notifyOnChangeOnly !== false,
       enabled: enabled !== false,
       createdAt: new Date().toISOString(),
       nextRunAt: nextRunAfter(mins),
       lastRunAt: null,
       lastStatus: 'pending',
+      changeStatus: 'pending',
+      lastBlocker: '',
       lastNewCount: 0,
       lastCardCount: 0,
       lastSummary: '',
@@ -238,42 +254,93 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
         const key = normalizeUrl(c?.url)
         return key && !seenSet.has(key)
       })
+      const isSubsequentNoChange = Boolean(target.lastRunAt) && newCards.length === 0 && target.notifyOnChangeOnly !== false
       const activeCards = newCards.length > 0 ? newCards : cards
-      let summary = ''
-      if (activeCards.length > 0) {
-        const evidence = buildEvidenceContext(activeCards, 9000)
-        const prompt = [
-          `主题追踪：${target.title}（检索词：${target.query}）`,
-          topicDimensions.length ? `追踪维度：${topicDimensions.join('、')}` : '',
-          topicDomain ? `垂直域限定：${topicDomain}（引擎不支持域参数时按路由自动选源，以实际命中来源为准）` : '',
-          target.requirements ? `定制要求：${target.requirements}` : '',
-          `本期共检索 ${cards.length} 条来源，其中新增未见过来源 ${newCards.length} 条。`,
-          '',
-          '最新检索证据：',
-          evidence,
-          '',
-          '请输出简洁的结构化本期追踪快报（重点突出新增变化），句末保留 [1]、[2] 引用编号；禁止编造证据外事实。',
-        ].filter(Boolean).join('\n')
-        const llmRes = await llmFn({
-          system: buildSystemPrompt(topicMode),
-          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-          signal: AbortSignal.timeout(35000),
-          onDelta: () => {},
-        })
-        summary = llmRes.text || buildFallbackSummary(target.query, 'hotspot', activeCards, llmRes)
-      } else {
-        summary = '本期未检索到新动态。'
+      let summary = target.lastSummary || ''
+      if (!isSubsequentNoChange) {
+        if (activeCards.length > 0) {
+          const evidence = buildEvidenceContext(activeCards, 9000)
+          const prompt = [
+            `主题追踪：${target.title}（检索词：${target.query}）`,
+            topicDimensions.length ? `追踪维度：${topicDimensions.join('、')}` : '',
+            topicDomain ? `垂直域限定：${topicDomain}（引擎不支持域参数时按路由自动选源，以实际命中来源为准）` : '',
+            target.requirements ? `定制要求：${target.requirements}` : '',
+            `本期共检索 ${cards.length} 条来源，其中新增未见过来源 ${newCards.length} 条。`,
+            '',
+            '最新检索证据：',
+            evidence,
+            '',
+            '请输出简洁的结构化本期追踪快报（重点突出新增变化），句末保留 [1]、[2] 引用编号；禁止编造证据外事实。',
+          ].filter(Boolean).join('\n')
+          const llmRes = await llmFn({
+            system: buildSystemPrompt(topicMode),
+            messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+            signal: AbortSignal.timeout(35000),
+            onDelta: () => {},
+          })
+          summary = llmRes.text || buildFallbackSummary(target.query, 'hotspot', activeCards, llmRes)
+        } else {
+          summary = '本期未检索到新动态。'
+        }
       }
 
       const nextSeen = [...new Set([...cards.map(c => normalizeUrl(c?.url)).filter(Boolean), ...seenSet])].slice(0, MAX_SEEN_URLS)
       const runAt = new Date().toISOString()
-      const historyEntry = {
-        runAt,
-        newCount: newCards.length,
-        cardCount: cards.length,
-        summary,
-        durationMs: Date.now() - started,
-      }
+      const durationMs = Date.now() - started
+      const changeStatus = isSubsequentNoChange ? 'unchanged' : (newCards.length > 0 || !target.lastRunAt ? 'changed' : 'unchanged')
+      const state = mutateState((s) => {
+        const idx = s.topics.findIndex(t => t.id === id)
+        if (idx >= 0) {
+          const cur = s.topics[idx]
+          const prevHistory = Array.isArray(cur.history) ? cur.history : []
+          const prevEntry = prevHistory[0] || null
+          const nextHistory = isSubsequentNoChange
+            ? prevHistory
+            : [{
+                id: `hr_${Date.now().toString(36)}`,
+                runAt,
+                newCount: newCards.length,
+                cardCount: cards.length,
+                summary,
+                changeStatus,
+                supersedes: prevEntry?.id || null,
+                durationMs,
+              }, ...prevHistory].slice(0, MAX_HISTORY)
+          s.topics[idx] = {
+            ...cur,
+            lastRunAt: runAt,
+            nextRunAt: nextRunAfter(cur.intervalMinutes),
+            lastStatus: 'ok',
+            changeStatus,
+            lastBlocker: '',
+            lastNewCount: newCards.length,
+            lastCardCount: cards.length,
+            lastSummary: summary,
+            lastCards: isSubsequentNoChange ? (cur.lastCards || []) : activeCards.slice(0, 12),
+            seenUrls: nextSeen,
+            history: nextHistory,
+          }
+        }
+        const logs = Array.isArray(s.runLogs) ? s.runLogs : []
+        logs.unshift({
+          runAt,
+          topicId: id,
+          topicTitle: target.title,
+          domain: topicDomain || 'general',
+          status: changeStatus,
+          newCount: newCards.length,
+          cardCount: cards.length,
+          blocker: '',
+          durationMs,
+        })
+        s.runLogs = logs.slice(0, MAX_RUN_LOGS)
+        return s
+      })
+      return { ok: true, changeStatus, item: state.topics.find(t => t.id === id), topics: state.topics }
+    } catch (err) {
+      const msg = String(err?.message ?? err)
+      const runAt = new Date().toISOString()
+      const durationMs = Date.now() - started
       const state = mutateState((s) => {
         const idx = s.topics.findIndex(t => t.id === id)
         if (idx >= 0) {
@@ -282,34 +349,27 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
             ...cur,
             lastRunAt: runAt,
             nextRunAt: nextRunAfter(cur.intervalMinutes),
-            lastStatus: 'ok',
-            lastNewCount: newCards.length,
-            lastCardCount: cards.length,
-            lastSummary: summary,
-            lastCards: activeCards.slice(0, 12),
-            seenUrls: nextSeen,
-            history: [historyEntry, ...(Array.isArray(cur.history) ? cur.history : [])].slice(0, MAX_HISTORY),
-          }
-        }
-        return s
-      })
-      return { ok: true, item: state.topics.find(t => t.id === id), topics: state.topics }
-    } catch (err) {
-      const msg = String(err?.message ?? err)
-      const state = mutateState((s) => {
-        const idx = s.topics.findIndex(t => t.id === id)
-        if (idx >= 0) {
-          const cur = s.topics[idx]
-          s.topics[idx] = {
-            ...cur,
-            lastRunAt: new Date().toISOString(),
-            nextRunAt: nextRunAfter(cur.intervalMinutes),
             lastStatus: `error: ${msg}`,
+            changeStatus: 'failed',
+            lastBlocker: msg,
           }
         }
+        const logs = Array.isArray(s.runLogs) ? s.runLogs : []
+        logs.unshift({
+          runAt,
+          topicId: id,
+          topicTitle: target.title,
+          domain: topicDomain || 'general',
+          status: 'failed',
+          newCount: 0,
+          cardCount: 0,
+          blocker: msg,
+          durationMs,
+        })
+        s.runLogs = logs.slice(0, MAX_RUN_LOGS)
         return s
       })
-      return { ok: false, error: msg, item: state.topics.find(t => t.id === id), topics: state.topics }
+      return { ok: false, error: msg, changeStatus: 'failed', item: state.topics.find(t => t.id === id), topics: state.topics }
     }
   }
 
@@ -330,18 +390,28 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     return { ok: true, digestPrompt: state.digestPrompt }
   }
 
-  async function generateDigest({ customPrompt = '' } = {}) {
+  async function generateDigest({ customPrompt = '', hotspots = [] } = {}) {
     const state = loadState()
     const readyTopics = state.topics.filter(t => t.lastSummary)
-    if (readyTopics.length === 0) {
+    const cleanHotspots = Array.isArray(hotspots)
+      ? hotspots.map(h => (typeof h === 'string' ? h.trim() : String(h?.title || '').trim())).filter(Boolean).slice(0, 10)
+      : []
+    if (readyTopics.length === 0 && cleanHotspots.length === 0) {
       throw Object.assign(new Error('暂无已运行并产出摘要的主题，请先启动至少一个主题追踪'), { code: 'NO_READY_TOPICS' })
     }
     const promptTpl = String(customPrompt || state.digestPrompt || DEFAULT_DIGEST_PROMPT).trim()
-    const corpus = readyTopics.map((t, idx) => [
-      `## 主题 ${idx + 1}：${t.title}`,
-      `- 最近运行：${t.lastRunAt || '未知'} · 新增 ${t.lastNewCount || 0} / 总来源 ${t.lastCardCount || 0}`,
-      t.lastSummary,
-    ].join('\n')).join('\n\n')
+    const sections = []
+    if (readyTopics.length > 0) {
+      sections.push(readyTopics.map((t, idx) => [
+        `## 关注主题 ${idx + 1}：${t.title}`,
+        `- 领域：${t.domain || 'general'} · 最近运行：${t.lastRunAt || '未知'} · 状态：${t.changeStatus || t.lastStatus} · 新增 ${t.lastNewCount || 0} / 总来源 ${t.lastCardCount || 0}`,
+        t.lastSummary,
+      ].join('\n')).join('\n\n'))
+    }
+    if (cleanHotspots.length > 0) {
+      sections.push(['## 今日雷达热点信号', ...cleanHotspots.map((h, i) => `${i + 1}. ${h}`)].join('\n'))
+    }
+    const corpus = sections.join('\n\n')
 
     const llmRes = await llmFn({
       system: buildSystemPrompt('research'),
@@ -369,21 +439,24 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     return { ok: true, item: entry, digests: nextState.digests }
   }
 
-  async function upsertCompany({ name, focus = '', dimensions = DEFAULT_COMPANY_DIMENSIONS }) {
+  async function upsertCompany({ name, focus = '', domain, dimensions }) {
     const cleanName = String(name || '').trim()
     if (!cleanName) throw Object.assign(new Error('missing_company_name'), { code: 'MISSING_COMPANY_NAME' })
+    const slug = slugify(cleanName)
+    const existing = loadState().companies.find(c => c.slug === slug)
+    const resolvedDomain = normalizeTopicDomain(domain || existing?.domain || 'industry') || 'industry'
+    const pack = getDomainPack(resolvedDomain)
+    const entityKind = pack?.entityKind?.zh || '公司档案'
     const dims = Array.isArray(dimensions) && dimensions.length > 0
       ? dimensions.map(d => String(d || '').trim()).filter(Boolean)
-      : DEFAULT_COMPANY_DIMENSIONS
-    const slug = slugify(cleanName)
-    const query = focus ? `${cleanName} ${focus}` : `${cleanName} 最新产品 技术 商业化 动态`
+      : (pack?.entityDimensions?.length ? pack.entityDimensions : DEFAULT_COMPANY_DIMENSIONS)
+    const query = focus ? `${cleanName} ${focus}` : `${cleanName} ${dims.slice(0, 2).join(' ')} 最新动态`
     const env = await envFn().catch(() => ({}))
     const { cards = [] } = await searchFn(query, 'research', env, AbortSignal.timeout(45000))
     const evidence = buildEvidenceContext(cards, 10000)
 
-    const existing = loadState().companies.find(c => c.slug === slug)
     const prompt = [
-      `请为公司「${cleanName}」整理/增量更新结构化全量信息档案。`,
+      `请为${entityKind}「${cleanName}」整理/增量更新结构化全量信息档案。`,
       `覆盖维度：${dims.join('、')}`,
       existing?.summary ? `\n历史档案摘要（请增量合并，保留有效事实并标注新变化）：\n${existing.summary.slice(0, 2000)}` : '',
       `\n最新检索证据：\n${evidence}`,
@@ -416,8 +489,12 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
       id: existing?.id || `co_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       slug,
       name: cleanName,
+      domain: resolvedDomain,
+      entityKind,
       focus: String(focus || '').trim(),
       dimensions: dims,
+      pinned: Boolean(existing?.pinned),
+      archived: Boolean(existing?.archived),
       updatedAt,
       revision: (existing?.revision || 0) + 1,
       cardCount: cards.length,
@@ -435,9 +512,29 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     return { ok: true, item: record, companies: nextState.companies }
   }
 
+  function setCompanyFlags(id, { pinned, archived } = {}) {
+    const cleanId = String(id || '').trim()
+    const state = mutateState((s) => {
+      const idx = s.companies.findIndex(c => c.id === cleanId)
+      if (idx < 0) throw Object.assign(new Error('entity_not_found'), { code: 'NOT_FOUND' })
+      const cur = s.companies[idx]
+      s.companies[idx] = {
+        ...cur,
+        ...(pinned !== undefined ? { pinned: Boolean(pinned) } : {}),
+        ...(archived !== undefined ? { archived: Boolean(archived) } : {}),
+      }
+      return s
+    })
+    return { ok: true, item: state.companies.find(c => c.id === cleanId), companies: state.companies }
+  }
+
   function deleteCompany(id) {
     const cleanId = String(id || '').trim()
     const state = mutateState((s) => {
+      const target = s.companies.find(c => c.id === cleanId)
+      if (target?.pinned) {
+        throw Object.assign(new Error('已置顶保护的档案不可直接删除，请先取消置顶'), { code: 'ENTITY_PROTECTED' })
+      }
       s.companies = s.companies.filter(c => c.id !== cleanId)
       return s
     })
@@ -579,6 +676,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     saveDigestPrompt,
     generateDigest,
     upsertCompany,
+    setCompanyFlags,
     deleteCompany,
     compareCompanies,
     stateFile,

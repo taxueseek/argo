@@ -241,3 +241,67 @@ export function buildSuggestions(mode = 'general', rawLang = 'zh', shuffle = fal
   }
   return { ok: true, mode, lang, items: items.slice(0, 7), meta }
 }
+export function buildRadarHotspots({ lang: rawLang = 'zh', domain = 'all', topics = [], domainPacks = [], hotspotStore = null } = {}) {
+  const lang = String(rawLang || '').toLowerCase().startsWith('en') ? 'en' : 'zh'
+  const store = hotspotStore || loadHotspotStore()
+  const rawPool = lang === 'en' ? store.en : store.zh
+  const pool = rawPool.length > 0 ? [...rawPool] : readLegacyFeedHotspots(lang)
+  const packs = Array.isArray(domainPacks) ? domainPacks : []
+  const activeTopics = Array.isArray(topics) ? topics.filter(t => t && t.enabled !== false) : []
+  const classifyDomain = (title) => {
+    const low = title.toLowerCase()
+    let bestId = 'general'
+    let bestHits = 0
+    for (const pack of packs) {
+      if (!pack || pack.id === 'general') continue
+      const kws = [...(pack.hotspotKeywords?.zh || []), ...(pack.hotspotKeywords?.en || [])]
+      let hits = 0
+      for (const kw of kws) {
+        if (kw && low.includes(String(kw).toLowerCase())) hits += 1
+      }
+      if (hits > bestHits) { bestHits = hits; bestId = pack.id }
+    }
+    return bestId
+  }
+  const matchTopics = (title) => {
+    const low = title.toLowerCase()
+    const matched = []
+    for (const t of activeTopics) {
+      const terms = [
+        ...(Array.isArray(t.keywords) ? t.keywords : []),
+        ...extractInterestTokens([t.query || t.title || ''], []),
+      ]
+      if (terms.some(tok => tok && low.includes(tok.toLowerCase()))) {
+        matched.push({ id: t.id, title: t.title || t.query })
+      }
+    }
+    return matched
+  }
+  const items = pool.map((title, idx) => {
+    const itemDomain = classifyDomain(title)
+    const matchedTopics = matchTopics(title)
+    return {
+      id: `hs_${idx + 1}`,
+      title,
+      domain: itemDomain,
+      matchedTopics,
+      score: matchedTopics.length * 3 + (itemDomain !== 'general' ? 1 : 0),
+    }
+  })
+  const filtered = domain && domain !== 'all'
+    ? items.filter(it => it.domain === domain || it.matchedTopics.length > 0)
+    : items
+  filtered.sort((a, b) => b.score - a.score)
+  return {
+    ok: true,
+    lang,
+    domain,
+    items: filtered.slice(0, 24),
+    totalPool: pool.length,
+    meta: {
+      refreshTime: store.refreshTime || DEFAULT_REFRESH_TIME,
+      lastRefreshedAt: store.lastRefreshedAt || '',
+      lastRefreshedDate: store.lastRefreshedDate || '',
+    },
+  }
+}

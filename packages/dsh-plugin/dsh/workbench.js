@@ -5,13 +5,18 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveArgoEnv } from './specs.js'
 import { buildCrossLingualTracks, evaluateGates } from './wide-research.js'
+import { industryWarningsFor } from './wide-research-industry.js'
+import { buildDomainTracks, deleteUserDomainPack, getDomainPack, listDomainPacks, normalizeDomainPackId, upsertUserDomainPack } from './domain-packs.js'
 import {
+  annotateEvidenceTier,
   buildEvidenceContext,
   buildFallbackSummary,
   buildSystemPrompt,
   callArgoSearch,
+  callLocalSeek,
   extractCitations,
   inspectLocalFile,
+  mergeDedupCards,
   MODES,
   MODE_LABELS,
   resolveLocalSearchPath,
@@ -20,7 +25,7 @@ import {
   saveNoteStudy,
   streamLlmAnswer,
 } from './workbench-search.js'
-import {buildSuggestions, createHotspotRefresher, loadHotspotStore, updateRefreshTime,} from './workbench-suggestions.js'
+import {buildRadarHotspots, buildSuggestions, createHotspotRefresher, loadHotspotStore, updateRefreshTime,} from './workbench-suggestions.js'
 import { checkLoopbackAndOrigin, resolveAuthStatusWithBgVerify } from './route-guard.js'
 import {deleteCustomSource, discoverHostMcpServers, listCustomSources, probeAndAdaptSource,} from './custom-sources.js'
 import {acquireStateFileLock, breakerFilePath, loadWatches, mergedLaunchdPath, readStaticAssetCached, releaseStateFileLock, resolveArgoBin, runArgoCli,} from './workbench-io.js'
@@ -342,12 +347,29 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           }
           if (path === '/argo/api/intel/digest' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            sendJson(res, 200, await hub.generateDigest(body))
+            let hotspots = Array.isArray(body.hotspots) ? body.hotspots : []
+            const hasReady = hub.getOverview({}).topics.some(t => t.lastSummary)
+            if (hotspots.length === 0 && hasReady && body.includeHotspots !== false) {
+              const radar = buildRadarHotspots({
+                lang: body.lang || 'zh',
+                domain: body.domain || 'all',
+                topics: hub.getOverview({}).topics,
+                domainPacks: listDomainPacks(),
+                hotspotStore: loadHotspotStore(),
+              })
+              hotspots = radar.items.slice(0, 8)
+            }
+            sendJson(res, 200, await hub.generateDigest({ ...body, hotspots }))
             return
           }
           if (path === '/argo/api/intel/companies' && req.method === 'POST') {
             const body = await readJsonBody(req)
             sendJson(res, 200, await hub.upsertCompany(body))
+            return
+          }
+          if (path === '/argo/api/intel/companies/flags' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, hub.setCompanyFlags(String(body.id || ''), body))
             return
           }
           if (path === '/argo/api/intel/companies' && req.method === 'DELETE') {
@@ -363,10 +385,44 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           const code = err?.code
           const status = ['MISSING_QUERY', 'MISSING_COMPANY_NAME', 'NEED_TWO_COMPANIES', 'NO_READY_TOPICS'].includes(code)
             ? 400
-            : (code === 'NOT_FOUND' || code === 'COMPANIES_NOT_FOUND' ? 404 : (code === 'INTEL_BUSY' ? 409 : 500))
+            : (code === 'NOT_FOUND' || code === 'COMPANIES_NOT_FOUND' ? 404 : (code === 'INTEL_BUSY' || code === 'ENTITY_PROTECTED' ? 409 : 500))
           sendJson(res, status, { ok: false, error: code || 'intel_error', message: String(err?.message ?? err) })
           return
         }
+      }
+      if (path === '/argo/api/domain-packs') {
+        try {
+          if (req.method === 'GET') {
+            sendJson(res, 200, { ok: true, packs: listDomainPacks() })
+            return
+          }
+          if (req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, upsertUserDomainPack(body))
+            return
+          }
+          if (req.method === 'DELETE') {
+            sendJson(res, 200, deleteUserDomainPack(url.searchParams.get('id') || ''))
+            return
+          }
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: 'domain_pack_error', message: String(err?.message ?? err) })
+          return
+        }
+      }
+      if (path === '/argo/api/radar/hotspots' && req.method === 'GET') {
+        const lang = url.searchParams.get('lang') || 'zh'
+        const domain = url.searchParams.get('domain') || 'all'
+        const store = loadHotspotStore()
+        if (hotspotRetryDue(store)) triggerDailyHotspotRefresh()
+        sendJson(res, 200, buildRadarHotspots({
+          lang,
+          domain,
+          topics: getIntelHub().getOverview({}).topics,
+          domainPacks: listDomainPacks(),
+          hotspotStore: store,
+        }))
+        return
       }
       if (path === '/argo/api/native-session' && req.method === 'POST') {
         const body = await readJsonBody(req)
@@ -490,6 +546,14 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
       }
       if (path === '/argo/api/stream' && req.method === 'GET') {
         const query = (url.searchParams.get('q') || '').trim(); const rawMode = (url.searchParams.get('mode') || 'general').trim(); const mode = MODES.has(rawMode) ? rawMode : 'general'
+        const rawDepth = (url.searchParams.get('depth') || '').trim().toLowerCase()
+        const depth = ['search', 'deep', 'wide'].includes(rawDepth) ? rawDepth : (mode === 'research' ? 'wide' : (mode === 'verify' || mode === 'academic' ? 'deep' : 'search'))
+        const rawDomain = (url.searchParams.get('domain') || '').trim().toLowerCase()
+        const domainId = normalizeDomainPackId(rawDomain) || (mode === 'academic' ? 'academic' : 'general')
+        const domainPack = getDomainPack(domainId)
+        const rawScope = (url.searchParams.get('scope') || '').trim().toLowerCase()
+        const scope = ['web', 'local', 'hybrid'].includes(rawScope) ? rawScope : (mode === 'local' ? 'local' : 'web')
+        const effectiveMode = scope === 'local' ? 'local' : (depth === 'wide' ? 'research' : (depth === 'deep' && mode === 'general' ? 'verify' : mode))
         const refresh = url.searchParams.get('refresh') === '1'
         if (!query) {
           sendJson(res, 400, { error: 'missing_query' })
@@ -498,32 +562,59 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         res.statusCode = 200; res.setHeader('Content-Type', 'text/event-stream; charset=utf-8'); res.setHeader('Cache-Control', 'no-cache, no-transform'); res.setHeader('Connection', 'keep-alive')
         res.flushHeaders?.()
         const ac = new AbortController(); req.on('close', () => ac.abort()); const startedAt = Date.now()
-        const cacheKey = `${mode}::${query.toLowerCase()}`
+        const cacheKey = `${effectiveMode}::${depth}::${domainId}::${scope}::${query.toLowerCase()}`
         try {
-          sendSse(res, 'status', { stage: 'searching', message: `正在通过 Argo 多源检索（${MODE_LABELS[mode]}）…` })
-          const researchTracks = mode === 'research' ? buildCrossLingualTracks(query, 3) : null
-          sendSse(res, 'plan', {query, mode, modeLabel: MODE_LABELS[mode], tracks: researchTracks ? researchTracks.map(t => t.title) : (mode === 'local' ? ['本机 FTS/rg 索引检索'] : ['智能路由检索', '证据梳理与引用']),})
+          const depthLabel = depth === 'wide' ? '多轨广研' : (depth === 'deep' ? '深研核验' : '快查')
+          sendSse(res, 'status', { stage: 'searching', message: `正在通过 Argo 检索（${depthLabel} · ${domainPack.labelZh}）…` })
+          const researchTracks = (depth === 'wide' && scope !== 'local')
+            ? (domainId === 'general' && rawDomain === '' ? buildCrossLingualTracks(query, 3) : buildDomainTracks(domainId, query, 4))
+            : null
+          sendSse(res, 'plan', {
+            query,
+            mode: effectiveMode,
+            depth,
+            domain: domainId,
+            domainLabel: domainPack.labelZh,
+            scope,
+            modeLabel: `${depthLabel} · ${domainPack.labelZh}`,
+            tracks: researchTracks ? researchTracks.map(t => t.title) : (scope === 'local' ? ['本机 FTS/rg 索引检索'] : ['智能路由检索', '证据梳理与引用']),
+          })
           const credentials = typeof getCredentials === 'function' ? getCredentials() : undefined
           const env = await resolveArgoEnv(config, { credentials }).catch(() => ({}))
-          const clarifyPromise = runClarifyIfShort(query, mode, env, ac.signal); let cards; let payload; let trackStats
+          const clarifyPromise = runClarifyIfShort(query, effectiveMode, env, ac.signal); let cards; let payload; let trackStats
           let cached = !refresh ? getCached(cacheKey) : null
           if (cached) {
             cards = cached.cards; payload = cached.payload; trackStats = cached.trackStats
           } else {
             let pending = !refresh ? inflight.get(cacheKey) : null
             if (!pending) {
-              const searchSignal = refresh ? ac.signal : new AbortController().signal; pending = callArgoSearch(config, env, query, mode, refresh, searchSignal, researchTracks)
-                .finally(() => inflight.delete(cacheKey))
+              const searchSignal = refresh ? ac.signal : new AbortController().signal
+              const domainOverride = domainPack?.searchArgs?.intent ? { intent: domainPack.searchArgs.intent } : undefined
+              pending = (async () => {
+                if (scope === 'hybrid') {
+                  const [webRes, locRes] = await Promise.all([
+                    callArgoSearch(config, env, query, effectiveMode, refresh, searchSignal, researchTracks, domainOverride),
+                    callLocalSeek(config, env, query, 6, searchSignal),
+                  ])
+                  return {
+                    payload: webRes.payload,
+                    cards: mergeDedupCards([webRes.cards, locRes.cards], 16),
+                    trackStats: webRes.trackStats,
+                  }
+                }
+                return callArgoSearch(config, env, query, effectiveMode, refresh, searchSignal, researchTracks, domainOverride)
+              })().finally(() => inflight.delete(cacheKey))
               if (!refresh) inflight.set(cacheKey, pending)
             }
             const resData = await pending; cards = resData.cards; payload = resData.payload; trackStats = resData.trackStats
             if (cards.length > 0) setCached(cacheKey, { cards, payload, trackStats })
           }
           if (ac.signal.aborted) return; const clarify = await clarifyPromise; if (clarify) sendSse(res, 'clarify', clarify)
-          if (mode !== 'local' && cards.length > 0) {
-            sendSse(res, 'status', { stage: 'verifying', message: '正在计算证据可信度与交叉验证…' })
+          if (scope !== 'local' && cards.length > 0) {
+            sendSse(res, 'status', { stage: 'verifying', message: '正在计算证据可信度与三级口径标注…' })
             const scored = await runEvidenceScoring(query, cards, env, ac.signal); cards = scored.cards; if (scored.evidenceSummary) sendSse(res, 'evidence', scored.evidenceSummary)
           }
+          cards = annotateEvidenceTier(cards)
           sendSse(res, 'cards', {
             cards,
             funnel: payload?.funnel || null,
@@ -533,7 +624,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           })
           if (ac.signal.aborted) return
           sendSse(res, 'status', { stage: 'synthesizing', message: '正在结合检索证据生成结构化分析…' })
-          const system = buildSystemPrompt(mode); const evidence = buildEvidenceContext(cards); const userPrompt = cards.length > 0
+          const system = buildSystemPrompt(effectiveMode, domainPack); const evidence = buildEvidenceContext(cards); const userPrompt = cards.length > 0
             ? `问题：${query}\n\n以下是检索到的多源证据：\n\n${evidence}\n\n请严格依据上述证据回答，并在句末标注 [1]、[2] 等引用编号。`
             : `问题：${query}\n\n当前未检索到外部网页结果，请如实说明并给出可行的关键词调整建议。`
           const llmRes = await streamLlmAnswer(ctx, {system, messages: [{role: 'user', content: [{type: 'text', text: userPrompt}]}], signal: ac.signal, onDelta: (delta) => sendSse(res, 'answer', {delta}),})
@@ -545,20 +636,21 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
                 message: `默认模型（${llmRes.model || 'unknown'}）暂不可用：${llmRes.message || llmRes.reason}，已自动切换为多源聚合直出视图`,
               })
             }
-            finalText = buildFallbackSummary(query, mode, cards, llmRes)
+            finalText = buildFallbackSummary(query, effectiveMode, cards, llmRes)
             sendSse(res, 'answer', { delta: finalText })
           } else if (!llmRes.ok && llmRes.reason !== 'aborted') {
             sendSse(res, 'answer-status', {status: 'interrupted', message: llmRes.message || '模型输出中断，已保留已生成内容',})
           }
           const citations = extractCitations(finalText, cards); sendSse(res, 'citations', citations)
-          if (mode === 'research') {
+          if (depth === 'wide' || effectiveMode === 'research') {
             const total = (researchTracks || []).length
             const stats = trackStats || {total, completed: cards.length > 0 ? total : 0, failed: 0,}
+            const domainWarnings = industryWarningsFor(domainId, finalText, [], []).map(w => w.detail)
             const gate = evaluateGates({
               answer: finalText,
               sources: cards.map(c => ({ url: c.url, title: c.title, domain: c.domain })),
               tracks: researchTracks || [],
-              warnings: [],
+              warnings: domainWarnings,
               stats: {sourceCount: cards.length, completedTracks: stats.completed, failedTracks: stats.failed,},
             })
             sendSse(res, 'gate', gate)

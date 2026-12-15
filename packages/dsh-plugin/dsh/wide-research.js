@@ -466,7 +466,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
         high_stakes: { type: 'boolean', description: '高后果或量化密集研究时设为 true，综合前派生独立复核子代理对关键数字与主张做一手核验。' },
         response_language: { type: 'string', description: 'Language for the final report. Defaults to the question language.' },
         delivery_mode: { type: 'string', enum: ['pointer', 'inline'], description: '报告回传形态：pointer（默认，落盘后仅回传指针以省上下文）或 inline（工具结果内联全文）。' },
-        preset: { type: 'string', enum: ['industry', 'tech', 'academic', 'general'], description: 'MECE 4 轨预设：industry（行研+证伪/量化门禁）/ tech（架构+基准+反例）/ academic（综述+方法+复现争议）/ general。' },
+        preset: { type: 'string', enum: ['industry', 'tech', 'academic', 'sports', 'general'], description: 'MECE 4 轨领域包预设：industry（商业行研+证伪/量化门禁）/ tech（科技工程）/ academic（科研学术）/ sports（体育赛事）/ general（通用）。' },
         execution_mode: { type: 'string', enum: ['agent', 'fast'], description: '执行模式：agent（默认，多子代理深度综合）或 fast（零 LLM 往返延迟，直连 Argo Daemon 并行多轨取证，适合高频快研）。' },
         write_html: { type: 'boolean', description: '为 true 时在 Markdown 旁写零依赖离线 HTML，目录、表格、引用与转义与 CLI --write-html 相同。' },
       },
