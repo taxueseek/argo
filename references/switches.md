@@ -154,7 +154,7 @@
 | `ARGO_MAX_PARALLEL_ENGINES` | 单轮编排并发引擎数上限（config.yaml `execution.max_parallel_engines` 的环境覆盖，供 A/B 对拍/运维应急） | 默认随配置（6）；非法值回落配置不报错 |
 | `ARGO_MINHASH_THRESHOLD` | MinHash 近重复内容去重的相似度判定阈值 | 默认 0.85 |
 | `ARGO_NO_DAEMON` | 关闭 UDS 快路径，search 恒走常态冷进程 | 默认开快路径；=1 关闭 |
-| `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`tools/eval/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
+| `ARGO_RELEVANCE_BM25` | 相关性算子：语料级 BM25 混合（TF 饱和+IDF，`tools/eval/retrieval_isolation_eval.py` 可隔离评测） | 按域默认：academic/medical 常开（BEIR 人工 qrels 实测 SciFact 78 条 +17.8%、NFCorpus 105 条 +2.3%，b=0）；tech/docs/code/english_tech/programming/finance/legal 在查询单元数 ≥4 时条件自启（见 `scripts/rank_signals.py`）；其余域关（web 6 条判例 Δ=−0.0042）；=1/=0 强制覆盖 |
 | `ARGO_LOOP_RERANK` | 进程内双遍对比重排（Loop-Rerank + LoopCD，`scripts/loop_rerank.py`） | 默认开；=0 关闭退回 1-pass（BEIR 285 条 qrels 实测 6/6 组 nDCG@10 正增益，general 最高 +3.70 pts，academic 在 BM25 之上再涨 +2.08 pts，额外开销 < 1 ms/q） |
 | `ARGO_ROUTE_SAMPLE_RATE` | 路由质量分析日志采样率分母 | 默认 20（即 1/20 采样率） |
 | `ARGO_ROUTER_V2` | 选源代数模式：SourceView → 硬门禁 → 效用 → 家族 MMR（`scripts/router_select.py`） | 默认 `on`：应用选源代数排序；`shadow` 只按采样率记录新旧差异；`off` 关闭 |

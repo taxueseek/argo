@@ -87,14 +87,22 @@ CALIBER_REDUNDANCY_DECAY: dict[str, float] = {
 }
 
 
+_DEFAULT_CALIBER_INDEX: dict[str, str] = {}
+for _caliber, _engines in CALIBER_GROUPS.items():
+    for _engine in _engines:
+        _DEFAULT_CALIBER_INDEX.setdefault(_engine, _caliber)
+del _caliber, _engines, _engine
+
+
 def caliber_of(
     engine: str,
     *,
     caliber_groups: Mapping[str, frozenset[str]] | None = None,
 ) -> str:
     """Return the caliber group of an engine, defaulting to 'general'."""
-    groups = CALIBER_GROUPS if caliber_groups is None else caliber_groups
-    for caliber, engines in groups.items():
+    if caliber_groups is None:
+        return _DEFAULT_CALIBER_INDEX.get(engine, "general")
+    for caliber, engines in caliber_groups.items():
         if engine in engines:
             return caliber
     return "general"

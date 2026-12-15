@@ -104,6 +104,18 @@ def _fallback_candidates(already: set[str], available: set[str], breaker: Any = 
     except OPT_IMPORT + STATE_BENIGN:
         return cands[:2]
     return cands[:2]
+def _fusion_profile(query: str, domain: str) -> Any | None:
+    """ARGO_RANK_V2 开启时返回意图口径画像，关闭时返回 None。"""
+    if not env_flag("ARGO_RANK_V2", default=True):
+        return None
+    import _argo_rank_bridge  # noqa: F401
+    from argo_rank.rank.profiles import infer_rank_profile
+    return infer_rank_profile(query, domain)
+def _fusion_rrf(lists: list[list[dict[str, Any]]], *, lang: str | None, profile: Any | None) -> list[dict[str, Any]]:
+    """按意图口径权重执行 RRF 融合；无画像时退回等口径默认融合。"""
+    if profile is None:
+        return rrf_merge(lists, lang=lang)
+    return rrf_merge(lists, lang=lang, caliber_weights=profile.caliber_weights)
 def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     """融合后加工：13 个阶段，顺序即契约（过滤 → 去重 → 软排 → 精排 → 标注）。"""
     engine_search = hooks.engine_search; available_engines = hooks.available_engines; query = req.query; decision = req.decision; engines = req.engines; engines_combo = req.engines_combo; domain = req.domain; mode = req.mode
@@ -147,14 +159,8 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             _lg2.getLogger("unified_search.search").debug(f"噪声门兜底跳过: {_e2}")
     clean_lists, _variant_recalled = augment_with_variants(req, engine_search, clean_lists, max_results, ok_engines=responded_engines(engine_outcomes, engines))
     if len(clean_lists) > 1:
-        if env_flag("ARGO_RANK_V2", default=True):
-            import _argo_rank_bridge  # noqa: F401
-            from argo_rank.rank.profiles import infer_rank_profile
-            _rp = infer_rank_profile(query, domain)
-            merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights)
-        else:
-            _rp = None
-            merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion)
+        _rp = _fusion_profile(query, domain)
+        merged = _fusion_rrf(clean_lists, lang=_q_lang_for_fusion, profile=_rp)
     elif clean_lists:
         _rp = None
         merged = deduplicate_by_url(clean_lists[0])
@@ -181,14 +187,9 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
                 _e, _res, _out, _lat = _run_one(_eng); _ingest(_e, _res, _out, _lat); _goods = [r for r in _res if isinstance(r, dict) and "error" not in r]
                 if _goods: _extra_lists.append(_goods)
         if _extra_lists:
-            if env_flag("ARGO_RANK_V2", default=True):
-                if _rp is None:
-                    import _argo_rank_bridge  # noqa: F401
-                    from argo_rank.rank.profiles import infer_rank_profile
-                    _rp = infer_rank_profile(query, domain)
-                merged = rrf_merge([merged] + _extra_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights)
-            else:
-                merged = rrf_merge([merged] + _extra_lists)
+            if _rp is None:
+                _rp = _fusion_profile(query, domain)
+            merged = _fusion_rrf([merged] + _extra_lists, lang=_q_lang_for_fusion, profile=_rp)
     _tock(timing, "fusion", _tk_fusion)
     from pipeline_stages import run_filter_chain, run_serp_and_dedupe
     _pool_limit = _rerank_pool_limit(max_results)

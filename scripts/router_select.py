@@ -23,7 +23,15 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Sequence
 
+import _argo_rank_bridge  # noqa: F401
 import engine_states
+from argo_rank.select.algebra import (
+    SelectionResult as _AlgebraSelectionResult,
+    SourceView as _AlgebraSourceView,
+    family_similarity as _family_similarity,
+    select_order as _algebra_select_order,
+    ucb_utility as _ucb_utility,
+)
 
 _LOG = logging.getLogger("unified_search.router_select")
 
@@ -721,27 +729,34 @@ def gate_reason(
     return None
 
 
-def utility(view: SourceView, *, ucb: float = 0.0, total_samples: int = 0) -> float:
-    """质量后验 × 延迟折扣；低样本可选确定性 UCB 奖励。"""
-    try:
-        from engine_state_view import posterior_utility
+def _to_algebra_view(view: SourceView) -> _AlgebraSourceView:
+    """适配宿主视图到纯算子视图；空 family 映射为哨兵，保留「空族相等」旧语义。"""
+    return _AlgebraSourceView(
+        engine=view.engine,
+        family=view.family or "\x00",
+        coverage=tuple(view.coverage),
+        prior=view.prior,
+        score=view.score,
+        samples=view.samples,
+        p75_ms=view.p75_ms,
+        cost_factor=view.cost_factor,
+    )
 
-        base = posterior_utility(view.prior, view.score, view.samples, p75_ms=view.p75_ms)
+
+def utility(view: SourceView, *, ucb: float = 0.0, total_samples: int = 0) -> float:
+    """质量后验 × 延迟折扣；低样本可选确定性 UCB 奖励（真源 argo_rank.select.algebra）。"""
+    try:
+        return float(_ucb_utility(_to_algebra_view(view), ucb=ucb, total_samples=total_samples))
     except Exception:
         base = max(0.0, float(view.score))
-    if ucb > 0 and view.samples < 3:
-        base += ucb * math.sqrt(math.log1p(max(0, int(total_samples))) / (1.0 + max(0, view.samples)))
-    return float(base)
+        if ucb > 0 and view.samples < 3:
+            base += ucb * math.sqrt(math.log1p(max(0, int(total_samples))) / (1.0 + max(0, view.samples)))
+        return float(base)
 
 
 def similarity(left: SourceView, right: SourceView) -> float:
-    """同族视为完全相似；异族按覆盖词 Jaccard 计重叠。"""
-    if left.family == right.family:
-        return 1.0
-    a, b = set(left.coverage), set(right.coverage)
-    if not a or not b:
-        return 0.0
-    return len(a & b) / len(a | b)
+    """同族视为完全相似；异族按覆盖词 Jaccard 计重叠（真源 argo_rank.select.algebra）。"""
+    return _family_similarity(_to_algebra_view(left), _to_algebra_view(right))
 
 
 def select_order(
@@ -751,42 +766,16 @@ def select_order(
     mmr_lambda: float | None = None,
     ucb: float | None = None,
 ) -> SelectionResult:
-    """家族感知 MMR 排序：先放种子，再按效用减同族/同覆盖惩罚。"""
-    unique: list[SourceView] = []
-    by_engine: dict[str, SourceView] = {}
-    for view in views:
-        if view.engine in by_engine:
-            continue
-        by_engine[view.engine] = view
-        unique.append(view)
-    if not unique:
-        return SelectionResult(order=())
+    """家族感知 MMR 排序：先放种子，再按效用减同族/同覆盖惩罚（真源 argo_rank.select.algebra）。"""
     lam = _mmr_lambda() if mmr_lambda is None else max(0.0, min(1.0, float(mmr_lambda)))
     bonus = _ucb_bonus() if ucb is None else max(0.0, float(ucb))
-    total_samples = sum(max(0, view.samples) for view in unique)
-    scores = {view.engine: utility(view, ucb=bonus, total_samples=total_samples) for view in unique}
-    index = {view.engine: pos for pos, view in enumerate(unique)}
-    order: list[str] = []
-    for seed in seeds:
-        if seed in by_engine and seed not in order:
-            order.append(seed)
-    remaining = [view for view in unique if view.engine not in order]
-    while remaining:
-        best: SourceView | None = None
-        best_key: tuple[float, int] | None = None
-        for view in remaining:
-            penalty = 0.0
-            if order:
-                penalty = max(similarity(view, by_engine[chosen]) for chosen in order)
-            adjusted = scores[view.engine] - lam * penalty
-            key = (adjusted, -index[view.engine])
-            if best_key is None or key > best_key:
-                best, best_key = view, key
-        if best is None:
-            break
-        order.append(best.engine)
-        remaining = [view for view in remaining if view.engine != best.engine]
-    return SelectionResult(order=tuple(order), utility={name: round(scores[name], 6) for name in order})
+    result: _AlgebraSelectionResult = _algebra_select_order(
+        [_to_algebra_view(view) for view in views],
+        seeds=seeds,
+        mmr_lambda=lam,
+        ucb=bonus,
+    )
+    return SelectionResult(order=result.order, utility=dict(result.utility))
 
 
 def final_order(

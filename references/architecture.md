@@ -141,8 +141,8 @@ final        = 0.35·selection + 0.30·absorption + 0.15·freshness + 0.10·engi
 
 1. `SourceView`：enabled、密钥、依赖、配额、熔断、隔离、语言、能力族、覆盖、成本、P75、自适应分与样本数；
 2. `gate_reason`：硬门禁按固定顺序返回第一个拒绝原因，词表与 `engine_states` 的 CLI 展示词共用；
-3. `utility`：复用 `engine_state_view.posterior_utility`（Beta 后验 × 延迟折扣），低样本可选确定性 UCB；
-4. `select_order`：家族感知 MMR，`score(e) − λ·max(sim(e, chosen))`；同族相似度为 1，异族按覆盖词 Jaccard。
+3. `utility`：复用 `argo_rank.select.algebra` 的 `posterior_utility` / `ucb_utility`（Beta 后验 × 延迟折扣，低样本可选确定性 UCB）；`engine_state_view.posterior_utility` 与 `adaptive` 的质量因子、边际贡献同为纯算子包的薄封装；
+4. `select_order`：家族感知 MMR，`score(e) − λ·max(sim(e, chosen))`；同源 `argo_rank.select.algebra.select_order` 与 `family_similarity`（同族相似度为 1，异族按覆盖词 Jaccard）。
 
 接入方式是路由收尾钩子 `maybe_reorder_final`：
 

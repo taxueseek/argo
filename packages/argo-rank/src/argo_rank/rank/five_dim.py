@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from functools import lru_cache
 from typing import Any, Callable, Mapping, Sequence
 
@@ -96,6 +97,7 @@ def fold_syndicated_results(
         return list(items), 0
     from .signals import host_of
 
+    counts = Counter(info[0] for info in cl_map.values())
     kept: list[dict[str, Any]] = []
     rep_by_cid: dict[int, dict[str, Any]] = {}
     hosts_by_cid: dict[int, list[str]] = {}
@@ -120,7 +122,7 @@ def fold_syndicated_results(
                 seen.append(host)
     for cid, rep in rep_by_cid.items():
         extra_hosts = hosts_by_cid[cid]
-        extra_n = sum(1 for info in cl_map.values() if info[0] == cid)
+        extra_n = counts[cid]
         if extra_n >= 2:
             rep["syndicated_count"] = extra_n
             if extra_hosts:
@@ -193,13 +195,22 @@ def consensus_prior(
     raw = [float(r.get("_rrf_score", 0.0) or 0.0) for r in results]
     peak = max(raw) if raw else 0.0
     priors: list[float] = []
+    caliber_cache: dict[str, str] = {}
     for idx, (r, rrf) in enumerate(zip(results, raw)):
         rrf_norm = (rrf / peak) if peak > 0 else 0.0
         cons_engs = r.get("consensus_engines") or []
         cons = len(cons_engs)
         cons_norm = min(max(cons - 1, 0), 3) / 3.0
-        if cons >= 2 and len({caliber_fn(e) for e in cons_engs if e}) >= 2:
-            cons_norm = min(1.0, cons_norm + 0.15)
+        if cons >= 2:
+            calibers = set()
+            for e in cons_engs:
+                if not e:
+                    continue
+                if e not in caliber_cache:
+                    caliber_cache[e] = caliber_fn(e)
+                calibers.add(caliber_cache[e])
+            if len(calibers) >= 2:
+                cons_norm = min(1.0, cons_norm + 0.15)
         if cluster_sizes is not None:
             csize = cluster_sizes.get(idx, 1)
             if csize >= 2 and cons_norm > 0.0:

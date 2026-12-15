@@ -37,7 +37,6 @@ from rank_signals import (  # noqa: E402,F401
     title_stuffing_penalty as _title_stuffing_penalty,
     upstream_score_boost as _upstream_score_boost,
 )
-_CJK_OR_WORD = None
 def _canonical_url(url: str) -> str: return _canonical_url_impl(url)
 _ENGINE_FUSION_WEIGHTS: dict[str, float] = {
     "wikipedia": 1.4, "wikidata": 1.4, "zh_wikipedia": 1.4, "baidu_baike": 1.3,
@@ -247,18 +246,6 @@ def rerank_results(query: str, results: list[dict[str, Any]], top_n: int = 10, t
         _note_rerank_failure(breaker, "network", f"{type(e).__name__}: {e}")
         return results, engine_states.RERANK_FALLBACK
     return results, engine_states.RERANK_FALLBACK
-def _tokens(text: str) -> list[str]:
-    global _CJK_OR_WORD
-    if _CJK_OR_WORD is None:
-        import re as _re
-        _CJK_OR_WORD = _re.compile(r"[\u4e00-\u9fff]|[a-zA-Z0-9]+")
-    return [t for t in _CJK_OR_WORD.findall((text or "").lower())]
-def _bigrams(tokens: list[str]) -> set[str]: return {f"{tokens[i]}_{tokens[i+1]}" for i in range(len(tokens) - 1)}
-def _jaccard(a: set[str], b: set[str]) -> float:
-    if not a or not b: return 0.0
-    inter = len(a & b)
-    if inter == 0: return 0.0
-    return inter / (len(a) + len(b) - inter)
 def _consensus_prior(results: list[dict[str, Any]], *, cluster_sizes: dict[int, int] | None = None) -> list[float]:
     import _argo_rank_bridge  # noqa: F401
     from argo_rank.rank.five_dim import consensus_prior
@@ -291,7 +278,7 @@ def local_five_dim_rerank(
     v2_on = env_flag("ARGO_RANK_V2", default=True)
     if v2_on:
         profile = infer_rank_profile(query, domain)
-        w = {k: round(float(v) * _BASE, 6) for k, v in profile.weights.items()}
+        w = None
         clusters = detect_syndication_clusters(results)
         cluster_sizes = {idx: info[1] for idx, info in clusters.items()} if clusters else None
     else:

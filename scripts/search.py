@@ -22,7 +22,6 @@ def __getattr__(name: str):
 from config import get_cost_factor, get_execution_config, get_engines  # noqa: E402
 from search_rank import (  # noqa: E402
     _RERANK_DEGRADED_STATUSES,
-    _CJK_OR_WORD,
     _ENGINE_FUSION_WEIGHTS,
     _REL_FACTOR_TTL,
     _RERANK_BREAKER_KEY,
@@ -31,7 +30,6 @@ from search_rank import (  # noqa: E402
     _align_facts_safe,
     _apply_consensus_and_sort,
     _attach_selection_signals,
-    _bigrams,
     _canonical_url,
     _content_sig,
     _content_similarity,
@@ -39,7 +37,6 @@ from search_rank import (  # noqa: E402
     _domain_matches,
     _domain_score_floors,
     _engine_weight,
-    _jaccard,
     _lang_prefer_rerank,
     _note_rerank_failure,
     _rel_factor_cache,
@@ -49,7 +46,6 @@ from search_rank import (  # noqa: E402
     _score_completeness,
     _score_relevance,
     _single_reliability,
-    _tokens,
     _weight_cache,
     deduplicate_by_url,
     filter_results_by_domains,

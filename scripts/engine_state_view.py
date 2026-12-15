@@ -8,7 +8,9 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
+import _argo_rank_bridge  # noqa: F401
 import engine_states
+from argo_rank.select.algebra import posterior_utility as _posterior_utility
 from except_sets import IO_BENIGN, SHAPE_BENIGN
 
 _LOG = logging.getLogger("unified_search")
@@ -86,27 +88,17 @@ def posterior_utility(
     explore: bool = False,
     rng: random.Random | None = None,
 ) -> float:
-    """Beta-Bernoulli 后验质量 × 延迟折扣效用。
-
-    - explore=False（默认）：后验均值，完全确定性，保障路由快照与回放稳定。
-    - explore=True：Beta(alpha, beta) Thompson Sampling 探索。
-    - p75_ms 有效时施加有界延迟折扣 1 / (1 + lambda * min(p75_ms, 10000) / 1000)。
-    """
-    n = max(0, int(samples or 0))
-    p = max(0.0, float(prior))
-    s = min(1.0, max(0.0, float(score)))
-    if explore:
-        p_unit = min(1.0, p)
-        alpha = max(1e-3, p_unit * prior_strength + s * n)
-        beta = max(1e-3, (1.0 - p_unit) * prior_strength + (1.0 - s) * n)
-        sampler = rng.betavariate if rng is not None else random.betavariate
-        quality = sampler(alpha, beta)
-    else:
-        quality = (p * prior_strength + s * n) / (prior_strength + n)
-    if p75_ms is not None and p75_ms > 0 and latency_lambda > 0:
-        capped_s = min(float(p75_ms), 10000.0) / 1000.0
-        quality = quality / (1.0 + latency_lambda * capped_s)
-    return quality
+    """Beta-Bernoulli 后验质量 × 延迟折扣效用（真源 argo_rank.select.algebra）。"""
+    return _posterior_utility(
+        prior,
+        score,
+        samples,
+        p75_ms=p75_ms,
+        prior_strength=prior_strength,
+        latency_lambda=latency_lambda,
+        explore=explore,
+        rng=rng,
+    )
 
 
 def check_paid_gate(engine: str, *, mode: str, paid_candidates: frozenset[str], paid_enabled: bool) -> tuple[bool, str]:

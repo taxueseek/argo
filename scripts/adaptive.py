@@ -19,31 +19,13 @@ DB_PATH = DB_DIR / "adaptive.db"
 WINDOW_DAYS = 7
 STALE_AFTER_SECONDS = 24 * 3600
 COST_FACTORS = {"free": 1.0, "low": 0.85, "paid": 0.6}
-QUALITY_FACTOR_MIN = 0.75
-QUALITY_FACTOR_MAX = 1.25
-
-def quality_factor(avg_quality: float | None, sum_quality: float | int | None) -> float:
-    """质量因子：把窗口内平均相关度映射到 ±25% 的乘数。"""
-    if not sum_quality: return 1.0
-    avg = float(avg_quality or 0.0)
-    return max(QUALITY_FACTOR_MIN,
-               min(QUALITY_FACTOR_MAX, 0.75 + 0.5 * avg))
-
-def marginal_contribution(merged: list[dict] | None, k: int,
-                          participants: list[str]) -> dict[str, float]:
-    """终榜边际贡献：每个参与引擎在融合后 top-k 里实际占了多少份额。"""
-    top = [r for r in (merged or [])[:max(int(k or 0), 1)] if isinstance(r, dict)]
-    names = [e for e in dict.fromkeys(participants or []) if e]
-    if not top or not names: return {}
-    share = dict.fromkeys(names, 0.0)
-    for r in top:
-        cons = [e for e in dict.fromkeys(r.get("consensus_engines") or []) if e]
-        if not cons:
-            src = r.get("_engine") or r.get("source") or ""; cons = [src] if src else []
-        for e in cons:
-            if e in share: share[e] += 1.0 / len(cons)
-    scale = 0.5 * len(names) / len(top)
-    return {e: round(max(0.01, min(1.0, v * scale)), 4) for e, v in share.items()}
+import _argo_rank_bridge  # noqa: F401
+from argo_rank.select.contribution import (  # noqa: E402,F401
+    QUALITY_FACTOR_MAX,
+    QUALITY_FACTOR_MIN,
+    marginal_contribution,
+    quality_factor,
+)
 
 def scenario_of(decision: dict | None) -> dict[str, str]:
     """从路由决策里抽 (domain, lang) 场景标签，供 record 分桶使用。"""
