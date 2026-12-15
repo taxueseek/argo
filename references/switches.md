@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 176 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 177 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -162,11 +162,11 @@
 | `ARGO_SERIAL_STAGGER_S` | 通用串行引擎启动间隔秒数 | 默认 0.8s（= `_PRIMARY_GRACE_S`，与 wave-1 宽限窗同源），避免并发突发流量 |
 | `ARGO_STRAGGLER_GRACE_S` | 慢源（掉队者）等待宽限时间（秒） | 默认 1.5s（真源 `search._STRAGGLER_GRACE_S`），超期即截断早停；0 关闭 |
 | `ARGO_TOOL_CALL_COALESCE` | MCP 工具并发单飞合并（single-flight）开关 | 默认 1（同一毫秒内相同请求合并执行）；=0 关闭 |
-| `ARGO_PROFILE` | `bin/argo.js` 托管 `uv` 环境档位（`fast` 含 `curl_cffi`/`rapidfuzz`，`core` 仅 `pyyaml`） | 默认 `fast`；离线或轮子不支持时自动降级 `core` |
+| `ARGO_PROFILE` | `bin/argo.js` 托管 `uv` 环境档位（`fast` 含 `curl_cffi`/`rapidfuzz`/`selectolax`，`core` 仅 `pyyaml`） | 默认 `fast`；离线或轮子不支持时自动降级 `core` |
 | `ARGO_NO_RUNTIME_CACHE` | 关闭 `bin/argo.js` 持久化运行时解析缓存，强制每次重新探测 | 默认开运行时缓存（命中 <0.1ms）；=1 关闭 |
 | `ARGO_NO_MANAGED_VENV` | 关闭 `bin/argo.js` 通过 `uv` 自动创建持久化 `uv-venv` 托管环境 | 默认开托管自举；=1 关闭，退回系统 Python 或 `uv run` |
 | `ARGO_UV_BOOTSTRAP_TIMEOUT_MS` | `bin/argo.js` 通过 `uv` 创建虚拟环境与安装 `core` 依赖的超时（毫秒） | 默认 45000；超时后回落兼容环境并写入 24h 冷却 |
-| `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
+| `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`/`selectolax`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
 
 ### 路径与数据位置（15）
 
@@ -199,7 +199,7 @@
 | `ARGO_MCP_TIMEOUT_FETCH` | fetch 专用超时秒 | server 层接管，模型不可见 |
 | `ARGO_MCP_TOOLS` | tools/list 注入范围（CORE 4 个正交集/all/逗号名单） | server 层接管；DSH 面板可配（同时决定原生工具是否优先复用 MCP 连接） |
 
-### 抓取降级链分级开关（12）
+### 抓取降级链分级开关（13）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -215,6 +215,7 @@
 | `ARGO_FETCH_TINYFISH` | TinyFish 原生直连提取与动态渲染车道 | 配置 key 后默认开启；=0 关闭 |
 | `ARGO_JINA_API_KEY` | Jina Reader 密钥（配置后走 Key 档 500 RPM；缺失时降级为免 Key 匿名档，可能因 IP 信誉被拒） | 可选；写入 `~/.config/argo/env` |
 | `ARGO_AUTH_FETCH`（别名 `ARGO_FETCH_AUTH`） | 登录态车道（站点有 argo auth profile 时跳过匿名链直进 Chromium） | 默认开启；=0 关闭。不影响 auth 子命令本身 |
+| `ARGO_TRAFILATURA_FALLBACK` | 正文提取兜底（主路返回空正文时用 trafilatura 救畸形页；整替换实测丢契约故不替换） | 默认开；=0 关闭。未装 trafilatura 时自动跳过 |
 
 ### argo auth — 浏览器登录态（A2，2026-10）
 

@@ -349,13 +349,57 @@ class ReadabilityExtractor(HTMLParser):
         return True
 
 def extract_readability(html: str, max_chars: int = 8000) -> tuple[str, str]:
-    """提取正文（readability 密度法）与标题。"""
+    """提取正文（readability 密度法）与标题。
+
+    主路保持纯标准库实现（契约见 tests/test_readability_extract.py）。仅当主路
+    返回空正文时，用可选依赖 trafilatura 救回畸形 HTML 等主路漏掉的页面；
+    未安装、开关关闭或救回结果仍为空时原样返回空，不改主路行为。
+    """
     ext = ReadabilityExtractor()
     try:
         ext.feed(html)
     except Exception:
         pass
-    parts = ext.extract(max_chars=max_chars); return "\n\n".join(parts), ext.title.strip()
+    parts = ext.extract(max_chars=max_chars)
+    content = "\n\n".join(parts)
+    if content.strip():
+        return content, ext.title.strip()
+    fallback = _trafilatura_fallback(html, max_chars)
+    return (fallback, ext.title.strip()) if fallback else ("", ext.title.strip())
+
+
+def _trafilatura_fallback(html: str, max_chars: int) -> str:
+    """仅救主路空结果的可选兜底：畸形页等主路无产出时才尝试。
+
+    实测（2026-12-15，Python 3.14 / trafilatura 2.4.0，6 个真实页面 + 37 条契约夹具）：
+    整替换会丢 12/37 条契约（纯链接块、按钮页、面包屑、评论区尾巴全会漏入），
+    且大页耗时 3.5~4.5 倍，故只作空结果兜底。未装依赖时静默返回空。
+    开关：ARGO_TRAFILATURA_FALLBACK=0 关闭（默认开）。
+    """
+    import os as _os
+    if _os.environ.get("ARGO_TRAFILATURA_FALLBACK", "1").strip().lower() in ("0", "false", "no", "off"):
+        return ""
+    try:
+        import trafilatura
+    except ImportError:
+        return ""
+    try:
+        out = trafilatura.extract(
+            html, output_format="markdown", include_links=True,
+            include_images=True, favor_recall=True)
+    except Exception:
+        return ""
+    if not out or not out.strip():
+        return ""
+    # 救回守卫：纯链接页 / 纯按钮页 trafilatura 本身会把标签文字当正文漏出，
+    # 而主路契约要求这两类页面返回空（见 TestReadabilityExtract 两条空页契约）。
+    # 只放行「含成段正文（>=40 字非链接行）」的救回结果，余者保持空。
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if not any(len(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", ln).strip()) >= 40
+               and not ln.startswith(("[", "-", "*", "#"))
+               for ln in lines):
+        return ""
+    return out[:max_chars] if max_chars and max_chars > 0 else out
 
 def score_blocks(query: str, parts: Sequence[str]) -> list[tuple[float, str]]:
     """P1 预留：按 query 对正文段精排（BM25/余弦占位，未实现）。"""

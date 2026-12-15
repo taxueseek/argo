@@ -53,6 +53,9 @@ full = [
     "rapidocr; python_version >= '3.10'",
     "rapidfuzz>=3.0.0",
     "selectolax>=0.3.20",
+    # 仅当主路提取返回空正文时兜底救畸形页（scripts/readability_extract.py）；
+    # 函数内惰性导入，缺失时主流程不受影响
+    "trafilatura; python_version >= '3.10'",
 ]
 
 [dependency-groups]

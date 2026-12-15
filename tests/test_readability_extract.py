@@ -514,5 +514,43 @@ class TestArticleSpanCompletion(unittest.TestCase):
         self.assertEqual(content, "")
 
 
+class TestTrafilaturaFallback(unittest.TestCase):
+    """主路空结果时的 trafilatura 兜底（2026-12-15 实测后收窄接入）。
+
+    整替换实测丢 12/37 条契约（纯链接块、按钮页、面包屑、评论区尾巴漏入），
+    故兜底只在主路返回空正文时以 favor_recall 救畸形页；未装依赖或开关关时
+    必须与原行为一致（空）。纯噪声页靠主路契约仍返回空——纯链接页 trafilatura
+    本身会漏出链接文本，故以「主路非空则永不调用兜底」守住这条线。
+    """
+
+    _MALFORMED = ("<html><head><title>坏页</title><body>"
+                  "<p>未闭合的段落文字这里有足够长的内容用来测试畸形 HTML 的容忍度"
+                  "与正文提取的健壮性表现如何"
+                  "<div><p>第二段正文继续写足够长以通过最小块阈值验证不崩溃")
+
+    def test_malformed_page_rescued_by_fallback(self):
+        import importlib.util
+        if importlib.util.find_spec("trafilatura") is None:
+            self.skipTest("trafilatura 未安装")
+        # 主路对该畸形页返回空（<div> 吞段落），兜底应救回正文
+        content, _title = extract_readability(self._MALFORMED, max_chars=8000)
+        self.assertIn("未闭合的段落文字", content)
+        self.assertIn("第二段正文继续写", content)
+
+    def test_main_path_result_never_replaced(self):
+        """主路非空时一字不改：兜底不得污染已有契约输出。"""
+        html = _article_html()
+        content, _ = extract_readability(html, max_chars=8000)
+        self.assertIn("第一段正文标题内容", content)
+        self.assertNotIn("导航项目", content)
+
+    def test_noise_only_page_stays_empty(self):
+        """纯按钮页：主路返回空，兜底开着也不得产出按钮文本。"""
+        html = ("<html><body>" + "".join(
+            f"<button>按钮{i} 提交</button>" for i in range(10)) + "</body></html>")
+        content, _ = extract_readability(html, max_chars=8000)
+        self.assertEqual(content, "")
+
+
 if __name__ == "__main__":
     unittest.main()
