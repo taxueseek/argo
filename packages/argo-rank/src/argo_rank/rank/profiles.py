@@ -3,6 +3,7 @@
 """Intent-aware MECE ranking profiles for dynamic weights and caliber routing."""
 from __future__ import annotations
 
+import re
 from typing import Mapping
 
 from ..primitives.similarity import is_freshness_sensitive_query
@@ -153,24 +154,54 @@ RANK_PROFILES: dict[str, RankProfile] = {
     PROFILE_FACT_DATA.name: PROFILE_FACT_DATA,
 }
 
-_FRESH_DOMAINS = frozenset({"news", "realtime", "trending", "hot", "breaking", "current_events"})
+_FRESH_DOMAINS = frozenset({
+    "news", "realtime", "trending", "hot", "breaking", "current_events",
+    "sports", "sports_search", "hotspot", "hot_trending",
+    "intl_news_flash", "financial_news", "cn_ai_news", "news_current",
+})
 _TECH_DOMAINS = frozenset({
-    "tech_deep", "code_search", "local_code", "tech", "code",
-    "programming", "docs", "english_tech", "academic",
+    "tech_deep", "chinese_tech_deep", "cn_tech_community",
+    "code_search", "local_code", "tech", "code",
+    "programming", "docs", "english_tech", "academic", "academic_paper",
+    "package_search", "security_search", "dataset_search", "skill_search",
+    "compare", "plugin",
 })
 _FACT_DOMAINS = frozenset({
-    "finance", "macro", "stock", "medical", "legal", "fact_check",
-    "company", "regulation", "policy",
+    "finance", "finance_data", "macro", "macro_data",
+    "stock", "stock_query", "medical", "legal",
+    "fact_check", "claim_check", "verify",
+    "company", "company_info", "org_entity", "industry",
+    "regulation", "policy",
 })
+
+# High-precision intent cues that prevent generic freshness words (e.g. "最新")
+# from hijacking academic surveys, technical comparisons, or official fact verification.
+_ACADEMIC_TECH_CUE_RE = re.compile(
+    r"(?:研究综述|学术综述|文献综述|论文|实验对比|消融|选型对比|架构与安全|沙箱隔离|"
+    r"\b(?:arxiv|survey|ablation|benchmark|vs\.?|claude\s+code|cursor|windsurf)\b)",
+    re.IGNORECASE,
+)
+_FACT_VERIFY_CUE_RE = re.compile(
+    r"(?:官方原文|官方出处|真假核验|事实核验|核验|是否属实|辟谣|出口管制规则|"
+    r"市场规模|毛利率|竞争格局|产业链|深度行研|财报|年报|"
+    r"\b(?:fact[- ]?check|official\s+text|verify\s+primary)\b)",
+    re.IGNORECASE,
+)
 
 
 def infer_rank_profile(query: str, domain: str = "general") -> RankProfile:
     """Deterministically map (query, domain) to one of 4 MECE RankProfiles."""
     dom = (domain or "general").strip().lower()
-    if dom in _FRESH_DOMAINS or is_freshness_sensitive_query(query):
+    if dom in _FRESH_DOMAINS:
         return PROFILE_FRESH_NEWS
     if dom in _TECH_DOMAINS:
         return PROFILE_TECH_CODE
     if dom in _FACT_DOMAINS:
         return PROFILE_FACT_DATA
+    if _FACT_VERIFY_CUE_RE.search(query or ""):
+        return PROFILE_FACT_DATA
+    if _ACADEMIC_TECH_CUE_RE.search(query or ""):
+        return PROFILE_TECH_CODE
+    if is_freshness_sensitive_query(query):
+        return PROFILE_FRESH_NEWS
     return PROFILE_GENERAL

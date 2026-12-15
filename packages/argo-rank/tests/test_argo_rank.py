@@ -399,3 +399,37 @@ def test_benchmark_ci_gate_passes_on_60_mece_suite() -> None:
         }
     }
     assert mod.check_gates(report) == []
+
+
+def test_infer_rank_profile_workbench_domains_and_anti_hijack() -> None:
+    """Router domains and academic/verification cues must not be hijacked by '最新'."""
+    from argo_rank.rank import infer_rank_profile
+
+    assert infer_rank_profile("推理时计算扩展方法最新研究综述与实验对比", "chinese_tech_deep").name == "tech_code"
+    assert infer_rank_profile("开源 Agent 沙箱隔离方案架构与安全边界评测", "chinese_tech_deep").name == "tech_code"
+    assert infer_rank_profile("AI 算力液冷赛道市场规模、毛利率与竞争格局", "stock_query").name == "fact_data"
+    assert infer_rank_profile("美国商务部最新 AI 芯片出口管制规则 官方原文核验", "chinese_general").name == "fact_data"
+    assert infer_rank_profile("Cursor vs Windsurf vs Claude Code 选型对比与踩坑", "shopping").name == "tech_code"
+    assert infer_rank_profile("英超争冠与欧冠席位最新积分走势", "sports_search").name == "fresh_news"
+    assert infer_rank_profile("今日科技与 AI 行业重要进展", "chinese_general").name == "fresh_news"
+
+
+def test_five_dim_rerank_exports_reordered_syndication_clusters() -> None:
+    """syndication_clusters_out enables fold_syndicated_results without recomputing clusters."""
+    from argo_rank.rank import fold_syndicated_results
+
+    shared_title = "Federal Reserve keeps benchmark interest rate unchanged"
+    shared_snip = "The Federal Reserve held its benchmark rate steady amid inflation moderation."
+    items = [
+        {"url": "https://reuters.com/fed", "title": shared_title, "snippet": shared_snip, "relevance": 0.9, "authority": 0.95, "freshness": 0.9, "completeness": 0.8},
+        {"url": "https://yahoo.com/fed", "title": shared_title, "snippet": shared_snip, "relevance": 0.9, "authority": 0.70, "freshness": 0.9, "completeness": 0.8},
+        {"url": "https://msn.com/fed", "title": shared_title, "snippet": shared_snip, "relevance": 0.9, "authority": 0.65, "freshness": 0.9, "completeness": 0.8},
+        {"url": "https://ft.com/analysis", "title": "Independent FOMC policy analysis", "snippet": "Deep analysis of bond market reaction.", "relevance": 0.85, "authority": 0.92, "freshness": 0.85, "completeness": 0.85},
+    ]
+    cl_out: dict[int, tuple[int, int]] = {}
+    ranked = five_dim_greedy_rerank(items, top_n=4, syndication_aware=True, syndication_clusters_out=cl_out)
+    assert len(cl_out) == 3
+    folded_items, folded_n = fold_syndicated_results(ranked, clusters=cl_out)
+    assert folded_n == 2
+    assert len(folded_items) == 2
+    assert folded_items[0]["syndicated_count"] == 3

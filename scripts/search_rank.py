@@ -274,6 +274,7 @@ def local_five_dim_rerank(
     context_terms: list[str] | tuple[str, ...] | set[str] | None = None,
     *,
     explain: bool = False,
+    syndication_clusters_out: dict[int, tuple[int, int]] | None = None,
 ) -> list[dict[str, Any]]:
     """本地五维精排（桥接 argo_rank.rank.five_dim_greedy_rerank + 意图 Profile + 通稿独立性闭环）。"""
     if not results:
@@ -382,6 +383,7 @@ def local_five_dim_rerank(
         profile=profile,
         syndication_aware=v2_on,
         precomputed_clusters=clusters,
+        syndication_clusters_out=syndication_clusters_out,
         explain=explain,
     )
     for item in ranked:

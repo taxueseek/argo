@@ -217,6 +217,7 @@ def five_dim_greedy_rerank(
     profile: RankProfile | None = None,
     syndication_aware: bool = True,
     precomputed_clusters: Mapping[int, tuple[int, int]] | None = None,
+    syndication_clusters_out: dict[int, tuple[int, int]] | None = None,
     semantic_blend: float = 0.65,
     explain: bool = False,
 ) -> list[dict[str, Any]]:
@@ -387,6 +388,8 @@ def five_dim_greedy_rerank(
         selected_toks.append((chosen["toks"], chosen["label"]))
         if chosen["cluster_id"] is not None:
             selected_clusters.add(chosen["cluster_id"])
+            if syndication_clusters_out is not None:
+                syndication_clusters_out[len(ranked)] = (chosen["cluster_id"], chosen["cluster_size"])
         ranked.append(out_item)
 
     return ranked[:target_n]

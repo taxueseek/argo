@@ -256,12 +256,18 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         _rank_v2_on and mode != "fast" and depth != "fast"
         and domain != "hot_trending" and env_flag("ARGO_SYNDICATION_FOLD", default=True)
     )
+    _reranked_clusters: dict[int, tuple[int, int]] | None = None
     if local_rerank_on and domain != "hot_trending" and merged and len(merged) > 1 and (
             reranker_status in _RERANK_DEGRADED_STATUSES
             or (_rank_v2_on and reranker_status == engine_states.RERANK_OK)):
         try:
             _rerank_top_n = len(merged) if _fold_on else max_results
-            merged = local_five_dim_rerank(query, merged, domain=domain, top_n=_rerank_top_n)
+            _cl_out: dict[int, tuple[int, int]] = {}
+            merged = local_five_dim_rerank(
+                query, merged, domain=domain, top_n=_rerank_top_n,
+                syndication_clusters_out=_cl_out,
+            )
+            _reranked_clusters = _cl_out
             rank_method = "bocha_five_dim" if reranker_status == engine_states.RERANK_OK else "local_five_dim"
         except Exception as e:
             _log(f"本地五维 rerank 跳过: {type(e).__name__}")
@@ -273,7 +279,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         try:
             import _argo_rank_bridge  # noqa: F401
             from argo_rank.rank.five_dim import fold_syndicated_results
-            merged, _syndication_folded = fold_syndicated_results(merged)
+            merged, _syndication_folded = fold_syndicated_results(merged, clusters=_reranked_clusters)
         except Exception as e:
             _log(f"通稿折叠跳过: {type(e).__name__}")
     if _fold_on and len(merged) > max_results:

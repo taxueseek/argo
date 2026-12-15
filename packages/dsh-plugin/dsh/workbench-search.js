@@ -47,6 +47,8 @@ export function normalizeCandidates(payload) {
         ? item.credibility_fast
         : (typeof item.credibility === 'number' ? item.credibility : null),
       publishedAt: item.published_at || item.publishedAt || item.date || '',
+      syndicatedCount: typeof item.syndicated_count === 'number' && item.syndicated_count > 1 ? item.syndicated_count : null,
+      alsoSeenOn: Array.isArray(item.also_seen_on) ? item.also_seen_on.slice(0, 4) : [],
     })
     if (cards.length >= 16) break
   }
@@ -107,7 +109,7 @@ export function buildEvidenceContext(cards, maxChars = 14000) {
     if (!c || typeof c !== 'object') continue; const body = c.verifiedText || c.snippet || '(无摘要)'
     const block = [
       `[${c.index}] 标题：${c.title}`,
-      `来源：${c.source} (${c.domain})${c.publishedAt ? ` · 时间：${c.publishedAt}` : ''}${c.verified ? ' · [已核验正文]' : ''}`,
+      `来源：${c.source} (${c.domain})${c.publishedAt ? ` · 时间：${c.publishedAt}` : ''}${c.verified ? ' · [已核验正文]' : ''}${c.syndicatedCount > 1 ? ` · [已折叠 ${c.syndicatedCount - 1} 条同源转载]` : ''}`,
       `链接：${c.url}`,
       `内容：${body.slice(0, 900)}`,
     ].join('\n')
@@ -131,13 +133,27 @@ export function buildFallbackSummary(query, mode, cards, failure = null) {
 }
 const HOT_LIST_QUERY_RE = /(热搜|热榜|热搜榜|实时热搜|今日热搜|今天热搜|微博热搜|百度热搜|B站热搜|bilibili热搜|头条热榜|抖音热榜|知乎热榜|知乎热搜|热门话题|trending now|hot search|top trends)/i
 export function isHotListQuery(query) { return HOT_LIST_QUERY_RE.test(String(query || '')) }
+function normalizeCardTitleKey(title) {
+  const s = String(title || '').replace(/\s*[-_|｜—·]\s*[^-_｜|—·]{2,20}$/, '').replace(/^(快讯|重磅|独家|突发|热议)\s*[|｜:：!！]\s*/, '')
+  const clean = s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+  return clean.length >= 12 ? clean : ''
+}
 export function mergeDedupCards(lists, maxCards = 16) {
   const nonEmpty = (lists || []).filter(l => Array.isArray(l) && l.length > 0); if (nonEmpty.length === 0) return []; const reservedTail = nonEmpty.length === 2 ? Math.min(4, nonEmpty[1].length) : 0
-  const primaryCap = reservedTail > 0 ? Math.max(1, maxCards - reservedTail) : maxCards; const seen = new Set(); const merged = []
+  const primaryCap = reservedTail > 0 ? Math.max(1, maxCards - reservedTail) : maxCards; const seen = new Set(); const seenTitles = new Map(); const merged = []
   const pushFrom = (list, limit) => {
     for (const card of list) {
       if (!card?.url || seen.has(card.url)) continue; seen.add(card.url)
-      merged.push({ ...card, id: `c${merged.length + 1}`, index: merged.length + 1 })
+      const tk = normalizeCardTitleKey(card.title)
+      if (tk && seenTitles.has(tk)) {
+        const rep = seenTitles.get(tk)
+        rep.syndicatedCount = (rep.syndicatedCount || 1) + 1
+        if (card.domain && card.domain !== rep.domain && !rep.alsoSeenOn.includes(card.domain) && rep.alsoSeenOn.length < 4) rep.alsoSeenOn.push(card.domain)
+        continue
+      }
+      const outCard = { ...card, alsoSeenOn: Array.isArray(card.alsoSeenOn) ? [...card.alsoSeenOn] : [], id: `c${merged.length + 1}`, index: merged.length + 1 }
+      if (tk) seenTitles.set(tk, outCard)
+      merged.push(outCard)
       if (merged.length >= limit) return
     }
   }
