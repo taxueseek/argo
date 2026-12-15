@@ -153,13 +153,16 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             _rp = infer_rank_profile(query, domain)
             merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights)
         else:
+            _rp = None
             merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion)
     elif clean_lists:
+        _rp = None
         merged = deduplicate_by_url(clean_lists[0])
         for r in merged:
             eng = r.get("_engine") or r.get("source") or ""
             if eng: r.setdefault("consensus_engines", [eng])
     else:
+        _rp = None
         merged = []
     merged, _phrase_dropped = apply_phrase_filter(merged, extract_phrases(query))  # Step 3 短语精确过滤（仅查询含引号短语时触发）
     if (domain == "macro_data" and merged and len(merged) < 2 and depth == "deep"):
@@ -177,7 +180,15 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             for _eng in _mc:
                 _e, _res, _out, _lat = _run_one(_eng); _ingest(_e, _res, _out, _lat); _goods = [r for r in _res if isinstance(r, dict) and "error" not in r]
                 if _goods: _extra_lists.append(_goods)
-        if _extra_lists: merged = rrf_merge([merged] + _extra_lists)
+        if _extra_lists:
+            if env_flag("ARGO_RANK_V2", default=True):
+                if _rp is None:
+                    import _argo_rank_bridge  # noqa: F401
+                    from argo_rank.rank.profiles import infer_rank_profile
+                    _rp = infer_rank_profile(query, domain)
+                merged = rrf_merge([merged] + _extra_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights)
+            else:
+                merged = rrf_merge([merged] + _extra_lists)
     _tock(timing, "fusion", _tk_fusion)
     from pipeline_stages import run_filter_chain, run_serp_and_dedupe
     _pool_limit = _rerank_pool_limit(max_results)
@@ -241,11 +252,16 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         merged, reranker_status = rerank_results(query, merged, top_n=len(merged))
         if reranker_status == engine_states.RERANK_OK: rank_method = "bocha"
     _rank_v2_on = env_flag("ARGO_RANK_V2", default=True)
+    _fold_on = (
+        _rank_v2_on and mode != "fast" and depth != "fast"
+        and domain != "hot_trending" and env_flag("ARGO_SYNDICATION_FOLD", default=True)
+    )
     if local_rerank_on and domain != "hot_trending" and merged and len(merged) > 1 and (
             reranker_status in _RERANK_DEGRADED_STATUSES
             or (_rank_v2_on and reranker_status == engine_states.RERANK_OK)):
         try:
-            merged = local_five_dim_rerank(query, merged, domain=domain, top_n=max_results)
+            _rerank_top_n = len(merged) if _fold_on else max_results
+            merged = local_five_dim_rerank(query, merged, domain=domain, top_n=_rerank_top_n)
             rank_method = "bocha_five_dim" if reranker_status == engine_states.RERANK_OK else "local_five_dim"
         except Exception as e:
             _log(f"本地五维 rerank 跳过: {type(e).__name__}")
@@ -253,14 +269,15 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         if isinstance(_r, dict):
             _r.pop("_semantic_score", None)
     _syndication_folded = 0
-    if merged and len(merged) >= 3 and mode != "fast" and depth != "fast" and domain != "hot_trending" and \
-            env_flag("ARGO_RANK_V2", default=True) and env_flag("ARGO_SYNDICATION_FOLD", default=True):
+    if merged and len(merged) >= 3 and _fold_on:
         try:
             import _argo_rank_bridge  # noqa: F401
             from argo_rank.rank.five_dim import fold_syndicated_results
             merged, _syndication_folded = fold_syndicated_results(merged)
         except Exception as e:
             _log(f"通稿折叠跳过: {type(e).__name__}")
+    if _fold_on and len(merged) > max_results:
+        merged = merged[:max_results]
     _tock(timing, "rerank", _tk_rerank); _tk_signals = _tick(timing); site_filtered = 0; _site_ops = (decision or {}).get("operators") or {}; _site_include = list(_site_ops.get("sites") or [])
     _site_exclude = list(_site_ops.get("exclude_sites") or [])
     if merged and (_site_include or _site_exclude):
@@ -389,7 +406,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
         "login_hint": decision.get("login_hint"),
     }
     if result_payload.get("site_filter") is not None: out["site_filter"] = result_payload["site_filter"]; out["site_filtered"] = result_payload.get("site_filtered", 0)
-    for _key in ("video_filtered", "duration_filtered", "duration_unknown"):
+    for _key in ("video_filtered", "duration_filtered", "duration_unknown", "syndication_folded"):
         if _key in result_payload: out[_key] = result_payload[_key]
     if lang_pref_info is not None: out["lang_pref"] = lang_pref_info
     if timing is not None:

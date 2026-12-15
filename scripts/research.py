@@ -247,13 +247,12 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
         else:
             sub_results.append(_fail_sub(sq, f"timeout (>{bound:.0f}s)"))
     result_lists = [sr["results"] for sr in sub_results if sr["results"]]
-    if len(result_lists) > 1:
-        merged = rrf_merge(result_lists)
-    elif result_lists:
-        merged = deduplicate_by_url(result_lists[0])
-    else:
-        merged = []
-    return {
+    _q_hint = (sub_queries[0].get("query") or "") if sub_queries else ""
+    _dom_hint = (profile or {}).get("key") or "general"
+    merged, syndication_folded = _merge_research_results(
+        result_lists, query=_q_hint, domain=_dom_hint, fold_syndication=True,
+    )
+    out_coll = {
         "merged_results": merged[:max_results * 3],
         "sub_results": sub_results,
         "engines_used": sorted(engines_used),
@@ -262,6 +261,39 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
         "budget_exhausted": budget_exhausted,
         "budget_limit": budget,
     }
+    if syndication_folded > 0:
+        out_coll["syndication_folded"] = syndication_folded
+    return out_coll
+
+def _merge_research_results(
+    result_lists: list[list[dict[str, Any]]],
+    *,
+    query: str = "",
+    domain: str = "general",
+    fold_syndication: bool = True,
+) -> tuple[list[dict[str, Any]], int]:
+    """合并多子查询结果：启用 ARGO_RANK_V2 时按意图口径加权融合并折叠跨子查询通稿。"""
+    from engine_env import env_flag
+    v2_on = env_flag("ARGO_RANK_V2", default=True)
+    if len(result_lists) > 1:
+        if v2_on:
+            import _argo_rank_bridge  # noqa: F401
+            from argo_rank.rank.profiles import infer_rank_profile
+            rp = infer_rank_profile(query, domain)
+            merged = rrf_merge(result_lists, caliber_weights=rp.caliber_weights)
+        else:
+            merged = rrf_merge(result_lists)
+    elif result_lists:
+        merged = deduplicate_by_url(result_lists[0])
+    else:
+        return [], 0
+    folded = 0
+    if fold_syndication and v2_on and len(merged) >= 3 and env_flag("ARGO_SYNDICATION_FOLD", default=True):
+        import _argo_rank_bridge  # noqa: F401
+        from argo_rank.rank.five_dim import fold_syndicated_results
+        merged, folded = fold_syndicated_results(merged)
+    return merged, folded
+
 
 def _backfill_collection_counts(collection: dict[str, Any], hop: dict[str, Any], total_results: int) -> None:
     """二轮（桥接/溯源）后回填三计数。
@@ -335,13 +367,12 @@ def merge_collections(parts: list[dict[str, Any]], max_results: int) -> dict[str
             budget_limit = p.get("budget_limit")
         if p.get("merged_results"):
             lists.append(p["merged_results"])
-    if len(lists) > 1:
-        merged = rrf_merge(lists)
-    elif lists:
-        merged = deduplicate_by_url(lists[0])
-    else:
-        merged = []
-    return {
+    _q_hint = (sub_results[0].get("sub_query") or "") if sub_results else ""
+    _dom_hint = (sub_results[0].get("domain") or "general") if sub_results else "general"
+    merged, syndication_folded = _merge_research_results(
+        lists, query=_q_hint, domain=_dom_hint, fold_syndication=True,
+    )
+    out_coll = {
         "merged_results": merged[: max_results * 3],
         "sub_results": sub_results,
         "engines_used": sorted(engines),
@@ -350,6 +381,9 @@ def merge_collections(parts: list[dict[str, Any]], max_results: int) -> dict[str
         "budget_exhausted": budget_exhausted,
         "budget_limit": budget_limit,
     }
+    if syndication_folded > 0:
+        out_coll["syndication_folded"] = syndication_folded
+    return out_coll
 
 def _expand_sub_queries(
     query: str,
@@ -735,14 +769,14 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             )
             collection["sub_results"].extend(hop_collection["sub_results"])
             sub_queries.extend(bridge_subs); added_count = len(hop_collection.get("merged_results", [])); result_lists = [sr["results"] for sr in collection["sub_results"] if sr.get("results")]
-            from search_rank import rrf_merge as _hop_rrf_merge, local_five_dim_rerank
-            if len(result_lists) > 1:
-                merged_full = _hop_rrf_merge(result_lists)
+            from search_rank import local_five_dim_rerank
+            _hop_dom = (profile or {}).get("key") or "general"
+            if result_lists:
+                merged_full, _ = _merge_research_results(
+                    result_lists, query=original_query, domain=_hop_dom, fold_syndication=True,
+                )
                 total_before_cap = len(merged_full)
                 merged_hop = merged_full[:max_results * 3]
-            elif result_lists:
-                merged_hop = result_lists[0]
-                total_before_cap = len(merged_hop)
             else:
                 merged_hop = []
                 total_before_cap = int(collection.get("total_results") or 0)
@@ -799,14 +833,15 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
                     original_query,
                 )
                 result_lists = [sr["results"] for sr in collection["sub_results"] if sr.get("results")]
-                if len(result_lists) > 1:
-                    from search_rank import rrf_merge
-                    merged_full = rrf_merge(result_lists)
+                if result_lists:
+                    merged_full, _ = _merge_research_results(
+                        result_lists,
+                        query=original_query,
+                        domain=(profile or {}).get("key") or "general",
+                        fold_syndication=True,
+                    )
                     total_before_cap = len(merged_full)
                     collection["merged_results"] = merged_full[:max_results * 3]
-                elif result_lists:
-                    collection["merged_results"] = result_lists[0]
-                    total_before_cap = len(result_lists[0])
                 else:
                     total_before_cap = int(collection.get("total_results") or 0)
                 _backfill_collection_counts(collection, trace_collection, total_before_cap)

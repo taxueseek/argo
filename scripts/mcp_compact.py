@@ -24,8 +24,9 @@ def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dic
         if r.get("_recovered"): item["recovered"] = r["_recovered"]
         for k in ("selection", "absorption", "credibility_fast", "evidence_flags"):
             if k in r: item[k] = r[k]
-        for k in ("fetch_suggested", "has_fetched_evidence", "post_fetch_absorption"):
+        for k in ("fetch_suggested", "has_fetched_evidence", "post_fetch_absorption", "syndicated_count"):
             if r.get(k) is not None: item[k] = r[k]
+        if r.get("also_seen_on"): item["also_seen_on"] = r["also_seen_on"]
         results.append(item)
     out["results"] = results
     if result.get("fetch_required") is not None: out["fetch_required"] = result["fetch_required"]
@@ -38,6 +39,7 @@ def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dic
         if wasted: out["wasted_engine_ms"] = wasted
     if result.get("early_stopped"): out["early_stopped"] = True
     if result.get("minhash_removed"): out["minhash_removed"] = result.get("minhash_removed")
+    if result.get("syndication_folded"): out["syndication_folded"] = result.get("syndication_folded")
     from search_output import decorate_compact_payload as _decorate
     _decorate(out, result)
     if result.get("domain_filter"): out["domain_filter"] = result["domain_filter"]
