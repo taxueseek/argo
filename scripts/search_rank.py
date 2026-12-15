@@ -99,14 +99,14 @@ def invalidate_engine_weight_cache() -> None:
 def _rrf_weighted_default() -> bool:
     from engine_env import env_flag
     return env_flag("ARGO_RRF_WEIGHTED", default=True)
-def rrf_merge(ranked_lists: list[list[dict[str, Any]]], k: int = 60, weighted: bool | None = None, lang: str | None = None) -> list[dict[str, Any]]:
+def rrf_merge(ranked_lists: list[list[dict[str, Any]]], k: int = 60, weighted: bool | None = None, lang: str | None = None, caliber_weights: dict[str, float] | None = None) -> list[dict[str, Any]]:
     """Reciprocal Rank Fusion 合并多引擎结果，保留 consensus_engines。"""
     if weighted is None: weighted = _rrf_weighted_default()
     if not weighted:
         from rrf_classic import rrf_classic
         return rrf_classic(ranked_lists, k=k, lang=lang, _canonical_url=_canonical_url_impl)
     from caliber_isolation import merge_by_caliber
-    return merge_by_caliber(ranked_lists, k=k, weighted=weighted, lang=lang, _canonical_url=_canonical_url_impl, _engine_weight=_engine_weight)
+    return merge_by_caliber(ranked_lists, k=k, weighted=weighted, lang=lang, _canonical_url=_canonical_url_impl, _engine_weight=_engine_weight, caliber_weights=caliber_weights)
 def _content_similarity(a: str, b: str) -> float:
     if not a or not b: return 0.0
     _sim_fn = _resolve_query_similarity()   # cache 不可用时返回 None
@@ -259,38 +259,65 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     inter = len(a & b)
     if inter == 0: return 0.0
     return inter / (len(a) + len(b) - inter)
-def _consensus_prior(results: list[dict[str, Any]]) -> list[float]:
-    priors: list[float] = []
-    raw = [float(r.get("_rrf_score", 0.0) or 0.0) for r in results]; peak = max(raw) if raw else 0.0
+def _consensus_prior(results: list[dict[str, Any]], *, cluster_sizes: dict[int, int] | None = None) -> list[float]:
+    import _argo_rank_bridge  # noqa: F401
+    from argo_rank.rank.five_dim import consensus_prior
     from caliber_isolation import caliber_of
-    for r, rrf in zip(results, raw):
-        rrf_norm = (rrf / peak) if peak > 0 else 0.0; cons_engs = r.get("consensus_engines") or []; cons = len(cons_engs); cons_norm = min(max(cons - 1, 0), 3) / 3.0
-        if cons >= 2 and len({caliber_of(e) for e in cons_engs if e}) >= 2: cons_norm = min(1.0, cons_norm + 0.15)
-        priors.append(0.5 * rrf_norm + 0.5 * cons_norm)
-    return priors
-def local_five_dim_rerank(query: str, results: list[dict[str, Any]], domain: str = "general", top_n: int = 10, context_terms: list[str] | tuple[str, ...] | set[str] | None = None) -> list[dict[str, Any]]:
-    """本地五维精排（无 Bocha Key / fallback 时保底）。"""
-    if not results: return results
-    def _src_has(source: str, name: str) -> bool: return name in str(source).split("/")
-    W_PRIOR = 0.12; _BASE = 1.0 - W_PRIOR; is_tech = domain in ("tech_deep", "code_search", "local_code", "academic")
-    if is_tech: w = {"relevance": 0.40 * _BASE, "authority": 0.20 * _BASE, "freshness": 0.20 * _BASE, "completeness": 0.15 * _BASE, "novelty": 0.05 * _BASE}
-    else:
-        w = {"relevance": 0.30 * _BASE, "authority": 0.30 * _BASE, "freshness": 0.20 * _BASE, "completeness": 0.15 * _BASE, "novelty": 0.05 * _BASE}
-    _priors = _consensus_prior(results)
+    return consensus_prior(results, caliber_fn=caliber_of, cluster_sizes=cluster_sizes)
+
+
+def local_five_dim_rerank(
+    query: str,
+    results: list[dict[str, Any]],
+    domain: str = "general",
+    top_n: int = 10,
+    context_terms: list[str] | tuple[str, ...] | set[str] | None = None,
+    *,
+    explain: bool = False,
+) -> list[dict[str, Any]]:
+    """本地五维精排（桥接 argo_rank.rank.five_dim_greedy_rerank + 意图 Profile + 通稿独立性闭环）。"""
+    if not results:
+        return results
+    import _argo_rank_bridge  # noqa: F401
+    from argo_rank.rank.five_dim import detect_syndication_clusters, five_dim_greedy_rerank
+    from argo_rank.rank.profiles import infer_rank_profile
+
+    def _src_has(source: str, name: str) -> bool:
+        return name in str(source).split("/")
+
+    W_PRIOR = 0.12
+    _BASE = 1.0 - W_PRIOR
+    profile = infer_rank_profile(query, domain)
+    w = {k: round(float(v) * _BASE, 6) for k, v in profile.weights.items()}
+    clusters = detect_syndication_clusters(results)
+    cluster_sizes = {idx: info[1] for idx, info in clusters.items()} if clusters else None
+    priors = _consensus_prior(results, cluster_sizes=cluster_sizes)
     try:
         from evidence import score_authority, score_freshness
         _has_evidence = True
     except ImportError:
         _has_evidence = False
-    query_tokens = set(_relevance_units(query)); ctx_raw = " ".join(str(t) for t in context_terms if t) if context_terms else ""
-    ctx_tokens = (set(_relevance_units(ctx_raw)) - query_tokens) if ctx_raw else set(); floors = _domain_score_floors().get(domain, {}); domain_penalty, _xh = _combined_source_penalties(results)
-    _relevance_scores = _ranking_relevance_scores(query, [(r.get("title", "") or "", r.get("snippet", "") or "") for r in results], query_units=query_tokens, domain=domain); enriched = []
-    for _i, r in enumerate(results):
-        title, snippet = r.get("title", "") or "", r.get("snippet", "") or ""; url, source = r.get("url", "") or "", r.get("source", "") or ""
-        relevance = (_relevance_scores[_i] if _relevance_scores is not None else _score_relevance(query_tokens, title, snippet))
-        if ctx_tokens: relevance = min(1.0, relevance + 0.35 * _score_relevance(ctx_tokens, title, snippet))
+    query_tokens = set(_relevance_units(query))
+    ctx_raw = " ".join(str(t) for t in context_terms if t) if context_terms else ""
+    ctx_tokens = (set(_relevance_units(ctx_raw)) - query_tokens) if ctx_raw else set()
+    floors = _domain_score_floors().get(domain, {})
+    domain_penalty, cross_homog = _combined_source_penalties(results)
+    rel_scores = _ranking_relevance_scores(
+        query,
+        [(r.get("title", "") or "", r.get("snippet", "") or "") for r in results],
+        query_units=query_tokens,
+        domain=domain,
+    )
+    prepared: list[dict[str, Any]] = []
+    for idx, r in enumerate(results):
+        title, snippet = r.get("title", "") or "", r.get("snippet", "") or ""
+        url, source = r.get("url", "") or "", r.get("source", "") or ""
+        relevance = rel_scores[idx] if rel_scores is not None else _score_relevance(query_tokens, title, snippet)
+        if ctx_tokens:
+            relevance = min(1.0, relevance + 0.35 * _score_relevance(ctx_tokens, title, snippet))
         for _src, fl in floors.items():
-            if "relevance" in fl and _src_has(source, _src): relevance = max(relevance, fl["relevance"])
+            if "relevance" in fl and _src_has(source, _src):
+                relevance = max(relevance, fl["relevance"])
         if _has_evidence:
             try:
                 authority = float(score_authority(url, source, query).get("score", 0.5))
@@ -303,55 +330,50 @@ def local_five_dim_rerank(query: str, results: list[dict[str, Any]], domain: str
             except Exception:
                 freshness = 0.5
             for _src, fl in floors.items():
-                if not _src_has(source, _src): continue
-                if "authority" in fl: authority = max(authority, fl["authority"])
-                if "freshness" in fl: freshness = max(freshness, fl["freshness"])
+                if not _src_has(source, _src):
+                    continue
+                if "authority" in fl:
+                    authority = max(authority, fl["authority"])
+                if "freshness" in fl:
+                    freshness = max(freshness, fl["freshness"])
         else:
             authority, freshness = 0.5, 0.5
         completeness = _score_completeness(title, snippet)
-        enriched.append({"r": r, "title": title, "relevance": relevance, "authority": authority, "freshness": freshness, "completeness": completeness, "bg": _bigrams(_tokens(title)), "prior": _priors[_i]})
-    pool = enriched[:]
-    for e in pool:
-        e["_static4"] = (w["relevance"] * e["relevance"] + w["authority"] * e["authority"] + w["freshness"] * e["freshness"] + w["completeness"] * e["completeness"] + _upstream_score_boost(e["r"]))
-        _pf = domain_penalty.get(_host_of(e["r"].get("url") or ""))
-        if _pf is not None and _pf < 1.0: e["_static4"] *= _pf; e["_domain_factor"] = _pf
-        _xf = _xh.get(e["r"].get("url") or "")
-        if _xf is not None and _xf < 1.0: e["_static4"] *= _xf; e["_cross_domain_factor"] = _xf
-        e["_ub"] = e["_static4"] + w["novelty"] + W_PRIOR * e["prior"]
-    if 0 < top_n < len(pool):
-        l_k = sorted((e["_static4"] for e in pool), reverse=True)[top_n - 1]; kept = [e for e in pool if e["_ub"] >= l_k]
-        if len(kept) < len(pool): pool = kept
-    ranked: list[dict[str, Any]] = []
-    selected_bigrams: set[str] = set()
-    w_nov = w["novelty"]
-    target_n = top_n if top_n > 0 else len(pool)
-    while pool and len(ranked) < target_n:
-        best_idx, best_score, best_novelty = 0, -1.0, 1.0
-        sel_len = len(selected_bigrams)
-        if sel_len == 0:
-            for i, e in enumerate(pool):
-                score = e["_ub"]
-                if score > best_score: best_idx, best_score, best_novelty = i, score, 1.0
-        else:
-            for i, e in enumerate(pool):
-                if e["_ub"] <= best_score: continue
-                bg = e["bg"]
-                if not bg:
-                    novelty = 1.0
-                else:
-                    inter = len(bg & selected_bigrams)
-                    novelty = 1.0 - (inter / (len(bg) + sel_len - inter)) if inter else 1.0
-                score = e["_static4"] + w_nov * novelty + W_PRIOR * e["prior"]
-                if score > best_score: best_idx, best_score, best_novelty = i, score, novelty
-        chosen = pool.pop(best_idx); r = chosen["r"]; r["score"] = round(best_score, 4)
-        r["rerank_dims"] = {"relevance": chosen["relevance"], "authority": round(chosen["authority"], 4), "freshness": round(chosen["freshness"], 4), "completeness": chosen["completeness"], "novelty": round(best_novelty, 4), "prior": round(chosen["prior"], 4)}
-        _df = chosen.get("_domain_factor")
-        if _df is not None: r["rerank_dims"]["domain_concentration"] = _df
-        _xdf = chosen.get("_cross_domain_factor")
-        if _xdf is not None: r["rerank_dims"]["cross_domain_homogeneity"] = _xdf
-        selected_bigrams |= chosen["bg"]
-        ranked.append(r)
-    return ranked[:top_n]
+        penalty_factor = 1.0
+        penalty_details: dict[str, float] = {}
+        df = domain_penalty.get(_host_of(url))
+        if df is not None and df < 1.0:
+            penalty_factor *= df
+            penalty_details["domain_concentration"] = df
+        xf = cross_homog.get(url)
+        if xf is not None and xf < 1.0:
+            penalty_factor *= xf
+            penalty_details["cross_domain_homogeneity"] = xf
+        entry = dict(r)
+        entry["relevance"] = relevance
+        entry["authority"] = authority
+        entry["freshness"] = freshness
+        entry["completeness"] = completeness
+        entry["prior"] = priors[idx]
+        entry["upstream_boost"] = _upstream_score_boost(r)
+        entry["penalty_factor"] = penalty_factor
+        if penalty_details:
+            entry["penalty_details"] = penalty_details
+        prepared.append(entry)
+    ranked = five_dim_greedy_rerank(
+        prepared,
+        top_n=top_n,
+        weights=w,
+        prior_weight=W_PRIOR,
+        profile=profile,
+        syndication_aware=True,
+        precomputed_clusters=clusters,
+        explain=explain,
+    )
+    for item in ranked:
+        for k in ("relevance", "prior", "upstream_boost", "penalty_factor"):
+            item.pop(k, None)
+    return ranked
 def _apply_consensus_and_sort(merged: list[dict[str, Any]], max_results: int) -> list[dict[str, Any]]:
     merged.sort(key=lambda r: abs(r.get("score", 0) or 0), reverse=True)
     return merged[:max(0, int(max_results or 0))]

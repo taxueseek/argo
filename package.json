@@ -46,6 +46,7 @@
     "cordis.patch.yml",
     "mcp/clients.yaml",
     "packages/dsh-plugin/",
+    "packages/argo-rank/src/",
     "README.md",
     "SKILL.md",
     "AGENTS.md",

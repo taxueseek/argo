@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 taxueseek
+"""Upper-bound-pruned five-dimensional MMR reranking with syndication awareness and self-evidence."""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+from typing import Any, Callable, Mapping, Sequence
+
+from ..primitives.text_fingerprint import normalize_title_suffix, tokenize_cjk_latin
+from .caliber import caliber_of
+from .profiles import RankProfile
+
+__all__ = [
+    "consensus_prior",
+    "detect_syndication_clusters",
+    "five_dim_greedy_rerank",
+]
+
+_SYNDICATION_REPEAT_FACTOR = 0.82
+_SYNDICATION_MIN_SIM = 0.90
+
+
+@lru_cache(maxsize=2048)
+def _novelty_tokens(title: str, snippet: str = "") -> frozenset[str]:
+    """Unified token set from suffix-stripped title + compact snippet prefix for MMR novelty."""
+    clean_title = normalize_title_suffix(title or "")
+    toks = tokenize_cjk_latin(clean_title)
+    if snippet and len(toks) < 12:
+        toks.extend(tokenize_cjk_latin(snippet[:96]))
+    return frozenset(toks)
+
+
+def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    if inter == 0:
+        return 0.0
+    return inter / (len(a) + len(b) - inter)
+
+
+def detect_syndication_clusters(
+    items: Sequence[Mapping[str, Any]],
+) -> dict[int, tuple[int, int]]:
+    """Map item index -> (cluster_id, cluster_size) for multi-member syndication clusters."""
+    if len(items) < 3:
+        return {}
+    proxies: list[dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        url = str(item.get("url") or "")
+        if not url:
+            continue
+        title = normalize_title_suffix(str(item.get("title") or ""))
+        snippet = str(item.get("snippet") or "")
+        proxies.append({
+            "key": str(idx),
+            "url": url,
+            "claim": title,
+            "excerpt": snippet,
+        })
+    if len(proxies) < 3:
+        return {}
+    from ..verify.independence import cluster_sources
+
+    clustered = cluster_sources(proxies)
+    out: dict[int, tuple[int, int]] = {}
+    for cl in clustered.get("clusters") or []:
+        members = cl.get("members") or []
+        size = len(members)
+        if size < 2:
+            continue
+        cid = int(cl["id"])
+        for m in members:
+            out[int(m)] = (cid, size)
+    return out
+
+
+def consensus_prior(
+    results: Sequence[Mapping[str, Any]],
+    *,
+    caliber_fn: Callable[[str], str] = caliber_of,
+    cluster_sizes: Mapping[int, int] | None = None,
+) -> list[float]:
+    """Compute normalized [0, 1] fusion + multi-engine/cross-caliber consensus prior."""
+    raw = [float(r.get("_rrf_score", 0.0) or 0.0) for r in results]
+    peak = max(raw) if raw else 0.0
+    priors: list[float] = []
+    for idx, (r, rrf) in enumerate(zip(results, raw)):
+        rrf_norm = (rrf / peak) if peak > 0 else 0.0
+        cons_engs = r.get("consensus_engines") or []
+        cons = len(cons_engs)
+        cons_norm = min(max(cons - 1, 0), 3) / 3.0
+        if cons >= 2 and len({caliber_fn(e) for e in cons_engs if e}) >= 2:
+            cons_norm = min(1.0, cons_norm + 0.15)
+        if cluster_sizes is not None:
+            csize = cluster_sizes.get(idx, 1)
+            if csize >= 2 and cons_norm > 0.0:
+                cons_norm = round(cons_norm / math.sqrt(csize), 6)
+        priors.append(0.5 * rrf_norm + 0.5 * cons_norm)
+    return priors
+
+
+def five_dim_greedy_rerank(
+    items: Sequence[dict[str, Any]],
+    *,
+    top_n: int = 10,
+    weights: Mapping[str, float] | None = None,
+    prior_weight: float = 0.12,
+    profile: RankProfile | None = None,
+    syndication_aware: bool = True,
+    precomputed_clusters: Mapping[int, tuple[int, int]] | None = None,
+    explain: bool = False,
+) -> list[dict[str, Any]]:
+    """Greedy MMR five-dimensional rerank with upper-bound pruning, syndication folding, and explain trace.
+
+    Each item dict is expected to carry numeric scores for `relevance`, `authority`,
+    `freshness`, `completeness`, optional `prior` (defaults to 0.0), optional
+    `upstream_boost` (defaults to 0.0), optional `penalty_factor` (defaults to 1.0),
+    optional `penalty_details` (mapping of penalty name -> factor), `title`, and `snippet`.
+    Returns shallow copies with `score`, `rerank_dims`, and (when explain=True) `rank_explain`.
+    """
+    if not items:
+        return []
+    eff_prior_w = profile.prior_weight if (profile is not None and weights is None) else prior_weight
+    base_scale = 1.0 - eff_prior_w
+    if weights is not None:
+        w = dict(weights)
+    elif profile is not None:
+        w = profile.scaled_weights()
+    else:
+        w = {
+            "relevance": 0.30 * base_scale,
+            "authority": 0.30 * base_scale,
+            "freshness": 0.20 * base_scale,
+            "completeness": 0.15 * base_scale,
+            "novelty": 0.05 * base_scale,
+        }
+    w_nov = float(w.get("novelty", 0.0))
+    if precomputed_clusters is not None:
+        clusters: Mapping[int, tuple[int, int]] = precomputed_clusters
+    elif syndication_aware:
+        clusters = detect_syndication_clusters(items)
+    else:
+        clusters = {}
+    has_clusters = bool(clusters)
+
+    pool: list[dict[str, Any]] = []
+    for idx, r in enumerate(items):
+        rel = float(r.get("relevance", 0.0))
+        auth = float(r.get("authority", 0.5))
+        fresh = float(r.get("freshness", 0.5))
+        comp = float(r.get("completeness", 0.5))
+        prior = float(r.get("prior", 0.0))
+        boost = float(r.get("upstream_boost", 0.0))
+        penalty = float(r.get("penalty_factor", 1.0))
+        static4 = (
+            float(w.get("relevance", 0.0)) * rel
+            + float(w.get("authority", 0.0)) * auth
+            + float(w.get("freshness", 0.0)) * fresh
+            + float(w.get("completeness", 0.0)) * comp
+            + boost
+        ) * penalty
+        ub = static4 + w_nov + eff_prior_w * prior
+        lb = (static4 * _SYNDICATION_REPEAT_FACTOR if has_clusters else static4) + eff_prior_w * prior
+        cid_info = clusters.get(idx)
+        pool.append({
+            "r": r,
+            "relevance": rel,
+            "authority": auth,
+            "freshness": fresh,
+            "completeness": comp,
+            "prior": prior,
+            "penalty": penalty,
+            "penalty_details": r.get("penalty_details"),
+            "toks": _novelty_tokens(str(r.get("title", "") or ""), str(r.get("snippet", "") or "")),
+            "label": str(r.get("url") or r.get("title") or idx),
+            "cluster_id": cid_info[0] if cid_info else None,
+            "cluster_size": cid_info[1] if cid_info else 1,
+            "_static4": static4,
+            "_ub": ub,
+            "_lb": lb,
+        })
+
+    if 0 < top_n < len(pool):
+        l_k = sorted((e["_lb"] for e in pool), reverse=True)[top_n - 1]
+        kept = [e for e in pool if e["_ub"] >= l_k]
+        if len(kept) < len(pool):
+            pool = kept
+
+    ranked: list[dict[str, Any]] = []
+    selected_toks: list[tuple[frozenset[str], str]] = []
+    selected_clusters: set[int] = set()
+    target_n = top_n if top_n > 0 else len(pool)
+
+    while pool and len(ranked) < target_n:
+        best_idx = 0
+        best_score = -math.inf
+        best_novelty = 1.0
+        best_sim_ref: str | None = None
+        best_synd_repeat = False
+
+        if not selected_toks:
+            for i, e in enumerate(pool):
+                score = e["_ub"]
+                if score > best_score:
+                    best_idx, best_score, best_novelty = i, score, 1.0
+        else:
+            for i, e in enumerate(pool):
+                if e["_ub"] <= best_score:
+                    continue
+                toks = e["toks"]
+                max_sim = 0.0
+                sim_ref: str | None = None
+                if toks:
+                    for s_toks, s_label in selected_toks:
+                        sim = _jaccard(toks, s_toks)
+                        if sim > max_sim:
+                            max_sim = sim
+                            sim_ref = s_label
+                cid = e["cluster_id"]
+                synd_repeat = cid is not None and cid in selected_clusters
+                if synd_repeat and max_sim < _SYNDICATION_MIN_SIM:
+                    max_sim = _SYNDICATION_MIN_SIM
+                novelty = 1.0 - max_sim
+                repeat_factor = _SYNDICATION_REPEAT_FACTOR if synd_repeat else 1.0
+                score = e["_static4"] * repeat_factor + w_nov * novelty + eff_prior_w * e["prior"]
+                if score > best_score:
+                    best_idx = i
+                    best_score = score
+                    best_novelty = novelty
+                    best_sim_ref = sim_ref
+                    best_synd_repeat = synd_repeat
+
+        chosen = pool.pop(best_idx)
+        out_item = dict(chosen["r"])
+        out_item.pop("penalty_details", None)
+        out_item["score"] = round(best_score, 4)
+        dims: dict[str, Any] = {
+            "relevance": chosen["relevance"],
+            "authority": round(chosen["authority"], 4),
+            "freshness": round(chosen["freshness"], 4),
+            "completeness": chosen["completeness"],
+            "novelty": round(best_novelty, 4),
+            "prior": round(chosen["prior"], 4),
+        }
+        if isinstance(chosen["penalty_details"], Mapping):
+            for pk, pv in chosen["penalty_details"].items():
+                dims[pk] = pv
+        if best_synd_repeat:
+            dims["syndication_repeat"] = _SYNDICATION_REPEAT_FACTOR
+        out_item["rerank_dims"] = dims
+        if explain:
+            out_item["rank_explain"] = {
+                "profile": profile.name if profile is not None else "custom",
+                "static4": round(chosen["_static4"], 4),
+                "novelty_contrib": round(w_nov * best_novelty, 4),
+                "prior_contrib": round(eff_prior_w * chosen["prior"], 4),
+                "novelty_vs": best_sim_ref,
+                "cluster_id": chosen["cluster_id"],
+                "cluster_size": chosen["cluster_size"],
+                "syndication_repeat": best_synd_repeat,
+                "penalty_factor": round(chosen["penalty"], 4),
+            }
+        selected_toks.append((chosen["toks"], chosen["label"]))
+        if chosen["cluster_id"] is not None:
+            selected_clusters.add(chosen["cluster_id"])
+        ranked.append(out_item)
+
+    return ranked[:target_n]

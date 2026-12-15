@@ -146,7 +146,11 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             import logging as _lg2
             _lg2.getLogger("unified_search.search").debug(f"噪声门兜底跳过: {_e2}")
     clean_lists, _variant_recalled = augment_with_variants(req, engine_search, clean_lists, max_results, ok_engines=responded_engines(engine_outcomes, engines))
-    if len(clean_lists) > 1: merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion)
+    if len(clean_lists) > 1:
+        import _argo_rank_bridge  # noqa: F401
+        from argo_rank.rank.profiles import infer_rank_profile
+        _rp = infer_rank_profile(query, domain)
+        merged = rrf_merge(clean_lists, lang=_q_lang_for_fusion, caliber_weights=_rp.caliber_weights if _rp.name != "general" else None)
     elif clean_lists:
         merged = deduplicate_by_url(clean_lists[0])
         for r in merged:

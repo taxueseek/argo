@@ -1,0 +1,35 @@
+{
+  "package": "argo-rank",
+  "dataset_version": "0.1.0",
+  "benchmarks": {
+    "loop_rerank": {
+      "cases": 3,
+      "p_at_4_base": 0.75,
+      "p_at_4_loopcd": 0.9167,
+      "delta_p_at_4": 0.1667,
+      "avg_latency_us": 49.39
+    },
+    "caliber_fusion": {
+      "cases": 1,
+      "exact_pass": 1,
+      "avg_latency_us": 14.84
+    },
+    "source_independence": {
+      "cases": 2,
+      "exact_cluster_match": 2,
+      "syndication_compression_ratio": 0.4286,
+      "avg_latency_us": 38.38
+    },
+    "select_algebra": {
+      "cases": 1,
+      "top3_unique_families_plain": 2.0,
+      "top3_unique_families_mmr": 3.0,
+      "avg_latency_us": 12.27
+    },
+    "multihop_bridge": {
+      "cases": 2,
+      "bridge_recall_at_3": 0.5,
+      "avg_latency_us": 36.37
+    }
+  }
+}

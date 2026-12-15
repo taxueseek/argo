@@ -1,0 +1,153 @@
+{
+  "description": "Standalone sanitized offline benchmark dataset for argo-rank algorithms.",
+  "version": "0.1.0",
+  "loop_rerank": [
+    {
+      "id": "tech_sqlite_wal",
+      "query": "sqlite wal concurrency",
+      "docs": [
+        ["SQLite WAL mode overview", "Write-Ahead Logging enables concurrent readers and checkpointing.", 0.90, true],
+        ["SQLite WAL checkpoint tuning", "WAL checkpointing with readers and pragma wal_autocheckpoint.", 0.86, true],
+        ["SQLite WAL concurrent readers", "Readers do not block writers under WAL checkpointing.", 0.82, true],
+        ["Lock contention guide", "Adjusting wal_autocheckpoint and checkpointing cadence prevents writer stalls.", 0.32, true],
+        ["Syslog rotation note", "Application logging framework rotation and syslog output.", 0.35, false],
+        ["JSON logger guide", "Structured logging rotation and syslog alerts.", 0.33, false]
+      ]
+    },
+    {
+      "id": "zh_quant_factor",
+      "query": "A股 动量因子 拥挤度",
+      "docs": [
+        ["A股动量因子拥挤度测算", "通过换手率分位数与估值离散度刻画动量因子拥挤度。", 0.88, true],
+        ["动量策略回撤预警", "换手率分位数处于历史高位时动量因子易出现拥挤踩踏。", 0.84, true],
+        ["因子拥挤度指标对比", "估值离散度与换手率分位数联合预警显著降低回撤。", 0.80, true],
+        ["量化风控实务", "利用估值离散度与换手率分位数控制行业轮动仓位。", 0.28, true],
+        ["散户开户指南", "手机证券开户流程与佣金费率对比说明。", 0.31, false],
+        ["期货交割日历", "商品期货合约交割月份与保证金调整通知。", 0.30, false]
+      ]
+    },
+    {
+      "id": "en_rag_eval",
+      "query": "rag faithfulness hallucination",
+      "docs": [
+        ["Measuring RAG faithfulness", "Sentence-level entailment checks catch unsupported numerical claims.", 0.91, true],
+        ["Hallucination audit in RAG", "Citation grounding and entailment verification reduce fabrication.", 0.85, true],
+        ["Faithfulness benchmarks", "Entailment scoring against retrieved excerpts detects subtle drift.", 0.81, true],
+        ["Excerpt verification pipeline", "Deterministic citation grounding and entailment checks block fabricated stats.", 0.29, true],
+        ["CSS grid layout", "Responsive flexbox and grid templates for marketing pages.", 0.32, false],
+        ["Docker image cache", "Multi-stage container builds with layer caching.", 0.30, false]
+      ]
+    }
+  ],
+  "caliber_fusion": [
+    {
+      "id": "mixed_academic_social_general",
+      "lists": [
+        [
+          {"url": "https://arxiv.org/abs/2601.0001", "title": "Submodular RRF Paper", "_engine": "arxiv"},
+          {"url": "https://arxiv.org/abs/2601.0002", "title": "Contrastive Reranking", "_engine": "arxiv"}
+        ],
+        [
+          {"url": "https://x.com/u1/status/1", "title": "Hot take thread", "_engine": "twitter"},
+          {"url": "https://arxiv.org/abs/2601.0001?utm_source=twitter", "title": "Submodular RRF Paper (shared)", "_engine": "twitter"}
+        ],
+        [
+          {"url": "https://mirror1.example/copy", "title": "Syndicated blog", "_engine": "bing"},
+          {"url": "https://mirror1.example/copy?ref=ddg", "title": "Syndicated blog", "_engine": "ddg"},
+          {"url": "https://mirror1.example/copy?from=brave", "title": "Syndicated blog", "_engine": "brave"}
+        ]
+      ],
+      "expected_top_caliber": "academic",
+      "expected_unique_count": 4
+    }
+  ],
+  "source_independence": [
+    {
+      "id": "wire_syndication_vs_independent",
+      "expected_clusters": 2,
+      "sources": [
+        {
+          "key": "wire_1",
+          "url": "https://media-a.example/2026/01",
+          "claim": "新华社北京电：2026年全国研发经费投入同比增长超过百分之十，基础研究占比持续提升。",
+          "excerpt": "据新华社消息，统计局公布最新年度科技经费投入公报，企业研发主体地位进一步增强。"
+        },
+        {
+          "key": "wire_2",
+          "url": "https://media-b.example/2026/02",
+          "claim": "转载自新华社北京电：2026年全国研发经费投入同比增长超过百分之十，基础研究占比持续提升。",
+          "excerpt": "据新华社消息，统计局公布最新年度科技经费投入公报，企业研发主体地位进一步增强。"
+        },
+        {
+          "key": "wire_3",
+          "url": "https://media-c.example/2026/03",
+          "claim": "综合新华社北京电：2026年全国研发经费投入同比增长超过百分之十，基础研究占比持续提升。",
+          "excerpt": "来源：新华社。统计局公布最新年度科技经费投入公报，企业研发主体地位进一步增强。"
+        },
+        {
+          "key": "indep_1",
+          "url": "https://research-lab.example/report/42",
+          "claim": "独立行业调研显示，先进封装设备交付周期缩短至六个月，晶圆厂资本开支结构转向后端。",
+          "excerpt": "样本覆盖十二家代工企业，数据来自季度供应链访谈而非官方统计公报。"
+        }
+      ]
+    },
+    {
+      "id": "reuters_en_syndication",
+      "expected_clusters": 2,
+      "sources": [
+        {
+          "key": "en_1",
+          "url": "https://outlet1.example/story",
+          "claim": "LONDON (Reuters) - Central bank officials signaled a cautious approach to rate adjustments amid sticky services inflation.",
+          "excerpt": "Policy makers emphasized data dependence across upcoming quarterly labor and wage releases."
+        },
+        {
+          "key": "en_2",
+          "url": "https://outlet2.example/reprint",
+          "claim": "By Reuters: Central bank officials signaled a cautious approach to rate adjustments amid sticky services inflation.",
+          "excerpt": "Originally published by Reuters. Policy makers emphasized data dependence across upcoming quarterly labor and wage releases."
+        },
+        {
+          "key": "en_3",
+          "url": "https://desk.example/original-macro",
+          "claim": "Proprietary freight index indicates port throughput rebounded sharply in Northern Europe during Q3.",
+          "excerpt": "Container dwell times fell 18 percent across Rotterdam and Antwerp terminals."
+        }
+      ]
+    }
+  ],
+  "select_algebra": [
+    {
+      "id": "family_diversity_and_latency",
+      "seed": "web_fast",
+      "views": [
+        {"engine": "web_fast", "family": "web_api", "coverage": ["web", "en"], "prior": 0.82, "score": 0.85, "samples": 30, "p75_ms": 450},
+        {"engine": "web_clone", "family": "web_api", "coverage": ["web", "en"], "prior": 0.81, "score": 0.84, "samples": 30, "p75_ms": 480},
+        {"engine": "acad_fast", "family": "academic", "coverage": ["paper", "en"], "prior": 0.78, "score": 0.81, "samples": 25, "p75_ms": 550},
+        {"engine": "code_fast", "family": "code", "coverage": ["code", "en"], "prior": 0.77, "score": 0.80, "samples": 20, "p75_ms": 520},
+        {"engine": "web_slow", "family": "web_api", "coverage": ["web", "en"], "prior": 0.80, "score": 0.82, "samples": 20, "p75_ms": 6500}
+      ]
+    }
+  ],
+  "multihop_bridge": [
+    {
+      "id": "en_project_bridge",
+      "query": "Project Helios indexing",
+      "expected_bridge": "KestrelDB",
+      "seeds": [
+        {"path": "arch.md", "score": 4.5, "text": "Project Helios relies on KestrelDB for low-latency indexing. KestrelDB shards inverted lists across NVMe."},
+        {"path": "ops.md", "score": 2.0, "text": "Deployment checklist for staging environment and monitoring dashboards."}
+      ]
+    },
+    {
+      "id": "zh_supply_chain_bridge",
+      "query": "星辰汽车 电池供应商",
+      "expected_bridge": "天枢能源",
+      "seeds": [
+        {"path": "news1.md", "score": 4.0, "text": "星辰汽车新一代车型独家采用天枢能源高镍电芯，天枢能源二期工厂已量产。"},
+        {"path": "news2.md", "score": 1.8, "text": "季度汽车销量快报汇总了多家整车厂的交付目标。"}
+      ]
+    }
+  ]
+}

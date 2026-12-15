@@ -129,13 +129,24 @@ class TestNoFusionSignalEquivalence:
         这条锁的是「留出 W_PRIOR 余量」的实现方式：必须整体等比缩放，
         而不是逐个拍脑袋调权重（后者会让无共识场景的排序悄悄变化）。
         """
-        import inspect
-        import search
-        src = inspect.getsource(search.local_five_dim_rerank)
-        assert "_BASE = 1.0 - W_PRIOR" in src, "前五维未按 (1 - W_PRIOR) 等比缩放"
-        # 通用域原权重比例 30:30:20:15:5 必须保持
-        for token in ("0.30 * _BASE", "0.20 * _BASE", "0.15 * _BASE", "0.05 * _BASE"):
-            assert token in src, f"权重 {token} 缺失，等比性被破坏"
+        import _argo_rank_bridge  # noqa: F401
+        from argo_rank.rank.profiles import PROFILE_GENERAL, RANK_PROFILES
+
+        base = 1.0 - PROFILE_GENERAL.prior_weight
+        scaled = PROFILE_GENERAL.scaled_weights()
+        expected = {
+            "relevance": round(0.30 * base, 6),
+            "authority": round(0.30 * base, 6),
+            "freshness": round(0.20 * base, 6),
+            "completeness": round(0.15 * base, 6),
+            "novelty": round(0.05 * base, 6),
+        }
+        assert scaled == expected, f"通用域等比缩放破坏：{scaled} != {expected}"
+        for name, prof in RANK_PROFILES.items():
+            assert abs(sum(prof.weights.values()) - 1.0) < 1e-6, f"{name} 原始权重和不为 1"
+            assert abs(sum(prof.scaled_weights().values()) - (1.0 - prof.prior_weight)) < 1e-5, (
+                f"{name} 等比缩放后权重和偏离 (1 - prior_weight)"
+            )
 
 
 class TestRrfMergeKeyUniqueness:
