@@ -427,6 +427,23 @@ def _load_parse_maps() -> dict:
     except Exception as _e:
         _get_logger().warning("parse_maps.yaml 加载失败（本次按空映射继续，请检查文件）：%s", _e)
         return {}
+def _html_has_many_links(html: str, threshold: int = 20) -> bool:
+    """判断大页面是否含足够多 <a> 链接（优先 selectolax，缺失回退 BeautifulSoup）。"""
+    try:
+        from selectolax.lexbor import LexborHTMLParser
+        return len(LexborHTMLParser(html).css("a")) > threshold
+    except ImportError:
+        pass
+    except Exception:
+        pass
+    try:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "html.parser")
+        return len(soup.find_all("a")) > threshold
+    except Exception:
+        return False
+
+
 def _detect_anti_bot(html: str) -> bool:
     if not html: return True
     if len(html.strip()) < 500: return True
@@ -440,14 +457,88 @@ def _detect_anti_bot(html: str) -> bool:
         "select all squares containing a duck",  # 同上，点选验证题干
     ):
         if marker in lowered: return True
-    if len(html) > 50000:
+    if len(html) > 50000 and _html_has_many_links(html, 20):
+        return False
+    return False
+
+
+def _parse_html_serp_selectolax(
+    html: str,
+    *,
+    resolved_url: str,
+    engine_name: str,
+    container_sel: str,
+    title_sel: str | None,
+    url_sel: str | None,
+    snippet_sel: str | None,
+    url_attr: str,
+    default_score: float,
+    n: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """用 selectolax (Lexbor) 解析 SERP HTML，返回 (results, is_wiki_fallback)。"""
+    from selectolax.lexbor import LexborHTMLParser
+    from urllib.parse import urljoin
+
+    tree = LexborHTMLParser(html)
+    raw_containers = tree.css(container_sel)
+    if "," in container_sel and len(raw_containers) > 1:
+        seen_ids: set[int] = set()
+        containers = []
+        for node in raw_containers:
+            mid = node.mem_id
+            if mid not in seen_ids:
+                seen_ids.add(mid)
+                containers.append(node)
+    else:
+        containers = raw_containers
+    if not containers:
         try:
-            from bs4 import BeautifulSoup
-            soup = BeautifulSoup(html, "html.parser")
-            if len(soup.find_all("a")) > 20: return False
+            heading = tree.css_first("h1#firstHeading") or tree.css_first("h1")
+            title = heading.text(deep=True, separator="", strip=False).strip()[:200] if heading else ""
+            if not title:
+                t_node = tree.css_first("title")
+                if t_node:
+                    title = t_node.text(deep=True, separator="", strip=False).split(" - ")[0].strip()[:200]
+            if title:
+                snippet = ""
+                for p in tree.css("div.mw-parser-output p")[:5]:
+                    t = p.text(deep=True, separator="", strip=False).strip()
+                    if t:
+                        snippet = t[:300]
+                        break
+                canonical = tree.css_first('link[rel="canonical"]')
+                href = (canonical.attributes.get("href") or "") if canonical else ""
+                page_url = href if href else resolved_url
+                return (
+                    [{"title": title, "url": page_url, "snippet": snippet, "score": default_score, "source": engine_name}],
+                    True,
+                )
         except Exception:
             pass
-    return False
+        return [], False
+
+    results: list[dict[str, Any]] = []
+    for idx, item in enumerate(containers[:n * 2]):
+        try:
+            title_el = item.css_first(title_sel) if title_sel else None
+            url_el = item.css_first(url_sel) if url_sel else None
+            snippet_el = item.css_first(snippet_sel) if snippet_sel else None
+            title = title_el.text(deep=True, separator="", strip=False).strip()[:200] if title_el else ""
+            url = ""
+            if url_el is not None and url_attr in url_el.attributes:
+                url = url_el.attributes.get(url_attr) or ""
+            elif url_attr in item.attributes:
+                url = item.attributes.get(url_attr) or ""
+            snippet = snippet_el.text(deep=True, separator="", strip=False).strip()[:300] if snippet_el else ""
+            if not title and not url:
+                continue
+            if url and url.startswith("/"):
+                url = urljoin(resolved_url, url)
+            score = max(default_score - idx * 0.05, 0.1)
+            results.append({"title": title, "url": url, "snippet": snippet, "score": round(score, 3), "source": engine_name})
+        except Exception:
+            continue
+    return results, False
 SERP_GUARD_ENGINES = serp_kill_log.SERP_GUARD_ENGINES
 def _serp_guard_apply(engine_name: str, query: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]: return serp_kill_log.serp_guard_apply(engine_name, query, results)
 def _build_html_engine(spec: dict[str, Any]) -> Any:
@@ -506,57 +597,79 @@ def _build_html_engine(spec: dict[str, Any]) -> Any:
         maps = _get_parse_maps(); html_maps = maps.get("html", {}); mapping = html_maps.get(engine_name, html_maps.get("default", {})); container_sel = mapping.get("container")
         title_sel = mapping.get("title", "h2 a, h3 a"); url_sel = mapping.get("url", "a"); snippet_sel = mapping.get("snippet"); url_attr = mapping.get("url_attr", "href"); default_score = mapping.get("score", 0.7)
         if not container_sel: return []
+        results: list[dict[str, Any]] | None = None
         try:
-            from bs4 import BeautifulSoup
-            soup = BeautifulSoup(html, "html.parser"); containers = soup.select(container_sel)
+            sx_results, is_wiki_fallback = _parse_html_serp_selectolax(
+                html,
+                resolved_url=resolved_url,
+                engine_name=engine_name,
+                container_sel=container_sel,
+                title_sel=title_sel,
+                url_sel=url_sel,
+                snippet_sel=snippet_sel,
+                url_attr=url_attr,
+                default_score=default_score,
+                n=n,
+            )
+            if is_wiki_fallback:
+                return _serp_guard_apply(engine_name, query, sx_results)
+            results = sx_results
+        except ImportError:
+            results = None
         except Exception:
-            return []
-        from bs4 import Comment, NavigableString
-        def _el_text(el) -> str:
-            if el is None: return ""
-            if isinstance(el, str): return el
-            parts = []; stack = list(el.contents)
-            while stack:
-                node = stack.pop(0)
-                if isinstance(node, NavigableString):
-                    if not isinstance(node, Comment): parts.append(str(node))
-                elif hasattr(node, "contents"): stack = node.contents + stack
-            return "".join(parts)
-        if not containers:
+            results = None
+        if results is None:
             try:
-                heading = (soup.select_one("h1#firstHeading") or soup.select_one("h1"))
-                title = ""
-                if heading: title = _el_text(heading).strip()[:200]
-                if not title and soup.title: title = soup.title.get_text().split(" - ")[0].strip()[:200]
-                if title:
-                    snippet = ""
-                    for p in soup.select("div.mw-parser-output p")[:5]:
-                        t = _el_text(p).strip()
-                        if t:
-                            snippet = t[:300]
-                            break
-                    canonical = soup.find("link", rel="canonical"); page_url = canonical["href"] if canonical and canonical.get("href") else resolved_url
-                    results = [{"title": title, "url": page_url, "snippet": snippet, "score": default_score, "source": engine_name}]
-                    return _serp_guard_apply(engine_name, query, results)
+                from bs4 import BeautifulSoup
+                soup = BeautifulSoup(html, "html.parser"); containers = soup.select(container_sel)
             except Exception:
-                pass
-        results = []
-        for idx, item in enumerate(containers[:n * 2]):
-            try:
-                title_el = item.select_one(title_sel) if title_sel else None; url_el = item.select_one(url_sel) if url_sel else None; snippet_el = item.select_one(snippet_sel) if snippet_sel else None
-                title = _el_text(title_el).strip()[:200] if title_el else ""
-                url = ""
-                if url_el and url_el.has_attr(url_attr): url = url_el[url_attr]
-                elif item.has_attr(url_attr): url = item[url_attr]
-                snippet = _el_text(snippet_el).strip()[:300] if snippet_el else ""
-                if not title and not url: continue
-                if url and url.startswith("/"):
-                    from urllib.parse import urljoin
-                    url = urljoin(resolved_url, url)
-                score = max(default_score - idx * 0.05, 0.1)
-                results.append({"title": title, "url": url, "snippet": snippet, "score": round(score, 3), "source": engine_name})
-            except Exception:
-                continue
+                return []
+            from bs4 import Comment, NavigableString
+            def _el_text(el) -> str:
+                if el is None: return ""
+                if isinstance(el, str): return el
+                parts = []; stack = list(el.contents)
+                while stack:
+                    node = stack.pop(0)
+                    if isinstance(node, NavigableString):
+                        if not isinstance(node, Comment): parts.append(str(node))
+                    elif hasattr(node, "contents"): stack = node.contents + stack
+                return "".join(parts)
+            if not containers:
+                try:
+                    heading = (soup.select_one("h1#firstHeading") or soup.select_one("h1"))
+                    title = ""
+                    if heading: title = _el_text(heading).strip()[:200]
+                    if not title and soup.title: title = soup.title.get_text().split(" - ")[0].strip()[:200]
+                    if title:
+                        snippet = ""
+                        for p in soup.select("div.mw-parser-output p")[:5]:
+                            t = _el_text(p).strip()
+                            if t:
+                                snippet = t[:300]
+                                break
+                        canonical = soup.find("link", rel="canonical"); page_url = canonical["href"] if canonical and canonical.get("href") else resolved_url
+                        results = [{"title": title, "url": page_url, "snippet": snippet, "score": default_score, "source": engine_name}]
+                        return _serp_guard_apply(engine_name, query, results)
+                except Exception:
+                    pass
+            results = []
+            for idx, item in enumerate(containers[:n * 2]):
+                try:
+                    title_el = item.select_one(title_sel) if title_sel else None; url_el = item.select_one(url_sel) if url_sel else None; snippet_el = item.select_one(snippet_sel) if snippet_sel else None
+                    title = _el_text(title_el).strip()[:200] if title_el else ""
+                    url = ""
+                    if url_el and url_el.has_attr(url_attr): url = url_el[url_attr]
+                    elif item.has_attr(url_attr): url = item[url_attr]
+                    snippet = _el_text(snippet_el).strip()[:300] if snippet_el else ""
+                    if not title and not url: continue
+                    if url and url.startswith("/"):
+                        from urllib.parse import urljoin
+                        url = urljoin(resolved_url, url)
+                    score = max(default_score - idx * 0.05, 0.1)
+                    results.append({"title": title, "url": url, "snippet": snippet, "score": round(score, 3), "source": engine_name})
+                except Exception:
+                    continue
         if _resolve_redir and results:
             from jump_resolver import is_jump_url, resolve_jump_url
             try:

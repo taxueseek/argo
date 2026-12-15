@@ -117,6 +117,7 @@ tests/test_routing_snapshot.py
 tests/test_runtime_selection_gate.py
 tests/test_sag2_enhancements.py
 tests/test_schema_drift_diagnosis.py
+tests/test_selectolax_html_parser.py
 tests/test_semantic_evidence_jev.py
 tests/test_silent_catch_gate.py
 tests/test_skill_registry_contract.py

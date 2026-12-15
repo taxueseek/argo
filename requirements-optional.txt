@@ -25,3 +25,4 @@ pdfplumber
 pypdfium2
 rapidocr
 rapidfuzz>=3.0.0
+selectolax>=0.3.20

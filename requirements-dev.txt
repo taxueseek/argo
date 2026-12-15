@@ -27,3 +27,4 @@ PyYAML==6.0.3
 curl_cffi
 beautifulsoup4
 lxml
+selectolax
