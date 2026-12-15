@@ -240,12 +240,18 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     elif merged and len(merged) > 1:
         merged, reranker_status = rerank_results(query, merged, top_n=len(merged))
         if reranker_status == engine_states.RERANK_OK: rank_method = "bocha"
-    if local_rerank_on and domain != "hot_trending" and merged and len(merged) > 1 and \
-            reranker_status in _RERANK_DEGRADED_STATUSES:
+    _rank_v2_on = env_flag("ARGO_RANK_V2", default=True)
+    if local_rerank_on and domain != "hot_trending" and merged and len(merged) > 1 and (
+            reranker_status in _RERANK_DEGRADED_STATUSES
+            or (_rank_v2_on and reranker_status == engine_states.RERANK_OK)):
         try:
-            merged = local_five_dim_rerank(query, merged, domain=domain, top_n=max_results); rank_method = "local_five_dim"
+            merged = local_five_dim_rerank(query, merged, domain=domain, top_n=max_results)
+            rank_method = "bocha_five_dim" if reranker_status == engine_states.RERANK_OK else "local_five_dim"
         except Exception as e:
             _log(f"本地五维 rerank 跳过: {type(e).__name__}")
+    for _r in merged:
+        if isinstance(_r, dict):
+            _r.pop("_semantic_score", None)
     _syndication_folded = 0
     if merged and len(merged) >= 3 and mode != "fast" and depth != "fast" and domain != "hot_trending" and \
             env_flag("ARGO_RANK_V2", default=True) and env_flag("ARGO_SYNDICATION_FOLD", default=True):

@@ -325,3 +325,77 @@ def test_fold_syndicated_results_reduces_duplicates_and_preserves_provenance() -
     assert kept[0]["syndicated_count"] == 3
     assert kept[0]["also_seen_on"] == ["p2.example", "p3.example"]
     assert kept[1]["url"] == "https://ind.example/d"
+
+
+def test_calibrate_semantic_scores_handles_probabilities_logits_and_nones() -> None:
+    from argo_rank.rank import calibrate_semantic_scores
+
+    # All-low probability batch must not inflate top item to 1.0
+    low_batch = calibrate_semantic_scores([0.05, 0.15, None, float("nan")])
+    assert low_batch[2] is None and low_batch[3] is None
+    assert 0.0 <= low_batch[0] < low_batch[1] < 0.70
+
+    # Unbounded cross-encoder logits are sigmoid-mapped and order-preserving
+    logits = calibrate_semantic_scores([-4.0, 0.0, 4.0])
+    assert 0.0 <= logits[0] < logits[1] < logits[2] <= 1.0
+    assert logits[2] > 0.90
+
+    # Zero-variance batch preserves raw clamped value
+    assert calibrate_semantic_scores([0.42, 0.42]) == [0.42, 0.42]
+
+
+def test_five_dim_semantic_slot_boosts_semantic_match_and_explains() -> None:
+    items = [
+        {
+            "url": "https://a.example/lex",
+            "title": "Lexical overlap only",
+            "snippet": "Repeats keywords superficially without answering the question.",
+            "relevance": 0.85,
+            "authority": 0.75,
+            "freshness": 0.80,
+            "completeness": 0.80,
+            "semantic_score": 0.15,
+        },
+        {
+            "url": "https://b.example/sem",
+            "title": "Conceptual direct answer",
+            "snippet": "Explains the exact mechanism using domain synonyms.",
+            "relevance": 0.55,
+            "authority": 0.75,
+            "freshness": 0.80,
+            "completeness": 0.80,
+            "semantic_score": 0.94,
+        },
+    ]
+    ranked = five_dim_greedy_rerank(items, top_n=2, explain=True)
+    assert ranked[0]["url"] == "https://b.example/sem"
+    assert ranked[0]["rerank_dims"]["semantic"] > ranked[1]["rerank_dims"]["semantic"]
+    assert ranked[0]["rank_explain"]["lexical_relevance"] == 0.55
+    assert ranked[0]["rank_explain"]["semantic_calibrated"] > 0.90
+
+    # Absence of semantic_score preserves exact lexical ranking without semantic field
+    no_sem = [{k: v for k, v in it.items() if k != "semantic_score"} for it in items]
+    ranked_lex = five_dim_greedy_rerank(no_sem, top_n=2, explain=True)
+    assert ranked_lex[0]["url"] == "https://a.example/lex"
+    assert "semantic" not in ranked_lex[0]["rerank_dims"]
+    assert "semantic_calibrated" not in ranked_lex[0]["rank_explain"]
+
+
+def test_benchmark_ci_gate_passes_on_60_mece_suite() -> None:
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    bench_path = Path(__file__).resolve().parent.parent / "benchmarks" / "run_benchmarks.py"
+    spec = importlib.util.spec_from_file_location("argo_rank_bench", bench_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    data = json.loads(mod.DATASET_PATH.read_text(encoding="utf-8"))
+    report = {
+        "benchmarks": {
+            "end_to_end_ranking": mod.bench_end_to_end(data["end_to_end_ranking"]),
+        }
+    }
+    assert mod.check_gates(report) == []

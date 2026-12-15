@@ -15,6 +15,7 @@ from .caliber import (
     merge_within_caliber,
 )
 from .five_dim import (
+    calibrate_semantic_scores,
     consensus_prior,
     detect_syndication_clusters,
     five_dim_greedy_rerank,
@@ -68,6 +69,7 @@ __all__ = [
     "merge_by_caliber",
     "merge_cross_caliber_duplicates",
     "merge_within_caliber",
+    "calibrate_semantic_scores",
     "consensus_prior",
     "detect_syndication_clusters",
     "five_dim_greedy_rerank",

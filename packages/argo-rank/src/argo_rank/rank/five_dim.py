@@ -12,6 +12,7 @@ from .caliber import caliber_of
 from .profiles import RankProfile
 
 __all__ = [
+    "calibrate_semantic_scores",
     "consensus_prior",
     "detect_syndication_clusters",
     "fold_syndicated_results",
@@ -127,6 +128,61 @@ def fold_syndicated_results(
     return kept, folded
 
 
+def calibrate_semantic_scores(
+    scores: Sequence[float | None],
+) -> list[float | None]:
+    """Calibrate heterogeneous external semantic reranker scores into [0, 1].
+
+    Supports both probability-like [0, 1] scores (e.g. gte-rerank) and unbounded logits
+    (mapped via logistic sigmoid). Blends absolute confidence (0.5) with in-batch min-max
+    contrast (0.5) so all-irrelevant batches are not inflated to 1.0 while relevant gaps remain sharp.
+    """
+    raw: list[float | None] = []
+    valid_vals: list[float] = []
+    out_of_unit = False
+    for s in scores:
+        if s is None:
+            raw.append(None)
+            continue
+        try:
+            v = float(s)
+        except (TypeError, ValueError):
+            raw.append(None)
+            continue
+        if not math.isfinite(v):
+            raw.append(None)
+            continue
+        if v < 0.0 or v > 1.0:
+            out_of_unit = True
+        raw.append(v)
+        valid_vals.append(v)
+    if not valid_vals:
+        return [None] * len(scores)
+
+    mapped: list[float | None] = []
+    mapped_valid: list[float] = []
+    for v in raw:
+        if v is None:
+            mapped.append(None)
+            continue
+        if out_of_unit:
+            clamped = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, v))))
+        else:
+            clamped = max(0.0, min(1.0, v))
+        mapped.append(clamped)
+        mapped_valid.append(clamped)
+
+    lo = min(mapped_valid)
+    hi = max(mapped_valid)
+    span = hi - lo
+    if len(mapped_valid) < 2 or span <= 1e-6:
+        return [round(v, 6) if v is not None else None for v in mapped]
+    return [
+        round(0.5 * v + 0.5 * ((v - lo) / span), 6) if v is not None else None
+        for v in mapped
+    ]
+
+
 def consensus_prior(
     results: Sequence[Mapping[str, Any]],
     *,
@@ -161,12 +217,14 @@ def five_dim_greedy_rerank(
     profile: RankProfile | None = None,
     syndication_aware: bool = True,
     precomputed_clusters: Mapping[int, tuple[int, int]] | None = None,
+    semantic_blend: float = 0.65,
     explain: bool = False,
 ) -> list[dict[str, Any]]:
     """Greedy MMR five-dimensional rerank with upper-bound pruning, syndication folding, and explain trace.
 
     Each item dict is expected to carry numeric scores for `relevance`, `authority`,
     `freshness`, `completeness`, optional `prior` (defaults to 0.0), optional
+    `semantic_score` (calibrated and blended into relevance when present), optional
     `upstream_boost` (defaults to 0.0), optional `penalty_factor` (defaults to 1.0),
     optional `penalty_details` (mapping of penalty name -> factor), `title`, and `snippet`.
     Returns shallow copies with `score`, `rerank_dims`, and (when explain=True) `rank_explain`.
@@ -195,10 +253,15 @@ def five_dim_greedy_rerank(
     else:
         clusters = {}
     has_clusters = bool(clusters)
+    raw_sem = [r.get("semantic_score") for r in items]
+    sem_scores = calibrate_semantic_scores(raw_sem) if any(s is not None for s in raw_sem) else None
+    blend = max(0.0, min(1.0, float(semantic_blend)))
 
     pool: list[dict[str, Any]] = []
     for idx, r in enumerate(items):
-        rel = float(r.get("relevance", 0.0))
+        lex_rel = float(r.get("relevance", 0.0))
+        sem_val = sem_scores[idx] if sem_scores is not None else None
+        rel = round((1.0 - blend) * lex_rel + blend * sem_val, 6) if sem_val is not None else lex_rel
         auth = float(r.get("authority", 0.5))
         fresh = float(r.get("freshness", 0.5))
         comp = float(r.get("completeness", 0.5))
@@ -218,6 +281,8 @@ def five_dim_greedy_rerank(
         pool.append({
             "r": r,
             "relevance": rel,
+            "lexical_relevance": lex_rel,
+            "semantic": sem_val,
             "authority": auth,
             "freshness": fresh,
             "completeness": comp,
@@ -295,6 +360,8 @@ def five_dim_greedy_rerank(
             "novelty": round(best_novelty, 4),
             "prior": round(chosen["prior"], 4),
         }
+        if chosen["semantic"] is not None:
+            dims["semantic"] = round(chosen["semantic"], 4)
         if isinstance(chosen["penalty_details"], Mapping):
             for pk, pv in chosen["penalty_details"].items():
                 dims[pk] = pv
@@ -302,7 +369,7 @@ def five_dim_greedy_rerank(
             dims["syndication_repeat"] = _SYNDICATION_REPEAT_FACTOR
         out_item["rerank_dims"] = dims
         if explain:
-            out_item["rank_explain"] = {
+            explain_obj: dict[str, Any] = {
                 "profile": profile.name if profile is not None else "custom",
                 "static4": round(chosen["_static4"], 4),
                 "novelty_contrib": round(w_nov * best_novelty, 4),
@@ -313,6 +380,10 @@ def five_dim_greedy_rerank(
                 "syndication_repeat": best_synd_repeat,
                 "penalty_factor": round(chosen["penalty"], 4),
             }
+            if chosen["semantic"] is not None:
+                explain_obj["lexical_relevance"] = round(chosen["lexical_relevance"], 4)
+                explain_obj["semantic_calibrated"] = round(chosen["semantic"], 4)
+            out_item["rank_explain"] = explain_obj
         selected_toks.append((chosen["toks"], chosen["label"]))
         if chosen["cluster_id"] is not None:
             selected_clusters.add(chosen["cluster_id"])

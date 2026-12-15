@@ -237,7 +237,7 @@ def rerank_results(query: str, results: list[dict[str, Any]], top_n: int = 10, t
             scored = []
             for rr in rerank_results_list:
                 idx = rr.get("index", -1); score = rr.get("relevance_score", 0)
-                if 0 <= idx < len(results): item = dict(results[idx]); orig_score = item.get("score", 0) or 0; item["score"] = round(score * 0.7 + orig_score * 0.3, 4); scored.append(item)
+                if 0 <= idx < len(results): item = dict(results[idx]); orig_score = item.get("score", 0) or 0; item["score"] = round(score * 0.7 + orig_score * 0.3, 4); item["_semantic_score"] = round(float(score), 6); scored.append(item)
             if scored:
                 scored.sort(key=lambda x: x.get("score", 0), reverse=True)
                 return scored[:top_n], engine_states.RERANK_OK
@@ -368,6 +368,9 @@ def local_five_dim_rerank(
         entry["prior"] = priors[idx]
         entry["upstream_boost"] = _upstream_score_boost(r)
         entry["penalty_factor"] = penalty_factor
+        sem_raw = r.get("_semantic_score", r.get("semantic_score"))
+        if sem_raw is not None:
+            entry["semantic_score"] = sem_raw
         if penalty_details:
             entry["penalty_details"] = penalty_details
         prepared.append(entry)
@@ -382,7 +385,7 @@ def local_five_dim_rerank(
         explain=explain,
     )
     for item in ranked:
-        for k in ("relevance", "prior", "upstream_boost", "penalty_factor"):
+        for k in ("relevance", "prior", "upstream_boost", "penalty_factor", "semantic_score", "_semantic_score"):
             item.pop(k, None)
     return ranked
 def _apply_consensus_and_sort(merged: list[dict[str, Any]], max_results: int) -> list[dict[str, Any]]:

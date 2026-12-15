@@ -1,41 +1,131 @@
 {
-  "description": "Standalone sanitized offline benchmark dataset for argo-rank algorithms.",
-  "version": "0.1.0",
+  "description": "Standalone sanitized offline benchmark dataset for argo-rank algorithms (5 sub-operator suites + 60 MECE end-to-end ranking cases).",
+  "version": "0.2.0",
   "loop_rerank": [
     {
       "id": "tech_sqlite_wal",
       "query": "sqlite wal concurrency",
       "docs": [
-        ["SQLite WAL mode overview", "Write-Ahead Logging enables concurrent readers and checkpointing.", 0.90, true],
-        ["SQLite WAL checkpoint tuning", "WAL checkpointing with readers and pragma wal_autocheckpoint.", 0.86, true],
-        ["SQLite WAL concurrent readers", "Readers do not block writers under WAL checkpointing.", 0.82, true],
-        ["Lock contention guide", "Adjusting wal_autocheckpoint and checkpointing cadence prevents writer stalls.", 0.32, true],
-        ["Syslog rotation note", "Application logging framework rotation and syslog output.", 0.35, false],
-        ["JSON logger guide", "Structured logging rotation and syslog alerts.", 0.33, false]
+        [
+          "SQLite WAL mode overview",
+          "Write-Ahead Logging enables concurrent readers and checkpointing.",
+          0.9,
+          true
+        ],
+        [
+          "SQLite WAL checkpoint tuning",
+          "WAL checkpointing with readers and pragma wal_autocheckpoint.",
+          0.86,
+          true
+        ],
+        [
+          "SQLite WAL concurrent readers",
+          "Readers do not block writers under WAL checkpointing.",
+          0.82,
+          true
+        ],
+        [
+          "Lock contention guide",
+          "Adjusting wal_autocheckpoint and checkpointing cadence prevents writer stalls.",
+          0.32,
+          true
+        ],
+        [
+          "Syslog rotation note",
+          "Application logging framework rotation and syslog output.",
+          0.35,
+          false
+        ],
+        [
+          "JSON logger guide",
+          "Structured logging rotation and syslog alerts.",
+          0.33,
+          false
+        ]
       ]
     },
     {
       "id": "zh_quant_factor",
       "query": "A股 动量因子 拥挤度",
       "docs": [
-        ["A股动量因子拥挤度测算", "通过换手率分位数与估值离散度刻画动量因子拥挤度。", 0.88, true],
-        ["动量策略回撤预警", "换手率分位数处于历史高位时动量因子易出现拥挤踩踏。", 0.84, true],
-        ["因子拥挤度指标对比", "估值离散度与换手率分位数联合预警显著降低回撤。", 0.80, true],
-        ["量化风控实务", "利用估值离散度与换手率分位数控制行业轮动仓位。", 0.28, true],
-        ["散户开户指南", "手机证券开户流程与佣金费率对比说明。", 0.31, false],
-        ["期货交割日历", "商品期货合约交割月份与保证金调整通知。", 0.30, false]
+        [
+          "A股动量因子拥挤度测算",
+          "通过换手率分位数与估值离散度刻画动量因子拥挤度。",
+          0.88,
+          true
+        ],
+        [
+          "动量策略回撤预警",
+          "换手率分位数处于历史高位时动量因子易出现拥挤踩踏。",
+          0.84,
+          true
+        ],
+        [
+          "因子拥挤度指标对比",
+          "估值离散度与换手率分位数联合预警显著降低回撤。",
+          0.8,
+          true
+        ],
+        [
+          "量化风控实务",
+          "利用估值离散度与换手率分位数控制行业轮动仓位。",
+          0.28,
+          true
+        ],
+        [
+          "散户开户指南",
+          "手机证券开户流程与佣金费率对比说明。",
+          0.31,
+          false
+        ],
+        [
+          "期货交割日历",
+          "商品期货合约交割月份与保证金调整通知。",
+          0.3,
+          false
+        ]
       ]
     },
     {
       "id": "en_rag_eval",
       "query": "rag faithfulness hallucination",
       "docs": [
-        ["Measuring RAG faithfulness", "Sentence-level entailment checks catch unsupported numerical claims.", 0.91, true],
-        ["Hallucination audit in RAG", "Citation grounding and entailment verification reduce fabrication.", 0.85, true],
-        ["Faithfulness benchmarks", "Entailment scoring against retrieved excerpts detects subtle drift.", 0.81, true],
-        ["Excerpt verification pipeline", "Deterministic citation grounding and entailment checks block fabricated stats.", 0.29, true],
-        ["CSS grid layout", "Responsive flexbox and grid templates for marketing pages.", 0.32, false],
-        ["Docker image cache", "Multi-stage container builds with layer caching.", 0.30, false]
+        [
+          "Measuring RAG faithfulness",
+          "Sentence-level entailment checks catch unsupported numerical claims.",
+          0.91,
+          true
+        ],
+        [
+          "Hallucination audit in RAG",
+          "Citation grounding and entailment verification reduce fabrication.",
+          0.85,
+          true
+        ],
+        [
+          "Faithfulness benchmarks",
+          "Entailment scoring against retrieved excerpts detects subtle drift.",
+          0.81,
+          true
+        ],
+        [
+          "Excerpt verification pipeline",
+          "Deterministic citation grounding and entailment checks block fabricated stats.",
+          0.29,
+          true
+        ],
+        [
+          "CSS grid layout",
+          "Responsive flexbox and grid templates for marketing pages.",
+          0.32,
+          false
+        ],
+        [
+          "Docker image cache",
+          "Multi-stage container builds with layer caching.",
+          0.3,
+          false
+        ]
       ]
     }
   ],
@@ -44,17 +134,45 @@
       "id": "mixed_academic_social_general",
       "lists": [
         [
-          {"url": "https://arxiv.org/abs/2601.0001", "title": "Submodular RRF Paper", "_engine": "arxiv"},
-          {"url": "https://arxiv.org/abs/2601.0002", "title": "Contrastive Reranking", "_engine": "arxiv"}
+          {
+            "url": "https://arxiv.org/abs/2601.0001",
+            "title": "Submodular RRF Paper",
+            "_engine": "arxiv"
+          },
+          {
+            "url": "https://arxiv.org/abs/2601.0002",
+            "title": "Contrastive Reranking",
+            "_engine": "arxiv"
+          }
         ],
         [
-          {"url": "https://x.com/u1/status/1", "title": "Hot take thread", "_engine": "twitter"},
-          {"url": "https://arxiv.org/abs/2601.0001?utm_source=twitter", "title": "Submodular RRF Paper (shared)", "_engine": "twitter"}
+          {
+            "url": "https://x.com/u1/status/1",
+            "title": "Hot take thread",
+            "_engine": "twitter"
+          },
+          {
+            "url": "https://arxiv.org/abs/2601.0001?utm_source=twitter",
+            "title": "Submodular RRF Paper (shared)",
+            "_engine": "twitter"
+          }
         ],
         [
-          {"url": "https://mirror1.example/copy", "title": "Syndicated blog", "_engine": "bing"},
-          {"url": "https://mirror1.example/copy?ref=ddg", "title": "Syndicated blog", "_engine": "ddg"},
-          {"url": "https://mirror1.example/copy?from=brave", "title": "Syndicated blog", "_engine": "brave"}
+          {
+            "url": "https://mirror1.example/copy",
+            "title": "Syndicated blog",
+            "_engine": "bing"
+          },
+          {
+            "url": "https://mirror1.example/copy?ref=ddg",
+            "title": "Syndicated blog",
+            "_engine": "ddg"
+          },
+          {
+            "url": "https://mirror1.example/copy?from=brave",
+            "title": "Syndicated blog",
+            "_engine": "brave"
+          }
         ]
       ],
       "expected_top_caliber": "academic",
@@ -122,11 +240,66 @@
       "id": "family_diversity_and_latency",
       "seed": "web_fast",
       "views": [
-        {"engine": "web_fast", "family": "web_api", "coverage": ["web", "en"], "prior": 0.82, "score": 0.85, "samples": 30, "p75_ms": 450},
-        {"engine": "web_clone", "family": "web_api", "coverage": ["web", "en"], "prior": 0.81, "score": 0.84, "samples": 30, "p75_ms": 480},
-        {"engine": "acad_fast", "family": "academic", "coverage": ["paper", "en"], "prior": 0.78, "score": 0.81, "samples": 25, "p75_ms": 550},
-        {"engine": "code_fast", "family": "code", "coverage": ["code", "en"], "prior": 0.77, "score": 0.80, "samples": 20, "p75_ms": 520},
-        {"engine": "web_slow", "family": "web_api", "coverage": ["web", "en"], "prior": 0.80, "score": 0.82, "samples": 20, "p75_ms": 6500}
+        {
+          "engine": "web_fast",
+          "family": "web_api",
+          "coverage": [
+            "web",
+            "en"
+          ],
+          "prior": 0.82,
+          "score": 0.85,
+          "samples": 30,
+          "p75_ms": 450
+        },
+        {
+          "engine": "web_clone",
+          "family": "web_api",
+          "coverage": [
+            "web",
+            "en"
+          ],
+          "prior": 0.81,
+          "score": 0.84,
+          "samples": 30,
+          "p75_ms": 480
+        },
+        {
+          "engine": "acad_fast",
+          "family": "academic",
+          "coverage": [
+            "paper",
+            "en"
+          ],
+          "prior": 0.78,
+          "score": 0.81,
+          "samples": 25,
+          "p75_ms": 550
+        },
+        {
+          "engine": "code_fast",
+          "family": "code",
+          "coverage": [
+            "code",
+            "en"
+          ],
+          "prior": 0.77,
+          "score": 0.8,
+          "samples": 20,
+          "p75_ms": 520
+        },
+        {
+          "engine": "web_slow",
+          "family": "web_api",
+          "coverage": [
+            "web",
+            "en"
+          ],
+          "prior": 0.8,
+          "score": 0.82,
+          "samples": 20,
+          "p75_ms": 6500
+        }
       ]
     }
   ],
@@ -136,8 +309,16 @@
       "query": "Project Helios indexing",
       "expected_bridge": "KestrelDB",
       "seeds": [
-        {"path": "arch.md", "score": 4.5, "text": "Project Helios relies on KestrelDB for low-latency indexing. KestrelDB shards inverted lists across NVMe."},
-        {"path": "ops.md", "score": 2.0, "text": "Deployment checklist for staging environment and monitoring dashboards."}
+        {
+          "path": "arch.md",
+          "score": 4.5,
+          "text": "Project Helios relies on KestrelDB for low-latency indexing. KestrelDB shards inverted lists across NVMe."
+        },
+        {
+          "path": "ops.md",
+          "score": 2.0,
+          "text": "Deployment checklist for staging environment and monitoring dashboards."
+        }
       ]
     },
     {
@@ -145,8 +326,4258 @@
       "query": "星辰汽车 电池供应商",
       "expected_bridge": "天枢能源",
       "seeds": [
-        {"path": "news1.md", "score": 4.0, "text": "星辰汽车新一代车型独家采用天枢能源高镍电芯，天枢能源二期工厂已量产。"},
-        {"path": "news2.md", "score": 1.8, "text": "季度汽车销量快报汇总了多家整车厂的交付目标。"}
+        {
+          "path": "news1.md",
+          "score": 4.0,
+          "text": "星辰汽车新一代车型独家采用天枢能源高镍电芯，天枢能源二期工厂已量产。"
+        },
+        {
+          "path": "news2.md",
+          "score": 1.8,
+          "text": "季度汽车销量快报汇总了多家整车厂的交付目标。"
+        }
+      ]
+    }
+  ],
+  "end_to_end_ranking": [
+    {
+      "id": "fn_01",
+      "category": "fresh_news",
+      "query": "美联储 最新 利率决议 降息",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_01/live",
+          "title": "美联储宣布维持基准利率不变并释放年内政策路径信号",
+          "snippet": "联邦公开市场委员会最新会议声明指出通胀回落放缓，点阵图显示年内降息幅度预期收窄，市场关注后续就业数据。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_01/analysis",
+          "title": "美联储利率决议深度解析：点阵图与通胀预期分歧",
+          "snippet": "多家宏观研究机构对比最新点阵图与前次会议预测，评估美债收益率曲线与美元指数的短期走势。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_01/old",
+          "title": "2023年美联储利率决议回顾与降息历史周期",
+          "snippet": "回顾2023年美联储加息尾声与历史上历次利率决议对股市的影响，整理历年会议纪要要点。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_01/def",
+          "title": "美联储职责与联邦基金利率名词解释 - 百科",
+          "snippet": "联邦储备系统是美国的中央银行体系，通过公开市场操作调节联邦基金利率与流动性。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_01/off",
+          "title": "原油期货收盘小幅上涨 市场关注产油国会议",
+          "snippet": "国际油价周四小幅收涨，交易员评估中东地缘风险与主要产油国季度产量配额变化。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_01/brief",
+          "title": "美联储宣布维持基准利率不变并释放年内政策路径信号 转发讨论",
+          "snippet": "联邦公开市场委员会最新会议声明指出通胀回落放缓，点阵图显示年内降息幅度预期收窄，市场关注后续就业数据。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_02",
+      "category": "fresh_news",
+      "query": "2026 央行 降准 最新 政策",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_02/live",
+          "title": "央行宣布下调金融机构存款准备金率0.5个百分点",
+          "snippet": "人民银行最新公告自下周一起实施全面降准0.5个百分点，预计向市场释放长期流动性约一万亿元支持实体经济。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_02/analysis",
+          "title": "央行降准落地：债市与银行净息差影响测算",
+          "snippet": "固收团队测算此次降准可降低银行负债成本约80亿元，有助缓解跨季资金面紧张并稳定信贷投放。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_02/old",
+          "title": "2022年央行降准政策时间表与回顾",
+          "snippet": "整理2022年全年存款准备金率调整记录与当时宏观经济背景，供历史对照查阅。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_02/def",
+          "title": "存款准备金率定义与货币乘数原理",
+          "snippet": "存款准备金率是指金融机构为保证客户提取存款和资金清算需要而准备的在中央银行的存款比例。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_02/off",
+          "title": "新能源汽车出口量同比保持增长",
+          "snippet": "海关总署月度数据显示前两季度新能源汽车海外交付量稳步提升，东南亚市场增速领先。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_02/brief",
+          "title": "央行宣布下调金融机构存款准备金率0.5个百分点 转发讨论",
+          "snippet": "人民银行最新公告自下周一起实施全面降准0.5个百分点，预计向市场释放长期流动性约一万亿元支持实体经济。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_03",
+      "category": "fresh_news",
+      "query": "英伟达 最新 季度 财报 营收",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_03/live",
+          "title": "英伟达发布最新季度财报：数据中心营收创历史新高",
+          "snippet": "英伟达公布最新财季业绩，总营收与数据中心业务同比大幅增长，新一代架构芯片出货指引超市场预期。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_03/analysis",
+          "title": "英伟达财报电话会纪要：毛利率与产能爬坡节奏",
+          "snippet": "管理层在最新业绩说明会上披露供应链封装产能进展，并回应云厂商资本开支可持续性问题。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_03/old",
+          "title": "2024年英伟达财报营收结构历史分析",
+          "snippet": "复盘2024财年英伟达游戏显卡与数据中心营收占比演变，梳理过去三年盈利增速变化。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_03/def",
+          "title": "英伟达公司简介与GPU发展史",
+          "snippet": "英伟达成立于1993年，主要设计图形处理器与并行计算平台，广泛应用于游戏与人工智能计算。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_03/off",
+          "title": "全球智能手机季度出货量排名公布",
+          "snippet": "市调机构报告显示本季度全球智能手机出货量温和复苏，折叠屏机型份额略有上升。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_03/brief",
+          "title": "英伟达发布最新季度财报：数据中心营收创历史新高 转发讨论",
+          "snippet": "英伟达公布最新财季业绩，总营收与数据中心业务同比大幅增长，新一代架构芯片出货指引超市场预期。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_04",
+      "category": "fresh_news",
+      "query": "OpenAI today release model update",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_04/live",
+          "title": "OpenAI releases latest reasoning model update today with faster latency",
+          "snippet": "Today OpenAI unveiled its newest model update featuring lower inference latency, expanded context window, and native tool calling benchmarks.",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_04/analysis",
+          "title": "Benchmarks and developer reactions to today OpenAI model release",
+          "snippet": "Independent evaluations test the new OpenAI release on coding, math, and structured extraction tasks hours after launch.",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_04/old",
+          "title": "OpenAI 2023 model release archive and pricing history",
+          "snippet": "Historical overview of OpenAI model releases from 2023 including deprecated completions endpoints and legacy token pricing.",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_04/def",
+          "title": "What is a large language model - glossary",
+          "snippet": "Large language models are neural networks trained on massive text corpora to predict and generate natural language.",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_04/off",
+          "title": "European football transfer window closes this week",
+          "snippet": "Clubs finalize last-minute loan deals ahead of the continental registration deadline.",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_04/brief",
+          "title": "OpenAI releases latest reaso 转发讨论",
+          "snippet": "Today OpenAI unveiled its newest model update featuring lowe",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_05",
+      "category": "fresh_news",
+      "query": "国内 成品油 最新 调价 窗口",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_05/live",
+          "title": "发改委发布最新国内成品油价格调整通知：汽柴油每吨下调",
+          "snippet": "国家发改委最新消息，根据近期国际市场油价变化情况，自今晚24时起国内汽、柴油价格每吨分别下调140元和135元。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_05/analysis",
+          "title": "本轮成品油调价落地：私家车加满一箱油少花约5.5元",
+          "snippet": "机构测算本次油价调整后全国92号汽油均价回落，物流企业燃油成本同步小幅下降。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_05/old",
+          "title": "2023年全年成品油调价历史记录汇总表",
+          "snippet": "收录2023年国内25轮成品油调价涨跌幅度明细与历史峰值对比。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_05/def",
+          "title": "成品油十个工作日调价机制说明",
+          "snippet": "我国成品油价格挂靠国际原油一揽子均价，每十个工作日为一个调价周期。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_05/off",
+          "title": "多地机场暑运客流量创阶段新高",
+          "snippet": "民航局统计显示暑期国内干线航班客座率维持高位，旅游航线加密。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_05/brief",
+          "title": "发改委发布最新国内成品油价格调整通知：汽柴油每吨下调 转发讨论",
+          "snippet": "国家发改委最新消息，根据近期国际市场油价变化情况，自今晚24时起国内汽、柴油价格每吨分别下调140元和135元。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_06",
+      "category": "fresh_news",
+      "query": "苹果 发布会 最新 iPhone 参数",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_06/live",
+          "title": "苹果秋季发布会最新揭晓：新款iPhone芯片与影像参数全览",
+          "snippet": "苹果今日正式发布新一代iPhone，搭载全新制程芯片、升级潜望长焦与更大容量电池，国行售价与发售日期同步公布。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_06/analysis",
+          "title": "新款iPhone上手实测：散热架构与续航表现对比",
+          "snippet": "科技媒体在发布会现场第一时间实测新机机身温控、屏幕峰值亮度与相机变焦画质提升。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_06/old",
+          "title": "2022年苹果发布会iPhone参数回顾",
+          "snippet": "回顾2022年发布的iPhone 14系列核心参数、灵动岛特性与当时首发售价。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_06/def",
+          "title": "iPhone产品线历代命名规则科普",
+          "snippet": "苹果自2007年推出初代iPhone以来，逐步形成标准版与Pro系列的双线布局。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_06/off",
+          "title": "固态电池实验室能量密度取得新进展",
+          "snippet": "材料研究团队在期刊发表硫化物电解质界面稳定化方案，距离量产仍需周期。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_06/brief",
+          "title": "苹果秋季发布会最新揭晓：新款iPhone芯片与影像参数全 转发讨论",
+          "snippet": "苹果今日正式发布新一代iPhone，搭载全新制程芯片、升级潜望长焦与更大容量电池，国行售价与发售日期同步公布。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_07",
+      "category": "fresh_news",
+      "query": "日本央行 最新 加息 决议 日元",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_07/live",
+          "title": "日本央行最新利率决议宣布加息25个基点 日元短线拉升",
+          "snippet": "日本央行货币政策会议决定将政策利率上调25个基点，声明称薪资与物价正向循环稳步确立，美元兑日元快速走低。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_07/analysis",
+          "title": "日本央行加息后的日元套利交易平仓风险评估",
+          "snippet": "外汇策略师分析此次加息对全球套息交易资金流向、日股出口板块及美债需求的传导机制。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_07/old",
+          "title": "2024年3月日本央行退出负利率历史回顾",
+          "snippet": "回顾2024年春季日本央行结束长达八年负利率政策的背景与市场反应。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_07/def",
+          "title": "日本央行货币政策委员会制度介绍",
+          "snippet": "日本银行作为日本中央银行，每年召开八次金融政策决定会议评估物价与景气度。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_07/off",
+          "title": "全球航运集装箱运价指数本周小幅回落",
+          "snippet": "欧线与美西航线现货运价连续两周回调，货代预计旺季补库接近尾声。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_07/brief",
+          "title": "日本央行最新利率决议宣布加息25个基点 日元短线拉升 转发讨论",
+          "snippet": "日本央行货币政策会议决定将政策利率上调25个基点，声明称薪资与物价正向循环稳步确立，美元兑日元快速走低。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_08",
+      "category": "fresh_news",
+      "query": "今日 黄金 价格 走势 实时",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_08/live",
+          "title": "今日国际现货黄金突破阶段新高 央行购金与避险需求共振",
+          "snippet": "今日亚欧盘时段现货黄金强势走高，国内沪金主力合约同步上涨，市场关注地缘局势与实际利率下行预期。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_08/analysis",
+          "title": "今日金价异动复盘：ETF资金流入与COMEX持仓变化",
+          "snippet": "大宗商品分析师解读今日黄金日内波动结构，提示短期获利盘回吐与关键支撑位。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_08/old",
+          "title": "2021年国际黄金价格年度走势复盘",
+          "snippet": "总结2021年美联储缩债预期下国际金价全年震荡回落的主要驱动因素。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_08/def",
+          "title": "黄金纯度标准与盎司克重换算表",
+          "snippet": "一金衡盎司约等于31.1035克，投资金条常见纯度为Au9999。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_08/off",
+          "title": "国内咖啡连锁品牌季度门店扩张统计",
+          "snippet": "餐饮数据报告显示三四线城市现磨咖啡门店渗透率持续提升。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_08/brief",
+          "title": "今日国际现货黄金突破阶段新高 央行购金与避险需求共振 转发讨论",
+          "snippet": "今日亚欧盘时段现货黄金强势走高，国内沪金主力合约同步上涨，市场关注地缘局势与实际利率下行预期。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_09",
+      "category": "fresh_news",
+      "query": "breaking EU AI Act compliance deadline today",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_09/live",
+          "title": "EU AI Act new compliance milestone takes effect today across member states",
+          "snippet": "Starting today, European regulators enforce the latest EU AI Act transparency and general-purpose model obligations with formal audit templates.",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_09/analysis",
+          "title": "What engineering teams must ship for today EU AI Act enforcement",
+          "snippet": "Legal and ML compliance leads break down required model cards, copyright summaries, and risk registers under today's EU AI Act rules.",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_09/old",
+          "title": "2023 EU AI Act draft negotiation timeline archive",
+          "snippet": "Archive of 2023 parliamentary amendments and trilogue debates prior to final EU AI Act adoption.",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_09/def",
+          "title": "Overview of European Union legislative process",
+          "snippet": "EU regulations apply directly across member states once adopted by Parliament and the Council.",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_09/off",
+          "title": "Global semiconductor wafer fab equipment spending forecast",
+          "snippet": "Industry group projects steady foundry capital expenditure across logic and memory nodes.",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_09/brief",
+          "title": "EU AI Act new compliance mil 转发讨论",
+          "snippet": "Starting today, European regulators enforce the latest EU AI",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "fn_10",
+      "category": "fresh_news",
+      "query": "台风 最新 路径 实时 预警",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://news-wire.example/fn_10/live",
+          "title": "中央气象台今日发布台风红色预警：最新路径直指华东沿海",
+          "snippet": "气象台最新实况监测显示强台风中心风力达15级，预计明日凌晨在沿海登陆，多地启动防汛防台应急响应与停航措施。",
+          "authority": 0.9,
+          "freshness": 0.98,
+          "prior": 0.45,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://macro-desk.example/fn_10/analysis",
+          "title": "台风实时路径图与风雨影响时段预报",
+          "snippet": "水文与气象部门联合发布未来24小时强降雨落区、风暴潮增水预警及高铁航班动态调整清单。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.35,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://archive-news.example/fn_10/old",
+          "title": "2023年登陆我国台风路径历史盘点",
+          "snippet": "回顾2023年西北太平洋台风生成数量、主要登陆路径与历史灾情统计。",
+          "authority": 0.88,
+          "freshness": 0.12,
+          "prior": 0.55,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://encyclopedia.example/fn_10/def",
+          "title": "热带气旋风力等级划分标准科普",
+          "snippet": "按照中心附近最大风力，热带气旋分为热带低压、热带风暴、强热带风暴、台风、强台风和超强台风。",
+          "authority": 0.85,
+          "freshness": 0.25,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://daily-misc.example/fn_10/off",
+          "title": "秋季农产品冷链物流仓储利用率报告",
+          "snippet": "农业物流协会公布季度产地预冷设施建设进展与损耗率改善情况。",
+          "authority": 0.7,
+          "freshness": 0.95,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://forum-echo.example/fn_10/brief",
+          "title": "中央气象台今日发布台风红色预警：最新路径直指华东沿海 转发讨论",
+          "snippet": "气象台最新实况监测显示强台风中心风力达15级，预计明日凌晨在沿海登陆，多地启动防汛防台应急响应与停航措施。",
+          "authority": 0.42,
+          "freshness": 0.9,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_01",
+      "category": "tech_code",
+      "query": "python asyncio TaskGroup exception handling",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_01/ref",
+          "title": "Python asyncio.TaskGroup and ExceptionGroup official documentation",
+          "snippet": "asyncio.TaskGroup runs coroutines concurrently and raises ExceptionGroup when one or more tasks fail; handle with except* syntax in Python 3.11+.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_01/deep",
+          "title": "Handling partial failures in Python asyncio TaskGroup with except*",
+          "snippet": "Practical patterns for cancelling sibling tasks, logging nested ExceptionGroup sub-exceptions, and avoiding swallowed tracebacks in asyncio.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_01/repost",
+          "title": "Handling partial failures in Pytho summary",
+          "snippet": "Practical patterns for cancelling sibling tasks, logging nested ",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_01/adj",
+          "title": "Python threading vs multiprocessing performance basics",
+          "snippet": "Overview of GIL constraints, ThreadPoolExecutor, and ProcessPoolExecutor for CPU-bound workloads.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_01/alt",
+          "title": "Async JavaScript Promise.allSettled tutorial",
+          "snippet": "How to await multiple promises in Node.js without short-circuiting on the first rejection.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_01/off",
+          "title": "Top 10 Python programming books for beginners",
+          "snippet": "A curated reading list covering basic Python syntax, lists, dictionaries, and introductory projects.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_02",
+      "category": "tech_code",
+      "query": "rust tokio select! cancellation safety",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_02/ref",
+          "title": "Tokio select! macro documentation: cancellation safety guide",
+          "snippet": "Documents which Tokio futures are cancel-safe inside tokio::select! branches, why buffered reads can drop bytes, and how to pin mutable futures.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_02/deep",
+          "title": "Avoiding lost messages in Rust tokio::select! loops",
+          "snippet": "Step-by-step audit of mpsc::Receiver::recv, AsyncReadExt::read_buf, and state-machine patterns that preserve cancellation safety under tokio.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_02/repost",
+          "title": "Avoiding lost messages in Rust tok summary",
+          "snippet": "Step-by-step audit of mpsc::Receiver::recv, AsyncReadExt::read_b",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_02/adj",
+          "title": "Rust ownership and borrowing cheat sheet",
+          "snippet": "Introductory guide to move semantics, shared references, and lifetime elision rules in Rust.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_02/alt",
+          "title": "Go select statement with channels and context timeout",
+          "snippet": "Idiomatic Go concurrency patterns using select over channel receives and context.WithTimeout.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_02/off",
+          "title": "Installing Rust toolchain with rustup on macOS",
+          "snippet": "Download rustup, configure cargo mirror, and verify rustc version in terminal.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_03",
+      "category": "tech_code",
+      "query": "postgresql vacuum freeze transaction id wraparound",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_03/ref",
+          "title": "PostgreSQL Documentation: Routine Vacuuming and Transaction ID Wraparound",
+          "snippet": "Explains autovacuum_freeze_max_age, relfrozenxid monitoring via pg_class, and manual VACUUM FREEZE procedures to prevent XID wraparound shutdown.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_03/deep",
+          "title": "Production runbook: diagnosing PostgreSQL XID wraparound and stuck vacuum",
+          "snippet": "Queries pg_stat_activity and pg_replication_slots to find long transactions blocking VACUUM FREEZE and tune autovacuum_vacuum_cost_limit.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_03/repost",
+          "title": "Production runbook: diagnosing Pos summary",
+          "snippet": "Queries pg_stat_activity and pg_replication_slots to find long t",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_03/adj",
+          "title": "PostgreSQL B-tree vs GIN index comparison",
+          "snippet": "Choosing between B-tree indexes for equality lookups and GIN indexes for JSONB containment queries.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_03/alt",
+          "title": "MySQL InnoDB purge thread and undo log growth",
+          "snippet": "How long-running read views in InnoDB prevent history list length from shrinking.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_03/off",
+          "title": "SQL SELECT JOIN tutorial for data analysts",
+          "snippet": "Learn INNER JOIN, LEFT JOIN, and GROUP BY aggregation with sample tables.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_04",
+      "category": "tech_code",
+      "query": "kubernetes OOMKilled exit code 137 memory limit",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_04/ref",
+          "title": "Kubernetes Docs: Assign Memory Resources and Debug OOMKilled (Exit 137)",
+          "snippet": "Explains cgroup memory.max enforcement, why containers terminate with exit code 137 when exceeding limits, and how to inspect kubectl describe pod.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_04/deep",
+          "title": "Troubleshooting Kubernetes OOMKilled 137 in JVM and Go services",
+          "snippet": "Correlating container_memory_working_set_bytes, GOMEMLIMIT, and JVM MaxRAMPercentage to eliminate silent OOMKilled restarts.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_04/repost",
+          "title": "Troubleshooting Kubernetes OOMKill summary",
+          "snippet": "Correlating container_memory_working_set_bytes, GOMEMLIMIT, and ",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_04/adj",
+          "title": "Kubernetes Service ClusterIP vs NodePort networking",
+          "snippet": "Guide to kube-proxy iptables rules, ClusterIP routing, and Ingress controllers.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_04/alt",
+          "title": "Docker Compose restart policies reference",
+          "snippet": "Configuring restart: always and on-failure for local development containers.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_04/off",
+          "title": "Cloud native conference schedule announced",
+          "snippet": "Keynote speakers and community tracks for the upcoming container ecosystem summit.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_05",
+      "category": "tech_code",
+      "query": "sqlite wal_autocheckpoint busy_timeout lock contention",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_05/ref",
+          "title": "SQLite Write-Ahead Logging (WAL): checkpointing and busy_timeout",
+          "snippet": "Official reference on PRAGMA wal_autocheckpoint, PASSIVE vs RESTART checkpoints, and setting busy_timeout to resolve SQLITE_BUSY lock contention.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_05/deep",
+          "title": "Eliminating SQLITE_BUSY under concurrent writes in WAL mode",
+          "snippet": "Using BEGIN IMMEDIATE, tuning wal_autocheckpoint frames, and bounding reader lifetimes so WAL files do not grow unbounded.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_05/repost",
+          "title": "Eliminating SQLITE_BUSY under conc summary",
+          "snippet": "Using BEGIN IMMEDIATE, tuning wal_autocheckpoint frames, and bou",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_05/adj",
+          "title": "SQLite full-text search FTS5 tokenizer setup",
+          "snippet": "Creating virtual FTS5 tables with unicode61 and trigram tokenizers for local search.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_05/alt",
+          "title": "Redis persistence RDB snapshots vs AOF rewrite",
+          "snippet": "Comparing Redis fork-based RDB dumps against append-only file fsync policies.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_05/off",
+          "title": "CSV import into spreadsheet tools guide",
+          "snippet": "Quick steps for encoding UTF-8 CSV files before opening in desktop spreadsheets.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_06",
+      "category": "tech_code",
+      "query": "git rebase interactive autosquash fixup commit",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_06/ref",
+          "title": "Git Documentation: git-rebase --interactive and --autosquash",
+          "snippet": "Reference for creating fixup! commits via git commit --fixup and automatically reordering them during git rebase -i --autosquash.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_06/deep",
+          "title": "Clean PR history workflow with git fixup and rebase autosquash",
+          "snippet": "Setting rebase.autoSquash true globally and combining fixup commits before code review without manual todo-list editing.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_06/repost",
+          "title": "Clean PR history workflow with git summary",
+          "snippet": "Setting rebase.autoSquash true globally and combining fixup comm",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_06/adj",
+          "title": "Git branch naming conventions for teams",
+          "snippet": "Suggested prefixes like feat/, fix/, and chore/ for organizing repository branches.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_06/alt",
+          "title": "Subversion vs Mercurial version control history",
+          "snippet": "Historical comparison of centralized SVN repositories and distributed DVCS tools.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_06/off",
+          "title": "Keyboard shortcuts for terminal multiplexers",
+          "snippet": "Common tmux prefix bindings for splitting panes and resizing windows.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_07",
+      "category": "tech_code",
+      "query": "nginx upstream keepalive connection reset 502",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_07/ref",
+          "title": "NGINX Admin Guide: HTTP Upstream Keepalive and 502 Bad Gateway",
+          "snippet": "Explains proxy_http_version 1.1, clearing Connection header, and matching upstream keepalive_timeout to avoid race-condition 502 connection resets.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_07/deep",
+          "title": "Fixing intermittent NGINX 502 errors with upstream keepalive tuning",
+          "snippet": "Packet capture analysis showing why NGINX keepalive_timeout must be shorter than backend idle timeout to prevent TCP RST.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_07/repost",
+          "title": "Fixing intermittent NGINX 502 erro summary",
+          "snippet": "Packet capture analysis showing why NGINX keepalive_timeout must",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_07/adj",
+          "title": "NGINX TLS 1.3 cipher suite configuration",
+          "snippet": "Recommended ssl_protocols and OCSP stapling settings for HTTPS termination.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_07/alt",
+          "title": "HAProxy TCP load balancing health checks",
+          "snippet": "Configuring backend server check intervals and rise/fall thresholds in HAProxy.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_07/off",
+          "title": "DNS AAAA record propagation basics",
+          "snippet": "Understanding TTL caching and IPv6 resolution across recursive resolvers.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_08",
+      "category": "tech_code",
+      "query": "PyTorch torch.compile dynamo graph break",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_08/ref",
+          "title": "PyTorch Docs: Troubleshooting torch.compile and TorchDynamo Graph Breaks",
+          "snippet": "Use TORCH_LOGS=graph_breaks and fullgraph=True to inspect why TorchDynamo splits computation graphs and degrades Inductor fusion speed.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_08/deep",
+          "title": "Eliminating PyTorch torch.compile graph breaks in custom attention modules",
+          "snippet": "Replacing data-dependent Python control flow and unsupported NumPy calls to achieve zero graph breaks and 1.8x throughput gain.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_08/repost",
+          "title": "Eliminating PyTorch torch.compile  summary",
+          "snippet": "Replacing data-dependent Python control flow and unsupported Num",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_08/adj",
+          "title": "PyTorch DataLoader num_workers and pin_memory",
+          "snippet": "Tuning host-to-device input pipeline throughput for image classification training.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_08/alt",
+          "title": "ONNX Runtime quantization INT8 calibration",
+          "snippet": "Post-training static quantization workflow for edge inference models.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_08/off",
+          "title": "Linear algebra eigenvalues review notes",
+          "snippet": "Introductory lecture notes on eigenvectors, matrix diagonalization, and SVD.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_09",
+      "category": "tech_code",
+      "query": "TypeScript satisfies operator vs as const inference",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_09/ref",
+          "title": "TypeScript Handbook: The satisfies Operator and Narrow Type Inference",
+          "snippet": "Explains how satisfies validates an expression against a target type without widening literal types, unlike type annotations or unsafe as assertions.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_09/deep",
+          "title": "When to combine as const with satisfies in TypeScript config objects",
+          "snippet": "Real-world examples showing preserved literal keys, autocomplete safety, and catching typos at compile time.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_09/repost",
+          "title": "When to combine as const with sati summary",
+          "snippet": "Real-world examples showing preserved literal keys, autocomplete",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_09/adj",
+          "title": "TypeScript tsconfig strictNullChecks migration",
+          "snippet": "Step-by-step checklist for enabling strict mode in legacy JavaScript codebases.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_09/alt",
+          "title": "ESLint flat config migration guide",
+          "snippet": "Converting .eslintrc.json files to eslint.config.js in modern Node projects.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_09/off",
+          "title": "CSS Flexbox alignment quick reference",
+          "snippet": "Visual cheat sheet for justify-content and align-items properties.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "tc_10",
+      "category": "tech_code",
+      "query": "Linux epoll edge triggered EAGAIN drain loop",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://docs-official.example/tc_10/ref",
+          "title": "Linux man-pages: epoll(7) Edge-Triggered (EPOLLET) Non-Blocking Read Loop",
+          "snippet": "Authoritative manual detailing why EPOLLET sockets must be O_NONBLOCK and read in a loop until EAGAIN/EWOULDBLOCK to avoid starvation.",
+          "authority": 0.92,
+          "freshness": 0.8,
+          "prior": 0.4,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://eng-blog.example/tc_10/deep",
+          "title": "Why edge-triggered epoll stalls without draining until EAGAIN",
+          "snippet": "Worked C example comparing level-triggered vs edge-triggered epoll wakeup semantics under partial TCP reads.",
+          "authority": 0.78,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://copy-note.example/tc_10/repost",
+          "title": "Why edge-triggered epoll stalls wi summary",
+          "snippet": "Worked C example comparing level-triggered vs edge-triggered epo",
+          "authority": 0.45,
+          "freshness": 0.75,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://dev-portal.example/tc_10/adj",
+          "title": "Linux systemd service unit restart configuration",
+          "snippet": "Writing ExecStart, RestartSec, and memory limits in systemd unit files.",
+          "authority": 0.82,
+          "freshness": 0.85,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://other-stack.example/tc_10/alt",
+          "title": "POSIX pthread mutex vs spinlock latency",
+          "snippet": "Measuring lock contention overhead under Linux CFS scheduler.",
+          "authority": 0.8,
+          "freshness": 0.82,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://misc-list.example/tc_10/off",
+          "title": "Bash shell quoting and glob expansion tips",
+          "snippet": "Avoiding word splitting bugs when handling filenames with spaces in shell scripts.",
+          "authority": 0.65,
+          "freshness": 0.9,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_01",
+      "category": "cjk_latin_short",
+      "query": "Go 1.24 Swiss Tables map",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_01/doc",
+          "title": "Go 1.24 Release Notes: Swiss Tables 内置 map 实现与性能提升",
+          "snippet": "Go 1.24 正式将 runtime map 底层切换为基于 Swiss Tables 的哈希表实现，基准测试显示查找与扩容耗时显著降低。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_01/test",
+          "title": "Go 1.24 map 源码剖析：Swiss Tables 分组探测与内存布局",
+          "snippet": "深入分析 Go 1.24 Swiss Tables 8-slot control word、SIMD 探测与目录分裂策略。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_01/basic",
+          "title": "Go 语言入门：切片与数组基本用法",
+          "snippet": "介绍 Go 语言基础语法、变量声明以及切片 append 扩容规则。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_01/n1",
+          "title": "瑞士旅游攻略：苏黎世与因特拉肯火车地图",
+          "snippet": "Swiss 铁路通票地图与瑞士阿尔卑斯山自由行路线推荐。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_01/n2",
+          "title": "1.24 英寸 OLED 屏幕模组规格书",
+          "snippet": "微型穿戴设备 1.24 寸圆形显示屏接口引脚与驱动说明。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_01/s",
+          "title": "Go 1.24 Release Notes: S",
+          "snippet": "Go 1.24 正式将 runtime map 底层切换为基于 Swiss Tables 的哈希",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_02",
+      "category": "cjk_latin_short",
+      "query": "Python GIL free-threaded 3.13",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_02/doc",
+          "title": "PEP 703 与 Python 3.13 free-threaded 无 GIL 模式官方文档",
+          "snippet": "Python 3.13 实验性提供 free-threaded 构建版本，允许在关闭 GIL 的前提下实现多线程真正并行执行。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_02/test",
+          "title": "Python 3.13 无 GIL（free-threaded）多线程实测与 C 扩展适配",
+          "snippet": "对比开启与关闭 GIL 在 CPU 密集型任务中的多核加速比，以及 Py_MOD_GIL_NOT_USED 宏配置。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_02/basic",
+          "title": "Python 3.12 f-string 语法增强回顾",
+          "snippet": "汇总 Python 3.12 解析器对嵌套引号和错误提示的改进。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_02/n1",
+          "title": "自由职业者时间管理指南",
+          "snippet": "如何在远程办公模式下高效安排每日深度工作时段。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_02/n2",
+          "title": "3.13 毫米不锈钢丝线径标准对照表",
+          "snippet": "工业线材直径公差与抗拉强度国家标准参数。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_02/s",
+          "title": "PEP 703 与 Python 3.13 fr",
+          "snippet": "Python 3.13 实验性提供 free-threaded 构建版本，允许在关闭 GIL 的",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_03",
+      "category": "cjk_latin_short",
+      "query": "HTTP/3 QUIC 0-RTT 握手",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_03/doc",
+          "title": "RFC 9000 与 HTTP/3 QUIC 0-RTT 握手建连机制详解",
+          "snippet": "QUIC 基于 UDP 集成 TLS 1.3 加密传输，支持 0-RTT 快速重连以消除 TCP 三次握手与队头阻塞。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_03/test",
+          "title": "生产环境开启 HTTP/3 QUIC 0-RTT 的重放攻击防护实践",
+          "snippet": "详解 0-RTT Early Data 在幂等 GET 请求中的安全边界与服务端 anti-replay 配置。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_03/basic",
+          "title": "HTTP/1.1 长连接 Keep-Alive 原理介绍",
+          "snippet": "讲解 TCP 连接复用与管道化请求在早期浏览器中的限制。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_03/n1",
+          "title": "快速入门 UDP 协议报头结构",
+          "snippet": "UDP 首部仅占 8 字节，包含源端口、目的端口、长度和校验和。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_03/n2",
+          "title": "3分钟学会制作零添加手工酸奶",
+          "snippet": "家庭恒温发酵酸奶的菌粉配比与冷藏保质期说明。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_03/s",
+          "title": "RFC 9000 与 HTTP/3 QUIC 0",
+          "snippet": "QUIC 基于 UDP 集成 TLS 1.3 加密传输，支持 0-RTT 快速重连以消除 TCP",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_04",
+      "category": "cjk_latin_short",
+      "query": "A股 T+0 回转交易 规则",
+      "domain": "finance",
+      "expected_profile": "fact_data",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_04/doc",
+          "title": "沪深交易所 A股 交易制度说明：T+1 现状与 T+0 回转交易试点范围",
+          "snippet": "明确现行 A股 股票实行 T+1 交收，可转债与跨境 ETF 等特定品种适用 T+0 日内回转交易规则。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_04/test",
+          "title": "A股 讨论 T+0 回转交易对流动性与散户换手率的影响研究",
+          "snippet": "券商研究所复盘海外市场及历史试点数据，评估蓝筹股局部 T+0 机制的利弊。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_04/basic",
+          "title": "A股 开户流程与交易时间表",
+          "snippet": "介绍工作日 9:30 至 15:00 连续竞价与集合竞价申报规则。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_04/n1",
+          "title": "T恤纯棉面料支数与克重选购指南",
+          "snippet": "夏季基础款纯棉 T 恤透气性与水洗缩水率实测对比。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_04/n2",
+          "title": "股票 K 线形态入门图解",
+          "snippet": "讲解阳线、阴线与移动平均线的基础识别方法。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_04/s",
+          "title": "沪深交易所 A股 交易制度说明：T+1 现状与 ",
+          "snippet": "明确现行 A股 股票实行 T+1 交收，可转债与跨境 ETF 等特定品种适用 T+0 日内回转交",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_05",
+      "category": "cjk_latin_short",
+      "query": "CUDA 12.6 FP8 Tensor Core",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_05/doc",
+          "title": "NVIDIA CUDA 12.6 文档：FP8 Tensor Core 矩阵乘加速指南",
+          "snippet": "CUDA 12.6 cuBLASLt 增强了 Hopper 与 Ada 架构 FP8 Tensor Core 内核，提供 E4M3 与 E5M2 缩放因子接口。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_05/test",
+          "title": "在 CUDA 12.6 上使用 FP8 Tensor Core 优化大模型推理吞吐",
+          "snippet": "通过 Transformer Engine 与 FP8 动态缩放实现显存带宽减半与延迟下降。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_05/basic",
+          "title": "CUDA 安装与驱动版本兼容性检查",
+          "snippet": "使用 nvidia-smi 查看驱动支持的最高 CUDA Runtime 版本。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_05/n1",
+          "title": "12.6 伏锂电池充电器电路参数",
+          "snippet": "三串锂电池保护板过充截止电压与均衡电流说明。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_05/n2",
+          "title": "GPU 显卡散热硅脂更换教程",
+          "snippet": "台式机显卡拆解清灰与导热垫厚度测量步骤。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_05/s",
+          "title": "NVIDIA CUDA 12.6 文档：FP8 ",
+          "snippet": "CUDA 12.6 cuBLASLt 增强了 Hopper 与 Ada 架构 FP8 Tenso",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_06",
+      "category": "cjk_latin_short",
+      "query": "C 语言 指针 悬空指针 UB",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_06/doc",
+          "title": "ISO C 标准详解：悬空指针（Dangling Pointer）与未定义行为 UB",
+          "snippet": "释放堆内存后未置空或返回局部变量地址会产生悬空指针，解引用悬空指针在 C 语言中属于未定义行为（UB）。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_06/test",
+          "title": "使用 AddressSanitizer 检测 C 语言悬空指针与 Use-After-Free",
+          "snippet": "编译期开启 -fsanitize=address 快速定位 C 代码中的悬空指针解引用与堆越界。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_06/basic",
+          "title": "C 语言 printf 格式化占位符大全",
+          "snippet": "列出 %d、%f、%s 等常用标准输出格式控制符。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_06/n1",
+          "title": "指针式机械手表走时误差校准",
+          "snippet": "机械表日误差标准与防磁保养日常注意事项。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_06/n2",
+          "title": "UB 编码在老旧字符集中的历史说明",
+          "snippet": "介绍早期终端字符映射表的演进背景。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_06/s",
+          "title": "ISO C 标准详解：悬空指针（Dangling",
+          "snippet": "释放堆内存后未置空或返回局部变量地址会产生悬空指针，解引用悬空指针在 C 语言中属于未定义行为（",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_07",
+      "category": "cjk_latin_short",
+      "query": "SQLite FTS5 trigram 中文 搜索",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_07/doc",
+          "title": "SQLite FTS5 trigram 分词器配置：支持中文子串模糊搜索",
+          "snippet": "FTS5 内置 trigram tokenizer 将文本按连续三字符切分，无需外挂中文分词库即可在 SQLite 中检索中文短语。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_07/test",
+          "title": "SQLite FTS5 trigram 索引体积与中文两字查询降级策略",
+          "snippet": "实测 trigram 索引对中文 3 字以上查询的高召回特性，以及 2 字短词回退 LIKE 的混合方案。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_07/basic",
+          "title": "SQLite 事务 ACID 与隔离级别简介",
+          "snippet": "介绍 DEFERRED、IMMEDIATE 和 EXCLUSIVE 三种事务锁模式。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_07/n1",
+          "title": "中文输入法双拼方案对比",
+          "snippet": "小鹤双拼与自然码键位记忆曲线及打字速度体验。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_07/n2",
+          "title": "5分钟搭建静态个人博客",
+          "snippet": "使用 Markdown 生成器与托管平台部署个人站点。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_07/s",
+          "title": "SQLite FTS5 trigram 分词器配",
+          "snippet": "FTS5 内置 trigram tokenizer 将文本按连续三字符切分，无需外挂中文分词库即",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_08",
+      "category": "cjk_latin_short",
+      "query": "Rust Vec drain vs retain 内存",
+      "domain": "code_search",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_08/doc",
+          "title": "Rust std::vec::Vec 文档：drain 与 retain 的原地移除及内存行为",
+          "snippet": "Vec::retain 原地过滤元素且保持容量不变；Vec::drain 返回迭代器移除区间元素，均不自动缩容除非调用 shrink_to_fit。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_08/test",
+          "title": "Rust Vec drain 与 retain 性能与借用语义对比基准",
+          "snippet": "在百万级元素集合上对比 retain_mut 与 drain 的内存移动次数及 panic 安全性。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_08/basic",
+          "title": "Rust String 与 &str 转换指南",
+          "snippet": "解释堆分配 String 与字符串切片 &str 的所有权区别。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_08/n1",
+          "title": "厨房下水道 drain 堵塞疏通方法",
+          "snippet": "家用管道物理疏通工具与防臭地漏安装教程。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_08/n2",
+          "title": "内存条 DDR5 时序参数解读",
+          "snippet": "讲解 CL 值与频率对主机内存延迟的影响。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_08/s",
+          "title": "Rust std::vec::Vec 文档：dr",
+          "snippet": "Vec::retain 原地过滤元素且保持容量不变；Vec::drain 返回迭代器移除区间元素",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_09",
+      "category": "cjk_latin_short",
+      "query": "LLM KV Cache 量化 INT4",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_09/doc",
+          "title": "LLM 推理优化：KV Cache INT4 量化算法与精度恢复评估",
+          "snippet": "针对长上下文显存瓶颈，对 Transformer KV Cache 实施 per-channel INT4 量化，在 32K 长度下压缩显存近 4 倍。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_09/test",
+          "title": "vLLM 与 TensorRT-LLM 开启 KV Cache INT4 量化实测吞吐",
+          "snippet": "对比 FP16、FP8 与 INT4 KV Cache 在多并发长文本生成中的 PPL 漂移与显存占用。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_09/basic",
+          "title": "浏览器 HTTP Cache-Control 缓存头配置",
+          "snippet": "介绍 max-age、ETag 与强缓存协商缓存机制。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_09/n1",
+          "title": "Transformer 自注意力公式推导",
+          "snippet": "讲解 Query、Key、Value 点积缩放与 Softmax 归一化。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_09/n2",
+          "title": "大模型提示词写作入门模板",
+          "snippet": "总结角色设定、少样本示例与结构化输出技巧。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_09/s",
+          "title": "LLM 推理优化：KV Cache INT4 量",
+          "snippet": "针对长上下文显存瓶颈，对 Transformer KV Cache 实施 per-channel",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "cl_10",
+      "category": "cjk_latin_short",
+      "query": "USB4 40Gbps 雷电4 兼容",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://spec-ref.example/cl_10/doc",
+          "title": "USB4 40Gbps 与雷电4（Thunderbolt 4）协议兼容性技术规范对比",
+          "snippet": "USB4 基于雷电协议架构，但 40Gbps 速率、双 4K 显示与 PCIe 隧道在 USB4 中为可选特性，而在雷电4认证中为强制要求。",
+          "authority": 0.9,
+          "freshness": 0.85,
+          "prior": 0.38,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://bench-lab.example/cl_10/test",
+          "title": "实测 USB4 40Gbps 硬盘盒在雷电4 与非认证主控上的读写速率",
+          "snippet": "测试 ASM2464PD 与 JHL7440 主控跨协议握手后的持续顺序读写与发热表现。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://primer.example/cl_10/basic",
+          "title": "USB Type-C 接口物理引脚定义",
+          "snippet": "介绍 Type-C 正反插设计以及 CC 引脚供电协商原理。",
+          "authority": 0.78,
+          "freshness": 0.8,
+          "prior": 0.42,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://noise-a.example/cl_10/n1",
+          "title": "40Gbps 数据中心光模块选型",
+          "snippet": "QSFP+ 光模块在机房交换机短距多模光纤中的部署规范。",
+          "authority": 0.72,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://noise-b.example/cl_10/n2",
+          "title": "笔记本电脑外接显示器色彩校准",
+          "snippet": "使用校色仪配置 sRGB 与 DCI-P3 色彩配置文件。",
+          "authority": 0.68,
+          "freshness": 0.82,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://note-short.example/cl_10/s",
+          "title": "USB4 40Gbps 与雷电4（Thunder",
+          "snippet": "USB4 基于雷电协议架构，但 40Gbps 速率、双 4K 显示与 PCIe 隧道在 USB4",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.12,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_01",
+      "category": "multihop_longtail",
+      "query": "宁德时代 麒麟电池 磷酸铁锂 4C 超充 车型",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_01/full",
+          "title": "宁德时代神行与麒麟电池磷酸铁锂 4C 超充技术及搭载车型清单",
+          "snippet": "梳理宁德时代 4C 超充磷酸铁锂与麒麟电池结构创新，列出已公告量产搭载的纯电与增程车型及充电10分钟续航数据。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_01/case",
+          "title": "麒麟电池CTP 3.0与磷酸铁锂4C快充热管理实测",
+          "snippet": "对比搭载宁德时代4C超充电池的实车在低温与常温桩上的峰值功率曲线与冷却板设计。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_01/b1",
+          "title": "宁德时代公司发展历程与全球市占率",
+          "snippet": "介绍动力电池龙头企业的产能布局与历年装机量排名。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_01/b2",
+          "title": "磷酸铁锂与三元锂电池化学原理区别",
+          "snippet": "从正极材料晶体结构对比两类锂电池的能量密度与循环寿命。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_01/off",
+          "title": "新能源汽车充电桩安装物业申请流程",
+          "snippet": "小区地下车位申请国家电网独立电表的材料清单。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_01/short",
+          "title": "宁德时代神行与麒麟电池磷酸铁锂 4C 超",
+          "snippet": "梳理宁德时代 4C 超充磷酸铁锂与麒麟电池结构创新，列出已公告量产搭载的",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_02",
+      "category": "multihop_longtail",
+      "query": "欧盟 碳边境调节机制 CBAM 钢铁 出口 核算",
+      "domain": "policy",
+      "expected_profile": "fact_data",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_02/full",
+          "title": "欧盟碳边境调节机制（CBAM）过渡期钢铁出口隐含碳排放核算指南",
+          "snippet": "依据欧盟 CBAM 实施条例，详解中国钢铁出口企业直接排放与间接排放边界、默认值限制及季度申报表格填报流程。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_02/case",
+          "title": "钢铁行业应对欧盟 CBAM 碳关税的绿电采购与电炉短流程测算",
+          "snippet": "测算高炉长流程与电弧炉短流程吨钢碳排放差异及 CBAM 正式征收后的出口成本增量。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_02/b1",
+          "title": "全球碳排放权交易市场机制综述",
+          "snippet": "介绍配额分配、碳信用抵消与碳定价基本概念。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_02/b2",
+          "title": "中国钢铁产量年度统计公报",
+          "snippet": "发布全国粗钢、生铁与钢材月度产量同比变化数据。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_02/off",
+          "title": "跨境电商欧洲站 VAT 税务合规指南",
+          "snippet": "讲解亚马逊欧洲站点增值税注册与申报周期。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_02/short",
+          "title": "欧盟碳边境调节机制（CBAM）过渡期钢铁",
+          "snippet": "依据欧盟 CBAM 实施条例，详解中国钢铁出口企业直接排放与间接排放边界",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_03",
+      "category": "multihop_longtail",
+      "query": "DuckDB Parquet S3 谓词下推 分区裁剪 性能",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_03/full",
+          "title": "DuckDB 查询 S3 Parquet 文件的谓词下推与 Hive 分区裁剪优化",
+          "snippet": "DuckDB 通过 HTTP Range Request 读取 S3 上 Parquet Row Group 统计元数据，结合 Hive 分区裁剪将扫描字节数降低90%以上。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_03/case",
+          "title": "实战调优 DuckDB 直查 S3 Parquet：row_group_size 与并发线程设置",
+          "snippet": "在亿级日志表上验证 Parquet 行组大小、ZSTD 压缩与谓词下推对冷查询延迟的影响。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_03/b1",
+          "title": "DuckDB 嵌入式分析数据库快速入门",
+          "snippet": "五分钟安装 DuckDB CLI 并运行本地 CSV 聚合查询。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_03/b2",
+          "title": "AWS S3 对象存储生命周期归档策略",
+          "snippet": "配置 S3 Standard 自动转为 Glacier 降低冷数据存储成本。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_03/off",
+          "title": "Apache Arrow 列式内存格式简介",
+          "snippet": "说明 Arrow 零拷贝跨语言数据交换的设计目标。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_03/short",
+          "title": "DuckDB 查询 S3 Parquet",
+          "snippet": "DuckDB 通过 HTTP Range Request 读取 S3 上",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_04",
+      "category": "multihop_longtail",
+      "query": "商业航天 可回收火箭 液氧甲烷 发动机 比冲",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_04/full",
+          "title": "可回收火箭液氧甲烷发动机比冲与积碳抑制技术路线分析",
+          "snippet": "相比液氧煤油，液氧甲烷发动机比冲更高且燃烧无结焦积碳，大幅降低商业航天一级助推器复用维护成本。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_04/case",
+          "title": "国内外商业航天液氧甲烷火箭发动机推力与海平面比冲参数对照",
+          "snippet": "汇总猛禽、天鹊、蓝箭与星际荣耀等液氧甲烷发动机室压、循环方式与垂直回收试验进展。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_04/b1",
+          "title": "世界航天发射历史大事记",
+          "snippet": "从东方红一号到空间站建设的关键里程碑回顾。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_04/b2",
+          "title": "液氧储存低温绝热材料科普",
+          "snippet": "介绍工业液氧储罐的真空多层绝热结构与安全间距。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_04/off",
+          "title": "民航客机涡扇发动机涵道比原理",
+          "snippet": "解释高涵道比涡扇发动机如何提升民航燃油经济性。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_04/short",
+          "title": "可回收火箭液氧甲烷发动机比冲与积碳抑制技",
+          "snippet": "相比液氧煤油，液氧甲烷发动机比冲更高且燃烧无结焦积碳，大幅降低商业航天一",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_05",
+      "category": "multihop_longtail",
+      "query": "医保 DRG DIP 支付改革 医院 成本核算 病种",
+      "domain": "policy",
+      "expected_profile": "fact_data",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_05/full",
+          "title": "国家医保局 DRG/DIP 支付方式改革2.0版分组方案与医院病种成本核算",
+          "snippet": "解读 DRG 按病组付费与 DIP 按病种分值付费2.0版核心规则，指导公立医院建立病种作业成本法核算与特例单议申报机制。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_05/case",
+          "title": "DRG/DIP 改革背景下三甲医院临床路径优化与控费实践案例",
+          "snippet": "分析耗材占比压缩、平均住院日缩短与病案首页编码质控对医保结余留用的实际影响。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_05/b1",
+          "title": "城乡居民基本医疗保险缴费标准通知",
+          "snippet": "公布年度居民医保个人缴费与财政补助标准及异地就医备案步骤。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_05/b2",
+          "title": "医院信息化 HIS 系统架构概述",
+          "snippet": "介绍门诊挂号、电子病历与药房发药系统的模块划分。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_05/off",
+          "title": "企业财务成本核算基础会计分录",
+          "snippet": "制造业直接材料与制造费用归集分配的会计处理方法。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_05/short",
+          "title": "国家医保局 DRG/DIP 支付方式改革",
+          "snippet": "解读 DRG 按病组付费与 DIP 按病种分值付费2.0版核心规则，指导",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_06",
+      "category": "multihop_longtail",
+      "query": "RISC-V RVV 1.0 向量扩展 编译器 自动向量化",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_06/full",
+          "title": "RISC-V RVV 1.0 向量扩展指令集与 LLVM/GCC 自动向量化支持",
+          "snippet": "解析 RVV 1.0 可变向量长度（VLA）编程模型、vsetvli 配置机制，以及 LLVM 与 GCC 在 -march=rv64gcv 下的自动向量化流水线。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_06/case",
+          "title": "在 RISC-V RVV 1.0 开发板上实测矩阵乘自动向量化与 Intrinsic 加速",
+          "snippet": "对比标量代码、GCC 自动向量化与手写 RVV 1.0 intrinsic 在 GEMM 核上的周期数与带宽利用率。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_06/b1",
+          "title": "RISC-V 开源指令集架构生态概览",
+          "snippet": "介绍 RISC-V 基金会会员体系与基础整数指令集 RV32I。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_06/b2",
+          "title": "GCC 编译优化选项 -O2 与 -O3 区别",
+          "snippet": "解释循环展开与函数内联对二进制体积的权衡。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_06/off",
+          "title": "ARM Cortex-M 微控制器低功耗休眠模式",
+          "snippet": "嵌入式 MCU 深度睡眠唤醒源与功耗测量。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_06/short",
+          "title": "RISC-V RVV 1.0 向量扩展指",
+          "snippet": "解析 RVV 1.0 可变向量长度（VLA）编程模型、vsetvli 配",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_07",
+      "category": "multihop_longtail",
+      "query": "日本 熊本 台积电 JASM 晶圆厂 供应链 制程",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_07/full",
+          "title": "台积电日本熊本 JASM 晶圆厂制程规划与本土半导体供应链布局",
+          "snippet": "台积电熊本一厂聚焦 28/22nm 及 16/12nm 成熟与车规制程，二厂推进 6nm，带动索尼、电装及光刻胶设备供应链在九州集聚。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_07/case",
+          "title": "熊本 JASM 晶圆厂投产对日本半导体材料设备及当地人才薪酬的影响",
+          "snippet": "实地调研九州晶圆制造集群水电配套、补贴落地节奏与汽车芯片本土化交付周期。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_07/b1",
+          "title": "台积电全球晶圆代工市场份额统计",
+          "snippet": "整理纯晶圆代工行业季度营收排名与产能利用率趋势。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_07/b2",
+          "title": "日本九州熊本旅游与阿苏火山交通",
+          "snippet": "熊本城景点开放时间与福冈至熊本新干线时刻表。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_07/off",
+          "title": "半导体光刻机极紫外光源基本原理",
+          "snippet": "科普 EUV 光刻波长与反射镜光学系统结构。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_07/short",
+          "title": "台积电日本熊本 JASM 晶圆厂制程规划",
+          "snippet": "台积电熊本一厂聚焦 28/22nm 及 16/12nm 成熟与车规制程，",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_08",
+      "category": "multihop_longtail",
+      "query": "WebAssembly WASI 0.2 Component Model WIT 接口",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_08/full",
+          "title": "WebAssembly WASI 0.2（Preview 2）Component Model 与 WIT 接口规范",
+          "snippet": "WASI 0.2 正式稳定基于 Component Model 的标准接口，通过 WIT（Wasm Interface Type）实现 Rust、Python、Go 跨语言无胶水组合。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_08/case",
+          "title": "用 WIT 与 WASI 0.2 Component Model 构建沙箱插件运行时实战",
+          "snippet": "演示使用 wit-bindgen 定义 HTTP/KV 接口，在 Wasmtime 中加载多语言编译的 Wasm 组件。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_08/b1",
+          "title": "WebAssembly 浏览器端加速图像处理简介",
+          "snippet": "在前端页面中通过 Emscripten 编译 C++ 模块执行滤镜计算。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_08/b2",
+          "title": "REST API 与 gRPC 接口协议对比",
+          "snippet": "比较 JSON over HTTP 与 Protobuf 二进制 RPC 的序列化开销。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_08/off",
+          "title": "JavaScript ES Modules 导入导出语法",
+          "snippet": "前端模块静态分析与 Tree-shaking 打包原理。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_08/short",
+          "title": "WebAssembly WASI 0.2",
+          "snippet": "WASI 0.2 正式稳定基于 Component Model 的标准接",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_09",
+      "category": "multihop_longtail",
+      "query": "固态电解质 硫化物 氧化物 空气稳定性 界面阻抗",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_09/full",
+          "title": "全固态电池硫化物与氧化物固态电解质界面阻抗及空气稳定性对比",
+          "snippet": "硫化物电解质离子电导率高但遇水易产硫化氢、空气稳定性差；氧化物电解质化学稳定但固固界面阻抗大，需原位缓冲层改性。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_09/case",
+          "title": "硫化物固态电解质卤素掺杂改善空气稳定性与界面接触阻抗研究进展",
+          "snippet": "综述最新正极包覆层设计与干法电极工艺在降低界面阻抗方面的实验数据。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_09/b1",
+          "title": "锂离子电池正负极材料基础知识",
+          "snippet": "介绍石墨负极与隔膜在液态锂电池中的作用。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_09/b2",
+          "title": "化学实验室有毒气体通风橱操作规程",
+          "snippet": "实验室日常通风安全检查与防护装备佩戴要求。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_09/off",
+          "title": "电动汽车冬季续航衰减保养建议",
+          "snippet": "低温环境下提前预热电池与胎压检查小贴士。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_09/short",
+          "title": "全固态电池硫化物与氧化物固态电解质界面阻",
+          "snippet": "硫化物电解质离子电导率高但遇水易产硫化氢、空气稳定性差；氧化物电解质化学",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "mh_10",
+      "category": "multihop_longtail",
+      "query": "ClickHouse ReplacingMergeTree 去重 FINAL 性能",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://deep-research.example/mh_10/full",
+          "title": "ClickHouse ReplacingMergeTree 异步去重机制与 SELECT FINAL 性能调优",
+          "snippet": "ReplacingMergeTree 仅在后台 Part 合并时按排序键保留最新版本，实时精确去重需使用 FINAL 或 argMax 聚合，并可通过 do_not_merge_across_partitions 优化。",
+          "authority": 0.88,
+          "freshness": 0.84,
+          "prior": 0.36,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://industry-case.example/mh_10/case",
+          "title": "ClickHouse 大表 ReplacingMergeTree 避免 FINAL 全表扫的分区与版本列设计",
+          "snippet": "实测 10 亿行订单更新表上 argMax、FINAL 并行化与投影索引的查询耗时差异。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://overview-a.example/mh_10/b1",
+          "title": "ClickHouse 安装部署与集群分片概念",
+          "snippet": "介绍 ClickHouse ZooKeeper/Keeper 协调服务与副本配置。",
+          "authority": 0.85,
+          "freshness": 0.75,
+          "prior": 0.45,
+          "grade": 0,
+          "cluster": "c3"
+        },
+        {
+          "url": "https://overview-b.example/mh_10/b2",
+          "title": "MySQL 主键自增与唯一索引防重",
+          "snippet": "关系型数据库利用 UNIQUE KEY 与 INSERT ON DUPLICATE KEY UPDATE 实现去重。",
+          "authority": 0.82,
+          "freshness": 0.78,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "c4"
+        },
+        {
+          "url": "https://offtopic.example/mh_10/off",
+          "title": "数据仓库星型模型与雪花模型区别",
+          "snippet": "维度建模中事实表与维度表范式化设计的取舍。",
+          "authority": 0.7,
+          "freshness": 0.8,
+          "prior": 0.2,
+          "grade": 0,
+          "cluster": "c5"
+        },
+        {
+          "url": "https://snippet-only.example/mh_10/short",
+          "title": "ClickHouse Replacing",
+          "snippet": "ReplacingMergeTree 仅在后台 Part 合并时按排序键",
+          "authority": 0.45,
+          "freshness": 0.7,
+          "prior": 0.15,
+          "grade": 1,
+          "cluster": "c6"
+        }
+      ]
+    },
+    {
+      "id": "seo_01",
+      "category": "seo_stuffing",
+      "query": "Python 异步爬虫 限速 实践",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_01/guide",
+          "title": "Python 异步爬虫令牌桶限速与并发控制工程实践",
+          "snippet": "基于 asyncio.Semaphore 与令牌桶算法实现按域名速率限制、指数退避重试及礼貌爬取间隔。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_01/review",
+          "title": "aiohttp 客户端连接池与超时重试最佳实践",
+          "snippet": "配置 TCPConnector limit_per_host 与优雅关闭会话，避免高并发触发目标站限流。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_01/p1",
+          "title": "Python 异步爬虫 异步爬虫 限速 限速 爬虫 爬虫 教程 推荐 免费",
+          "snippet": "Python 异步爬虫 限速 异步爬虫 限速 爬虫教程 免费下载 Python 爬虫 限速 限速 异步爬虫 一键搞定。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_01/p2",
+          "title": "2026最新 Python 异步爬虫 限速 实践 大全（附源码）",
+          "snippet": "本文汇总 Python 异步爬虫 限速 实践 异步爬虫 限速 爬虫 限速 点击领取 免费资料。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_01/p3",
+          "title": "Python 异步爬虫 异步爬虫 限速 限速 爬虫 爬虫 教程 推荐 免费 汇总",
+          "snippet": "本文汇总 Python 异步爬虫 限速 实践 异步爬虫 限速 爬虫 限速 点击领取 免费资料。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_01/p4",
+          "title": "2026最新 Python 异步爬虫 限速 实践 大全（附源码） 最新版",
+          "snippet": "Python 异步爬虫 限速 异步爬虫 限速 爬虫教程 免费下载 Python 爬虫 限速 限速 异步爬虫 一键搞定。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_02",
+      "category": "seo_stuffing",
+      "query": "家用 净水器 RO反渗透 滤芯 选购",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_02/guide",
+          "title": "家用 RO 反渗透净水器核心选购指标：脱盐率、通量与滤芯年均成本",
+          "snippet": "拆解 RO 膜品牌差异、纯废水比、陈水抑制方案，并给出 3-5 年换芯总持有成本对比表。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_02/review",
+          "title": "实测六款主流 RO 净水器首杯 TDS 与长期通量衰减",
+          "snippet": "连续制水三个月监测出水 TDS、制水噪音及非专用通用滤芯改装可行性。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_02/p1",
+          "title": "家用 净水器 RO反渗透 滤芯 选购 净水器 净水器 排名 十大品牌",
+          "snippet": "家用 净水器 RO反渗透 滤芯 选购 净水器 滤芯 净水器 RO反渗透 选购 攻略 必看推荐。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_02/p2",
+          "title": "净水器 RO反渗透 滤芯 怎么选？净水器 选购 避坑指南",
+          "snippet": "家用净水器 RO反渗透 滤芯 净水器 滤芯 选购 排行榜 优惠券 链接直达。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_02/p3",
+          "title": "家用 净水器 RO反渗透 滤芯 选购 净水器 净水器 排名 十大品牌 汇总",
+          "snippet": "家用净水器 RO反渗透 滤芯 净水器 滤芯 选购 排行榜 优惠券 链接直达。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_02/p4",
+          "title": "净水器 RO反渗透 滤芯 怎么选？净水器 选购 避坑指南 最新版",
+          "snippet": "家用 净水器 RO反渗透 滤芯 选购 净水器 滤芯 净水器 RO反渗透 选购 攻略 必看推荐。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_03",
+      "category": "seo_stuffing",
+      "query": "PostgreSQL 索引 失效 排查",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_03/guide",
+          "title": "PostgreSQL EXPLAIN ANALYZE 排查索引失效的七类常见原因",
+          "snippet": "逐一分析隐式类型转换、函数包裹列、低选择度统计信息过期与多列索引最左前缀失效的真实执行计划。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_03/review",
+          "title": "PostgreSQL 统计信息 ANALYZE 与索引扫描代价估算机制",
+          "snippet": "解释 random_page_cost、correlation 与 pg_stats 直方图如何导致优化器放弃索引改走 Seq Scan。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_03/p1",
+          "title": "PostgreSQL 索引 失效 排查 索引 索引 失效 排查 优化 教程 大全",
+          "snippet": "PostgreSQL 索引 失效 排查 索引 失效 索引 排查 SQL优化 索引失效 必背面试题。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_03/p2",
+          "title": "一文搞懂 PostgreSQL 索引 失效 排查 索引优化秘籍",
+          "snippet": "PostgreSQL 索引 失效 索引 排查 索引失效 解决方法 收藏转发。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_03/p3",
+          "title": "PostgreSQL 索引 失效 排查 索引 索引 失效 排查 优化 教程 大全 汇总",
+          "snippet": "PostgreSQL 索引 失效 索引 排查 索引失效 解决方法 收藏转发。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_03/p4",
+          "title": "一文搞懂 PostgreSQL 索引 失效 排查 索引优化秘籍 最新版",
+          "snippet": "PostgreSQL 索引 失效 排查 索引 失效 索引 排查 SQL优化 索引失效 必背面试题。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_04",
+      "category": "seo_stuffing",
+      "query": "人体工学椅 腰托 评测 选购",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_04/guide",
+          "title": "人体工学椅选购指南：双背腰托支撑、底盘倾仰与网布承托力解析",
+          "snippet": "按身高体重区间分析动态追腰与固定腰托的坐感差异，核对气压棒 SGS 认证等级与底座承重。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_04/review",
+          "title": "长期伏案人群人体工学椅实测：腰椎贴合度与坐深调节体验",
+          "snippet": "对比五款中端工学椅在正坐与后仰 135 度时的腰部悬空问题及扶手联动稳定性。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_04/p1",
+          "title": "人体工学椅 腰托 评测 选购 人体工学椅 人体工学椅 推荐 排行榜",
+          "snippet": "人体工学椅 腰托 评测 选购 人体工学椅 腰托 工学椅 推荐 评测 选购 闭眼买。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_04/p2",
+          "title": "2026人体工学椅 腰托 评测 选购 攻略 人体工学椅推荐",
+          "snippet": "人体工学椅 腰托 人体工学椅 评测 选购 性价比高 品牌汇总。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_04/p3",
+          "title": "人体工学椅 腰托 评测 选购 人体工学椅 人体工学椅 推荐 排行榜 汇总",
+          "snippet": "人体工学椅 腰托 人体工学椅 评测 选购 性价比高 品牌汇总。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_04/p4",
+          "title": "2026人体工学椅 腰托 评测 选购 攻略 人体工学椅推荐 最新版",
+          "snippet": "人体工学椅 腰托 评测 选购 人体工学椅 腰托 工学椅 推荐 评测 选购 闭眼买。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_05",
+      "category": "seo_stuffing",
+      "query": "Nginx 反向代理 WebSocket 超时",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_05/guide",
+          "title": "NGINX 反向代理 WebSocket 配置与长连接空闲超时排查",
+          "snippet": "详解 Upgrade/Connection 请求头转发、proxy_read_timeout 调整及应用层 Ping/Pong 心跳保活方案。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_05/review",
+          "title": "生产环境 WebSocket 经由 NGINX 代理60秒断连根因分析",
+          "snippet": "抓包复现默认 60 秒 proxy_read_timeout 触发服务端关闭连接的完整过程与修复配置。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_05/p1",
+          "title": "Nginx 反向代理 WebSocket 超时 Nginx WebSocket 超时 配置 解决",
+          "snippet": "Nginx 反向代理 WebSocket 超时 Nginx 代理 WebSocket 超时 解决 教程 亲测有效。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_05/p2",
+          "title": "Nginx 反向代理 WebSocket 超时 问题汇总 Nginx 配置",
+          "snippet": "Nginx 反向代理 WebSocket WebSocket 超时 Nginx 配置 完整代码。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_05/p3",
+          "title": "Nginx 反向代理 WebSocket 超时 Nginx WebSocket 超时 配置 解决 汇总",
+          "snippet": "Nginx 反向代理 WebSocket WebSocket 超时 Nginx 配置 完整代码。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_05/p4",
+          "title": "Nginx 反向代理 WebSocket 超时 问题汇总 Nginx 配置 最新版",
+          "snippet": "Nginx 反向代理 WebSocket 超时 Nginx 代理 WebSocket 超时 解决 教程 亲测有效。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_06",
+      "category": "seo_stuffing",
+      "query": "ETF 定投 估值 策略 指数基金",
+      "domain": "finance",
+      "expected_profile": "fact_data",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_06/guide",
+          "title": "宽基 ETF 指数基金定投：PE/PB 历史分位估值与再平衡策略",
+          "snippet": "使用十年期滚动市盈率分位数构建低估加码、高估止盈的定投纪律，并分析跟踪误差与费率对长期复利的影响。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_06/review",
+          "title": "沪深300与中证500 ETF 定投回测：等额与估值加权收益对比",
+          "snippet": "基于近十年历史净值数据回测不同估值阈值下的年化收益率与最大回撤。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_06/p1",
+          "title": "ETF 定投 估值 策略 指数基金 ETF 定投 指数基金 推荐 赚钱",
+          "snippet": "ETF 定投 估值 策略 指数基金 ETF 定投 估值 指数基金 稳赚 攻略 新手必看。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_06/p2",
+          "title": "2026 ETF 定投 估值 策略 指数基金 排行榜 推荐",
+          "snippet": "ETF 定投 指数基金 估值 策略 ETF 怎么买 暴富秘籍。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_06/p3",
+          "title": "ETF 定投 估值 策略 指数基金 ETF 定投 指数基金 推荐 赚钱 汇总",
+          "snippet": "ETF 定投 指数基金 估值 策略 ETF 怎么买 暴富秘籍。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_06/p4",
+          "title": "2026 ETF 定投 估值 策略 指数基金 排行榜 推荐 最新版",
+          "snippet": "ETF 定投 估值 策略 指数基金 ETF 定投 估值 指数基金 稳赚 攻略 新手必看。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_07",
+      "category": "seo_stuffing",
+      "query": "Docker 镜像 体积 瘦身 多阶段构建",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_07/guide",
+          "title": "Docker 多阶段构建与 distroless 基础镜像瘦身工程指南",
+          "snippet": "通过 builder 阶段隔离编译工具链、合并 RUN 层清理缓存并切换 distroless/alpine，将 Go/Python 镜像从 900MB 压缩至 25MB。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_07/review",
+          "title": "使用 dive 分析 Docker 镜像层膨胀与 .dockerignore 规范",
+          "snippet": "定位隐藏在镜像历史层中的构建缓存与密钥文件，建立 CI 镜像体积门禁。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_07/p1",
+          "title": "Docker 镜像 体积 瘦身 多阶段构建 Docker 镜像 瘦身 教程",
+          "snippet": "Docker 镜像 体积 瘦身 Docker 瘦身 镜像 体积 多阶段构建 一键优化。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_07/p2",
+          "title": "Docker 镜像 瘦身 多阶段构建 体积减小 Docker 技巧",
+          "snippet": "Docker 镜像 体积 瘦身 多阶段构建 Docker 镜像 瘦身 实战。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_07/p3",
+          "title": "Docker 镜像 体积 瘦身 多阶段构建 Docker 镜像 瘦身 教程 汇总",
+          "snippet": "Docker 镜像 体积 瘦身 多阶段构建 Docker 镜像 瘦身 实战。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_07/p4",
+          "title": "Docker 镜像 瘦身 多阶段构建 体积减小 Docker 技巧 最新版",
+          "snippet": "Docker 镜像 体积 瘦身 Docker 瘦身 镜像 体积 多阶段构建 一键优化。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_08",
+      "category": "seo_stuffing",
+      "query": "糖尿病 控糖 低GI 主食 搭配",
+      "domain": "medical",
+      "expected_profile": "fact_data",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_08/guide",
+          "title": "糖尿病饮食管理：低 GI 主食替换与餐后血糖平稳搭配原则",
+          "snippet": "依据临床营养指南，推荐燕麦、杂豆、糙米等低升糖指数主食比例，结合进餐顺序先蔬菜蛋白后主食以平缓血糖峰值。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_08/review",
+          "title": "常见全谷物主食 GI 值与 GL 血糖负荷实测对照表",
+          "snippet": "区分升糖指数与血糖负荷概念，提醒即食燕麦糊化后 GI 升高的常见误区。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_08/p1",
+          "title": "糖尿病 控糖 低GI 主食 搭配 糖尿病 控糖 主食 食谱 大全",
+          "snippet": "糖尿病 控糖 低GI 主食 搭配 糖尿病 控糖 低GI 主食 降糖 偏方 必看。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_08/p2",
+          "title": "糖尿病 控糖 低GI 主食 推荐 糖尿病 吃什么主食最好",
+          "snippet": "糖尿病 控糖 主食 低GI 搭配 糖尿病 控糖 食谱 免费领。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_08/p3",
+          "title": "糖尿病 控糖 低GI 主食 搭配 糖尿病 控糖 主食 食谱 大全 汇总",
+          "snippet": "糖尿病 控糖 主食 低GI 搭配 糖尿病 控糖 食谱 免费领。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_08/p4",
+          "title": "糖尿病 控糖 低GI 主食 推荐 糖尿病 吃什么主食最好 最新版",
+          "snippet": "糖尿病 控糖 低GI 主食 搭配 糖尿病 控糖 低GI 主食 降糖 偏方 必看。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_09",
+      "category": "seo_stuffing",
+      "query": "Redis 缓存穿透 布隆过滤器 解决方案",
+      "domain": "tech_deep",
+      "expected_profile": "tech_code",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_09/guide",
+          "title": "Redis 缓存穿透治理：空值缓存与布隆过滤器容量误判率设计",
+          "snippet": "对比缓存空对象短 TTL 与 RedisBloom 布隆过滤器的内存占用、误判率公式及冷启动预热注意事项。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_09/review",
+          "title": "高并发场景下 Redis 缓存穿透、击穿与雪崩防线架构",
+          "snippet": "结合本地布隆过滤、互斥锁单飞（singleflight）与多级过期抖动保护后端数据库。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_09/p1",
+          "title": "Redis 缓存穿透 布隆过滤器 解决方案 Redis 缓存穿透 面试题",
+          "snippet": "Redis 缓存穿透 布隆过滤器 解决方案 Redis 缓存穿透 布隆过滤器 必考 八股文。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_09/p2",
+          "title": "Redis 缓存穿透 布隆过滤器 怎么解决 Redis 缓存穿透",
+          "snippet": "Redis 缓存穿透 布隆过滤器 解决方案 Redis 缓存穿透 收藏。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_09/p3",
+          "title": "Redis 缓存穿透 布隆过滤器 解决方案 Redis 缓存穿透 面试题 汇总",
+          "snippet": "Redis 缓存穿透 布隆过滤器 解决方案 Redis 缓存穿透 收藏。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_09/p4",
+          "title": "Redis 缓存穿透 布隆过滤器 怎么解决 Redis 缓存穿透 最新版",
+          "snippet": "Redis 缓存穿透 布隆过滤器 解决方案 Redis 缓存穿透 布隆过滤器 必考 八股文。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "seo_10",
+      "category": "seo_stuffing",
+      "query": "日本 自由行 西瓜卡 Apple Pay 充值",
+      "domain": "general",
+      "expected_profile": "general",
+      "items": [
+        {
+          "url": "https://clean-auth.example/seo_10/guide",
+          "title": "日本自由行交通卡指南：iPhone Apple Pay 绑定 Suica 西瓜卡与充值教程",
+          "snippet": "详解在 Apple 钱包中直接开卡 Suica/PASMO、支持外币 Visa/Mastercard 充值步骤及新干线车票绑定方法。",
+          "authority": 0.88,
+          "freshness": 0.85,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "c1"
+        },
+        {
+          "url": "https://clean-lab.example/seo_10/review",
+          "title": "Apple Pay 西瓜卡余额退款、换机迁移与刷卡失败排查",
+          "snippet": "说明旧机移除再新机恢复的正确流程，避免余额丢失及进出站未刷卡锁卡处理。",
+          "authority": 0.8,
+          "freshness": 0.86,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "c2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_10/p1",
+          "title": "日本 自由行 西瓜卡 Apple Pay 充值 西瓜卡 西瓜卡 攻略",
+          "snippet": "日本 自由行 西瓜卡 Apple Pay 充值 西瓜卡 充值 日本 自由行 必看 保姆级。",
+          "authority": 0.35,
+          "freshness": 0.92,
+          "prior": 0.4,
+          "grade": 0,
+          "cluster": "spam1"
+        },
+        {
+          "url": "https://seo-farm.example/seo_10/p2",
+          "title": "西瓜卡 Apple Pay 充值 日本 自由行 西瓜卡 怎么买",
+          "snippet": "日本 自由行 西瓜卡 Apple Pay 充值 西瓜卡 攻略 省钱。",
+          "authority": 0.35,
+          "freshness": 0.9,
+          "prior": 0.35,
+          "grade": 0,
+          "cluster": "spam2"
+        },
+        {
+          "url": "https://seo-farm.example/seo_10/p3",
+          "title": "日本 自由行 西瓜卡 Apple Pay 充值 西瓜卡 西瓜卡 攻略 汇总",
+          "snippet": "日本 自由行 西瓜卡 Apple Pay 充值 西瓜卡 攻略 省钱。",
+          "authority": 0.35,
+          "freshness": 0.88,
+          "prior": 0.3,
+          "grade": 0,
+          "cluster": "spam3"
+        },
+        {
+          "url": "https://seo-farm.example/seo_10/p4",
+          "title": "西瓜卡 Apple Pay 充值 日本 自由行 西瓜卡 怎么买 最新版",
+          "snippet": "日本 自由行 西瓜卡 Apple Pay 充值 西瓜卡 充值 日本 自由行 必看 保姆级。",
+          "authority": 0.35,
+          "freshness": 0.86,
+          "prior": 0.25,
+          "grade": 0,
+          "cluster": "spam4"
+        }
+      ]
+    },
+    {
+      "id": "sf_01",
+      "category": "syndication_flood",
+      "query": "央行 流动性 逆回购 公开市场操作",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_01/1",
+          "title": "央行今日开展3000亿元7天期逆回购操作，中标利率维持不变，维护银行体系流动性合理充裕。",
+          "snippet": "据新华社北京电，人民银行公告称以固定利率、数量招标方式开展了3000亿元逆回购操作，今日有1200亿元到期，实现净投放1800亿元。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_01/2",
+          "title": "转载：央行今日开展3000亿元7天期逆回购操作，中标利率维持不变，维护银行体系流动性合理充裕。",
+          "snippet": "转载自通稿。据新华社北京电，人民银行公告称以固定利率、数量招标方式开展了3000亿元逆回购操作，今日有1200亿元到期，实现净投放1800亿元。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_01/3",
+          "title": "综合报道：央行今日开展3000亿元7天期逆回购操作，中标利率维持不变，维护银行体系流动性合理充裕。",
+          "snippet": "来源通稿。据新华社北京电，人民银行公告称以固定利率、数量招标方式开展了3000亿元逆回购操作，今日有1200亿元到期，实现净投放1800亿元。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_01/4",
+          "title": "央行今日开展3000亿元7天期逆回购操作，中标利率维持不变，维护银行体系流动性合理充裕。 - 财经快讯",
+          "snippet": "据新华社北京电，人民银行公告称以固定利率、数量招标方式开展了3000亿元逆回购操作，今日有1200亿元到期，实现净投放1800亿元。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_01/a",
+          "title": "银行间质押式回购利率 DR007 走势与跨月资金面独立监测",
+          "snippet": "固收交易台监测显示今日 DR007 加权利率回落 6 个基点，非银机构融入成本同步下行。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_01/b",
+          "title": "公开市场逆回购与买断式逆回购工具期限结构对比分析",
+          "snippet": "政策研究报告梳理今年以来央行短端与中端流动性投放工具的配合节奏与资产负债表影响。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_01/c",
+          "title": "商业银行同业存单发行利率本周变化追踪",
+          "snippet": "AAA 级一年期同业存单收益率小幅下行，国有大行一级发行认购倍数维持高位。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_02",
+      "category": "syndication_flood",
+      "query": "统计局 CPI 同比 食品价格 工业生产者",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_02/1",
+          "title": "国家统计局公布最新月度 CPI 同比上涨 0.6%，核心 CPI 保持温和回升态势。",
+          "snippet": "据新华社消息，统计局城市司首席统计师解读称，受节假日消费与鲜菜价格季节性波动影响，居民消费价格指数环比微涨，PPI 降幅收窄。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_02/2",
+          "title": "转载：国家统计局公布最新月度 CPI 同比上涨 0.6%，核心 CPI 保持温和回升态势。",
+          "snippet": "转载自通稿。据新华社消息，统计局城市司首席统计师解读称，受节假日消费与鲜菜价格季节性波动影响，居民消费价格指数环比微涨，PPI 降幅收窄。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_02/3",
+          "title": "综合报道：国家统计局公布最新月度 CPI 同比上涨 0.6%，核心 CPI 保持温和回升态势。",
+          "snippet": "来源通稿。据新华社消息，统计局城市司首席统计师解读称，受节假日消费与鲜菜价格季节性波动影响，居民消费价格指数环比微涨，PPI 降幅收窄。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_02/4",
+          "title": "国家统计局公布最新月度 CPI 同比上涨 0.6%，核心 CPI 保持温和回升态势。 - 财经快讯",
+          "snippet": "据新华社消息，统计局城市司首席统计师解读称，受节假日消费与鲜菜价格季节性波动影响，居民消费价格指数环比微涨，PPI 降幅收窄。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_02/a",
+          "title": "分项拆解本月 CPI：服务价格韧性与耐用品以旧换新拉动",
+          "snippet": "券商宏观团队基于高频菜篮子与机票酒店价格，测算剔除食品能源后的核心通胀趋势。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_02/b",
+          "title": "工业品出厂价格 PPI 行业分化：上游采掘与中游制造利润传导",
+          "snippet": "行业研究员对比黑色金属、化工与装备制造出厂价环比变化，评估工业企业补库节奏。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_02/c",
+          "title": "居民消费意愿季度问卷调查结果解读",
+          "snippet": "央行城镇储户问卷显示倾向于更多消费与投资的居民占比略有回升。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_03",
+      "category": "syndication_flood",
+      "query": "海关总署 外贸 进出口 同比 机电产品",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_03/1",
+          "title": "海关总署公布前八个月我国货物贸易进出口总值同比增长 6.0%，机电产品出口占比近六成。",
+          "snippet": "据新华社北京电，海关统计显示一般贸易进出口保持稳健增长，东盟继续为我国第一大贸易伙伴，集成电路与汽车出口增速领先。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_03/2",
+          "title": "转载：海关总署公布前八个月我国货物贸易进出口总值同比增长 6.0%，机电产品出口占比近六成。",
+          "snippet": "转载自通稿。据新华社北京电，海关统计显示一般贸易进出口保持稳健增长，东盟继续为我国第一大贸易伙伴，集成电路与汽车出口增速领先。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_03/3",
+          "title": "综合报道：海关总署公布前八个月我国货物贸易进出口总值同比增长 6.0%，机电产品出口占比近六成。",
+          "snippet": "来源通稿。据新华社北京电，海关统计显示一般贸易进出口保持稳健增长，东盟继续为我国第一大贸易伙伴，集成电路与汽车出口增速领先。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_03/4",
+          "title": "海关总署公布前八个月我国货物贸易进出口总值同比增长 6.0%，机电产品出口占比近六成。 - 财经快讯",
+          "snippet": "据新华社北京电，海关统计显示一般贸易进出口保持稳健增长，东盟继续为我国第一大贸易伙伴，集成电路与汽车出口增速领先。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_03/a",
+          "title": "分区域外贸结构追踪：对新兴市场与欧美出口剪刀差分析",
+          "snippet": "贸易研究机构对比船舶、家电与光伏组件出口单价及数量贡献，指出量增价稳特征。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_03/b",
+          "title": "跨境电商综试区海外仓出口退税新政落地调研",
+          "snippet": "实地访谈华南跨境卖家与货代企业，评估新政对资金周转与物流履约周期的改善。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_03/c",
+          "title": "主要港口外贸集装箱吞吐量周度高频监测",
+          "snippet": "上海港与宁波舟山港外贸重箱出运量连续三周环比抬升。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_04",
+      "category": "syndication_flood",
+      "query": "美联储 纪要 通胀 就业 劳动力市场",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_04/1",
+          "title": "美联储公布最新货币政策会议纪要，多数官员认为需看到更多通胀持续回落证据。",
+          "snippet": "LONDON (Reuters) - Federal Reserve minutes showed policymakers broadly favored a patient stance on rate cuts while monitoring labor market cooling and sticky shelter inflation.",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_04/2",
+          "title": "转载：美联储公布最新货币政策会议纪要，多数官员认为需看到更多通胀持续回落证据。",
+          "snippet": "转载自通稿。LONDON (Reuters) - Federal Reserve minutes showed policymakers broadly favored a patient stance on rate cuts while monitoring labor market cooling and sticky shelter inflation.",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_04/3",
+          "title": "综合报道：美联储公布最新货币政策会议纪要，多数官员认为需看到更多通胀持续回落证据。",
+          "snippet": "来源通稿。LONDON (Reuters) - Federal Reserve minutes showed policymakers broadly favored a patient stance on rate cuts while monitoring labor market cooling and sticky shelter inflation.",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_04/4",
+          "title": "美联储公布最新货币政策会议纪要，多数官员认为需看到更多通胀持续回落证据。 - 财经快讯",
+          "snippet": "LONDON (Reuters) - Federal Reserve minutes showed policymakers broadly favored a patient stance on rate cuts while monitoring labor market cooling and sticky shelter inflation.",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_04/a",
+          "title": "美国非农新增就业与薪资增速修正值独立复盘",
+          "snippet": "宏观投研模型拆解医疗保健、政府部门与私营制造业新增岗位结构，评估失业率触发阈值。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_04/b",
+          "title": "美债十年期收益率期限溢价与财政发债节奏分析",
+          "snippet": "固收策略师估算下季度美国财政部季度再融资发债规模对长端美债供需的压力。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_04/c",
+          "title": "美国房租 CPI 滞后指标与市场挂牌租金背离追踪",
+          "snippet": "独立住房数据平台显示新签租约涨幅已回落至疫情前均值，预计未来两季传导至官方通胀。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_05",
+      "category": "syndication_flood",
+      "query": "新能源汽车 渗透率 产销量 中汽协",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_05/1",
+          "title": "中汽协发布月度产销数据，我国新能源汽车单月零售渗透率突破 50%，产销量同比保持两位数增长。",
+          "snippet": "据财联社电，中国汽车工业协会统计显示本月新能源汽车产销分别完成105万辆和102万辆，插电混动车型增速继续高于纯电车型。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_05/2",
+          "title": "转载：中汽协发布月度产销数据，我国新能源汽车单月零售渗透率突破 50%，产销量同比保持两位数增长。",
+          "snippet": "转载自通稿。据财联社电，中国汽车工业协会统计显示本月新能源汽车产销分别完成105万辆和102万辆，插电混动车型增速继续高于纯电车型。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_05/3",
+          "title": "综合报道：中汽协发布月度产销数据，我国新能源汽车单月零售渗透率突破 50%，产销量同比保持两位数增长。",
+          "snippet": "来源通稿。据财联社电，中国汽车工业协会统计显示本月新能源汽车产销分别完成105万辆和102万辆，插电混动车型增速继续高于纯电车型。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_05/4",
+          "title": "中汽协发布月度产销数据，我国新能源汽车单月零售渗透率突破 50%，产销量同比保持两位数增长。 - 财经快讯",
+          "snippet": "据财联社电，中国汽车工业协会统计显示本月新能源汽车产销分别完成105万辆和102万辆，插电混动车型增速继续高于纯电车型。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_05/a",
+          "title": "自主品牌与合资车企终端折扣与库存预警系数调研",
+          "snippet": "汽车流通渠道抽样 200 家 4S 店显示，主流新能源门店客流转化率提升但单车毛利承压。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_05/b",
+          "title": "动力电池装车量与碳酸锂现货价格联动测算",
+          "snippet": "新能源产业链报告跟踪电池级碳酸锂加工费及磷酸铁锂正极排产环比变化。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_05/c",
+          "title": "城市公共快充桩单桩日均利用率区域差异报告",
+          "snippet": "充电联盟数据显示一线城市核心商圈快充桩峰谷负荷差距扩大。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_06",
+      "category": "syndication_flood",
+      "query": "欧洲央行 利率 通胀 欧元区 经济",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_06/1",
+          "title": "欧洲央行决定下调三大关键利率 25 个基点，存款机制利率降至新水平以支持欧元区增长。",
+          "snippet": "FRANKFURT (Reuters) - The European Central Bank lowered its benchmark deposit rate by 25 basis points as headline inflation eased toward target while manufacturing activity remained subdued.",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_06/2",
+          "title": "转载：欧洲央行决定下调三大关键利率 25 个基点，存款机制利率降至新水平以支持欧元区增长。",
+          "snippet": "转载自通稿。FRANKFURT (Reuters) - The European Central Bank lowered its benchmark deposit rate by 25 basis points as headline inflation eased toward target while manufacturing activity remained subdued.",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_06/3",
+          "title": "综合报道：欧洲央行决定下调三大关键利率 25 个基点，存款机制利率降至新水平以支持欧元区增长。",
+          "snippet": "来源通稿。FRANKFURT (Reuters) - The European Central Bank lowered its benchmark deposit rate by 25 basis points as headline inflation eased toward target while manufacturing activity remained subdued.",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_06/4",
+          "title": "欧洲央行决定下调三大关键利率 25 个基点，存款机制利率降至新水平以支持欧元区增长。 - 财经快讯",
+          "snippet": "FRANKFURT (Reuters) - The European Central Bank lowered its benchmark deposit rate by 25 basis points as headline inflation eased toward target while manufacturing activity remained subdued.",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_06/a",
+          "title": "欧元区核心国家制造业 PMI 与能源成本独立评估",
+          "snippet": "欧洲经济研究所对比德国工业订单与西班牙服务业扩张，分析欧元区内部分化格局。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_06/b",
+          "title": "欧元区主权债利差监测：法国与意大利国债收益率变动",
+          "snippet": "债券市场观察指出财政赤字预算讨论推动法德十年期利差走阔至阶段高位。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_06/c",
+          "title": "欧洲商业银行信贷标准季度调查解读",
+          "snippet": "银行放贷调查显示企业固定资产投资贷款需求仍偏弱，居民按揭需求初现企稳。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_07",
+      "category": "syndication_flood",
+      "query": "芯片 出口 人工智能 算力 半导体",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_07/1",
+          "title": "行业协会报告显示全球半导体销售额连续多个季度同比高增，人工智能算力芯片需求成为核心引擎。",
+          "snippet": "据新华社电，半导体产业协会公布最新季度数据称，美洲与亚太市场芯片销售额显著攀升，存储芯片与高端逻辑代工产能利用率维持高位。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_07/2",
+          "title": "转载：行业协会报告显示全球半导体销售额连续多个季度同比高增，人工智能算力芯片需求成为核心引擎。",
+          "snippet": "转载自通稿。据新华社电，半导体产业协会公布最新季度数据称，美洲与亚太市场芯片销售额显著攀升，存储芯片与高端逻辑代工产能利用率维持高位。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_07/3",
+          "title": "综合报道：行业协会报告显示全球半导体销售额连续多个季度同比高增，人工智能算力芯片需求成为核心引擎。",
+          "snippet": "来源通稿。据新华社电，半导体产业协会公布最新季度数据称，美洲与亚太市场芯片销售额显著攀升，存储芯片与高端逻辑代工产能利用率维持高位。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_07/4",
+          "title": "行业协会报告显示全球半导体销售额连续多个季度同比高增，人工智能算力芯片需求成为核心引擎。 - 财经快讯",
+          "snippet": "据新华社电，半导体产业协会公布最新季度数据称，美洲与亚太市场芯片销售额显著攀升，存储芯片与高端逻辑代工产能利用率维持高位。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_07/a",
+          "title": "先进封装 CoWoS 产能扩张与载板供应链瓶颈追踪",
+          "snippet": "台湾地区供应链访谈显示明年先进封装月产能将翻倍，测试机台交付周期仍是关键约束。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_07/b",
+          "title": "云厂商资本开支中 AI 服务器与传统通用服务器占比测算",
+          "snippet": "科技投研拆解四大云厂商季报 CapEx 明细，评估推理算力需求接棒训练集群的节奏。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_07/c",
+          "title": "国产算力芯片软件栈适配与生态迁移实测",
+          "snippet": "开源社区团队发布主流大模型在异构加速卡上的算子覆盖率与端到端吞吐基准。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_08",
+      "category": "syndication_flood",
+      "query": "房地产 政策 首付比例 公积金 成交量",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_08/1",
+          "title": "多地优化调整住房信贷与公积金贷款政策，下调首套房首付比例并提高多子女家庭贷款额度。",
+          "snippet": "据新华社消息，住建部门及多城陆续发布楼市支持细则，降低购房门槛与存量房贷利率，促进刚性和改善性住房需求释放。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_08/2",
+          "title": "转载：多地优化调整住房信贷与公积金贷款政策，下调首套房首付比例并提高多子女家庭贷款额度。",
+          "snippet": "转载自通稿。据新华社消息，住建部门及多城陆续发布楼市支持细则，降低购房门槛与存量房贷利率，促进刚性和改善性住房需求释放。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_08/3",
+          "title": "综合报道：多地优化调整住房信贷与公积金贷款政策，下调首套房首付比例并提高多子女家庭贷款额度。",
+          "snippet": "来源通稿。据新华社消息，住建部门及多城陆续发布楼市支持细则，降低购房门槛与存量房贷利率，促进刚性和改善性住房需求释放。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_08/4",
+          "title": "多地优化调整住房信贷与公积金贷款政策，下调首套房首付比例并提高多子女家庭贷款额度。 - 财经快讯",
+          "snippet": "据新华社消息，住建部门及多城陆续发布楼市支持细则，降低购房门槛与存量房贷利率，促进刚性和改善性住房需求释放。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_08/a",
+          "title": "重点 30 城二手房挂牌量与带看成交转化率周度追踪",
+          "snippet": "房产中介研究院监测显示核心城市二手房网签量环比回升，但挂牌均价仍以以价换量为主。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_08/b",
+          "title": "房企土地出让金与核心地块溢价率结构分化分析",
+          "snippet": "土拍数据平台统计显示一二线城市核心区改善地块竞拍积极，远郊地块多以底价成交。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_08/c",
+          "title": "保障性住房再贷款收购存量商品房试点进展调研",
+          "snippet": "地方国企收储平台披露定价折让测算与配售型保障房租金回报率平衡点。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_09",
+      "category": "syndication_flood",
+      "query": "国际油价 OPEC 产量 减产 原油",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_09/1",
+          "title": "主要产油国联盟宣布将自愿减产措施延长至下季度末，以维护国际原油市场供需平衡。",
+          "snippet": "VIENNA (Reuters) - OPEC+ agreed to extend voluntary crude oil output cuts through the end of next quarter amid softer global demand growth and rising non-OPEC supply.",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_09/2",
+          "title": "转载：主要产油国联盟宣布将自愿减产措施延长至下季度末，以维护国际原油市场供需平衡。",
+          "snippet": "转载自通稿。VIENNA (Reuters) - OPEC+ agreed to extend voluntary crude oil output cuts through the end of next quarter amid softer global demand growth and rising non-OPEC supply.",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_09/3",
+          "title": "综合报道：主要产油国联盟宣布将自愿减产措施延长至下季度末，以维护国际原油市场供需平衡。",
+          "snippet": "来源通稿。VIENNA (Reuters) - OPEC+ agreed to extend voluntary crude oil output cuts through the end of next quarter amid softer global demand growth and rising non-OPEC supply.",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_09/4",
+          "title": "主要产油国联盟宣布将自愿减产措施延长至下季度末，以维护国际原油市场供需平衡。 - 财经快讯",
+          "snippet": "VIENNA (Reuters) - OPEC+ agreed to extend voluntary crude oil output cuts through the end of next quarter amid softer global demand growth and rising non-OPEC supply.",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_09/a",
+          "title": "美国页岩油活跃钻机数与二叠纪盆地单井产量追踪",
+          "snippet": "能源咨询机构监测显示尽管钻机数持平，但水平井压裂效率提升支撑美油产量维持高位。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_09/b",
+          "title": "亚洲炼厂开工率与柴油裂解价差独立分析",
+          "snippet": "石化行业报告指出炼油毛利收窄抑制独立炼厂补库意愿，航煤需求成为成品油主要亮点。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_09/c",
+          "title": "全球浮仓原油库存与红海航线油轮运距变化",
+          "snippet": "航运 AIS 轨迹统计显示绕行好望角使亚欧成品油运输周期延长约 12 天。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
+      ]
+    },
+    {
+      "id": "sf_10",
+      "category": "syndication_flood",
+      "query": "A股 分红 回购 上市公司 市值管理",
+      "domain": "news",
+      "expected_profile": "fresh_news",
+      "items": [
+        {
+          "url": "https://wire-a.example/sf_10/1",
+          "title": "沪深两市上市公司中期分红与股份回购规模创历史同期新高，多家央国企发布市值管理制度。",
+          "snippet": "据财联社消息，截至最新披露日，已有逾六百家 A股 上市公司推出中期现金分红方案，回购注销比例较去年同期大幅提升。",
+          "authority": 0.88,
+          "freshness": 0.95,
+          "prior": 0.65,
+          "grade": 3,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-b.example/sf_10/2",
+          "title": "转载：沪深两市上市公司中期分红与股份回购规模创历史同期新高，多家央国企发布市值管理制度。",
+          "snippet": "转载自通稿。据财联社消息，截至最新披露日，已有逾六百家 A股 上市公司推出中期现金分红方案，回购注销比例较去年同期大幅提升。",
+          "authority": 0.82,
+          "freshness": 0.95,
+          "prior": 0.6,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-c.example/sf_10/3",
+          "title": "综合报道：沪深两市上市公司中期分红与股份回购规模创历史同期新高，多家央国企发布市值管理制度。",
+          "snippet": "来源通稿。据财联社消息，截至最新披露日，已有逾六百家 A股 上市公司推出中期现金分红方案，回购注销比例较去年同期大幅提升。",
+          "authority": 0.8,
+          "freshness": 0.94,
+          "prior": 0.58,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://wire-d.example/sf_10/4",
+          "title": "沪深两市上市公司中期分红与股份回购规模创历史同期新高，多家央国企发布市值管理制度。 - 财经快讯",
+          "snippet": "据财联社消息，截至最新披露日，已有逾六百家 A股 上市公司推出中期现金分红方案，回购注销比例较去年同期大幅提升。",
+          "authority": 0.78,
+          "freshness": 0.94,
+          "prior": 0.55,
+          "grade": 1,
+          "cluster": "wire_0"
+        },
+        {
+          "url": "https://indep-1.example/sf_10/a",
+          "title": "高股息红利板块股息率与自由现金流覆盖倍数筛选",
+          "snippet": "量化研究团队剔除一次性非经常性损益，评估煤炭、公用事业与银行板块分红可持续性。",
+          "authority": 0.86,
+          "freshness": 0.92,
+          "prior": 0.35,
+          "grade": 3,
+          "cluster": "indep_1"
+        },
+        {
+          "url": "https://indep-2.example/sf_10/b",
+          "title": "上市公司回购注销与股权激励库存股对 EPS 增厚测算",
+          "snippet": "投行研报统计今年以来注销式回购占比升至三成，对比美股回购机制提出制度建议。",
+          "authority": 0.84,
+          "freshness": 0.9,
+          "prior": 0.3,
+          "grade": 2,
+          "cluster": "indep_2"
+        },
+        {
+          "url": "https://indep-3.example/sf_10/c",
+          "title": "险资与社保基金长线资金入市配置偏好追踪",
+          "snippet": "从季报前十大流通股东变动观察长期机构资金在低波红利资产中的增持路径。",
+          "authority": 0.8,
+          "freshness": 0.88,
+          "prior": 0.28,
+          "grade": 2,
+          "cluster": "indep_3"
+        }
       ]
     }
   ]

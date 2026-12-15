@@ -1,35 +1,92 @@
 {
   "package": "argo-rank",
-  "dataset_version": "0.1.0",
+  "dataset_version": "0.2.0",
   "benchmarks": {
     "loop_rerank": {
       "cases": 3,
       "p_at_4_base": 0.75,
       "p_at_4_loopcd": 0.9167,
       "delta_p_at_4": 0.1667,
-      "avg_latency_us": 49.39
+      "avg_latency_us": 50.2
     },
     "caliber_fusion": {
       "cases": 1,
       "exact_pass": 1,
-      "avg_latency_us": 14.84
+      "avg_latency_us": 17.05
     },
     "source_independence": {
       "cases": 2,
       "exact_cluster_match": 2,
       "syndication_compression_ratio": 0.4286,
-      "avg_latency_us": 38.38
+      "avg_latency_us": 44.82
     },
     "select_algebra": {
       "cases": 1,
       "top3_unique_families_plain": 2.0,
       "top3_unique_families_mmr": 3.0,
-      "avg_latency_us": 12.27
+      "avg_latency_us": 14.74
     },
     "multihop_bridge": {
       "cases": 2,
       "bridge_recall_at_3": 0.5,
-      "avg_latency_us": 36.37
+      "avg_latency_us": 49.93
+    },
+    "end_to_end_ranking": {
+      "cases": 60,
+      "ndcg_at_5": 0.9183,
+      "mrr": 0.9542,
+      "unique_cluster_at_5": 1.0,
+      "profile_routing_acc": 1.0,
+      "p50_latency_us": 207.4,
+      "p95_latency_us": 315.26,
+      "v1_baseline": {
+        "ndcg_at_5": 0.8922,
+        "mrr": 0.9417,
+        "unique_cluster_at_5": 0.91
+      },
+      "delta_vs_v1": {
+        "ndcg_at_5": 0.0261,
+        "mrr": 0.0125,
+        "unique_cluster_at_5": 0.09
+      },
+      "by_category": {
+        "cjk_latin_short": {
+          "cases": 10,
+          "ndcg_at_5": 0.9947,
+          "mrr": 1.0,
+          "unique_cluster_at_5": 1.0
+        },
+        "fresh_news": {
+          "cases": 10,
+          "ndcg_at_5": 0.9417,
+          "mrr": 1.0,
+          "unique_cluster_at_5": 1.0
+        },
+        "multihop_longtail": {
+          "cases": 10,
+          "ndcg_at_5": 0.9896,
+          "mrr": 1.0,
+          "unique_cluster_at_5": 1.0
+        },
+        "seo_stuffing": {
+          "cases": 10,
+          "ndcg_at_5": 0.8443,
+          "mrr": 0.925,
+          "unique_cluster_at_5": 1.0
+        },
+        "syndication_flood": {
+          "cases": 10,
+          "ndcg_at_5": 0.781,
+          "mrr": 0.8,
+          "unique_cluster_at_5": 1.0
+        },
+        "tech_code": {
+          "cases": 10,
+          "ndcg_at_5": 0.9584,
+          "mrr": 1.0,
+          "unique_cluster_at_5": 1.0
+        }
+      }
     }
   }
 }
