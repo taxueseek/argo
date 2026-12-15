@@ -3,31 +3,31 @@ const CONFIG_NS = 'wide-research'
 const REFRESH_TIME_OPTIONS = ['07:00', '08:00', '08:30', '09:00', '12:00', '18:00', '20:00', '22:00']
 const DEFAULT_REFRESH_TIME = '08:30'
 const DEPTH_AXES = [
-  { id: 'search', label: '快查', en: 'Search', desc: '秒级多源聚合，先给结论再列出处', ph: '搜任何问题、概念、报错或资料（Enter 发送，Shift+Enter 换行）…' },
-  { id: 'deep', label: '深研核验', en: 'Deep', desc: '单轨全文抓取、真假核验与交叉比对', ph: '输入需要核验真假或深入调研的问题…' },
-  { id: 'wide', label: '多轨广研', en: 'Wide', desc: '按垂直领域包拆解 MECE 多轨并行取证，附质量门封顶', ph: '输入需要系统多轨调研的复杂课题，生成带来源账本的报告…' },
+  { id: 'search', label: '快速搜索', en: 'Quick Search', desc: '秒级汇总多方来源，先给结论再列出处', ph: '搜任何问题、概念、报错或资料（Enter 发送，Shift+Enter 换行）…' },
+  { id: 'deep', label: '深度研究', en: 'Deep Research', desc: '抓取原文核对细节，把单个问题查透', ph: '输入需要核对真假或深入调研的问题…' },
+  { id: 'wide', label: '广泛研究', en: 'Wide Research', desc: '从多个角度同时调研并交叉核对，生成完整报告', ph: '输入需要全面调研的复杂问题，生成带来源清单的报告…' },
 ]
 const SCOPE_AXES = [
   { id: 'web', label: '全网', en: 'Web' },
-  { id: 'local', label: '本机', en: 'Local' },
-  { id: 'hybrid', label: '全网+本机', en: 'Hybrid' },
+  { id: 'local', label: '本机文件', en: 'Local' },
+  { id: 'hybrid', label: '全网 + 本机', en: 'Web + Local' },
 ]
 const FALLBACK_DOMAIN_PACKS = [
-  { id: 'general', labelZh: '通用全网', labelEn: 'General', descZh: '多源快查、事实核验与跨语言交叉印证', samples: { zh: ['今日科技与 AI 行业重要进展', '核验某项公开行业统计数据的原始官方出处'] } },
-  { id: 'academic', labelZh: '科研学术', labelEn: 'Academic', descZh: '论文综述、方法基准、消融复现与开放问题', samples: { zh: ['推理时计算扩展方法最新研究综述与实验对比', '多智能体协作与检索增强生成前沿论文梳理'] } },
-  { id: 'industry', labelZh: '商业行研', labelEn: 'Industry', descZh: '市场规模、产业链利润、竞争格局与证伪条件', samples: { zh: ['AI 算力液冷赛道市场规模、毛利率与竞争格局', '中国低空经济产业链与商业化进度深度行研'] } },
-  { id: 'tech', labelZh: '科技工程', labelEn: 'Tech', descZh: '系统架构、性能基准、生产踩坑与技术选型', samples: { zh: ['主流本地全文检索与向量数据库选型对比', '开源 Agent 沙箱隔离方案架构与安全边界评测'] } },
-  { id: 'sports', labelZh: '体育赛事', labelEn: 'Sports', descZh: '赛程战报、技战术数据、伤病转会与交锋对位', samples: { zh: ['NBA 本周争冠热门球队伤病报告与季后赛对位分析', '英超争冠与欧冠席位最新积分走势与关键伤停盘点'] } },
+  { id: 'general', labelZh: '通用', labelEn: 'General', descZh: '日常查资料、核对真假、了解多方观点', samples: { zh: ['今日科技与 AI 行业重要进展', '核验某项公开行业统计数据的原始官方出处'] } },
+  { id: 'academic', labelZh: '科研学术', labelEn: 'Academic', descZh: '找论文、理清研究方法、实验数据与争议', samples: { zh: ['推理时计算扩展方法最新研究综述与实验对比', '多智能体协作与检索增强生成前沿论文梳理'] } },
+  { id: 'industry', labelZh: '行业与公司', labelEn: 'Industry', descZh: '看市场规模、产业链、竞争格局与风险', samples: { zh: ['AI 算力液冷赛道市场规模、毛利率与竞争格局', '中国低空经济产业链与商业化进度深度行研'] } },
+  { id: 'tech', labelZh: '科技与开发', labelEn: 'Tech', descZh: '查技术原理、性能对比、选型与避坑', samples: { zh: ['主流本地全文检索与向量数据库选型对比', '开源 Agent 沙箱隔离方案架构与安全边界评测'] } },
+  { id: 'sports', labelZh: '体育赛事', labelEn: 'Sports', descZh: '看赛程战报、球队数据、伤病与转会动态', samples: { zh: ['NBA 本周争冠热门球队伤病报告与季后赛对位分析', '英超争冠与欧冠席位最新积分走势与关键伤停盘点'] } },
 ]
 const INTENT_CHIPS = [
-  { id: 'verify', label: '真假核验', depth: 'deep' },
-  { id: 'compare', label: '选型对比', depth: 'deep' },
-  { id: 'hotspot', label: '热点脉络', depth: 'search' },
+  { id: 'verify', label: '核对真假', depth: 'deep' },
+  { id: 'compare', label: '方案对比', depth: 'deep' },
+  { id: 'hotspot', label: '看热点脉络', depth: 'search' },
 ]
 const EVIDENCE_TIER_META = {
   verified: { zh: '原文已核验', en: 'Verified', bg: '#ecfdf5', color: '#047857' },
-  inferred: { zh: '交叉推断', en: 'Corroborated', bg: '#eff6ff', color: '#1d4ed8' },
-  unverified: { zh: '单源待证', en: 'Unverified', bg: 'var(--aw-sunken)', color: 'var(--aw-text-3)' },
+  inferred: { zh: '多方印证', en: 'Corroborated', bg: '#eff6ff', color: '#1d4ed8' },
+  unverified: { zh: '单方来源', en: 'Single Source', bg: 'var(--aw-sunken)', color: 'var(--aw-text-3)' },
 }
 const pickSample = (samples) => {
   const list = Array.isArray(samples) ? samples : (Array.isArray(samples?.zh) ? samples.zh : [])
@@ -508,7 +508,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
     const addCurrentToRadar = async () => {
       const q = (activeQuery || input).trim(); if (!q) return
       await createWatch(q, depth === 'wide' ? 'research' : 'hotspot', watchInterval)
-      setExportNote('已加入关注雷达')
+      setExportNote('已加入持续关注')
     }
     if (view === 'intel') {
       return h(LazyIntelView, {
@@ -534,7 +534,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
               type: 'button',
               className: 'aw-mode-btn active',
               onClick: () => setView('intel'),
-            }, lang === 'en' ? `Radar & Vault (${watches.length})` : `热点与关注雷达 (${watches.length})`),
+            }, lang === 'en' ? `Hotspots & Watch (${watches.length})` : `每日热点与关注 (${watches.length})`),
             h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: 'var(--aw-text-2)' } },
               h('span', null, lang === 'en' ? 'Daily hotspot' : '每日热点'),
               h('select', {
@@ -552,7 +552,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
               : (hotspotNote || (lang === 'en' ? 'Refresh Hotspots' : '刷新热点')))),
           h('div', { className: 'aw-hero-inner' },
             h('h1', { className: 'aw-slogan' }, lang === 'en' ? 'Search Wide, Verify Fast' : '搜得到，查得准'),
-            h('p', { className: 'aw-sub' }, lang === 'en' ? 'Depth × Domain × Scope · Instant verification & continuous radar' : '深度 × 领域 × 范围正交检索 · 即时核验与持续关注雷达'),
+            h('p', { className: 'aw-sub' }, lang === 'en' ? 'Quick search, deep research, wide research & ongoing topic tracking' : '快速搜索、深度研究、广泛研究，以及每日热点与持续关注'),
             h('form', {
               className: 'aw-box',
               onSubmit: (e) => { e.preventDefault(); startSearch(input, mode) },
@@ -578,13 +578,13 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
                   }, lang === 'en' ? d.en : d.label)),
                   h('select', {
                     className: 'aw-select',
-                    title: '选择垂直研究领域包',
+                    title: '选择研究领域',
                     value: domain,
                     onChange: (e) => setDomain(e.target.value),
                   }, domainPacks.map(p => h('option', { key: p.id, value: p.id }, lang === 'en' ? p.labelEn : p.labelZh))),
                   h('select', {
                     className: 'aw-select',
-                    title: '选择检索知识范围',
+                    title: '选择搜索范围',
                     value: scope,
                     onChange: (e) => setScope(e.target.value),
                   }, SCOPE_AXES.map(s => h('option', { key: s.id, value: s.id }, lang === 'en' ? s.en : s.label)))),
@@ -620,7 +620,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
                 onClick: () => refreshSuggestions(mode, lang, true),
               }, lang === 'en' ? 'Shuffle' : '换一批')),
             h('div', { className: 'aw-sec-head' },
-              h('span', null, lang === 'en' ? 'Vertical Domain Packs' : '垂直领域包（深研 / 广研 / 雷达统一真源）'),
+              h('span', null, lang === 'en' ? 'Research by Field' : '按领域研究'),
               activeQuery && cards.length > 0 ? h('button', {
                 type: 'button',
                 className: 'aw-preset-try',
@@ -643,7 +643,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
                     const sample = pickSample(pack.samples)
                     if (sample) startSearch(sample, 'general', false, { depth: 'wide', domain: pack.id, scope: 'web' })
                   },
-                }, '多轨广研 ↗')))))))
+                }, '广泛研究 ↗')))))))
     }
     return h('div', { className: 'aw-root' },
       h('div', { className: 'aw-topbar' },
@@ -684,10 +684,10 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
         h('button', {
           type: 'button',
           className: 'aw-icon-btn',
-          title: '把当前查询加入热点与关注雷达',
+          title: '把当前问题加入每日持续关注',
           onClick: addCurrentToRadar,
-        }, '+ 关注雷达'),
-        h('button', { type: 'button', className: 'aw-mode-btn active', onClick: () => setView('intel') }, lang === 'en' ? `Radar (${watches.length})` : `关注雷达 (${watches.length})`),
+        }, '+ 持续关注'),
+        h('button', { type: 'button', className: 'aw-mode-btn active', onClick: () => setView('intel') }, lang === 'en' ? `Hotspots & Watch (${watches.length})` : `热点与关注 (${watches.length})`),
         h('button', { type: 'button', className: 'aw-icon-btn', onClick: openDebug }, 'DEBUG'),
         h('button', {
           type: 'button',

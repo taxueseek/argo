@@ -564,7 +564,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         const ac = new AbortController(); req.on('close', () => ac.abort()); const startedAt = Date.now()
         const cacheKey = `${effectiveMode}::${depth}::${domainId}::${scope}::${query.toLowerCase()}`
         try {
-          const depthLabel = depth === 'wide' ? '多轨广研' : (depth === 'deep' ? '深研核验' : '快查')
+          const depthLabel = depth === 'wide' ? '广泛研究' : (depth === 'deep' ? '深度研究' : '快速搜索')
           sendSse(res, 'status', { stage: 'searching', message: `正在通过 Argo 检索（${depthLabel} · ${domainPack.labelZh}）…` })
           const researchTracks = (depth === 'wide' && scope !== 'local')
             ? (domainId === 'general' && rawDomain === '' ? buildCrossLingualTracks(query, 3) : buildDomainTracks(domainId, query, 4))
@@ -611,7 +611,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           }
           if (ac.signal.aborted) return; const clarify = await clarifyPromise; if (clarify) sendSse(res, 'clarify', clarify)
           if (scope !== 'local' && cards.length > 0) {
-            sendSse(res, 'status', { stage: 'verifying', message: '正在计算证据可信度与三级口径标注…' })
+            sendSse(res, 'status', { stage: 'verifying', message: '正在核对来源可信度…' })
             const scored = await runEvidenceScoring(query, cards, env, ac.signal); cards = scored.cards; if (scored.evidenceSummary) sendSse(res, 'evidence', scored.evidenceSummary)
           }
           cards = annotateEvidenceTier(cards)

@@ -1,10 +1,10 @@
 import { renderMarkdown } from '/argo/workbench-md.js'
 
 const SUB_TABS = [
-  { id: 'topics', zh: '热点与关注雷达', en: 'Radar' },
-  { id: 'digest', zh: '每日晨报', en: 'Morning Digest' },
-  { id: 'companies', zh: '领域档案库', en: 'Entity Vault' },
-  { id: 'compare', zh: '横向对比', en: 'Comparison' },
+  { id: 'topics', zh: '热点与持续关注', en: 'Hotspots & Watch' },
+  { id: 'digest', zh: '每日晨报', en: 'Daily Briefing' },
+  { id: 'companies', zh: '资料档案', en: 'Archives' },
+  { id: 'compare', zh: '对比分析', en: 'Compare' },
 ]
 
 function fmtTime(iso) {
@@ -296,7 +296,7 @@ export function createIntelWorkbenchView(react) {
           h('div', { style: boxStyle },
             h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' } },
               h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-                h('strong', { style: { fontSize: '13px' } }, isEn ? 'Scheduled Hotspot Radar' : '定期热点雷达（按领域包过滤 · 命中关注词置顶）'),
+                h('strong', { style: { fontSize: '13px' } }, isEn ? 'Today’s Hotspots' : '今日热点（按领域筛选 · 命中你的关注词会置顶）'),
                 ['all', ...domainPacks.map(p => p.id)].map(pid => {
                   const p = domainPacks.find(x => x.id === pid)
                   const lbl = pid === 'all' ? (isEn ? 'All' : '全部') : (isEn ? p?.labelEn : p?.labelZh) || pid
@@ -325,7 +325,7 @@ export function createIntelWorkbenchView(react) {
                     onStartSearch ? h('button', {
                       type: 'button', className: 'aw-filter',
                       onClick: () => onStartSearch(it.title, { depth: 'wide', domain: it.domain || 'general', scope: 'web' }),
-                    }, '广研') : null,
+                    }, '广泛研究') : null,
                     h('button', {
                       type: 'button', className: 'aw-filter active', disabled: Boolean(busy),
                       onClick: () => handleQuickFollowHotspot(it),
@@ -343,15 +343,15 @@ export function createIntelWorkbenchView(react) {
             h('input', { style: { ...inputStyle, flex: '1 1 160px' }, placeholder: '关注主题（如：NBA 伤病 / AI Agent）', value: topicTitle, onChange: e => setTopicTitle(e.target.value) }),
             h('input', { style: { ...inputStyle, flex: '2 1 220px' }, placeholder: '检索词或关键词（留空与主题同名）', value: topicQuery, onChange: e => setTopicQuery(e.target.value) }),
             h('input', { style: { ...inputStyle, flex: '2 1 200px' }, placeholder: '定制关注点（仅在有新变化时出简报）', value: topicReq, onChange: e => setTopicReq(e.target.value) }),
-            h('select', { style: inputStyle, value: topicTemplate, onChange: e => setTopicTemplate(e.target.value), title: '选择领域包模板' },
+            h('select', { style: inputStyle, value: topicTemplate, onChange: e => setTopicTemplate(e.target.value), title: '选择关注领域' },
               h('option', { value: '' }, '通用领域'),
               h('option', { value: 'academic' }, '科研学术'),
-              h('option', { value: 'industry' }, '商业行研'),
-              h('option', { value: 'tech' }, '科技工程'),
+              h('option', { value: 'industry' }, '行业与公司'),
+              h('option', { value: 'tech' }, '科技与开发'),
               h('option', { value: 'sports' }, '体育赛事'),
-              h('option', { value: 'finance' }, '财经追踪'),
-              h('option', { value: 'media' }, '影音追踪'),
-              h('option', { value: 'social' }, '社媒舆情')),
+              h('option', { value: 'finance' }, '财经动态'),
+              h('option', { value: 'media' }, '影音娱乐'),
+              h('option', { value: 'social' }, '社媒讨论')),
             h('select', { style: inputStyle, value: topicMode, onChange: e => setTopicMode(e.target.value), title: '留空为自动（热点）' },
               h('option', { value: '' }, '自动模式'),
               h('option', { value: 'hotspot' }, '热点分析'),
@@ -463,21 +463,21 @@ export function createIntelWorkbenchView(react) {
         // 3. 领域档案库（泛化实体：公司 / 球队球员 / 论文方法 / 技术产品，支持置顶防误删与逻辑归档）
         subTab === 'companies' ? h('div', null,
           h('div', { style: { ...boxStyle, fontSize: '12px', color: 'var(--aw-text-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' } },
-            h('span', null, '按所选垂直领域包自动生成结构化档案维度，并同步建立一条定时增量关注；置顶保护的档案不可误删。'),
+            h('span', null, '按所选领域自动整理结构化档案，并同步开启定时更新；置顶保护的档案不能误删。'),
             h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' } },
               h('input', { type: 'checkbox', checked: showArchived, onChange: e => setShowArchived(e.target.checked) }),
               h('span', null, '显示已归档'))),
           h('form', { onSubmit: handleUpsertCompany, style: { ...boxStyle, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
-            h('select', { style: inputStyle, value: coDomain, onChange: e => setCoDomain(e.target.value), title: '选择实体所属领域包' },
-              (domainPacks.length ? domainPacks : [{ id: 'industry', labelZh: '商业行研' }, { id: 'sports', labelZh: '体育赛事' }, { id: 'academic', labelZh: '科研学术' }, { id: 'tech', labelZh: '科技工程' }]).map(p =>
+            h('select', { style: inputStyle, value: coDomain, onChange: e => setCoDomain(e.target.value), title: '选择档案所属领域' },
+              (domainPacks.length ? domainPacks : [{ id: 'industry', labelZh: '行业与公司' }, { id: 'sports', labelZh: '体育赛事' }, { id: 'academic', labelZh: '科研学术' }, { id: 'tech', labelZh: '科技与开发' }]).map(p =>
                 h('option', { key: p.id, value: p.id }, `${p.labelZh}（${p.entityKind?.zh || '档案'}）`))),
-            h('input', { style: { ...inputStyle, flex: '1 1 180px' }, placeholder: '实体名称（如：DeepSeek / 掘金队 / DeepSeek-R1）', value: coName, onChange: e => setCoName(e.target.value) }),
+            h('input', { style: { ...inputStyle, flex: '1 1 180px' }, placeholder: '名称（如：DeepSeek / 掘金队 / DeepSeek-R1）', value: coName, onChange: e => setCoName(e.target.value) }),
             h('input', { style: { ...inputStyle, flex: '2 1 240px' }, placeholder: '重点关注方向（可选）', value: coFocus, onChange: e => setCoFocus(e.target.value) }),
             h('button', { type: 'submit', className: 'aw-mode-btn active', disabled: Boolean(busy) || !coName.trim() },
-              busy.startsWith('co-') ? '建档/取证中…' : '建档 / 增量更新')),
+              busy.startsWith('co-') ? '整理档案中…' : '新建 / 更新档案')),
           h('div', { style: { display: 'grid', gridTemplateColumns: '300px 1fr', gap: '14px', alignItems: 'start' } },
             h('div', { style: boxStyle },
-              h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } }, `领域档案库 (${companies.filter(c => showArchived || !c.archived).length})`),
+              h('div', { style: { fontWeight: 600, fontSize: '13px', marginBottom: '8px' } }, `资料档案 (${companies.filter(c => showArchived || !c.archived).length})`),
               companies.filter(c => showArchived || !c.archived).length === 0
                 ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, '尚未建档。输入名称即可多源取证并生成本地 Markdown 档案。')
                 : companies.filter(c => showArchived || !c.archived).map(c => h('div', {
