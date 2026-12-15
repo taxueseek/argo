@@ -112,6 +112,25 @@ def test_pattern_seeds_enable_doi_only_for_bare_doi(monkeypatch):
     assert route_policy.pattern_seed_engines("10.1145/3442188.3445922", "general_search") == []
 
 
+def test_route_affecting_switches_invalidate_caches(monkeypatch):
+    """ARGO_PATTERN_SEEDS 等路由开关改变组合时，路由决策缓存与结果缓存都必须换键。"""
+    import cache_key_vdom
+    import route_cache
+
+    monkeypatch.setattr(route_cache, "_CODE_STAMP_MEMO", None)
+    for name in ("ARGO_ROUTER_V2", "ARGO_SELECT_UCB", "ARGO_PATTERN_SEEDS",
+                 "ARGO_ENABLE_ENGINES", "ARGO_DISABLE_ENGINES"):
+        monkeypatch.delenv(name, raising=False)
+    fp_base = route_cache._route_state_fingerprint()
+    stamp_base = cache_key_vdom.combo_policy_stamp()
+    for name, val in (("ARGO_PATTERN_SEEDS", "0"), ("ARGO_ROUTER_V2", "off"),
+                      ("ARGO_SELECT_UCB", "0"), ("ARGO_ENABLE_ENGINES", "fxtwitter")):
+        monkeypatch.setenv(name, val)
+        assert route_cache._route_state_fingerprint() != fp_base, f"路由缓存未感知 {name}"
+        assert cache_key_vdom.combo_policy_stamp() != stamp_base, f"结果缓存未感知 {name}"
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_pattern_seed_injected_without_stealing_primary():
     out = route_query("10.1145/3442188.3445922")
     assert "doi" in out["engines_combo"]

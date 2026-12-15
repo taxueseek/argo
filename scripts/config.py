@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """config.py — Unified Search v2 配置加载器"""
 from __future__ import annotations
-import hashlib, json, os, time
+import hashlib, json, os, sys, time
 from pathlib import Path
 from typing import Any, Callable
 CONFIG_PATH = Path(__file__).parent.parent / "config.yaml"
@@ -235,8 +235,14 @@ def _stamp_uncached() -> float:
     except OSError:
         combined = 0.0
     return max(combined, _external_engines_mtime(), _local_config_mtime())
+def _active_route_session():
+    rs = sys.modules.get("router_select")
+    return rs.current_session() if rs is not None and hasattr(rs, "current_session") else None
 def _load_config_public(force: bool = False) -> dict[str, Any]:
     global _config_cache, _config_mtime, _config_load_error, _stamp_cache
+    if not force and _config_cache is not None:
+        _sess = _active_route_session()
+        if _sess is not None and _sess.config_public is not None: return _sess.config_public
     try:
         st = CONFIG_PATH.stat(); mtime = st.st_mtime
     except OSError:
@@ -247,7 +253,10 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
         global _peek_db_memo, _which_cache
         _peek_db_memo = None; _which_cache = None; _validated_cfg_memo.clear(); _remember_ext_scan(scan)
         if _stamp_ttl() > 0: _stamp_cache = (time.monotonic(), combined_mtime)
-    if not force and _config_cache is not None and combined_mtime == _config_mtime: return _config_cache
+    if not force and _config_cache is not None and combined_mtime == _config_mtime:
+        _sess = _active_route_session()
+        if _sess is not None: _sess.config_public = _config_cache
+        return _config_cache
     if not force:
         try:
             disk = _load_config_disk_cache(st, scan, _config_content_digest(st))
@@ -275,14 +284,23 @@ def _load_config_public(force: bool = False) -> dict[str, Any]:
         if _config_cache is None: base = _resolve_relative_paths(_expand_value(json.loads(json.dumps(DEFAULT_CONFIG)))); _config_cache = _merge_external_engines(base)
     return _config_cache
 def _load_validated_cached(force: bool = False, *, include_local: bool = True) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    if not force:
+        _sess = _active_route_session()
+        if _sess is not None and include_local in _sess.config_validated: return _sess.config_validated[include_local]
     cfg = _load_config_public(force)
     import shutil
     now = time.monotonic(); mkey = (id(cfg), _config_mtime, _local_config_mtime(), str(CONFIG_PATH), str(LOCAL_CONFIG_PATH), os.environ.get("PATH", ""), shutil.which); cached = None if force else _validated_cfg_memo.get(include_local)
-    if cached is not None and cached[0] == mkey and now - cached[1] < 1.0: return cached[2], cached[3]
+    if cached is not None and cached[0] == mkey and now - cached[1] < 1.0:
+        _sess = _active_route_session()
+        if _sess is not None: _sess.config_validated[include_local] = (cached[2], cached[3])
+        return cached[2], cached[3]
     copied = {**cfg, "engines": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (cfg.get("engines") or {}).items()}}
     validated = _validate_engine_paths(copied, check_optional_bins=False) if not include_local else _validate_engine_paths(_merge_local_config(copied), check_optional_bins=True)
     enabled = {name: spec for name, spec in (validated.get("engines") or {}).items() if spec.get("enabled", True)}
-    _validated_cfg_memo[include_local] = (mkey, now, validated, enabled); return validated, enabled
+    _validated_cfg_memo[include_local] = (mkey, now, validated, enabled)
+    _sess = _active_route_session()
+    if _sess is not None: _sess.config_validated[include_local] = (validated, enabled)
+    return validated, enabled
 def load_config(force: bool = False, *, include_local: bool = True) -> dict[str, Any]:
     """加载配置；默认并入 config.local.yaml 本机覆盖层。"""
     validated, _ = _load_validated_cached(force, include_local=include_local)

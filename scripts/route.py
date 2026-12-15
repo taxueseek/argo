@@ -382,41 +382,25 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
     if domain: return _route_by_domain(ctx, domain, secondary)
     if tfidf_best and tfidf_best in enabled: return _route_by_tfidf(ctx)
     return _route_by_fallback(ctx)
-_ROUTE_FILE_MEMO: tuple[tuple[str, int, int], dict[str, Any]] | None = None
-
-
-def _route_cache_read_fast() -> dict[str, Any]:
-    global _ROUTE_FILE_MEMO
-    try:
-        from route_cache import _route_cache_file
-        p = _route_cache_file()
-        st = p.stat()
-        sig = (str(p), st.st_mtime_ns, st.st_size)
-        if _ROUTE_FILE_MEMO is not None and _ROUTE_FILE_MEMO[0] == sig:
-            return _ROUTE_FILE_MEMO[1]
-        entries = _route_cache_read()
-        _ROUTE_FILE_MEMO = (sig, entries)
-        return entries
-    except Exception:
-        return _route_cache_read()
-
-
+def _clone_json_val(v: Any) -> Any:
+    if isinstance(v, dict): return {k: _clone_json_val(val) for k, val in v.items()}
+    if isinstance(v, list): return [_clone_json_val(item) for item in v]
+    return v
 def route_query_cached(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
     """route_query 的跨进程缓存包装：按文件 mtime/size 复用内存解析结果，跳过重复读盘与反序列化。"""
-    import copy, json
-    global _ROUTE_FILE_MEMO
+    import json
     if lang_override: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override)
     if not _route_cache_enabled(): return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
     fingerprint = _route_state_fingerprint()
     if not fingerprint: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
-    t0 = time.time(); key = _route_cache_key(query, engine_override, mode, depth, context, engines_boost, fingerprint); entries = _route_cache_read_fast(); hit = entries.get(key)
+    t0 = time.time(); key = _route_cache_key(query, engine_override, mode, depth, context, engines_boost, fingerprint); entries = _route_cache_read(); hit = entries.get(key)
     if _route_cache_entry_valid(hit, _ROUTE_CACHE_TTL_S):
-        decision = copy.deepcopy(hit["decision"]); decision["route_cached"] = True; decision["elapsed_ms"] = round((time.time() - t0) * 1000, 2); sample_route(decision, decision); return decision
+        decision = _clone_json_val(hit["decision"]); decision["route_cached"] = True; decision["elapsed_ms"] = round((time.time() - t0) * 1000, 2); sample_route(decision, decision); return decision
     decision = route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost); decision["route_cached"] = False
     try:
         if json.loads(json.dumps(decision, ensure_ascii=False)) == decision:
             entries = dict(entries)
-            entries[key] = _route_cache_pack_entry(decision); _route_cache_write(_route_cache_prune(entries)); _ROUTE_FILE_MEMO = None
+            entries[key] = _route_cache_pack_entry(decision); _route_cache_write(_route_cache_prune(entries))
     except (TypeError, ValueError):
         pass
     return decision

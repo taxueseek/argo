@@ -323,3 +323,14 @@ def test_entries_capped(cache_on, counted_route, monkeypatch):
         route.route_query_cached(f"封顶测试 {i}", mode="auto", depth="fast")
     payload = json.loads(route._route_cache_file().read_text(encoding="utf-8"))
     assert len(payload["entries"]) <= 5
+
+
+def test_route_cache_fingerprint_tracks_new_route_switches(monkeypatch):
+    """ARGO_PATTERN_SEEDS 等选源开关改变路由结果：旧缓存条目必须失配。"""
+    import route_cache
+
+    monkeypatch.setattr(route_cache, "_CODE_STAMP_MEMO", None)
+    monkeypatch.delenv("ARGO_PATTERN_SEEDS", raising=False)
+    base = route_cache._route_state_fingerprint()
+    monkeypatch.setenv("ARGO_PATTERN_SEEDS", "0")
+    assert route_cache._route_state_fingerprint() != base

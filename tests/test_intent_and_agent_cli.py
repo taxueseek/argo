@@ -211,6 +211,17 @@ def test_cli_agent_flag_implies_json_and_strips_telemetry(monkeypatch, capsys):
     assert called["quiet"] is True
 
 
+def test_cli_json_mode_restores_logging_disable(monkeypatch, capsys):
+    """JSON/YAML 模式的 logging.disable(WARNING) 是进程级副作用；daemon 进程内
+    连续调用 main() 时必须归还，否则首条 --json 之后所有请求的告警都被静默。"""
+    import logging
+    monkeypatch.setattr(search_cli, "super_search", _stub_super_search({}))
+    monkeypatch.setattr(sys, "argv", ["search.py", "logging probe", "--agent"])
+    before = logging.root.manager.disable
+    search_cli.main()
+    assert logging.root.manager.disable == before, "main() 泄漏了 logging.disable 状态"
+
+
 def test_cli_envelope_and_agent_fail_fast(monkeypatch, capsys):
     called = {"hit": False}
 

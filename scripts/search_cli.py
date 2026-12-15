@@ -140,7 +140,7 @@ def _merge_verify_timing(timing: dict[str, Any], verify_ms: float, stage: str = 
     total = float(timing.get("stages_ms") or 0) + verify_ms
     timing.setdefault("stages", []).append({"stage": stage, "ms": round(verify_ms, 1), "pct": round(verify_ms * 100.0 / total, 1) if total > 0 else 0.0})
     timing["stages_ms"] = round(total, 1); timing["process_ms"] = round(float(timing.get("process_ms") or 0) + verify_ms, 1); timing["elapsed_ms"] = round(max(float(timing.get("elapsed_ms") or 0), total), 1)
-def main():
+def _main():
     ensure_utf8_stdio(); parser = build_parser(); args = parser.parse_args()
     if args.output_format == "yaml": args.yaml_output = True
     elif args.output_format == "json" and args.yaml_output: parser.error("--yaml 与 --format json 互斥")
@@ -365,4 +365,15 @@ def main():
         print(format_text_output(results))
         if results.get("timing"): print(format_timing(results["timing"]))
         if results.get("archive"): ar = results["archive"]; print(f"  archived → {ar.get('run_dir')}")
+def main():
+    """CLI 入口：JSON/YAML 模式的 logging.disable 是进程级副作用，进程内调用也必须归还。"""
+    import logging
+    prev = logging.root.manager.disable
+    try:
+        return _main()
+    finally:
+        if logging.root.manager.disable != prev:
+            logging.disable(prev)
+
+
 if __name__ == "__main__": main()

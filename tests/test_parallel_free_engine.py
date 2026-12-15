@@ -93,9 +93,10 @@ class TestParallelFreeBuilder(unittest.TestCase):
         """isError=true 必须显式上报错误项（失败不得伪装成无结果）。"""
         results = _engine_with(text="Service temporarily unavailable.",
                                is_error=True)
-        self.assertEqual(len(results), 1)
-        self.assertIn("error", results[0])
-        self.assertEqual(results[0]["source"], "parallel_free")
+        self.assertEqual(results["items"], [])
+        self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("error", results["errors"][0])
+        self.assertEqual(results["errors"][0]["source"], "parallel_free")
 
     def test_protocol_error_reported(self):
         """JSON-RPC 协议级 error 也须上报。"""
@@ -108,8 +109,9 @@ class TestParallelFreeBuilder(unittest.TestCase):
             MockClient.return_value.post.return_value = resp
             eng = _build_parallel_free_engine({"timeout": 5})
             results = eng("rust async", n=5)
-        self.assertEqual(len(results), 1)
-        self.assertIn("error", results[0])
+        self.assertEqual(results["items"], [])
+        self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("error", results["errors"][0])
 
     def test_non_json_content_text_ignored(self):
         """content 文本非结果 JSON（如纯提示文本）→ 不产出幻觉结果，返回空。"""

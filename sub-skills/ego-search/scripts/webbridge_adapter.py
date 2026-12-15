@@ -58,13 +58,16 @@ def evaluate(code: str, session: str) -> dict:
     d = r.get("data")
     val = d["value"] if isinstance(d, dict) and "value" in d else (d["data"]["value"] if isinstance(d, dict) and isinstance(d.get("data"), dict) and "value" in d["data"] else d)
     return {"ok": True, "value": _parse_jsonish(val)}
-def _deliver_body(url: str, full: str, limit: int = 8000) -> tuple[str, dict]:
+_LOGIN_ARCHIVE_KIND = "text_login"
+_BODY_LIMIT = 8000
+
+def _deliver_body(url: str, full: str, limit: int = _BODY_LIMIT) -> tuple[str, dict]:
     full = full or ""
     if len(full) <= limit: return full, {"truncated": False, "full_length": len(full)}
     out: dict[str, Any] = {"truncated": True, "full_length": len(full)}
     try:
         from fulltext_store import save as _save_fulltext
-        if path := _save_fulltext(url, full, "text_login"): out["full_text_path"] = path
+        if path := _save_fulltext(url, full, _LOGIN_ARCHIVE_KIND): out["full_text_path"] = path
     except Exception: pass
     return full[:limit], out
 def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT, since: str | None = None, until: str | None = None) -> dict[str, Any]:

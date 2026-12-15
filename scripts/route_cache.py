@@ -10,20 +10,27 @@ _ROUTE_CACHE_MAX_BYTES = 409_600
 _READ_MEMO: tuple[tuple[int, int], dict[str, Any]] | None = None
 _CODE_STAMP_MEMO: tuple[float, str] | None = None
 _CODE_STAMP_TTL_S = 5.0
+_ROUTE_CODE_FILES: tuple[str, ...] = (
+    "route.py", "route_cache.py", "route_combo.py", "route_domains.py",
+    "route_features.py", "route_lang.py", "route_policy.py", "route_primary.py",
+    "router_select.py", "paid_policy.py", "tfidf_router.py", "engine_policy.py",
+    "config.py", "quota.py", "budget.py", "circuit_breaker.py", "source_lifecycle.py",
+)
 def _code_stamp() -> str:
     """源码指纹。路由决策的输入除了配置和查询，还有代码本身；缺了它，改完路由后
     旧决策最长还会被取用一小时（2026-12-12「上海 美食」实测）。"""
     global _CODE_STAMP_MEMO
     now = time.monotonic()
     if _CODE_STAMP_MEMO is not None and now - _CODE_STAMP_MEMO[0] < _CODE_STAMP_TTL_S: return _CODE_STAMP_MEMO[1]
-    import glob, hashlib
+    import hashlib
+    base_dir = os.path.dirname(os.path.abspath(__file__))
     h = hashlib.sha1()
-    for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py"))):
+    for name in _ROUTE_CODE_FILES:
         try:
-            st = os.stat(p)
+            st = os.stat(os.path.join(base_dir, name))
         except OSError:
             continue
-        h.update(f"{os.path.basename(p)}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+        h.update(f"{name}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
     _CODE_STAMP_MEMO = (now, h.hexdigest()[:12]); return _CODE_STAMP_MEMO[1]
 def _route_cache_enabled() -> bool:
     try:
@@ -62,6 +69,8 @@ def _route_state_fingerprint() -> str:
     except Exception:
         _get_env = lambda k, d="": os.environ.get(k, d)  # noqa: E731
     parts.append("lead=" + (_get_env("ARGO_GENERAL_FALLBACK_LEAD") or "")); parts.append("hedge_defer=" + (_get_env("ARGO_PAID_HEDGE_DEFER") or "")); parts.append("paid=" + (_get_env("ARGO_PAID_SEARCH") or ""))
+    parts.append("router_v2=" + (_get_env("ARGO_ROUTER_V2") or "")); parts.append("select_ucb=" + (_get_env("ARGO_SELECT_UCB") or ""))
+    parts.append("pattern_seeds=" + (_get_env("ARGO_PATTERN_SEEDS") or "")); parts.append("enable=" + (_get_env("ARGO_ENABLE_ENGINES") or "")); parts.append("disable=" + (_get_env("ARGO_DISABLE_ENGINES") or ""))
     try:
         from budget import budget_signature
         parts.append(f"bgt={budget_signature()!r}")

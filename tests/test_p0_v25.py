@@ -367,7 +367,14 @@ class TestNewEngines(unittest.TestCase):
         old = os.environ.pop("QWEATHER_KEY", None)
         try:
             res = engine_search("北京天气", "qweather", n=1, timeout=3)
-            self.assertIsInstance(res, list)
+            if isinstance(res, dict):  # SearchOutcome：items/errors 分离
+                self.assertEqual(res["items"], [])
+                self.assertEqual(len(res["errors"]), 1)
+                self.assertIn("QWEATHER_KEY", res["errors"][0]["error"])
+                self.assertEqual(res["errors"][0]["source"], "qweather")
+            else:
+                self.assertIsInstance(res, list)
+                self.assertIn("error", res[0])
         finally:
             if old is not None:
                 os.environ["QWEATHER_KEY"] = old

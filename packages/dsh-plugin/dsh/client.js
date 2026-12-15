@@ -792,7 +792,7 @@ window.__ModuleLoader__.load({
         ...panel,
       ]);
     }
-    const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.credentials']; const PanelBoundary = typeof react.Component === 'function'
+    const inject = ['slots']; const PanelBoundary = typeof react.Component === 'function'
       ? class ArgoErrorBoundary extends react.Component {
         constructor(p) { super(p); this.state = { error: null }; }
         static getDerivedStateFromError(error) { return { error }; }
@@ -818,8 +818,26 @@ window.__ModuleLoader__.load({
       }, 'GitHub', h('span', { 'aria-hidden': true }, '↗'));
     }
     function apply(ctx) {
-      const form = ctx.configForms.get(NS); const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined); const credentials = ctx.remote ? ctx.remote.credentials : undefined;
-      const label = () => (locale && locale.getSnapshot && locale.getSnapshot().active === 'en' ? 'Argo Search' : 'Argo 搜索');
+      const readLocale = () => {
+        try { return ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined); } catch { return undefined; }
+      };
+      const isEn = () => {
+        const loc = readLocale();
+        const active = loc?.getSnapshot?.()?.active || (typeof navigator !== 'undefined' ? navigator.language : 'zh');
+        return String(active).toLowerCase().startsWith('en');
+      };
+      const label = () => (isEn() ? 'Argo Search' : 'Argo 搜索');
+      const readConfigForm = (target) => {
+        try {
+          const svc = target?.configForms ?? (typeof target?.get === 'function' ? target.get('configForms') : undefined);
+          return svc?.get?.(NS);
+        } catch { return undefined; }
+      };
+      const readSwitch = (key, fallback) => {
+        const snap = readConfigForm(ctx)?.getSnapshot?.();
+        const val = snap && snap.value ? snap.value[key] : undefined;
+        return val === undefined ? fallback : val !== false;
+      };
       const openWorkbench = () => {
         try {
           const layout = ctx.get?.('layout'); if (typeof layout?.selectPanel === 'function') layout.selectPanel('argo-workbench');
@@ -848,24 +866,124 @@ window.__ModuleLoader__.load({
       const openBundleDetails = () => {
         try { ctx.get?.('pluginNavigation')?.openBundle?.(PACKAGE_NAME); } catch {}
       };
-      const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: ctx.remote, locale, openWorkbench, openBundleDetails, checkUpdate });
-      ctx.effect(() => ctx.configForms.whileServed([NS], () => {
-        const offs = [
-          ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: SECTION_ID, order: 26, label, inject: injected }, SafeArgoPanel)),
-          ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: SECTION_ID, order: 100, label, inject: injected }, (p) => (ownSubject(p && p.subject) ? h(SafeArgoPanel, p) : null))),
-          ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({ name: 'plugins.detail.actions', id: 'argo-dsh-github', order: 40 }, GitHubAction)),
-        ];
-        return () => { for (const off of offs) if (typeof off === 'function') off(); };
-      }), 'argo-dsh: settings page');
+      const mountSettings = (scope) => {
+        const form = readConfigForm(scope) ?? readConfigForm(ctx);
+        if (!form || typeof scope?.configForms?.whileServed !== 'function') return;
+        const credentials = scope.remote ? scope.remote.credentials : undefined;
+        const injected = () => ({ hooks: { argoForm: form }, set: (f, n) => form.set(f, n), mutate: (ops) => form.mutate(ops), credentials, remote: scope.remote, locale: readLocale(), openWorkbench, openBundleDetails, checkUpdate });
+        scope.effect(() => scope.configForms.whileServed([NS], () => {
+          const offs = [
+            ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: SECTION_ID, order: 26, label, inject: injected }, SafeArgoPanel)),
+            ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({ name: 'plugins.detail.section', id: SECTION_ID, order: 100, label, inject: injected }, (p) => (ownSubject(p && p.subject) ? h(SafeArgoPanel, p) : null))),
+            ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({ name: 'plugins.detail.actions', id: 'argo-dsh-github', order: 40 }, GitHubAction)),
+          ];
+          return () => { for (const off of offs) if (typeof off === 'function') off(); };
+        }), 'argo-dsh: settings page');
+      };
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['configForms', 'remote', 'remote.credentials'], mountSettings);
+      } else if (ctx.configForms) {
+        mountSettings(ctx);
+      }
       if (typeof window !== 'undefined' && typeof document !== 'undefined' && ctx.slots) {
+        let pendingExternal = null; const externalListeners = new Set();
+        const bridge = {
+          requestSearch: (query, mode = 'general') => {
+            const clean = String(query || '').trim(); if (!clean) return false;
+            pendingExternal = { query: clean, mode };
+            for (const fn of externalListeners) fn(pendingExternal);
+            return true;
+          },
+          consumePending: () => { const p = pendingExternal; pendingExternal = null; return p; },
+          subscribe: (fn) => { externalListeners.add(fn); return () => externalListeners.delete(fn); },
+        };
+        let wbApp = null; let wbPromise = null;
+        const loadWorkbenchApp = () => {
+          if (wbApp) return Promise.resolve(wbApp);
+          if (!wbPromise) {
+            wbPromise = import('/argo/workbench-client.js').then((mod) => {
+              if (typeof mod?.createWorkbenchApp !== 'function') throw new Error('模块未导出 createWorkbenchApp');
+              wbApp = mod.createWorkbenchApp(ctx, react, bridge);
+              return wbApp;
+            }).catch((err) => { wbPromise = null; try { console.warn('[argo-dsh] 工作台前端加载失败：', err?.message || err); } catch {} throw err; });
+          }
+          return wbPromise;
+        };
+        function LazyWorkbenchApp(slotProps) {
+          const [Comp, setComp] = useState(() => wbApp);
+          const [loadErr, setLoadErr] = useState('');
+          useEffect(() => {
+            if (wbApp) { setComp(() => wbApp); return undefined; }
+            let alive = true;
+            loadWorkbenchApp().then((fn) => { if (alive) setComp(() => fn); }).catch((e) => { if (alive) setLoadErr(String(e?.message || e)); });
+            return () => { alive = false; };
+          }, []);
+          if (loadErr) return h('div', { style: { padding: 24, color: '#dc2626', fontSize: 13 } }, `[argo-dsh] 工作台加载失败：${loadErr}`);
+          if (!Comp) return h('div', { style: { padding: 24, fontSize: 13, opacity: 0.7 } }, isEn() ? 'Loading Argo Workbench…' : '正在加载 Argo 工作台…');
+          return h(Comp, slotProps);
+        }
+        function LazySelectionPill() {
+          const [hit, setHit] = useState(null);
+          useEffect(() => {
+            let timerId = null;
+            const checkSelection = () => {
+              if (!readSwitch('selectionPill', true)) { setHit(null); return; }
+              const sel = window.getSelection?.(); const text = sel ? String(sel.toString() || '').trim() : '';
+              if (text.length < 4 || text.length > 200) { setHit(null); return; }
+              const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+              if (!range) { setHit(null); return; }
+              const anchor = sel.anchorNode; const anchorEl = anchor instanceof Element ? anchor : (anchor ? anchor.parentElement : null);
+              if (anchorEl && typeof anchorEl.closest === 'function' && anchorEl.closest('input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) { setHit(null); return; }
+              const rect = range.getBoundingClientRect();
+              if (!rect || (rect.width === 0 && rect.height === 0)) { setHit(null); return; }
+              setHit({ text, top: Math.max(12, rect.top - 38), left: Math.min(window.innerWidth - 130, Math.max(12, rect.left)) });
+            };
+            const onUp = () => { if (timerId) clearTimeout(timerId); timerId = setTimeout(checkSelection, 20); };
+            document.addEventListener('mouseup', onUp); document.addEventListener('keyup', onUp);
+            return () => { if (timerId) clearTimeout(timerId); document.removeEventListener('mouseup', onUp); document.removeEventListener('keyup', onUp); };
+          }, []);
+          if (!hit) return null;
+          return h('button', {
+            type: 'button', className: 'aw-sel-pill',
+            style: { position: 'fixed', zIndex: 9999, top: `${hit.top}px`, left: `${hit.left}px`, padding: '5px 12px', borderRadius: 999, border: 'none', background: '#ea580c', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,0.22)' },
+            onMouseDown: (e) => {
+              e.preventDefault(); const text = hit.text; setHit(null);
+              bridge.requestSearch(text, 'general'); openWorkbench();
+            },
+          }, isEn() ? 'Argo Analyze' : 'Argo 分析');
+        }
         ctx.effect(() => {
-          let disposed = false, unmount = null;
-          const reportMountFailure = (err) => { try { console.warn('[argo-dsh] 工作台前端加载失败，侧栏「Argo 搜索」与划词浮层不会出现：', err?.message || err); } catch {} };
-          import('/argo/workbench-client.js').then((mod) => {
-            if (typeof mod?.mountArgoWorkbench !== 'function') { reportMountFailure(new Error('模块未导出 mountArgoWorkbench')); return; }
-            if (!disposed) unmount = mod.mountArgoWorkbench(ctx, react);
-          }).catch(reportMountFailure);
-          return () => { disposed = true; if (typeof unmount === 'function') unmount(); };
+          const offs = [
+            ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'argo-workbench', children: { 'argo.session': { kind: 'single', scope: 'session' } } }, LazyWorkbenchApp)),
+            ctx.slots.inject('argo.session', () => ctx.slots.register({ name: 'argo.session' }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false }))),
+            ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'argo-workbench-pill' }, LazySelectionPill)),
+          ];
+          let sidebarOff = null; let sidebarOn;
+          const syncSidebar = () => {
+            const enabled = readSwitch('sidebarEntry', true); if (enabled === sidebarOn) return; sidebarOn = enabled;
+            if (enabled) {
+              sidebarOff = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+                { name: 'sidebar.panellist', id: 'argo-workbench', order: 5, label },
+                ({ size = 20, active }) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: active ? '#ea580c' : 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                  h('circle', { cx: 11, cy: 11, r: 7 }), h('path', { d: 'M16.5 16.5 21 21' }), h('path', { d: 'M11 7.2 13.8 13.8 11 12.3 8.2 13.8 11 7.2Z', fill: '#ea580c', stroke: 'none' })),
+              ));
+            } else if (typeof sidebarOff === 'function') { sidebarOff(); sidebarOff = null; }
+          };
+          syncSidebar();
+          let unsubCfg = null;
+          if (typeof ctx.inject === 'function') {
+            try {
+              ctx.inject(['configForms'], (scope) => {
+                syncSidebar();
+                const f = readConfigForm(scope);
+                if (f && typeof f.subscribe === 'function') return f.subscribe(syncSidebar);
+              });
+            } catch {}
+          } else {
+            const f = readConfigForm(ctx);
+            if (f && typeof f.subscribe === 'function') unsubCfg = f.subscribe(syncSidebar);
+          }
+          return () => { for (const off of offs) if (typeof off === 'function') off(); if (typeof sidebarOff === 'function') sidebarOff(); if (typeof unsubCfg === 'function') unsubCfg(); };
         }, 'argo-dsh: workbench');
       }
     }

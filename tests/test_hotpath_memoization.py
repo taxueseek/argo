@@ -149,11 +149,11 @@ class TestExternalEnginesMtimeTtl:
         被保留成旧值的声明，max_mtime 都不变 → 缓存继续命中 → 「引擎删了还在 /
         加了不生效」。
         """
-        d = tmp_path / "engines"
-        d.mkdir()
+        d = tmp_path / "engines" / "specs"
+        d.mkdir(parents=True)
         (d / "a.yaml").write_text("a: 1\n", encoding="utf-8")
         (d / "b.yaml").write_text("b: 1\n", encoding="utf-8")
-        monkeypatch.setattr(config, "ENGINES_DIR", d)
+        monkeypatch.setattr(config, "ENGINES_DIR", tmp_path / "engines")
         before = config._external_engines_scan_uncached()
         assert before[1] == 2, "文件数没被统计"
 

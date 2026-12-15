@@ -79,8 +79,10 @@ class TestExaEnvAlias(unittest.TestCase):
 
     def test_no_key_reports_error_not_silent(self):
         results = _run_with_env({"ARGO_EXA_API_KEY": "", "EXA_API_KEY": ""})
-        self.assertEqual(len(results), 1)
-        self.assertIn("error", results[0])
+        self.assertIsInstance(results, dict, "无 key 走匿名 MCP 通道，失败按 SearchOutcome 返回")
+        self.assertEqual(results["items"], [])
+        self.assertEqual(len(results["errors"]), 1)
+        self.assertIn("exa", results["errors"][0]["error"].lower())
 
 
 if __name__ == "__main__":

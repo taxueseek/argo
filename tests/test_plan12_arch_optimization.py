@@ -495,3 +495,43 @@ def test_stamp_ttl_file_cache_keeps_env_precedence(monkeypatch):
     assert config._stamp_ttl() == 0.5
     assert calls == ["ARGO_CONFIG_STAMP_TTL_S"]
     config._stamp_ttl_file_cache = None
+
+
+def test_selection_session_bounds_breaker_and_config_stats(monkeypatch):
+    """单次 route_query 会话内，circuit_breaker.json 最多 stat 1 次（非 19 次），config stat 明显收敛。"""
+    import os
+    import route
+
+    route.route_query("warmup session stat test")
+    orig_stat = os.stat
+    counts: dict[str, int] = {}
+
+    def counting_stat(p, *a, **kw):
+        name = os.path.basename(str(p))
+        counts[name] = counts.get(name, 0) + 1
+        return orig_stat(p, *a, **kw)
+
+    monkeypatch.setattr(os, "stat", counting_stat)
+    route.route_query("rust async tokio performance")
+    assert counts.get("circuit_breaker.json", 0) <= 1, f"circuit_breaker.json stat 过多: {counts}"
+    assert counts.get("config.yaml", 0) + counts.get("config.local.yaml", 0) <= 14, f"config stat 过多: {counts}"
+
+
+def test_route_cache_code_stamp_narrowed_to_routing_modules(monkeypatch):
+    """_code_stamp 只 stat 路由决策相关模块（<=25 个），不扫 scripts/*.py 全量 280 文件。"""
+    import os
+    import route_cache
+
+    monkeypatch.setattr(route_cache, "_CODE_STAMP_MEMO", None)
+    orig_stat = os.stat
+    stat_count = 0
+
+    def counting_stat(p, *a, **kw):
+        nonlocal stat_count
+        stat_count += 1
+        return orig_stat(p, *a, **kw)
+
+    monkeypatch.setattr(os, "stat", counting_stat)
+    stamp = route_cache._code_stamp()
+    assert len(stamp) == 12
+    assert 5 <= stat_count <= 25, f"expected bounded routing module stats, got {stat_count}"

@@ -39,3 +39,16 @@ def test_default_allows_skipped():
 def test_strict_passes_on_pass():
     assert _run(["--engines", "fake", "--stage", "health", "--strict"],
                 "pass") == 0
+
+
+def test_run_health_unpacks_search_outcome(monkeypatch):
+    """SearchOutcome 错误不能被当成「空结果正常」——至少应转成失败与可读 error。"""
+    import engines
+    monkeypatch.setattr(engine_validate, "_get_spec", lambda eid: {"enabled": True, "canary_query": "q"})
+    monkeypatch.setattr(engine_validate, "env_ready", lambda eid, spec: True)
+    monkeypatch.setattr(engines, "get_registry", lambda: {"fake": object()})
+    monkeypatch.setattr(engines, "search", lambda *a, **k: {
+        "items": [], "errors": [{"engine": "fake", "error": "FAKE_KEY missing"}], "warnings": []})
+    out = engine_validate.run_health("fake")
+    assert out["ok"] is False
+    assert "FAKE_KEY missing" in (out["error"] or "")

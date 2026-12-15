@@ -76,7 +76,9 @@ def variant_recall_wave(req: Any, engine_search: Any, ok_engines: Any = None) ->
                 res = engine_search(v, eng, n=req.max_results, timeout=min(timeout, left), depth=req.depth, mode=req.mode, since=req.since_iso, until=req.until_iso, skip_cache=True, **dom_kwargs)
             except Exception:
                 continue  # 单条变体/单引擎失败不影响主结果
-            goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]
+            from search_outcome import is_search_outcome
+            rows = res.get("items") if is_search_outcome(res) else res
+            goods = [r for r in (rows or []) if isinstance(r, dict) and "error" not in r]
             for r in goods: r.setdefault("_engine", eng)
             if goods: extra.append(goods)
     return extra

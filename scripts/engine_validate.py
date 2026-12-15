@@ -78,7 +78,15 @@ def run_health(engine_id: str, *, query: str | None = None, n: int = 3, timeout:
         results = engine_search(query, engine_id, n=n, timeout=timeout)
     except Exception as e:
         return {"ok": False, "status": engine_states.VALIDATION_STATUS_ERROR, "engine": engine_id, "error": f"{type(e).__name__}: {e}", "latency_ms": round((time.time() - t0) * 1000, 1)}
-    latency = round((time.time() - t0) * 1000, 1); results = results if isinstance(results, list) else []; schema_ok, schema_msg, field_rate = _schema_ok(results)
+    latency = round((time.time() - t0) * 1000, 1)
+    from search_outcome import is_search_outcome
+    engine_errors: list[str] = []
+    if is_search_outcome(results):
+        engine_errors = [str(e.get("error") or "") for e in (results.get("errors") or []) if isinstance(e, dict) and e.get("error")]
+        results = [r for r in (results.get("items") or []) if isinstance(r, dict)]
+    elif not isinstance(results, list): results = []
+    schema_ok, schema_msg, field_rate = _schema_ok(results)
+    if not results and engine_errors: schema_msg = engine_errors[0][:300]
     if not schema_ok and results:
         patched = []
         for r in results:

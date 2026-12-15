@@ -37,7 +37,7 @@ _POLICY_STAMP_DECISION_MODULES: tuple[str, ...] = (
     "scripts/stop_control.py",
     "scripts/text_fingerprint.py",
 )
-_POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD")
+_POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD", "ARGO_ROUTER_V2", "ARGO_SELECT_UCB", "ARGO_PATTERN_SEEDS", "ARGO_ENABLE_ENGINES", "ARGO_DISABLE_ENGINES")
 _DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STAMP_TTL_S = 1.0
 _stamp_memo: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}

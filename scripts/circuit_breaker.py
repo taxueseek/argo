@@ -52,11 +52,16 @@ class CircuitBreaker:
         except OSError:
             return None
     def _fresh_locked(self) -> None:
+        import sys as _sys
+        _rs = _sys.modules.get("router_select")
+        _sess = _rs.current_session() if _rs is not None and hasattr(_rs, "current_session") else None
+        if _sess is not None and id(self) in _sess.breaker_fresh_ids: return
         sig = self._file_sig()
         if sig != self._sig and (sig is not None or self._sig is not None):
             if sig is None: self._engines = {}; self._sig = None
             else:
                 self._load()
+        if _sess is not None: _sess.breaker_fresh_ids.add(id(self))
     def _load(self) -> None:
         try:
             with open(self._path, encoding="utf-8") as f: data = json.loads(f.read())

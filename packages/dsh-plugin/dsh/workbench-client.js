@@ -118,11 +118,9 @@ function formatTime(iso) {
     return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   } catch { return iso }
 }
-export function mountArgoWorkbench(ctx, react) {
+export function createWorkbenchApp(ctx, react, externalBridge = null) {
   const h = react.createElement
   const { useState, useEffect, useRef } = react
-  // 侧栏/划词槽位在此同步注册；md 与 intel 只做按需动态导入，不再阻塞入口模块链
-  void loadMdModule().catch(() => {})
   function LazyIntelView(props) {
     const [View, setView] = useState(null)
     useEffect(() => {
@@ -135,6 +133,7 @@ export function mountArgoWorkbench(ctx, react) {
   }
   let pendingExternal = null; const listeners = new Set()
   const requestSearch = (query, mode = 'general') => {
+    if (externalBridge && typeof externalBridge.requestSearch === 'function') return externalBridge.requestSearch(query, mode)
     const clean = String(query || '').trim(); if (!clean) return false
     pendingExternal = { query: clean, mode }
     for (const fn of listeners) fn(pendingExternal); return true
@@ -155,6 +154,13 @@ export function mountArgoWorkbench(ctx, react) {
       let alive = true
       loadMdModule().then(() => { if (alive) setMdReady(true) }).catch(() => {})
       return () => { alive = false }
+    }, [])
+    useEffect(() => {
+      if (!externalBridge) return undefined
+      const trigger = (req) => { if (req && req.query && startSearchRef.current) startSearchRef.current(req.query, req.mode || 'general') }
+      const pending = typeof externalBridge.consumePending === 'function' ? externalBridge.consumePending() : null
+      if (pending) trigger(pending)
+      return typeof externalBridge.subscribe === 'function' ? externalBridge.subscribe(trigger) : undefined
     }, [])
     const [lang, setLang] = useState(resolveLang); const [view, setView] = useState('home'); const [input, setInput] = useState(''); const [activeQuery, setActiveQuery] = useState(() => initialSaved?.query || '')
     const [mode, setMode] = useState('general'); const [topicSamples, setTopicSamples] = useState(() => Object.fromEntries(TOPIC_CARDS.map(t => [t.id, pickSample(t.samples)])))
@@ -833,6 +839,16 @@ export function mountArgoWorkbench(ctx, react) {
                     h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.title),
                     h('span', { style: { flexShrink: 0 } }, '↗'))))))))
   }
+  WorkbenchApp._requestSearch = requestSearch
+  WorkbenchApp._resolveLang = resolveLang
+  return WorkbenchApp
+}
+export function mountArgoWorkbench(ctx, react) {
+  const h = react.createElement
+  const { useState, useEffect } = react
+  const WorkbenchApp = createWorkbenchApp(ctx, react)
+  const requestSearch = WorkbenchApp._requestSearch
+  const resolveLang = WorkbenchApp._resolveLang
   function SelectionPill() {
     const [hit, setHit] = useState(null)
     useEffect(() => {

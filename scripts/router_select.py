@@ -70,6 +70,9 @@ class _SelectionSession:
     families: dict[str, str] = field(default_factory=dict)
     langs: dict[tuple[str, str], bool] = field(default_factory=dict)
     costs: dict[str, float] = field(default_factory=dict)
+    config_public: dict[str, Any] | None = None
+    config_validated: dict[bool, tuple[dict[str, Any], dict[str, dict[str, Any]]]] = field(default_factory=dict)
+    breaker_fresh_ids: set[int] = field(default_factory=set)
 
 
 _ACTIVE_SESSION: contextvars.ContextVar[_SelectionSession | None] = contextvars.ContextVar(

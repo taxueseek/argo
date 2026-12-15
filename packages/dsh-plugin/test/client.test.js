@@ -59,7 +59,7 @@ test('client bundle: registers both settings seats for the wide-research namespa
   const definition = loadBundle()
   assert.equal(definition.id, '@taxueseek/argo-dsh')
   const mod = factory(definition)
-  assert.equal(JSON.stringify(mod.inject), JSON.stringify(['slots', 'locale', 'configForms', 'remote', 'remote.credentials']))
+  assert.equal(JSON.stringify(mod.inject), JSON.stringify(['slots']))
   assert.equal(typeof mod.ArgoPanel, 'function')
 
   const registered = []
@@ -913,4 +913,41 @@ test('ArgoPanel never touches uninjected props.remote.pluginManager (Cordis Prox
     const cleanup = eff()
     if (typeof cleanup === 'function') cleanup()
   }
+})
+
+test('instant DSH startup: immediately=true, slots-only top-level inject, synchronous sidebar registration without RPC/network', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.dsh?.client?.immediately, true, 'package.json dsh.client.immediately must be true so DSH loads argo immediately')
+  assert.ok(!Array.isArray(pkg.dsh?.client?.inject) || pkg.dsh.client.inject.length === 0,
+    'package.json dsh.client.inject must not block startup on heavy UI bundles')
+
+  let definition
+  const sandbox = {
+    window: { __ModuleLoader__: { load: (v) => { definition = v } } },
+    document: { addEventListener: () => {}, removeEventListener: () => {} },
+    navigator: { language: 'zh-CN' },
+    URL,
+    console,
+  }
+  sandbox.globalThis = sandbox
+  vm.runInNewContext(readFileSync(new URL('../dsh/client.js', import.meta.url), 'utf8'), sandbox)
+  const mod = factory(definition)
+  assert.equal(JSON.stringify(mod.inject), JSON.stringify(['slots']))
+
+  const registered = []
+  const deferredInjects = []
+  const ctx = {
+    slots: {
+      inject: (_name, reg) => reg(),
+      register: (options, component) => { registered.push({ options, component }); return () => {} },
+    },
+    inject: (deps, cb) => { deferredInjects.push({ deps, cb }) },
+    effect: (cb) => { cb() },
+  }
+  // Apply with ONLY slots — NO configForms, NO remote, NO remote.credentials!
+  mod.apply(ctx)
+  const names = registered.map((r) => r.options.name).sort()
+  assert.deepEqual(names, ['argo.session', 'main', 'shell.overlay', 'sidebar.panellist'])
+  assert.ok(deferredInjects.some((d) => d.deps.includes('configForms') && d.deps.includes('remote.credentials')),
+    'settings panel must defer RPC services into a child ctx.inject scope')
 })

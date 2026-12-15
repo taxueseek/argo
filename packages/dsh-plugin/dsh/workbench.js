@@ -79,9 +79,11 @@ function readBreakerSummary() {
 }
 export function createWorkbenchHandler(ctx, config, getCredentials, options = {}) {
   const authVerifyCache = new Map(); const authVerifyInflight = new Set(); const cache = new Map(); const inflight = new Map()
-  const diagnostics = []; let watches = loadWatches(); let watchBusy = false
+  const diagnostics = []; let watches = null; let watchBusy = false
+  const getWatches = () => { if (watches === null) watches = loadWatches(); return watches }
   const nativeSessions = createNativeSessionManager(ctx, config)
-  const intelHub = createIntelHub(ctx, config, getCredentials, options.intelOptions || {})
+  let intelHub = null
+  const getIntelHub = () => { if (!intelHub) intelHub = createIntelHub(ctx, config, getCredentials, options.intelOptions || {}); return intelHub }
   const assetEtags = new Map()
   const serveStaticJs = (req, res, filePath) => {
     const source = readStaticAssetCached(filePath)
@@ -200,7 +202,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         return
       }
       if (path === '/argo/api/watches' && req.method === 'GET') {
-        sendJson(res, 200, { ok: true, items: watches })
+        sendJson(res, 200, { ok: true, items: getWatches() })
         return
       }
       if (path === '/argo/api/watches' && req.method === 'POST') {
@@ -273,49 +275,50 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         return
       }
       if (path.startsWith('/argo/api/intel')) {
+        const hub = getIntelHub()
         try {
           if (path === '/argo/api/intel/overview' && req.method === 'GET') {
             const hasLlm = Boolean(ctx.get?.('llm') && ctx.get?.('agentDefaultModel')?.currentSelection?.()?.model)
-            sendJson(res, 200, intelHub.getOverview({ hasLlm }))
+            sendJson(res, 200, hub.getOverview({ hasLlm }))
             return
           }
           if (path === '/argo/api/intel/topics' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            sendJson(res, 200, intelHub.addTopic(body))
+            sendJson(res, 200, hub.addTopic(body))
             return
           }
           if (path === '/argo/api/intel/topics' && req.method === 'DELETE') {
-            sendJson(res, 200, intelHub.deleteTopic(url.searchParams.get('id') || ''))
+            sendJson(res, 200, hub.deleteTopic(url.searchParams.get('id') || ''))
             return
           }
           if (path === '/argo/api/intel/topics/run' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const out = body.retryFailed ? await intelHub.retryFailedTopics() : await intelHub.runTopic(String(body.id || ''))
+            const out = body.retryFailed ? await hub.retryFailedTopics() : await hub.runTopic(String(body.id || ''))
             sendJson(res, 200, out)
             return
           }
           if (path === '/argo/api/intel/digest/prompt' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            sendJson(res, 200, intelHub.saveDigestPrompt(body.prompt))
+            sendJson(res, 200, hub.saveDigestPrompt(body.prompt))
             return
           }
           if (path === '/argo/api/intel/digest' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            sendJson(res, 200, await intelHub.generateDigest(body))
+            sendJson(res, 200, await hub.generateDigest(body))
             return
           }
           if (path === '/argo/api/intel/companies' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            sendJson(res, 200, await intelHub.upsertCompany(body))
+            sendJson(res, 200, await hub.upsertCompany(body))
             return
           }
           if (path === '/argo/api/intel/companies' && req.method === 'DELETE') {
-            sendJson(res, 200, intelHub.deleteCompany(url.searchParams.get('id') || ''))
+            sendJson(res, 200, hub.deleteCompany(url.searchParams.get('id') || ''))
             return
           }
           if (path === '/argo/api/intel/compare' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            sendJson(res, 200, await intelHub.compareCompanies(body))
+            sendJson(res, 200, await hub.compareCompanies(body))
             return
           }
         } catch (err) {
@@ -363,7 +366,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
       if (path === '/argo/api/suggestions' && req.method === 'GET') {
         const reqMode = MODES.has(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'general'; const lang = url.searchParams.get('lang') || 'zh'; const shuffle = url.searchParams.get('shuffle') === '1'
         const store = loadHotspotStore(); if (hotspotRetryDue(store)) triggerDailyHotspotRefresh()
-        sendJson(res, 200, buildSuggestions(reqMode, lang, shuffle, {watches, hotspotStore: store, cwd: resolveLocalSearchPath(config),}))
+        sendJson(res, 200, buildSuggestions(reqMode, lang, shuffle, {watches: getWatches(), hotspotStore: store, cwd: resolveLocalSearchPath(config),}))
         return
       }
       if (path === '/argo/api/suggestions/config' && req.method === 'POST') {

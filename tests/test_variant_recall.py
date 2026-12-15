@@ -101,6 +101,16 @@ def test_variant_recall_no_variants_returns_empty():
     assert variant_recall_wave(_mk_req(retrieval_query="hello world"), fake) == []
 
 
+def test_variant_recall_unpacks_search_outcome():
+    """engines.search 返回 SearchOutcome（dict）时也不能把整个 dict 当 list 迭代。"""
+    def outcome(q, eng, **kw):
+        return {"items": [{"title": f"ok-{q}", "url": f"https://x/{eng}", "snippet": "s"}],
+                "errors": [], "warnings": []}
+    extra = variant_recall_wave(_mk_req(), outcome)
+    assert extra
+    assert all(r.get("title", "").startswith("ok-") for lst in extra for r in lst)
+
+
 def test_variant_recall_engine_error_is_safe():
     def boom(q, eng, **kw):
         raise RuntimeError("network down")
