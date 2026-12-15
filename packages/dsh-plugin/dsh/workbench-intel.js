@@ -43,6 +43,8 @@ export function createIntelWorkbenchView(react) {
     const [topicQuery, setTopicQuery] = useState('')
     const [topicReq, setTopicReq] = useState('')
     const [topicInterval, setTopicInterval] = useState(1440)
+    const [topicTemplate, setTopicTemplate] = useState('')
+    const [topicMode, setTopicMode] = useState('')
     const [activeTopicId, setActiveTopicId] = useState('')
 
     // Digest state
@@ -95,12 +97,22 @@ export function createIntelWorkbenchView(react) {
       void runAction('add-topic', async () => {
         const res = await apiJson('/argo/api/intel/topics', {
           method: 'POST',
-          body: JSON.stringify({ title: topicTitle, query: topicQuery || topicTitle, requirements: topicReq, intervalMinutes: topicInterval }),
+          body: JSON.stringify({
+            title: topicTitle, query: topicQuery || topicTitle, requirements: topicReq,
+            intervalMinutes: topicInterval, template: topicTemplate || undefined, mode: topicMode || undefined,
+          }),
         })
         setTopicTitle(''); setTopicQuery(''); setTopicReq('')
         setActiveTopicId(res.item?.id || '')
         await loadOverview()
       }, isEn ? 'Topic added' : '已添加追踪主题')
+    }
+
+    const handleToggleTopic = (id, enabled) => {
+      void runAction(`tog-${id}`, async () => {
+        await apiJson('/argo/api/intel/topics/toggle', { method: 'POST', body: JSON.stringify({ id, enabled }) })
+        await loadOverview()
+      })
     }
 
     const handleRunTopic = (id) => {
@@ -152,6 +164,17 @@ export function createIntelWorkbenchView(react) {
           method: 'POST',
           body: JSON.stringify({ name, focus: overrideFocus || coFocus }),
         })
+        // 公司即主题预设：同步建一条 company 模板主题（同名已存在则跳过），让档案进入定时增量。
+        try {
+          const ov = await apiJson('/argo/api/intel/overview')
+          const exists = (ov.topics || []).some(t => String(t.query || '').includes(name) && t.template === 'company')
+          if (!exists) {
+            await apiJson('/argo/api/intel/topics', {
+              method: 'POST',
+              body: JSON.stringify({ title: name, query: `${name} 最新动态`, template: 'company', requirements: overrideFocus || coFocus || '' }),
+            })
+          }
+        } catch { /* 主题同步失败不阻断档案 */ }
         if (!overrideName) { setCoName(''); setCoFocus('') }
         setActiveCompanyId(res.item?.id || '')
         await loadOverview()
@@ -232,6 +255,20 @@ export function createIntelWorkbenchView(react) {
             h('input', { style: { ...inputStyle, flex: '1 1 160px' }, placeholder: '主题名称（如：AI Agent 框架）', value: topicTitle, onChange: e => setTopicTitle(e.target.value) }),
             h('input', { style: { ...inputStyle, flex: '2 1 220px' }, placeholder: '检索词（留空则与主题同名）', value: topicQuery, onChange: e => setTopicQuery(e.target.value) }),
             h('input', { style: { ...inputStyle, flex: '2 1 200px' }, placeholder: '定制关注点（如：只关注开源发布与基准测试）', value: topicReq, onChange: e => setTopicReq(e.target.value) }),
+            h('select', { style: inputStyle, value: topicTemplate, onChange: e => setTopicTemplate(e.target.value), title: '垂直模板只预填模式与域，仍是同一主题' },
+              h('option', { value: '' }, '自定义'),
+              h('option', { value: 'media' }, '影音追踪'),
+              h('option', { value: 'academic' }, '科研学术'),
+              h('option', { value: 'finance' }, '财经追踪'),
+              h('option', { value: 'company' }, '公司追踪'),
+              h('option', { value: 'social' }, '社媒舆情')),
+            h('select', { style: inputStyle, value: topicMode, onChange: e => setTopicMode(e.target.value), title: '留空为自动（热点）' },
+              h('option', { value: '' }, '自动模式'),
+              h('option', { value: 'hotspot' }, '热点分析'),
+              h('option', { value: 'academic' }, '学术文献'),
+              h('option', { value: 'research' }, '深度研究'),
+              h('option', { value: 'verify' }, '真假核验'),
+              h('option', { value: 'compare' }, '选型对比')),
             h('select', { style: inputStyle, value: topicInterval, onChange: e => setTopicInterval(Number(e.target.value)) },
               h('option', { value: 1440 }, '每日一次'),
               h('option', { value: 10080 }, '每周一次'),
@@ -256,10 +293,12 @@ export function createIntelWorkbenchView(react) {
                   },
                     h('div', { style: { fontWeight: 600, fontSize: '13px' } }, t.title),
                     h('div', { style: { fontSize: '11px', color: 'var(--aw-text-3)', marginTop: '3px' } },
-                      `${fmtTime(t.lastRunAt)} · 新增 ${t.lastNewCount || 0} / 来源 ${t.lastCardCount || 0} · ${t.lastStatus || 'pending'}`),
+                      `${t.template ? `${t.template} · ` : ''}${t.domain ? `${t.domain} · ` : ''}${fmtTime(t.lastRunAt)} · 新增 ${t.lastNewCount || 0} / 来源 ${t.lastCardCount || 0} · ${t.lastStatus || 'pending'}${t.enabled === false ? ' · 已暂停' : ''}`),
                     h('div', { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
                       h('button', { type: 'button', className: 'aw-filter active', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleRunTopic(t.id) } },
                         busy === `run-${t.id}` ? '追踪中…' : '立即追踪'),
+                      h('button', { type: 'button', className: 'aw-filter', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleToggleTopic(t.id, t.enabled === false) } },
+                        t.enabled === false ? '恢复定时' : '暂停定时'),
                       h('button', { type: 'button', className: 'aw-filter', disabled: Boolean(busy), onClick: (ev) => { ev.stopPropagation(); handleDeleteTopic(t.id) } }, '删除'))))),
 
             h('div', { style: boxStyle },
@@ -270,11 +309,11 @@ export function createIntelWorkbenchView(react) {
                       h('div', null,
                         h('strong', { style: { fontSize: '15px' } }, activeTopic.title),
                         h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } },
-                          `检索词：${activeTopic.query}${activeTopic.requirements ? ` · 要求：${activeTopic.requirements}` : ''}`)),
+                          `检索词：${activeTopic.query}${activeTopic.domain ? ` · 域：${activeTopic.domain}` : ''}${activeTopic.dimensions?.length ? ` · 维度：${activeTopic.dimensions.join('、')}` : ''}${activeTopic.requirements ? ` · 要求：${activeTopic.requirements}` : ''} · 下次运行：${fmtTime(activeTopic.nextRunAt)}`)),
                       onOpenNativeSession && activeTopic.lastSummary
                         ? h('button', {
                             type: 'button', className: 'aw-mode-btn active',
-                            onClick: () => onOpenNativeSession({ query: activeTopic.title, mode: 'hotspot', answer: activeTopic.lastSummary, cards: activeTopic.lastCards || [] }),
+                            onClick: () => onOpenNativeSession({ query: activeTopic.title, mode: activeTopic.mode || 'hotspot', answer: activeTopic.lastSummary, cards: activeTopic.lastCards || [] }),
                           }, '在 DSH 原生会话深挖 ↗')
                         : null),
                     activeTopic.lastSummary
@@ -331,8 +370,10 @@ export function createIntelWorkbenchView(react) {
                     h('div', { key: 'c', className: 'aw-md' }, renderMarkdown(h, activeDigest.content || '', [], () => {})),
                   ]))) : null,
 
-        // 3. 公司全量信息库
+        // 3. 公司全量信息库（实体主题预设：新建公司时同时建一条 company 模板主题，便于定时增量）
         subTab === 'companies' ? h('div', null,
+          h('div', { style: { ...boxStyle, fontSize: '12px', color: 'var(--aw-text-2)' } },
+            '说明：公司档案是主题的一种预设（深度研究模式加公司维度）。新建公司档案时会自动建立一条同名追踪主题参与定时增量；已有档案保持不变。'),
           h('form', { onSubmit: handleUpsertCompany, style: { ...boxStyle, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
             h('input', { style: { ...inputStyle, flex: '1 1 180px' }, placeholder: '公司名称（如：DeepSeek / Anthropic）', value: coName, onChange: e => setCoName(e.target.value) }),
             h('input', { style: { ...inputStyle, flex: '2 1 260px' }, placeholder: '重点关注方向（可选，如：模型发布、API 定价、开源生态）', value: coFocus, onChange: e => setCoFocus(e.target.value) }),

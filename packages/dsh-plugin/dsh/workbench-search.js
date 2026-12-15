@@ -146,14 +146,17 @@ export async function callLocalSeek(config, env, query, maxResults = 16, signal)
     return { payload: { errors: [String(err?.message ?? err)] }, cards: [] }
   }
 }
-export async function callArgoSearch(config, env, query, mode, refresh, signal, tracks = null) {
+export async function callArgoSearch(config, env, query, mode, refresh, signal, tracks = null, searchOverrides = undefined) {
   if (mode === 'local') { return callLocalSeek(config, env, query, MODE_SPECS.local.searchArgs.max_results, signal) }
+  const domainOverride = searchOverrides && typeof searchOverrides.domain === 'string' && searchOverrides.domain.trim()
+    ? { domain: searchOverrides.domain.trim() }
+    : {}
   const timeoutMs = mode === 'research'
     ? Math.max(config.searchTimeoutMs ?? 60000, 90000)
     : (config.searchTimeoutMs ?? DEFAULTS.searchTimeoutMs)
   if (mode === 'research' && Array.isArray(tracks) && tracks.length > 1) {
     const trackRuns = await boundedMap(tracks, 3, async (track) => {
-      const cliArgs = buildSearchCliArgs(track.question || query, 'research', refresh, { max_results: 10, verify: 3 })
+      const cliArgs = buildSearchCliArgs(track.question || query, 'research', refresh, { max_results: 10, verify: 3, ...domainOverride })
       try {
         const payload = await runArgoCli(cliArgs, { env, timeoutMs, signal })
         return { payload, cards: normalizeCandidates(payload) }
@@ -167,10 +170,10 @@ export async function callArgoSearch(config, env, query, mode, refresh, signal, 
       trackStats: summarizeTrackRuns(trackRuns),
     }
   }
-  const primaryTask = runArgoCli(buildSearchCliArgs(query, mode, refresh), { env, timeoutMs, signal })
+  const primaryTask = runArgoCli(buildSearchCliArgs(query, mode, refresh, domainOverride), { env, timeoutMs, signal })
     .then(payload => ({ payload, cards: normalizeCandidates(payload) }))
   const needSocial = Boolean(MODE_SPECS[mode]?.socialSupplement) && !(mode === 'hotspot' && isHotListQuery(query)); const socialTask = needSocial
-    ? runArgoCli(buildSearchCliArgs(query, 'general', refresh, { intent: 'social', max_results: 6, verify: 0 }), { env, timeoutMs: Math.min(timeoutMs, 15000), signal })
+    ? runArgoCli(buildSearchCliArgs(query, 'general', refresh, { intent: 'social', max_results: 6, verify: 0, ...domainOverride }), { env, timeoutMs: Math.min(timeoutMs, 15000), signal })
         .then(payload => normalizeCandidates(payload))
         .catch(() => [])
     : Promise.resolve([])

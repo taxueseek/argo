@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,9 +23,9 @@ import {
 import {buildSuggestions, createHotspotRefresher, loadHotspotStore, updateRefreshTime,} from './workbench-suggestions.js'
 import { checkLoopbackAndOrigin, resolveAuthStatusWithBgVerify } from './route-guard.js'
 import {deleteCustomSource, discoverHostMcpServers, listCustomSources, probeAndAdaptSource,} from './custom-sources.js'
-import {acquireStateFileLock, breakerFilePath, loadWatches, mergedLaunchdPath, mutateWatches, readStaticAssetCached, releaseStateFileLock, resolveArgoBin, runArgoCli, WATCH_STORE_FILE,} from './workbench-io.js'
+import {acquireStateFileLock, breakerFilePath, loadWatches, mergedLaunchdPath, readStaticAssetCached, releaseStateFileLock, resolveArgoBin, runArgoCli,} from './workbench-io.js'
 import { admitHostApiRequest, createNativeSessionManager } from './native-session.js'
-import { createIntelHub } from './intel-hub.js'
+import { createIntelHub, normalizeTopicDomain, TOPIC_TEMPLATES } from './intel-hub.js'
 export { buildSearchCliArgs, summarizeTrackRuns } from './workbench-search.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CLIENT_FILE = join(HERE, 'workbench-client.js')
@@ -34,7 +34,43 @@ const MD_FILE = join(HERE, 'workbench-md.js')
 const CACHE_TTL_MS = 5 * 60 * 1000
 const MAX_CACHE_ENTRIES = 32
 const MAX_DIAGNOSTICS = 20
-const MAX_WATCHES = 20
+// 主题为唯一真源（intel-hub state.json）；旧 watches 文件只在首次启动时迁移，迁移后重命名留痕。
+function legacyWatchFile() {
+  return process.env.ARGO_LEGACY_WATCHES_FILE || join(homedir(), '.config', 'argo', 'workbench-watches.json')
+}
+function maybeMigrateLegacyWatches(hub) {
+  try {
+    const file = legacyWatchFile()
+    if (!existsSync(file)) return 0
+    const legacy = loadWatches(file)
+    if (!Array.isArray(legacy) || legacy.length === 0) return 0
+    const out = hub.migrateLegacyWatches(legacy)
+    try { renameSync(file, `${file}.migrated-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* 留痕失败不阻断迁移结果 */ }
+    return out?.migrated || 0
+  } catch { return 0 }
+}
+function topicToWatchShape(topic) {
+  return {
+    id: topic.id,
+    query: topic.query,
+    title: topic.title,
+    mode: topic.mode || 'hotspot',
+    modeLabel: MODE_LABELS[topic.mode || 'hotspot'] || topic.mode || '热点分析',
+    domain: topic.domain || '',
+    dimensions: Array.isArray(topic.dimensions) ? topic.dimensions : [],
+    template: topic.template || '',
+    intervalMinutes: topic.intervalMinutes,
+    enabled: topic.enabled !== false,
+    createdAt: topic.createdAt,
+    nextRunAt: topic.nextRunAt || null,
+    lastRunAt: topic.lastRunAt || null,
+    lastStatus: topic.lastStatus || 'pending',
+    lastCardCount: topic.lastCardCount || 0,
+    lastNewCount: topic.lastNewCount || 0,
+    lastSummary: topic.lastSummary || '',
+    lastCards: Array.isArray(topic.lastCards) ? topic.lastCards : [],
+  }
+}
 function sendJson(res, status, data) {
   if (res.writableEnded) return
   if (res.headersSent) {
@@ -79,11 +115,18 @@ function readBreakerSummary() {
 }
 export function createWorkbenchHandler(ctx, config, getCredentials, options = {}) {
   const authVerifyCache = new Map(); const authVerifyInflight = new Set(); const cache = new Map(); const inflight = new Map()
-  const diagnostics = []; let watches = null; let watchBusy = false
-  const getWatches = () => { if (watches === null) watches = loadWatches(); return watches }
+  const diagnostics = []; let topicBusy = false
   const nativeSessions = createNativeSessionManager(ctx, config)
   let intelHub = null
-  const getIntelHub = () => { if (!intelHub) intelHub = createIntelHub(ctx, config, getCredentials, options.intelOptions || {}); return intelHub }
+  let legacyMigrated = false
+  const getIntelHub = () => {
+    if (!intelHub) {
+      intelHub = createIntelHub(ctx, config, getCredentials, options.intelOptions || {})
+      if (!legacyMigrated) { legacyMigrated = true; maybeMigrateLegacyWatches(intelHub) }
+    }
+    return intelHub
+  }
+  const getWatchItems = () => getIntelHub().getOverview({}).topics.map(topicToWatchShape)
   const assetEtags = new Map()
   const serveStaticJs = (req, res, filePath) => {
     const source = readStaticAssetCached(filePath)
@@ -111,45 +154,33 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
     },
   })
   const triggerDailyHotspotRefresh = hotspotRefresher.trigger; const hotspotRetryDue = hotspotRefresher.retryDue
-  const executeWatch = async (watch) => {
-    const started = Date.now(); const credentials = typeof getCredentials === 'function' ? getCredentials() : undefined
-    try {
-      const env = await resolveArgoEnv(config, { credentials }).catch(() => ({}))
-      const { cards } = await callArgoSearch(config, env, watch.query, watch.mode, true, AbortSignal.timeout(45000))
-      let summary = ''
-      if (cards.length > 0) {
-        const evidence = buildEvidenceContext(cards, 9000)
-        const llmRes = await streamLlmAnswer(ctx, {
-          system: buildSystemPrompt(watch.mode),
-          messages: [{
-            role: 'user',
-            content: [{ type: 'text', text: `定时追踪任务：${watch.query}\n\n最新检索证据：\n\n${evidence}\n\n请用简明结构概括最新动态，并在句末标注 [1]、[2] 引用编号。` }],
-          }],
-          signal: AbortSignal.timeout(35000),
-          onDelta: () => {},
-        })
-        summary = llmRes.text || buildFallbackSummary(watch.query, watch.mode, cards, llmRes)
-      } else { summary = buildFallbackSummary(watch.query, watch.mode, cards) }
-      watch.lastRunAt = new Date().toISOString(); watch.nextRunAt = new Date(Date.now() + watch.intervalMinutes * 60000).toISOString(); watch.lastStatus = 'ok'; watch.lastCardCount = cards.length
-      watch.lastSummary = summary; watch.lastCards = cards.slice(0, 10); watch.lastDurationMs = Date.now() - started
-    } catch (err) {
-      watch.lastRunAt = new Date().toISOString(); watch.nextRunAt = new Date(Date.now() + watch.intervalMinutes * 60000).toISOString()
-      watch.lastStatus = `error: ${String(err?.message ?? err)}`
-    }
-    const updated = mutateWatches((list) => {
-      const idx = list.findIndex(w => w.id === watch.id); if (idx >= 0) list[idx] = watch
-      else list.unshift(watch)
-      return list
-    })
-    if (Array.isArray(updated)) watches = updated; return watch
+  // 调度只认主题：错峰打散（按 id 哈希偏移分钟数），失败按原间隔顺延，不在 60 秒内重试轰炸。
+  const staggerMinutes = (id) => {
+    let h = 0; for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+    return h % 10
+  }
+  const runDueTopic = async (topic) => {
+    const hub = getIntelHub()
+    const out = await hub.runTopic(topic.id)
+    return out?.item || topic
   }
   const timer = setInterval(async () => {
     if (!hotspotRefresher.isBusy() && hotspotRetryDue(loadHotspotStore())) {triggerDailyHotspotRefresh()}
-    if (watchBusy) return; watches = loadWatches(); const now = Date.now(); const due = watches.find(w => w.enabled !== false && (!w.nextRunAt || Date.parse(w.nextRunAt) <= now))
-    if (!due) return
-    const execLock = acquireStateFileLock(`${WATCH_STORE_FILE}.exec.lock`)
-    if (!execLock) return; watchBusy = true
-    try { await executeWatch(due) } finally { watchBusy = false; releaseStateFileLock(execLock) }
+    if (topicBusy) return
+    let hub
+    try { hub = getIntelHub() } catch { return }
+    const due = hub.listDueTopics(Date.now())
+    if (!due.length) return
+    // 错峰：到期不足 5 分钟的稍后一分钟再跑，避免整点齐发。
+    const now = Date.now()
+    const ready = due.filter(t => {
+      const next = t.nextRunAt ? Date.parse(t.nextRunAt) : 0
+      return !next || next + staggerMinutes(t.id) * 60000 <= now + 60000
+    })
+    const target = ready[0] || due[0]
+    const execLock = acquireStateFileLock(`${join(hub.baseDir, 'state.json')}.exec.lock`)
+    if (!execLock) return; topicBusy = true
+    try { await runDueTopic(target) } finally { topicBusy = false; releaseStateFileLock(execLock) }
   }, 60 * 1000)
   timer.unref?.()
   const recordDiag = (entry) => {
@@ -201,53 +232,51 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         sendJson(res, 200, { ok: true, profiles: items })
         return
       }
+      // 兼容层：/watches 只读写主题真源，返回旧形状（含 nextRunAt），旧界面无需改动。
       if (path === '/argo/api/watches' && req.method === 'GET') {
-        sendJson(res, 200, { ok: true, items: getWatches() })
+        sendJson(res, 200, { ok: true, items: getWatchItems(), templates: TOPIC_TEMPLATES })
         return
       }
       if (path === '/argo/api/watches' && req.method === 'POST') {
-        const body = await readJsonBody(req); const query = String(body.query || '').trim(); const mode = MODES.has(body.mode) ? body.mode : 'general'
-        const intervalMinutes = Math.max(60, Math.min(43200, Number(body.intervalMinutes) || 1440))
+        const body = await readJsonBody(req); const query = String(body.query || '').trim()
         if (!query) { sendJson(res, 400, { error: 'missing_query' }); return }
-        const item = {
-          id: `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          query,
-          mode,
-          modeLabel: MODE_LABELS[mode] || mode,
-          intervalMinutes,
-          enabled: true,
-          createdAt: new Date().toISOString(),
-          nextRunAt: new Date(Date.now() + intervalMinutes * 60000).toISOString(),
-          lastRunAt: null,
-          lastStatus: 'pending',
-          lastCardCount: 0,
-          lastSummary: '',
-          lastCards: [],
+        try {
+          const out = getIntelHub().addTopic({
+            title: String(body.title || query).trim() || query,
+            query,
+            requirements: String(body.requirements || ''),
+            intervalMinutes: body.intervalMinutes,
+            mode: body.template && !body.mode ? undefined : (MODES.has(body.mode) ? body.mode : 'general'),
+            domain: body.domain !== undefined ? normalizeTopicDomain(body.domain) : undefined,
+            dimensions: body.dimensions,
+            template: String(body.template || ''),
+          })
+          sendJson(res, 200, { ok: true, item: topicToWatchShape(out.item), items: out.topics.map(topicToWatchShape) })
+        } catch (err) {
+          const status = err?.code === 'INTEL_BUSY' ? 409 : 400
+          sendJson(res, status, { ok: false, error: err?.code || 'watch_create_failed', message: String(err?.message ?? err) })
         }
-        const updatedList = mutateWatches((list) => { list.unshift(item); if (list.length > MAX_WATCHES) list.length = MAX_WATCHES; return list })
-        if (!Array.isArray(updatedList)) { sendJson(res, 409, { error: 'watch_busy' }); return }
-        watches = updatedList
-        sendJson(res, 200, { ok: true, item, items: watches })
         return
       }
       if (path === '/argo/api/watches/run' && req.method === 'POST') {
-        const body = await readJsonBody(req); watches = loadWatches(); const target = watches.find(w => w.id === body.id)
+        const body = await readJsonBody(req)
+        const hub = getIntelHub()
+        const target = hub.getOverview({}).topics.find(t => t.id === body.id)
         if (!target) { sendJson(res, 404, { error: 'watch_not_found' }); return }
-        if (watchBusy) { sendJson(res, 409, { error: 'watch_busy' }); return }
-        const execLock = acquireStateFileLock(`${WATCH_STORE_FILE}.exec.lock`)
+        if (topicBusy) { sendJson(res, 409, { error: 'watch_busy' }); return }
+        const execLock = acquireStateFileLock(`${join(hub.baseDir, 'state.json')}.exec.lock`)
         if (!execLock) { sendJson(res, 409, { error: 'watch_busy' }); return }
-        watchBusy = true
+        topicBusy = true
         try {
-          const updated = await executeWatch(target)
-          sendJson(res, 200, { ok: true, item: updated, items: watches })
-        } finally { watchBusy = false; releaseStateFileLock(execLock) }
+          const updated = await hub.runTopic(String(body.id || ''))
+          sendJson(res, 200, { ok: true, item: updated?.item ? topicToWatchShape(updated.item) : null, items: getWatchItems() })
+        } finally { topicBusy = false; releaseStateFileLock(execLock) }
         return
       }
       if (path === '/argo/api/watches' && req.method === 'DELETE') {
-        const id = url.searchParams.get('id') || ''; const updatedList = mutateWatches((list) => list.filter(w => w.id !== id))
-        if (!Array.isArray(updatedList)) { sendJson(res, 409, { error: 'watch_busy' }); return }
-        watches = updatedList
-        sendJson(res, 200, { ok: true, items: watches })
+        const hub = getIntelHub()
+        const out = hub.deleteTopic(url.searchParams.get('id') || '')
+        sendJson(res, 200, { ok: true, items: out.topics.map(topicToWatchShape) })
         return
       }
       if (path === '/argo/api/local-inspect' && req.method === 'POST') {
@@ -295,6 +324,15 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
             const body = await readJsonBody(req)
             const out = body.retryFailed ? await hub.retryFailedTopics() : await hub.runTopic(String(body.id || ''))
             sendJson(res, 200, out)
+            return
+          }
+          if (path === '/argo/api/intel/topics/toggle' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            sendJson(res, 200, hub.setTopicEnabled(String(body.id || ''), body.enabled !== false))
+            return
+          }
+          if (path === '/argo/api/intel/templates' && req.method === 'GET') {
+            sendJson(res, 200, { ok: true, templates: TOPIC_TEMPLATES })
             return
           }
           if (path === '/argo/api/intel/digest/prompt' && req.method === 'POST') {
@@ -366,7 +404,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
       if (path === '/argo/api/suggestions' && req.method === 'GET') {
         const reqMode = MODES.has(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'general'; const lang = url.searchParams.get('lang') || 'zh'; const shuffle = url.searchParams.get('shuffle') === '1'
         const store = loadHotspotStore(); if (hotspotRetryDue(store)) triggerDailyHotspotRefresh()
-        sendJson(res, 200, buildSuggestions(reqMode, lang, shuffle, {watches: getWatches(), hotspotStore: store, cwd: resolveLocalSearchPath(config),}))
+        sendJson(res, 200, buildSuggestions(reqMode, lang, shuffle, {watches: getWatchItems(), hotspotStore: store, cwd: resolveLocalSearchPath(config),}))
         return
       }
       if (path === '/argo/api/suggestions/config' && req.method === 'POST') {

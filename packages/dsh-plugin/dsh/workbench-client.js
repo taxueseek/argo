@@ -171,6 +171,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
     const [flashId, setFlashId] = useState(''); const [followup, setFollowup] = useState(''); const [popover, setPopover] = useState(null); const [diagItems, setDiagItems] = useState([])
     const [healthInfo, setHealthInfo] = useState(null); const [gateResult, setGateResult] = useState(null); const [clarifyInfo, setClarifyInfo] = useState(null)
     const [evidenceSummary, setEvidenceSummary] = useState(null); const [watches, setWatches] = useState([]); const [watchQuery, setWatchQuery] = useState(''); const [watchInterval, setWatchInterval] = useState(1440)
+    const [funnelInfo, setFunnelInfo] = useState(null); const [searchWarnings, setSearchWarnings] = useState([]); const [exportNote, setExportNote] = useState('')
     const [watchBusyId, setWatchBusyId] = useState(''); const [leftTab, setLeftTab] = useState('summary')
     const [nativeSession, setNativeSession] = useState(null); const [sessionBusy, setSessionBusy] = useState(false); const [sessionError, setSessionError] = useState('')
     const inputRef = useRef(null); const esRef = useRef(null); const abortRef = useRef(null)
@@ -295,14 +296,19 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
       setCards([])
       setTurns([{ role: 'assistant', text: '' }])
       setStageText('正在连接 Argo 多源检索引擎…'); setLoading(true); setFilter('all'); setPopover(null)
-      setGateResult(null); setClarifyInfo(null); setEvidenceSummary(null)
+      setGateResult(null); setClarifyInfo(null); setEvidenceSummary(null); setFunnelInfo(null); setSearchWarnings([]); setExportNote('')
       const url = `/argo/api/stream?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(targetMode)}&refresh=${refresh ? '1' : '0'}`
       const es = new EventSource(url); esRef.current = es
       const parse = (ev) => { try { return JSON.parse(ev.data) } catch { return {} } }
       es.addEventListener('status', (ev) => { const d = parse(ev); if (d.message) setStageText(d.message) })
       es.addEventListener('clarify', (ev) => { const d = parse(ev); if (d && (d.explanation || d.ambiguities?.length)) setClarifyInfo(d) })
       es.addEventListener('evidence', (ev) => { const d = parse(ev); if (d && (d.crossValidation || d.summary)) setEvidenceSummary(d) })
-      es.addEventListener('cards', (ev) => { const d = parse(ev); if (Array.isArray(d.cards)) setCards(d.cards) })
+      es.addEventListener('cards', (ev) => {
+        const d = parse(ev)
+        if (Array.isArray(d.cards)) setCards(d.cards)
+        if (d.funnel && typeof d.funnel === 'object') setFunnelInfo(d.funnel)
+        if (Array.isArray(d.warnings) && d.warnings.length) setSearchWarnings(d.warnings)
+      })
       es.addEventListener('gate', (ev) => { const d = parse(ev); if (typeof d.passed === 'boolean') setGateResult(d) })
       es.addEventListener('answer', (ev) => {
         const d = parse(ev); if (!d.delta) return
@@ -405,8 +411,36 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
     const openWatchResult = (w) => {
       setView('result'); setActiveQuery(w.query); setInput(w.query); setMode(w.mode || 'general')
       setCards(Array.isArray(w.lastCards) ? w.lastCards : [])
-      setTurns([{ role: 'assistant', text: w.lastSummary || '该定时任务尚未生成摘要，可点击「立即执行」或「强制刷新」。' }])
+      setTurns([{ role: 'assistant', text: w.lastSummary || '该主题尚未生成摘要，可点击「立即执行」或「强制刷新」。' }])
       setPopover(null)
+    }
+    const exportResultMarkdown = async () => {
+      const answerTurns = turns.filter(t => t.role === 'assistant' && t.text)
+      const latestAnswer = answerTurns.length ? answerTurns[answerTurns.length - 1].text : ''
+      if (!activeQuery || !cards.length) { setExportNote('暂无可导出的结果'); return }
+      const sourceLines = cards.map(c => `- [${c.index}] [${c.title || c.url}](${c.url})（${c.source || 'web'}${c.verified ? ' · 已核验' : ''}）`)
+      const funnelText = funnelInfo
+        ? `\n\n> 检索漏斗：${['routed', 'called', 'returned', 'deduped', 'serp_dropped', 'filtered', 'kept'].filter(k => k in funnelInfo).map(k => `${k} ${funnelInfo[k]}`).join(' → ')}`
+        : ''
+      const md = `# ${activeQuery}\n\n- 模式：${currentModeObj.label}\n- 来源：${cards.length} 条${funnelText}\n\n## 结论\n\n${latestAnswer || '（无模型直出结果）'}\n\n## 来源账本\n\n${sourceLines.join('\n')}\n\n## 历史轮次\n\n${turns.map(t => `${t.role === 'user' ? '问' : '答'}：${t.text}`).join('\n\n')}\n`
+      try {
+        const res = await fetch('/argo/api/note-study', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ payload: { query: activeQuery, mode, markdown: md, cards }, title: activeQuery }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`)
+        setExportNote(data.path ? `已导出：${data.path}` : '已保存为笔记')
+      } catch (err) {
+        try {
+          const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a'); a.href = url; a.download = `${activeQuery.slice(0, 40) || 'argo-result'}.md`; a.click()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+          setExportNote('已下载 Markdown（服务端保存失败，已回落本地下载）')
+        } catch { setExportNote(`导出失败：${err?.message || err}`) }
+      }
     }
     const scrollToCard = (cardId) => {
       const el = document.getElementById(`aw-${cardId}`)
@@ -487,8 +521,9 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
     const sources = [...new Set(cards.map(c => c.source))]
     const renderWatchDrawer = () => popover !== 'watch' ? null : h('div', { className: 'aw-popover' },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' } },
-        h('strong', null, '定时搜索与追踪'),
+        h('strong', null, '主题追踪（定时）'),
         h('button', { type: 'button', className: 'aw-filter', onClick: () => setPopover(null) }, '关闭')),
+      h('div', { style: { fontSize: '12px', color: 'var(--aw-text-3)', marginBottom: '8px' } }, '与「情报追踪」共用同一份主题；此处管理定时，完整编辑见情报页。'),
       h('form', {
         style: { display: 'flex', gap: '6px', marginBottom: '10px' },
         onSubmit: (e) => { e.preventDefault(); createWatch(watchQuery || activeQuery || input, mode, watchInterval) },
@@ -496,7 +531,7 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
         h('input', {
           className: 'aw-top-input',
           style: { border: '1px solid var(--aw-border)', borderRadius: '8px', padding: '5px 8px', background: 'var(--aw-sunken)' },
-          placeholder: '输入定时追踪关键词…',
+          placeholder: '输入要长期追踪的主题关键词…',
           value: watchQuery,
           onChange: (e) => setWatchQuery(e.target.value),
         }),
@@ -511,12 +546,17 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
           h('option', { value: 43200 }, '每月一次')),
         h('button', { type: 'submit', className: 'aw-filter active' }, '添加')),
       watches.length === 0
-        ? h('div', { style: { color: 'var(--aw-text-3)', padding: '8px 0' } }, '暂无定时搜索任务')
+        ? h('div', { style: { color: 'var(--aw-text-3)', padding: '8px 0' } }, '暂无追踪主题')
         : watches.map(w => h('div', { key: w.id, className: 'aw-watch-row' },
-            h('div', { style: { fontWeight: 600 } }, `[${w.modeLabel || w.mode}] ${w.query}`),
-            h('div', { style: { color: 'var(--aw-text-3)' } }, `${formatInterval(w.intervalMinutes)} · 上次：${formatTime(w.lastRunAt)} · 来源 ${w.lastCardCount || 0}`),
+            h('div', { style: { fontWeight: 600 } }, `[${w.modeLabel || w.mode}] ${w.title || w.query}${w.domain ? ` · ${w.domain}` : ''}`),
+            h('div', { style: { color: 'var(--aw-text-3)' } }, `${formatInterval(w.intervalMinutes)} · 上次：${formatTime(w.lastRunAt)} · 下次：${w.enabled === false ? '已暂停' : formatTime(w.nextRunAt)} · 来源 ${w.lastCardCount || 0} · 新增 ${w.lastNewCount || 0}`),
             h('div', { className: 'aw-watch-actions' },
               w.lastSummary ? h('button', { type: 'button', className: 'aw-filter active', onClick: () => openWatchResult(w) }, '查看结果') : null,
+              h('button', {
+                type: 'button',
+                className: 'aw-filter',
+                onClick: () => setView('intel'),
+              }, '到情报页编辑'),
               h('button', {
                 type: 'button',
                 className: 'aw-filter',
@@ -744,6 +784,16 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
               title: (gateResult.warnings || []).map(w => (typeof w === 'string' ? w : (w?.detail || w?.id || ''))).filter(Boolean).join('；'),
               style: { background: gateResult.passed ? 'var(--aw-sunken)' : '#fef2f2', color: gateResult.passed ? 'var(--aw-text-2)' : '#b91c1c' },
             }, gateResult.passed ? '质量门禁通过' : '质量门禁未达标') : null),
+            funnelInfo ? h('span', {
+              className: 'aw-badge',
+              title: ['routed', 'called', 'returned', 'deduped', 'serp_dropped', 'filtered', 'kept'].filter(k => k in funnelInfo).map(k => `${k} ${funnelInfo[k]}`).join(' → '),
+            }, `漏斗：${['routed', 'called', 'returned', 'deduped', 'filtered', 'kept'].filter(k => k in funnelInfo).map(k => `${k} ${funnelInfo[k]}`).join(' → ')}`) : null,
+            !loading && cards.length > 0 ? h('button', {
+              type: 'button', className: 'aw-filter', onClick: () => { void exportResultMarkdown() },
+            }, '导出 Markdown') : null,
+            exportNote ? h('span', { style: { fontSize: '12px', color: 'var(--aw-text-3)' } }, exportNote) : null,
+            searchWarnings.length && !cards.length ? h('div', { style: { fontSize: '12px', color: '#b91c1c', padding: '6px 10px', marginBottom: '10px', borderRadius: '8px', background: '#fef2f2' } },
+              `未命中完整结果：${searchWarnings.slice(0, 3).map(w => typeof w === 'string' ? w : (w?.message || w?.detail || '警告')).join('；')}`) : null,
           clarifyInfo ? h('div', { style: { fontSize: '12px', color: 'var(--aw-text-2)', padding: '6px 10px', marginBottom: '10px', borderRadius: '8px', background: 'var(--aw-sunken)' } },
             clarifyInfo.explanation || '',
             Array.isArray(clarifyInfo.ambiguities) && clarifyInfo.ambiguities.length > 0

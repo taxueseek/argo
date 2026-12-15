@@ -6,6 +6,7 @@ import {
   buildFallbackSummary,
   buildSystemPrompt,
   callArgoSearch,
+  MODES,
   streamLlmAnswer,
 } from './workbench-search.js'
 import { acquireStateFileLock, releaseStateFileLock } from './workbench-io.js'
@@ -15,6 +16,35 @@ const MAX_HISTORY = 15
 const MAX_SEEN_URLS = 200
 const MAX_COMPANIES = 50
 const MAX_COMPARISONS = 20
+
+// 垂直模板：只预填主题字段（模式、域限定、维度、间隔），不新增实体类型。
+// 域（domain）只透传给会消费该参数的引擎；不消费域参数的引擎沿用路由自动选源，
+// 并在结果层标注实际命中来源。手动改任一字段即脱离模板（界面显示自定义，服务端只存字段）。
+export const TOPIC_TEMPLATES = {
+  general: { label: '通用追踪', mode: 'hotspot', domain: '', dimensions: [], intervalMinutes: 1440 },
+  media: { label: '影音追踪', mode: 'hotspot', domain: 'video', dimensions: ['新作与更新', '口碑与评分变化', '播出与上线动态', '争议与热度'], intervalMinutes: 1440 },
+  academic: { label: '科研学术', mode: 'academic', domain: 'academic', dimensions: ['新论文与预印本', '方法与实验结论', '引用与学术影响', '局限与争议'], intervalMinutes: 10080 },
+  finance: { label: '财经追踪', mode: 'research', domain: 'finance', dimensions: ['业绩与财报', '公告与监管', '市场与资金流', '风险与事件'], intervalMinutes: 1440 },
+  company: { label: '公司追踪', mode: 'research', domain: 'company', dimensions: ['产品与技术演进', '商业化与定价策略', '关键客户与生态合作', '融资、财报与风险动态'], intervalMinutes: 1440 },
+  social: { label: '社媒舆情', mode: 'hotspot', domain: 'social', dimensions: ['核心结论与现状', '事件脉络', '各方立场与争议', '影响与后续'], intervalMinutes: 360 },
+}
+
+export function normalizeTopicMode(mode) {
+  return MODES.has(mode) ? mode : 'hotspot'
+}
+
+export function normalizeTopicDomain(domain) {
+  return String(domain || '').trim().replace(/\s+/g, '_').slice(0, 40)
+}
+
+function normalizeDimensions(dimensions) {
+  if (!Array.isArray(dimensions)) return []
+  return dimensions.map(d => String(d || '').trim()).filter(Boolean).slice(0, 8)
+}
+
+function nextRunAfter(intervalMinutes, from = Date.now()) {
+  return new Date(from + Math.max(60, Math.min(43200, Number(intervalMinutes) || 1440)) * 60000).toISOString()
+}
 
 export const DEFAULT_DIGEST_PROMPT = [
   '请将以下多个追踪主题的最新情报汇总为一份高密度「每日情报总览」：',
@@ -144,19 +174,25 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     }
   }
 
-  function addTopic({ title, query, requirements = '', intervalMinutes = 1440 }) {
+  function addTopic({ title, query, requirements = '', intervalMinutes, mode, domain, dimensions, template, enabled = true }) {
     const cleanQuery = String(query || title || '').trim()
     const cleanTitle = String(title || cleanQuery).trim().slice(0, 60)
     if (!cleanQuery) throw Object.assign(new Error('missing_query'), { code: 'MISSING_QUERY' })
-    const mins = Math.max(60, Math.min(43200, Number(intervalMinutes) || 1440))
+    const tpl = TOPIC_TEMPLATES[template] || null
+    const mins = Math.max(60, Math.min(43200, Number(intervalMinutes) || tpl?.intervalMinutes || 1440))
     const item = {
       id: `tp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       title: cleanTitle,
       query: cleanQuery,
       requirements: String(requirements || '').trim().slice(0, 400),
+      mode: normalizeTopicMode(mode || tpl?.mode),
+      domain: normalizeTopicDomain(domain !== undefined ? domain : tpl?.domain),
+      dimensions: normalizeDimensions(dimensions !== undefined ? dimensions : tpl?.dimensions),
+      template: tpl ? template : '',
       intervalMinutes: mins,
-      enabled: true,
+      enabled: enabled !== false,
       createdAt: new Date().toISOString(),
+      nextRunAt: nextRunAfter(mins),
       lastRunAt: null,
       lastStatus: 'pending',
       lastNewCount: 0,
@@ -190,8 +226,14 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     const started = Date.now()
     const env = await envFn().catch(() => ({}))
     const seenSet = new Set(Array.isArray(target.seenUrls) ? target.seenUrls : [])
+    const topicMode = normalizeTopicMode(target.mode)
+    const topicDomain = normalizeTopicDomain(target.domain)
+    const topicDimensions = normalizeDimensions(target.dimensions)
     try {
-      const { cards = [] } = await searchFn(target.query, 'hotspot', env, AbortSignal.timeout(45000))
+      const runSearch = typeof searchFn === 'function'
+        ? (q, m, e, s) => searchFn(q, m, e, s, topicDomain ? { domain: topicDomain } : undefined)
+        : null
+      const { cards = [] } = await runSearch(target.query, topicMode, env, AbortSignal.timeout(45000))
       const newCards = cards.filter(c => {
         const key = normalizeUrl(c?.url)
         return key && !seenSet.has(key)
@@ -202,6 +244,8 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
         const evidence = buildEvidenceContext(activeCards, 9000)
         const prompt = [
           `主题追踪：${target.title}（检索词：${target.query}）`,
+          topicDimensions.length ? `追踪维度：${topicDimensions.join('、')}` : '',
+          topicDomain ? `垂直域限定：${topicDomain}（引擎不支持域参数时按路由自动选源，以实际命中来源为准）` : '',
           target.requirements ? `定制要求：${target.requirements}` : '',
           `本期共检索 ${cards.length} 条来源，其中新增未见过来源 ${newCards.length} 条。`,
           '',
@@ -211,7 +255,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
           '请输出简洁的结构化本期追踪快报（重点突出新增变化），句末保留 [1]、[2] 引用编号；禁止编造证据外事实。',
         ].filter(Boolean).join('\n')
         const llmRes = await llmFn({
-          system: buildSystemPrompt('hotspot'),
+          system: buildSystemPrompt(topicMode),
           messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
           signal: AbortSignal.timeout(35000),
           onDelta: () => {},
@@ -237,6 +281,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
           s.topics[idx] = {
             ...cur,
             lastRunAt: runAt,
+            nextRunAt: nextRunAfter(cur.intervalMinutes),
             lastStatus: 'ok',
             lastNewCount: newCards.length,
             lastCardCount: cards.length,
@@ -254,7 +299,13 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
       const state = mutateState((s) => {
         const idx = s.topics.findIndex(t => t.id === id)
         if (idx >= 0) {
-          s.topics[idx] = { ...s.topics[idx], lastRunAt: new Date().toISOString(), lastStatus: `error: ${msg}` }
+          const cur = s.topics[idx]
+          s.topics[idx] = {
+            ...cur,
+            lastRunAt: new Date().toISOString(),
+            nextRunAt: nextRunAfter(cur.intervalMinutes),
+            lastStatus: `error: ${msg}`,
+          }
         }
         return s
       })
@@ -452,10 +503,77 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     return { ok: true, item: report, comparisons: nextState.comparisons }
   }
 
+  function setTopicEnabled(id, enabled) {
+    const cleanId = String(id || '').trim()
+    const state = mutateState((s) => {
+      const idx = s.topics.findIndex(t => t.id === cleanId)
+      if (idx >= 0) {
+        const cur = s.topics[idx]
+        const next = { ...cur, enabled: Boolean(enabled) }
+        if (next.enabled && (!next.nextRunAt || Date.parse(next.nextRunAt) <= Date.now())) {
+          next.nextRunAt = nextRunAfter(next.intervalMinutes)
+        }
+        s.topics[idx] = next
+      }
+      return s
+    })
+    return { ok: true, item: state.topics.find(t => t.id === cleanId), topics: state.topics }
+  }
+
+  function listDueTopics(now = Date.now()) {
+    return loadState().topics.filter(t => t.enabled !== false && (!t.nextRunAt || Date.parse(t.nextRunAt) <= now))
+  }
+
+  // 旧 watches 迁移：以查询加模式去重，只迁入尚未成为主题者；原文件迁移后重命名留痕，不删。
+  function migrateLegacyWatches(legacyItems = []) {
+    const items = Array.isArray(legacyItems) ? legacyItems : []
+    if (!items.length) return { migrated: 0, topics: loadState().topics }
+    const state = mutateState((s) => {
+      const known = new Set(s.topics.map(t => `${String(t.query || '').trim()}::${normalizeTopicMode(t.mode)}`))
+      for (const w of items) {
+        const query = String(w?.query || '').trim()
+        if (!query) continue
+        const mode = normalizeTopicMode(w?.mode)
+        const key = `${query}::${mode}`
+        if (known.has(key)) continue
+        known.add(key)
+        const mins = Math.max(60, Math.min(43200, Number(w?.intervalMinutes) || 1440))
+        s.topics.unshift({
+          id: `tp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          title: query.slice(0, 60),
+          query,
+          requirements: '',
+          mode,
+          domain: normalizeTopicDomain(w?.domain),
+          dimensions: normalizeDimensions(w?.dimensions),
+          template: '',
+          intervalMinutes: mins,
+          enabled: w?.enabled !== false,
+          createdAt: w?.createdAt || new Date().toISOString(),
+          nextRunAt: w?.nextRunAt || nextRunAfter(mins),
+          lastRunAt: w?.lastRunAt || null,
+          lastStatus: w?.lastStatus || 'pending',
+          lastNewCount: 0,
+          lastCardCount: Number(w?.lastCardCount || 0),
+          lastSummary: String(w?.lastSummary || ''),
+          lastCards: Array.isArray(w?.lastCards) ? w.lastCards : [],
+          seenUrls: Array.isArray(w?.seenUrls) ? w.seenUrls : (Array.isArray(w?.lastCards) ? w.lastCards.map(c => normalizeUrl(c?.url)).filter(Boolean) : []),
+          history: [],
+        })
+      }
+      if (s.topics.length > MAX_TOPICS) s.topics.length = MAX_TOPICS
+      return s
+    })
+    return { migrated: items.length, topics: state.topics }
+  }
+
   return {
     getOverview,
     addTopic,
     deleteTopic,
+    setTopicEnabled,
+    listDueTopics,
+    migrateLegacyWatches,
     runTopic,
     retryFailedTopics,
     saveDigestPrompt,
@@ -463,5 +581,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     upsertCompany,
     deleteCompany,
     compareCompanies,
+    stateFile,
+    baseDir,
   }
 }
