@@ -830,7 +830,8 @@ window.__ModuleLoader__.load({
       const label = () => (isEn() ? 'Argo Search' : 'Argo 搜索');
       const readConfigForm = (target) => {
         try {
-          const svc = target?.configForms ?? (typeof target?.get === 'function' ? target.get('configForms') : undefined);
+          // 外层只注入 slots，Cordis 会拒绝直接读取未注入的 configForms 属性。
+          const svc = typeof target?.get === 'function' ? target.get('configForms') : target?.configForms;
           return svc?.get?.(NS);
         } catch { return undefined; }
       };
