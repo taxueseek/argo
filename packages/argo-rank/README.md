@@ -1,6 +1,16 @@
 # argo-rank
 
-Zero-dependency, pure Python standard-library information retrieval algorithms extracted from Argo.
+<p align="center">
+  <strong>English</strong> ·
+  <a href="README.zh.md">中文</a> ·
+  <a href="README.ja.md">日本語</a> ·
+  <a href="README.ko.md">한국어</a> ·
+  <a href="README.es.md">Español</a>
+</p>
+
+Zero-dependency, pure Python standard-library information retrieval algorithms extracted from [Argo](https://github.com/taxueseek/argo).
+
+Extracted from `packages/argo-rank` in the Argo repository and published as a standalone library so the pure ranking, selection, and verification operators can be reused and tested without the full Argo search CLI.
 
 ## Modules
 
@@ -10,17 +20,41 @@ Zero-dependency, pure Python standard-library information retrieval algorithms e
 - **`argo_rank.verify`** — Pigeonhole-indexed MinHash source independence clustering (distinguishing wire syndication from independent corroboration), deterministic numeric grounding & magnitude unit normalization, and evidence tier assessment.
 - **`argo_rank.local`** — Lightweight symbol reference graph PageRank, BM25 long-text focus extraction, and sentence-level co-occurrence bridge activation for offline two-hop retrieval.
 
-## Install (Local Editable)
+## Install
+
+```bash
+pip install -e . --no-build-isolation --no-deps
+```
+
+Or from the repository root of Argo:
 
 ```bash
 pip install -e packages/argo-rank --no-build-isolation --no-deps
 ```
 
+## Quick start
+
+```python
+from argo_rank.primitives import tokenize_cjk_latin, simhash64, hamming64
+from argo_rank.rank import five_dim_greedy_rerank
+
+print(tokenize_cjk_latin("Argo 搜索算法 2026"))
+print(hamming64(simhash64("python async io"), simhash64("python async web")))
+
+items = [
+    {"title": "Alpha Beta Gamma", "relevance": 0.9, "authority": 0.8,
+     "freshness": 0.7, "completeness": 0.8, "prior": 0.8},
+    {"title": "Delta Epsilon Zeta", "relevance": 0.88, "authority": 0.8,
+     "freshness": 0.7, "completeness": 0.8, "prior": 0.8},
+]
+print([r["title"] for r in five_dim_greedy_rerank(items, top_n=2)])
+```
+
 ## Offline Benchmarks & Tests
 
 ```bash
-pytest packages/argo-rank/tests
-python3 packages/argo-rank/benchmarks/run_benchmarks.py
+pytest tests -q
+python3 benchmarks/run_benchmarks.py --gate --no-write-baseline
 ```
 
 ## License
