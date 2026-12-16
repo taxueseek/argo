@@ -47,6 +47,17 @@ tool: searchGitHub
 arguments:
   query: "{query}"
   perPage: "{n}"
+# 可选过滤：仅在 --engine-param / argo code 传入时下发，缺省不发送空键。
+# language 按 grep.app schema 需为字符串数组（适配器按逗号或 JSON 数组拆）。
+optional_arguments:
+  repo: "{repo}"
+  path: "{path}"
+  language: "{language}"
+  useRegexp: "{useRegexp}"
+  matchCase: "{matchCase}"
+  matchWholeWords: "{matchWholeWords}"
+list_arguments:
+- language
 # key 只提限额、认证头格式未实测——不声明 required_env/headers，
 # 走已实测的匿名路径；实测出头格式后再加 allowed_env + headers。
 

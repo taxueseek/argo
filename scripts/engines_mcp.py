@@ -243,12 +243,33 @@ def _result_to_items(result: dict[str, Any] | None, spec: dict, eng: str, n: int
         except (json.JSONDecodeError, ValueError):
             raise ValueError(f"引擎 {eng} 工具返回非 JSON 文本；纯文本工具须在 output_map 声明 mode: text")
     return _parse_http_payload(json.dumps(data, ensure_ascii=False), "json", eng, n, om, spec)
+def _coerce_mcp_arg(resolved: Any, *, as_list: bool = False) -> Any:
+    """MCP 参数模板解析值的类型还原；list 参数支持逗号分隔或 JSON 数组。"""
+    if isinstance(resolved, list): resolved = " ".join(str(x) for x in resolved)
+    s = str(resolved); low = s.strip().lower()
+    if as_list:
+        raw = s.strip()
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list): return [str(x).strip() for x in parsed if str(x).strip()]
+            except (json.JSONDecodeError, ValueError):
+                pass
+        return [x.strip() for x in raw.split(",") if x.strip()]
+    if low == "true": return True
+    if low == "false": return False
+    try: return int(s)
+    except ValueError:
+        try: return float(s)
+        except ValueError: return s
 def _build_mcp_engine(spec: dict[str, Any]) -> Any:
     eng = spec.get("_name", ""); transport = str(spec.get("transport", "")).lower()
     if transport not in _TRANSPORTS: raise ValueError(f"引擎 {eng} type: mcp 需要 transport: http|stdio，得 {transport!r}")
     tool = str(spec.get("tool", "")).strip()
     if not tool: raise ValueError(f"引擎 {eng} type: mcp 必须声明 tool（单一 allowlist）")
-    timeout = float(spec.get("timeout", 20)); arguments_template = dict(spec.get("arguments") or {}); allowed = allowed_placeholders_for(eng, spec)
+    timeout = float(spec.get("timeout", 20)); arguments_template = dict(spec.get("arguments") or {})
+    optional_template = dict(spec.get("optional_arguments") or {}); list_arguments = {str(x) for x in (spec.get("list_arguments") or [])}
+    allowed = allowed_placeholders_for(eng, spec)
     command: list[str] = []
     if transport == "stdio":
         raw_command = spec.get("command")
@@ -260,21 +281,19 @@ def _build_mcp_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, depth: str = "fast", **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; env = build_child_env(eng, spec) if transport == "stdio" else {}; headers = {}
-        if transport == "http": headers = {k: v for k, v in ((k, _resolve(str(v), query, n, allowed_env=allowed, **kwargs)) for k, v in (spec.get("headers") or {}).items()) if _header_meaningful(v)}
+        extra: dict[str, Any] = dict(kwargs)
+        _ep = extra.pop("engine_params", None)
+        if isinstance(_ep, dict): extra.update({k: v for k, v in _ep.items() if v is not None and v != ""})
+        if transport == "http": headers = {k: v for k, v in ((k, _resolve(str(v), query, n, allowed_env=allowed, **extra)) for k, v in (spec.get("headers") or {}).items()) if _header_meaningful(v)}
         args: dict[str, Any] = {}
         for k, v in arguments_template.items():
-            resolved = _resolve(str(v), query, n, allowed_env=allowed, depth=depth, **kwargs)
-            if isinstance(resolved, list): resolved = " ".join(resolved)
-            if resolved.lower() == "true": args[k] = True
-            elif resolved.lower() == "false": args[k] = False
-            else:
-                try:
-                    args[k] = int(resolved)
-                except ValueError:
-                    try:
-                        args[k] = float(resolved)
-                    except ValueError:
-                        args[k] = resolved
+            resolved = _resolve(str(v), query, n, allowed_env=allowed, depth=depth, **extra)
+            args[k] = _coerce_mcp_arg(resolved, as_list=k in list_arguments)
+        for k, v in optional_template.items():
+            raw = str(v); resolved = _resolve(raw, query, n, allowed_env=allowed, depth=depth, **extra)
+            if resolved == raw and re.fullmatch(r"\{[A-Za-z_][A-Za-z0-9_]*\}", raw): continue
+            if resolved is None or str(resolved).strip() == "": continue
+            args[k] = _coerce_mcp_arg(resolved, as_list=k in list_arguments)
         channel: Any
         if transport == "stdio":
             try:

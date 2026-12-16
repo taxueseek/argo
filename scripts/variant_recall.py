@@ -63,10 +63,11 @@ def variant_recall_wave(req: Any, engine_search: Any, ok_engines: Any = None) ->
         timeout = _VARIANT_TIMEOUT_CAP_S
     import time as _time
     deadline = _time.monotonic() + _WAVE_BUDGET_S
-    dom_kwargs: dict[str, str] = {}
+    dom_kwargs: dict[str, Any] = {}
     _d = getattr(req, "engine_domain", None); _sd = getattr(req, "engine_sub_domain", None)
     if _d: dom_kwargs["domain"] = _d
     if _sd: dom_kwargs["sub_domain"] = _sd
+    if getattr(req, "engine_params", None): dom_kwargs["engine_params"] = req.engine_params
     extra: list[list[dict[str, Any]]] = []
     for v in variants[:_VARIANT_MAX_QUERIES]:
         for eng in engines:

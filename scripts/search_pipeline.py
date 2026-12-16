@@ -56,6 +56,7 @@ class _SearchRequest:
     breaker: Any
     engine_domain: str | None = None
     engine_sub_domain: str | None = None
+    engine_params: dict[str, Any] | None = None
 @dataclass(frozen=True)
 class _SearchRun:
     """运行侧状态：被阶段逐步改写（`replace` 返回新实例）。"""
@@ -220,6 +221,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only:
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
+        if getattr(req, "engine_params", None): _dk["engine_params"] = req.engine_params
         merged, _rec_info = run_pipeline_recovery(
             query=query,
             merged=merged,

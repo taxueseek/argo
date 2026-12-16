@@ -56,7 +56,7 @@ dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugi
 
 ## 能力速查
 
-### MCP 工具（19 个）
+### MCP 工具（20 个）
 
 | 工具 | 用途 |
 |------|------|
@@ -73,7 +73,7 @@ dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugi
 | `argo_pdf` | PDF 提取 |
 | `argo_social_search` | 多平台社交搜索（`mode=sentiment` 舆情聚合） |
 
-完整 19 个工具（默认注入 4 个核心，其余按需开启）还含 `argo_extract`、`argo_preflight`、`argo_answer`、`argo_watch`、`argo_cite`、`argo_job`、`argo_article` 等，见 `scripts/mcp_tools.py`（`tweet` / `auth` / `stats` 为 CLI 子命令）。
+完整 20 个工具（默认注入 4 个核心，其余按需开启）还含 `argo_extract`、`argo_preflight`、`argo_answer`、`argo_watch`、`argo_cite`、`argo_code`、`argo_job`、`argo_article` 等，见 `scripts/mcp_tools.py`（`tweet` / `auth` / `stats` 为 CLI 子命令）。
 
 ### CLI 命令
 

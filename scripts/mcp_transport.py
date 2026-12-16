@@ -29,7 +29,7 @@ def handle_rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "argo", "version": ARGO_MCP_VERSION},
-            "instructions": ("Argo：日常四件套见 tools/list（argo_search 统一检索，URL 在 " "results[].url；argo_fetch 抓取；argo_research 深度取证，" "内建 academic/finance 等 topic profile、不调外部 skill；" "argo_screenshot 截图）。argo_search 用 domain 切社交/招聘/本机。" "其余工具默认不注入 schema，ARGO_MCP_TOOLS=all 打开：" "local_search/local_read/recompute/evidence/clarify/crawl/" "pdf/social_search/article/job/extract/preflight/answer/" "watch/cite。"),
+            "instructions": ("Argo：日常四件套见 tools/list（argo_search 统一检索，URL 在 " "results[].url；argo_fetch 抓取；argo_research 深度取证，" "内建 academic/finance 等 topic profile、不调外部 skill；" "argo_screenshot 截图）。argo_search 用 domain 切社交/招聘/本机。" "其余工具默认不注入 schema，ARGO_MCP_TOOLS=all 打开：" "local_search/local_read/recompute/evidence/clarify/crawl/" "pdf/social_search/article/job/extract/preflight/answer/" "watch/cite/code。"),
         }
     elif method == "tools/list":
         _warm_core_async()

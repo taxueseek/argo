@@ -83,14 +83,32 @@ def _build_repology_engine(spec: dict[str, Any]) -> Any:
         return results
     return _engine
 _GREP_APP_MCP_URL = "https://mcp.grep.app"
+def _grep_app_arguments(query: str, n: int, engine_params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """把参数映射为 grep.app searchGitHub 的 arguments；未给的可选过滤不下发。"""
+    args: dict[str, Any] = {"query": query, "perPage": max(1, min(int(n), 10))}
+    p = engine_params if isinstance(engine_params, dict) else {}
+    for key in ("repo", "path"):
+        val = p.get(key)
+        if isinstance(val, str) and val.strip(): args[key] = val.strip()
+    lang = p.get("language", p.get("lang"))
+    if lang:
+        if isinstance(lang, str): langs = [x.strip() for x in lang.split(",") if x.strip()]
+        elif isinstance(lang, (list, tuple)): langs = [str(x).strip() for x in lang if str(x).strip()]
+        else: langs = [str(lang).strip()]
+        if langs: args["language"] = langs
+    for key in ("useRegexp", "matchCase", "matchWholeWords"):
+        if key in p and p[key] not in (None, ""):
+            val = p[key]
+            args[key] = val if isinstance(val, bool) else str(val).strip().lower() in ("1", "true", "yes", "on")
+    return args
 def _build_grep_app_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 10)
     @safe_search
-    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, engine_params: dict[str, Any] | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; q = (query or "").strip()
         if not q: return []
         from engines_builders_tech import _parse_mcp_wire, _mcp_error_of
-        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "searchGitHub", "arguments": {"query": q}}}
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "searchGitHub", "arguments": _grep_app_arguments(q, n, engine_params)}}
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")}
         req = urllib.request.Request(_GREP_APP_MCP_URL, data=body, headers=headers)
@@ -121,7 +139,10 @@ def _build_grep_app_engine(spec: dict[str, Any]) -> Any:
             snippet = snip_m.group(1).strip() if snip_m else text[:250]
             if not url: continue
             title = f"{repo}: {path}" if repo and path else (path or repo or "code snippet")
-            results.append({"title": title, "url": url, "snippet": snippet[:350], "source": "grep_app"})
+            row: dict[str, Any] = {"title": title, "url": url, "snippet": snippet[:350], "source": "grep_app"}
+            if repo: row["repo"] = repo
+            if path: row["path"] = path
+            results.append(row)
             if len(results) >= n: break
         return results
     return _engine

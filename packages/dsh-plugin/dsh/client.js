@@ -142,6 +142,7 @@ window.__ModuleLoader__.load({
     const TOOLS = [
       { id: 'argo_search', group: 'core', zh: '统一搜索', en: 'Unified search', sceneZh: '日常一问的首选', sceneEn: 'Default for everyday queries' },
       { id: 'argo_fetch', group: 'core', zh: '智能抓取', en: 'Smart fetch', sceneZh: '读某个具体页面', sceneEn: 'Read a specific page' },
+      { id: 'argo_code', group: 'core', zh: '代码搜索', en: 'Code search', sceneZh: '排障/文档/源码检索', sceneEn: 'Issues, docs & source snippets' },
       { id: 'argo_evidence', group: 'forensics', zh: '来源可信度评估', en: 'Source credibility', sceneZh: '高后果问题的证据分级', sceneEn: 'Grade evidence for high-stakes answers' },
       { id: 'argo_clarify', group: 'forensics', zh: '意图消歧', en: 'Intent clarification', sceneZh: '查询有歧义时先消歧', sceneEn: 'Disambiguate an ambiguous query' },
       { id: 'argo_crawl', group: 'forensics', zh: '站点级爬取', en: 'Site crawl', sceneZh: '整站/多页采集', sceneEn: 'Site-level or multi-page collection' },
@@ -258,7 +259,7 @@ window.__ModuleLoader__.load({
       { name: 'ARGO_ENGINE_HTTP_CLIENT', kind: 'bool', group: 'misc', def: true, zh: 'HttpClient 连接池', en: 'HttpClient pool', hintZh: '引擎 HTTP 走连接池，默认开；=0 回退 urllib（诊断用）', hintEn: 'Pooled engine HTTP, on by default; =0 falls back to urllib' },
       { name: 'ARGO_ADMISSION_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '准入记忆 TTL（秒）', en: 'Admission memo TTL (s)', hintZh: '引擎准入状态记忆时长，默认 1；0 每次现查', hintEn: 'Admission memo window, default 1; 0 = always fresh' },
       { name: 'ARGO_CONFIG_STAMP_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '配置戳记忆 TTL（秒）', en: 'Config stamp memo TTL (s)', hintZh: '外部引擎扫描记忆时长，默认 1；0 每次现扫', hintEn: 'External engine scan memo window, default 1; 0 = always rescan' },
-      { name: 'ARGO_MCP_TOOLS', kind: 'str', group: 'misc', def: '', zh: 'MCP 工具面', en: 'MCP tool surface', hintZh: '留空=核心 4 个；all=全部 19 个；或逗号名单。也决定原生工具是否优先复用 MCP 连接', hintEn: 'Empty = 4 core tools; all = all 19; or a comma list. Also lets native tools reuse the MCP connection' },
+      { name: 'ARGO_MCP_TOOLS', kind: 'str', group: 'misc', def: '', zh: 'MCP 工具面', en: 'MCP tool surface', hintZh: '留空=核心 4 个；all=全部 20 个；或逗号名单。也决定原生工具是否优先复用 MCP 连接', hintEn: 'Empty = 4 core tools; all = all 20; or a comma list. Also lets native tools reuse the MCP connection' },
     ];
     // </generated:env-toggles>
     const ENV_NAMES = new Set(ENGINE_TOGGLES.map((spec) => spec.name));

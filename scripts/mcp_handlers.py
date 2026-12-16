@@ -161,6 +161,19 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             else:
                 payload = result
             return _ok(payload, pretty=pretty)
+        elif name == "argo_code":
+            code_mod = _lazy_cached("code_search")
+            try:
+                payload = code_mod.search_code(
+                    str(arguments.get("mode") or ""), arguments["query"],
+                    repo=arguments.get("repo") or None, lang=arguments.get("lang") or None,
+                    path=arguments.get("path") or None, library=arguments.get("library") or None,
+                    regex=bool(arguments.get("regex", False)), full=bool(arguments.get("full", False)),
+                    n=_clamp_int(arguments.get("max_results", 5), 5, 1, 10),
+                )
+            except ValueError as e:
+                raise _InvalidParam(str(e)) from None
+            return _ok(payload, pretty=pretty)
         elif name == "argo_local_search": return handle_local_search(arguments, pretty=pretty, ok_fn=_ok, clamp_int_fn=_clamp_int, lazy_cached_fn=_lazy_cached)
         elif name == "argo_local_read": return handle_local_read(arguments, pretty=pretty, ok_fn=_ok, int_param_fn=_int_param)
         elif name == "argo_recompute": return handle_recompute(arguments, pretty=pretty, ok_fn=_ok, clamp_int_fn=_clamp_int)

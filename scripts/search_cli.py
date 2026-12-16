@@ -55,6 +55,17 @@ def _non_negative_int(value: str) -> int:
         raise argparse.ArgumentTypeError(f"必须是整数，收到 {value!r}") from None
     if n < 0: raise argparse.ArgumentTypeError(f"不能为负（收到 {n}）")
     return n
+def _parse_engine_params(values: list[str] | None) -> dict[str, str]:
+    """解析可重复的 --engine-param KEY=VALUE；重复键与缺等号直接报错。"""
+    out: dict[str, str] = {}
+    for raw in values or []:
+        if "=" not in raw:
+            raise ValueError(f"--engine-param 需要 KEY=VALUE，收到 {raw!r}")
+        key, val = raw.split("=", 1); key = key.strip(); val = val.strip()
+        if not key: raise ValueError("--engine-param 的 KEY 不能为空")
+        if key in out: raise ValueError(f"--engine-param 重复 KEY: {key}")
+        out[key] = val
+    return out
 def build_parser() -> argparse.ArgumentParser:
     """构造 CLI 参数解析器。"""
     parser = argparse.ArgumentParser(
@@ -85,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--exclude-domains", default="", help="排除这些域名（含子域），逗号分隔，如 pinterest.com"); parser.add_argument("--local-first", action="store_true", help="强制优先使用 local_search 零成本聚合引擎")
     parser.add_argument("--include-local", action="store_true", default=None, help="强制并入本机文件命中（source=local_files；fast/budget 模式默认已开）"); parser.add_argument("--no-local", action="store_true", help="关闭本机文件命中（fast/budget 模式默认并入，此项退出）")
     parser.add_argument("--domain", default="", help="AnySearch 垂直域"); parser.add_argument("--sub_domain", default="", help="AnySearch 子域")
+    parser.add_argument("--engine-param", action="append", default=[], metavar="KEY=VALUE", help="透传给引擎的附加参数（可重复）；如 anysearch 的 repo/lang/path/regex/precision/read_id，grep_app 的 repo/language/useRegexp")
     parser.add_argument("--input-kind", default="auto", choices=["auto", "keyword", "url-seed", "known-url"], help="输入类型：known-url 默认不热搜；url-seed 只作发现线索"); parser.add_argument("--plan-only", action="store_true", help="仅输出离线计划（不联网）")
     parser.add_argument("--force-search", action="store_true", help="known-url 也强制多引擎搜索（不推荐）"); parser.add_argument("--envelope", action="store_true", help="附加 candidates/sources/coverage（归档/来源追溯用；" "--archive 自动开启）")
     parser.add_argument("--no-envelope", action="store_true", help="兼容保留：默认已不附加，此开关现在等同默认"); _tg = parser.add_mutually_exclusive_group()
@@ -209,6 +221,8 @@ def _main():
             parser.error(f"未知引擎: {_hint} —— 全量名单见 --list-engines")
     if not args.query: parser.error("必须提供搜索关键词")
     if (args.min_duration is not None and args.max_duration is not None and args.min_duration > args.max_duration): parser.error("--min-duration 不能大于 --max-duration")
+    try: engine_params = _parse_engine_params(args.engine_param)
+    except ValueError as e: parser.error(str(e))
     use_envelope = args.envelope or args.archive; _timing = StageTiming() if args.timing else None; _user_domain = bool(args.domain or args.sub_domain)
     if args.academic_deep: depth = "deep"; engine_domain = "academic"
     else:
@@ -245,6 +259,7 @@ def _main():
         exclude_domains=[d for d in args.exclude_domains.split(",") if d.strip()] or None,
         engine_domain=engine_domain,
         engine_sub_domain=args.sub_domain or None,
+        engine_params=engine_params or None,
         timing=_timing,
         include_local=(True if args.include_local else (False if args.no_local else None)),
         quiet=args.json_output,

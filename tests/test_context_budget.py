@@ -256,7 +256,7 @@ class TestContextGuidanceIsReal(unittest.TestCase):
 
 
 class TestMcpToolsListBudget(unittest.TestCase):
-    """tools/list 默认 CORE 3+1 正交集；全量 19（CLI 面对齐）；未知过滤不得吐全量。"""
+    """tools/list 默认 CORE 3+1 正交集；全量 20（CLI 面对齐）；未知过滤不得吐全量。"""
 
     from mcp_tools import CORE_TOOL_NAMES
     CORE = CORE_TOOL_NAMES
@@ -266,8 +266,8 @@ class TestMcpToolsListBudget(unittest.TestCase):
         from mcp_tools import listed_tools, TOOLS
         names = [t["name"] for t in listed_tools("")]
         self.assertEqual(tuple(names), self.CORE)
-        self.assertEqual(len(TOOLS), 19,
-                         "全量 TOOLS 计数（与 CLI 能力面对齐：+extract/preflight/answer/watch/cite）")
+        self.assertEqual(len(TOOLS), 20,
+                         "全量 TOOLS 计数（与 CLI 能力面对齐：+extract/preflight/answer/watch/cite/code）")
         names = [x["name"] for x in TOOLS]
         self.assertEqual(len(names), len(set(names)), "工具名必须唯一")
 

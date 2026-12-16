@@ -18,7 +18,7 @@
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
   <img alt="version" src="https://img.shields.io/badge/version-2.27.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
-  <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
+  <img alt="mcp" src="https://img.shields.io/badge/MCP-20%20tools-purple">
 </p>
 
 > **taxueseek 스킬 시리즈** (검색·딥리서치): [plainspoken-writing](https://github.com/taxueseek/plainspoken-writing) 77★ · [session-digger](https://github.com/taxueseek/session-digger) 34★ · [taxue-invest](https://github.com/taxueseek/taxue-invest) 30★ · [taxueskills](https://github.com/taxueseek/taxueskills) 25★ · [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style) 19★ · [ime-lexicon](https://github.com/taxueseek/ime-lexicon) 16★ | **DSH 플러그인**: [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) 48★ · [dsh-files](https://github.com/taxueseek/dsh-files) 44★ · [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan) 3★ · [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard) 2★
@@ -30,7 +30,7 @@
 > **AI 에이전트용 빠른 요약 (사람과 에이전트 모두에게 읽기·호출·공유 친화적)**
 > - **지원 환경**: XiaoDou(小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness(DSH) 및 모든 CLI / MCP / Skill 호스트.
 > - **로컬 + 웹 이중 검색**: 로컬 파일·노트·코드 검색(`local-seek`)과 18개 언어 실시간 웹 검색 및 `--verify` 원문 검증 통합.
-> - **에이전트 컨텍스트 최적화**: 오프라인 자기 서술 `argo search --schema`, JSON 대비 40%+ 절감 `--yaml` / `--agent` 압축 출력, 19개 MCP 도구 제공.
+> - **에이전트 컨텍스트 최적화**: 오프라인 자기 서술 `argo search --schema`, JSON 대비 40%+ 절감 `--yaml` / `--agent` 압축 출력, 20개 MCP 도구 제공.
 > - **한 줄 설치 / 공유**: `npx skills add taxueseek/argo` (Skill) · `npx -y argo-search` (MCP)
 
 ---
@@ -79,8 +79,8 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 ## 주요 기능 및 문서
 
 - **AI 검색 통합**: 무료 채널(`tavily_free`, `parallel_free`, `anysearch`)과 **DeepSeek Search**, **Tencent Yuanbao (혼원)**, **Metaso**, **Bocha**, **Tavily**, **Exa** 등 주요 AI 검색 엔진을 단일 라우터로 통합.
-- **MCP 도구 19개** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search` 등), 3개 독립 스킬(`argo`, `argo-wide-research`, `local-seek`) 및 내부 파이프라인(`local-search`, `ego-search`, `js-run`) 제공.
-- **DSH 플러그인** (`dsh plugin --profile web add argo-search`): 18개 네이티브 도구, 41개 동작 스위치 및 병렬 리서치 오케스트레이션 지원 ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
+- **MCP 도구 20개** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, `argo_code` 등), 3개 독립 스킬(`argo`, `argo-wide-research`, `local-seek`) 및 내부 파이프라인(`local-search`, `ego-search`, `js-run`) 제공.
+- **DSH 플러그인** (`dsh plugin --profile web add argo-search`): 19개 네이티브 도구, 41개 동작 스위치 및 병렬 리서치 오케스트레이션 지원 ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
 - **Antigravity + `agy-tune` 시너지**: 상류 Argo(`--yaml` 39.8%–46.7% 절감, `local-seek --outline` / `--block` 1홉 범위 조회)와 [agy-tune](https://github.com/taxueseek/agy-tune)의 ~4.5 ms 네이티브 C `read_file` 가드(피크 컨텍스트 **-44.8%**, 캐시 읽기 **-62.9%**)를 결합합니다. 설치: `npx -y agy-tune install` (또는 `agy plugin install https://github.com/taxueseek/agy-tune`).
 - 전체 문서: [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 

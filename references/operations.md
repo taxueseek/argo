@@ -3,11 +3,11 @@
 > 本页承接 SKILL.md 已下沉的低频**操作型**细节：工具清单、MCP/DSH 接入、配额、子技能、本地打通、工程纪律。
 > 只在需要「配置 MCP / 接入 DSH 插件 / 用子技能 / 改引擎」时读，日常搜索/抓取/深度研究不必读。
 
-## MCP 工具清单（CORE 4 个默认注入，全量 19 个）
+## MCP 工具清单（CORE 4 个默认注入，全量 20 个）
 
-`tools/list` 默认只注入 CORE 4 个正交集（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`，约 5KB/轮）。全量 19 个设 `ARGO_MCP_TOOLS=all`（或逗号名单）。`execute_tool` / `--call` 不受此限。URL 在 `results[].url`，默认不生成 `sources`。
+`tools/list` 默认只注入 CORE 4 个正交集（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`，约 5KB/轮）。全量 20 个设 `ARGO_MCP_TOOLS=all`（或逗号名单）。`execute_tool` / `--call` 不受此限。URL 在 `results[].url`，默认不生成 `sources`。
 
-下表为全量 19 个（含默认注入的 4 个与按需开启的 15 个）。
+下表为全量 20 个（含默认注入的 4 个与按需开启的 16 个）。
 
 `argo_search` 的 `domain` 参数把旧工具名收进一个入口（`web` / `social` / `job` / `local`）；旧名 `argo_social_search` / `argo_job` / `argo_article` / `argo_pdf` 仍作为软别名可调用，但不再是默认注入面。
 
@@ -32,6 +32,7 @@
 | `argo_answer` | 直答（带引用的合成答案） |
 | `argo_watch` | 网页变化监控（add / check / list / remove） |
 | `argo_cite` | DOI → 引用条目（GB/T 7714 / APA / BibTeX） |
+| `argo_code` | 代码搜索门面（qa / doc / snippet；repo/lang/path/library/regex 过滤与 `full` 二跳） |
 
 ## MCP 服务
 
@@ -60,7 +61,7 @@ CUA（自动电脑操作）协同见 `references/cua.md`：DSH 内置 CUA 在插
 
 ## DeepSeek Harness 插件接入
 
-一键安装（18 个原生工具即 MCP 19 个剔除 `argo_research`，默认只开 `argo_search` / `argo_fetch` + `web_search` seam + `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索/抓取高频路径由插件自持的常驻 MCP 连接池执行，不可用时回退 CLI 单发，共用同一引擎与守卫；不向宿主常驻注入工具 schema，零常驻 token 开销）：
+一键安装（19 个原生工具即 MCP 20 个剔除 `argo_research`，默认只开 `argo_search` / `argo_fetch` + `web_search` seam + `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索/抓取高频路径由插件自持的常驻 MCP 连接池执行，不可用时回退 CLI 单发，共用同一引擎与守卫；不向宿主常驻注入工具 schema，零常驻 token 开销）：
 
 ```bash
 dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"

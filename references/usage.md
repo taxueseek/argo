@@ -3,7 +3,7 @@
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。
 
-## 命令总览（38 个，唯一事实=bin/argo 分发表）
+## 命令总览（39 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
@@ -31,6 +31,7 @@
 | `argo preflight` | 批量 URL 预检（`--probe` 联网探测） |
 | `argo engine` | 新引擎一键接入（spec→探测→派生→语料→验证→准入→同步；`add --from-yaml/--from-url`，协议探测与 HAR 合成见「新源发现」节） |
 | `argo cite` | DOI 引用条目（四格式） |
+| `argo code` | 代码搜索门面（`qa`/`doc`/`snippet` 三模式，规范过滤与 `--full` 二跳读取） |
 | `argo mcp` | 多客户端 MCP 注入/诊断/还原 |
 | `argo paths` | 路径自省与状态目录自检 |
 | `argo settings` | 本地设置页 + 配置写回（页面/`list` 看透视；`--edit` 表单页导出变更 JSON → `apply` 写回；`--lang zh\|en\|ja\|ko\|es` 指定页面语言，缺省按 `ARGO_UI_LANG`/`ui-lang.txt`/系统语言解析，C/POSIX 回落中文；`set` 值走 stdin 不进 history、`unset` 清除含裸名行） |
@@ -171,6 +172,7 @@ argo daemon stop      # 停止并清场（等在途请求收尾，上限 20s）
 ```bash
 python3 scripts/search.py "查询词" \
   [--engine ENGINE]           # 强制引擎（可多个）\
+  [--engine-param KEY=VALUE]  # 透传给引擎的附加参数（可重复；anysearch 的 repo/lang/path/regex/precision/read_id，grep_app 的 repo/path/language/useRegexp）\
   [--max-results N]           # 每引擎结果数\
   [--depth fast|balanced|deep] # 搜索深度\
   [--mode fast|auto|deep|budget] # 预算模式\
@@ -201,6 +203,22 @@ python3 scripts/search.py "查询词" \
 **按场景选引擎**（唯一真源，SKILL.md 只留指针）：时事新闻/实体人物/带时间窗的查询 → `--engine deepseek_search`（默认开、按次计费；结果带 authority 权威分级与发布时间，`--since/--until` 只对它真过滤——另两家无日期字段；多语言与 anysearch 持平，exa 韩语查询会空手）；学术 → `--academic-deep` 或 exa；社交 UGC → anysearch。
 
 **Python 解释器**：脚本最低支持 3.9（与 `bin/argo` 的 `MIN_PYTHON` 一致）。`bin/argo` 自动探测 `ARGO_PYTHON` → python3.14/3.13/3.12/3.11/3.10 → 保底。强制：`ARGO_PYTHON=/opt/homebrew/bin/python3.14 argo ...`。
+
+## argo code — 代码搜索门面（qa / doc / snippet）
+
+三模式与 AnySearch `code.*` 子域一一对应：`qa` 排障问答（主源 AnySearch `code.qa`，GitHub Issues、Stack Overflow 补位），`doc` 文档与 README（主源 `code.doc`，MDN 补位），`snippet` 真实源码（主源 `code.snippet`，grep.app 补位，有 `GITHUB_TOKEN` 时加 GitHub 代码 API）。补位源只在能尊重当前过滤约束时加入，结果按 URL 去重后截到 `-n` 条。
+
+```bash
+argo code qa "ModuleNotFoundError flask" --repo pallets/flask
+argo code doc "how to set secret key" --library pallets/flask
+argo code snippet 'def\s+test_' --repo pallets/flask --lang Python --regex --path tests/
+argo code snippet "license" --repo pallets/flask --lang Python --full  # 二跳读取全文
+```
+
+- 规范参数：`--repo`、`--library`（仅 `qa`/`doc`，与 `--repo` 二选一）；`--lang`、`--path`、`--regex`（仅 `snippet`）。非法组合直接报错退出 2，不静默忽略。
+- 输出：`query`、`mode`、`filters`、`count`、`results`、`outcome`、`truncated`、`errors`、`engines_used`、`engine_outcomes`；结果在统一 `title/url/snippet/source` 之外，可推断时带 `repo/path/lang/read_id`，`--full` 成功时带 `full_content` 与 `context_source`（`anysearch_read` 或 `github_raw`）。
+- MCP：`argo_code`，`mode` 与 `query` 必填，过滤参数同名。
+- 底层透传：`argo search "license" --engine anysearch --domain code --sub_domain code.snippet --engine-param repo=pallets/flask --engine-param lang=Python --engine-param regex=false`；`grepapp_mcp` 支持 `--engine-param repo=... --engine-param language=Python --engine-param useRegexp=true`。
 
 ## search 输出字段与体积纪律
 

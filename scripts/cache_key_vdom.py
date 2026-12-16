@@ -1,9 +1,10 @@
 """cache_key_vdom — 缓存键里的「引擎级垂直域」维度。"""
 from __future__ import annotations
+import json
 import os
 import time
 from typing import Any
-_VDOM_TAGS: tuple[tuple[str, str], ...] = (("engine_domain", "ed"), ("engine_sub_domain", "esd"))
+_VDOM_TAGS: tuple[tuple[str, str], ...] = (("engine_domain", "ed"), ("engine_sub_domain", "esd"), ("engine_params", "ep"))
 def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
     """把垂直域 kwargs 摊成 `[(短名, 值)]`，供缓存键拼装使用。"""
     if not vdom: return []
@@ -11,6 +12,9 @@ def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
     for name, tag in _VDOM_TAGS:
         val = vdom.get(name)
         if isinstance(val, str) and val: out.append((tag, val))
+        elif isinstance(val, (dict, list)) and val:
+            try: out.append((tag, json.dumps(val, sort_keys=True, ensure_ascii=False, separators=(",", ":"))))
+            except (TypeError, ValueError): out.append((tag, str(val)))
     return out
 POLICY_STAMP_FILES: tuple[str, ...] = ("config.yaml", "scripts/route.py", "scripts/route_combo.py", "scripts/route_policy.py", "scripts/engine_families.py")
 _DEFAULT_POLICY_STAMP_FILES = POLICY_STAMP_FILES

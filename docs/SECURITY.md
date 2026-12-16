@@ -63,7 +63,7 @@ Argo 面向终端与 AI Agent 提供公网搜索、网页抓取、深度研究�
 | `ARGO_ALLOW_RECOMPUTE` | 关闭 | 允许调度器执行可复算子进程（安全边界，默认禁止） |
 | `ARGO_USAGE_LOG_MASK` | 关闭 | 使用日志中对查询原文做哈希掩码（已默认擦除 PII） |
 | `argo ego-search` | 关闭 | 继承本机浏览器登录态的专业搜索（须用户显式开启） |
-| DSH `mcp-argo` 19 工具全量面 | 关闭 | 默认只开原生核心工具，减少常驻上下文暴露面 |
+| DSH `mcp-argo` 20 工具全量面 | 关闭 | 默认只开原生核心工具，减少常驻上下文暴露面 |
 
 完整开关清单见 [references/switches.md](../references/switches.md)。
 

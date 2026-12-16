@@ -28,7 +28,7 @@
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
   <img alt="version" src="https://img.shields.io/badge/version-2.27.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
-  <img alt="mcp" src="https://img.shields.io/badge/MCP-19%20tools-purple">
+  <img alt="mcp" src="https://img.shields.io/badge/MCP-20%20tools-purple">
 </p>
 
 > **属于 [taxueseek](https://github.com/taxueseek) 技能系列**：[plainspoken-writing](https://github.com/taxueseek/plainspoken-writing)（白描去 AI 味）· [session-digger](https://github.com/taxueseek/session-digger)（跨工具记忆库）· [taxue-invest](https://github.com/taxueseek/taxue-invest)（投资研究）· [taxueskills](https://github.com/taxueseek/taxueskills)（踏雪决策系统）· [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style)（创意插画风格）· [ime-lexicon](https://github.com/taxueseek/ime-lexicon)（输入法词库工具）。
@@ -42,7 +42,7 @@
 > **给 AI Agent 与开发者的速览（对人与 Agent 阅读、调用、传播友好）**
 > - **多环境即装即用**：原生适配 **小豆（XiaoDou）**、**Grok bot**、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）等 Agent 运行时。
 > - **本地 + 联网双搜索**：同一套工具覆盖**本地文件/笔记/代码多跳检索（`local-seek`）**与**全网 18 语种实时搜索及 `--verify` 原文核验**，无 API Key 也能直接工作。
-> - **专为 Agent 上下文优化**：提供离线自描述契约 `argo search --schema`、比 JSON 再省 40%+ 体积的 `--yaml` / `--agent` 紧凑输出与 19 个 MCP 工具，Agent 可零猜测自主发现与调用。
+> - **专为 Agent 上下文优化**：提供离线自描述契约 `argo search --schema`、比 JSON 再省 40%+ 体积的 `--yaml` / `--agent` 紧凑输出与 20 个 MCP 工具，Agent 可零猜测自主发现与调用。
 > - **一句话安装与分享**：`npx skills add taxueseek/argo`（Skill）· `npx -y argo-search`（MCP）
 
 ---
@@ -174,20 +174,20 @@ Argo 对外只暴露 **3 个正交 Skill**（`argo`、`argo-wide-research`、`lo
 | **ego-search** | 主技能子命令 | 基于真实浏览器的登录态垂直搜索（`argo ego-search`，默认关闭） |
 | **js-run** | 内部管线 | 无浏览器毫秒级沙箱跑网页 JS（环境探测与纯计算页面） |
 
-### 19 个 MCP 工具
+### 20 个 MCP 工具
 
-`argo_search`、`argo_local_search`、`argo_local_read`、`argo_recompute`、`argo_research`、`argo_evidence`、`argo_clarify`、`argo_fetch`、`argo_crawl`、`argo_screenshot`、`argo_pdf`、`argo_social_search`、`argo_article`、`argo_job`、`argo_extract`、`argo_preflight`、`argo_answer`、`argo_watch`、`argo_cite`。
+`argo_search`、`argo_local_search`、`argo_local_read`、`argo_recompute`、`argo_research`、`argo_evidence`、`argo_clarify`、`argo_fetch`、`argo_crawl`、`argo_screenshot`、`argo_pdf`、`argo_social_search`、`argo_article`、`argo_job`、`argo_extract`、`argo_preflight`、`argo_answer`、`argo_watch`、`argo_cite`、`argo_code`。
 
 ---
 
 ## DSH 插件
 
 Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh`），通过 [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) 持续完成最新版宿主升级适配、破坏性变更扫描与防御性代码审查优化，同一套能力支持三条调用通道：
-1. **19 个 `mcp__argo__*` 工具**（主包全量；MCP 默认暴露 4 个核心工具，设 `ARGO_MCP_TOOLS=all` 开启全部 19 个）。
+1. **20 个 `mcp__argo__*` 工具**（主包全量；MCP 默认暴露 4 个核心工具，设 `ARGO_MCP_TOOLS=all` 开启全部 20 个）。
 2. **搜索工具 + `wide_research` 并行研究编排**（子包）。
 3. **接管宿主 `web_search` / `web_fetch` 接缝**（在 web profile 中需显式指定 provider pin，避免 `WEB_PROVIDER_AMBIGUOUS`，详见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)）。
 
-内置 **Argo 搜索与情报工作台** 提供浏览器端五大搜索模式（全网搜索、热点分析、深度研究、本机检索、定时搜索）、首页自适应推荐、「左文右证」核验视图、**零 iframe 双视图内嵌 DSH 原生会话**，以及**本地优先情报追踪中心**（主题增量去重追踪、自定义 Prompt 日报汇总、公司全量信息库与友商横向对比分析，自动归档为可检索 Markdown 档案，零飞书/微信强绑定）；图形设置中心采用 4 主 Tab 精简视图，覆盖 **18 个原生一级工具开关**、**41 个行为开关**，并与宿主原生共享 `DEEPSEEK_API_KEY` 凭据库（永不明文回显）：
+内置 **Argo 搜索与情报工作台** 提供浏览器端五大搜索模式（全网搜索、热点分析、深度研究、本机检索、定时搜索）、首页自适应推荐、「左文右证」核验视图、**零 iframe 双视图内嵌 DSH 原生会话**，以及**本地优先情报追踪中心**（主题增量去重追踪、自定义 Prompt 日报汇总、公司全量信息库与友商横向对比分析，自动归档为可检索 Markdown 档案，零飞书/微信强绑定）；图形设置中心采用 4 主 Tab 精简视图，覆盖 **19 个原生一级工具开关**、**41 个行为开关**，并与宿主原生共享 `DEEPSEEK_API_KEY` 凭据库（永不明文回显）：
 
 <table>
   <tr>
@@ -206,7 +206,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
   <tr>
     <td align="center" width="33%">
       <img src="assets/readme/settings-tools.webp" width="100%" alt="DSH 工具开关面板"><br>
-      <sub><b>设置中心 — 工具</b>（18 个原生工具）</sub>
+      <sub><b>设置中心 — 工具</b>（19 个原生工具）</sub>
     </td>
     <td align="center" width="33%">
       <img src="assets/readme/settings-engines.webp" width="100%" alt="DSH 引擎开关面板"><br>

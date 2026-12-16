@@ -43,10 +43,11 @@ argo search "query" --agent             # Agent JSON (--json --fields agent)
 argo search --schema                    # Offline self-describing contract
 argo search "query" --intent news      # Intent routing (news/academic/social/image-reverse/calc)
 argo search "query" --verify 3          # Verify top-3 and back-fill evidence scores
+argo code qa|doc|snippet "q" [--repo R --lang L --path P --regex --full]  # Code search
 python3 scripts/research.py "complex question" --json  # Evidence pack (query expansion or multi-work-package → dossier)
 ```
 
-By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Industry/multi-track work uses `argo-wide-research` (`--preset industry`); single-track work uses `argo research` (see `references/research-protocol.md` only for custom work-packages or judgment drafts). Archive conclusions with `argo note study|explore|list`.
+By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Industry/multi-track work uses `argo-wide-research` (`--preset industry`); single-track work uses `argo research`. Archive conclusions with `argo note study|explore|list`.
 
 **Images**: web images route via `search` (`image_search` domain); local assets via `argo local-image` (auto-enabled on macOS with `swiftc` + `numpy`; `ARGO_LOCAL_IMAGE=0` to disable); reverse image via `argo search "<url>" --engine saucenao|animetrace|google_lens|tracemoe` (off auto-routing).
 

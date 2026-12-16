@@ -106,15 +106,27 @@ def _build_exa_engine(spec: dict[str, Any]) -> Any:
             logger.warning(f"Exa 引擎失败: {e}")
             return []
     return _engine
+def _coerce_engine_param(value: Any) -> Any:
+    """--engine-param 传来的是字符串：把 true/false 还原为布尔值，其余原样。"""
+    if not isinstance(value, str): return value
+    low = value.strip().lower()
+    if low == "true": return True
+    if low == "false": return False
+    return value
 def _build_anysearch_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 8)
     url = "https://api.anysearch.com/mcp"
     @safe_search
-    def _engine(query: str, n: int = 5, _timeout: float | None = None, domain: str = "", sub_domain: str = "", **kwargs) -> list[dict[str, Any]]:
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, domain: str = "", sub_domain: str = "", sub_domain_params: dict[str, Any] | None = None, engine_params: dict[str, Any] | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout
+        params: dict[str, Any] = {}
+        for src in (sub_domain_params, engine_params):
+            if isinstance(src, dict):
+                params.update({k: _coerce_engine_param(v) for k, v in src.items() if v is not None and v != ""})
         args: dict[str, Any] = {"query": query, "max_results": min(n, 10)}
         if domain: args["domain"] = domain
         if sub_domain: args["sub_domain"] = sub_domain
+        if params: args["sub_domain_params"] = params
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search", "arguments": args}}
         headers = {"Content-Type": "application/json"}
         api_key = get_env(["ARGO_ANYSEARCH_API_KEY", "ANYSEARCH_API_KEY"])
@@ -139,19 +151,26 @@ def _build_anysearch_engine(spec: dict[str, Any]) -> Any:
             _note_http_failure("anysearch", 429, joined[:200])
             return []
         results = []
+        _snippet_cap = 12000 if params.get("read_id") else 500
         for item in content:
             text = item.get("text", "") if isinstance(item, dict) else str(item)
             blocks = re.split(r"(?m)^### \d+\.\s", text)
             for block in blocks[1:]:
-                lines = block.strip().split("\n"); title = lines[0].strip() if lines else ""; item_url = ""; snippet_lines = []
+                lines = block.strip().split("\n"); block_text = "\n".join(lines); title = lines[0].strip() if lines else ""; item_url = ""; snippet_lines = []
                 for line in lines[1:]:
                     ls = line.strip()
                     if ls.startswith("- **URL**: "): item_url = ls.replace("- **URL**: ", "")
                     elif ls.startswith("**URL**: "): item_url = ls.replace("**URL**: ", "")
                     else:
                         snippet_lines.append(line)
-                snippet = "\n".join(snippet_lines).strip()[:500]
-                if title: results.append({"title": title[:200], "url": item_url, "snippet": snippet, "source": "anysearch", "score": rank_score(0.7, len(results))})
+                snippet = "\n".join(snippet_lines).strip()[:_snippet_cap]
+                if title:
+                    row: dict[str, Any] = {"title": title[:200], "url": item_url, "snippet": snippet, "source": "anysearch", "score": rank_score(0.7, len(results))}
+                    _rid = re.search(r"read_id:\s*(\S+)", block_text)
+                    if _rid: row["read_id"] = _rid.group(1)
+                    _pub = re.search(r"(?m)^- \*\*Published\*\*:\s*(\S+)", block_text)
+                    if _pub: row["published_at"] = _pub.group(1)
+                    results.append(row)
         if not results:
             raw_joined = "".join(records).strip()
             has_url = ("http://" in joined) or ("https://" in joined)

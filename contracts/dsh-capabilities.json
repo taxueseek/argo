@@ -442,8 +442,8 @@
       "def": "",
       "zh": "MCP 工具面",
       "en": "MCP tool surface",
-      "hintZh": "留空=核心 4 个；all=全部 19 个；或逗号名单。也决定原生工具是否优先复用 MCP 连接",
-      "hintEn": "Empty = 4 core tools; all = all 19; or a comma list. Also lets native tools reuse the MCP connection"
+      "hintZh": "留空=核心 4 个；all=全部 20 个；或逗号名单。也决定原生工具是否优先复用 MCP 连接",
+      "hintEn": "Empty = 4 core tools; all = all 20; or a comma list. Also lets native tools reuse the MCP connection"
     }
   ]
 }

@@ -705,6 +705,71 @@ export const NATIVE_TOOLS = {
       "dois",
       "style"
     ]
+  },
+  "argo_code": {
+    "description": "代码搜索门面：qa 查报错排障（GitHub Issues/Stack Overflow），doc 查官方文档与 README，snippet 查真实源码；支持 repo/lang/path/library/regex 过滤，full=true 时二跳读取全文。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "qa",
+            "doc",
+            "snippet"
+          ],
+          "description": "qa=问题排障, doc=文档说明, snippet=真实源码"
+        },
+        "query": {
+          "type": "string",
+          "description": "搜索词；snippet 模式建议传代码片段、符号或正则"
+        },
+        "repo": {
+          "type": "string",
+          "description": "限定仓库（owner/repo），如 pallets/flask"
+        },
+        "lang": {
+          "type": "string",
+          "description": "限定编程语言（仅 snippet），如 Python"
+        },
+        "path": {
+          "type": "string",
+          "description": "限定文件或目录路径（仅 snippet），如 src/components/"
+        },
+        "library": {
+          "type": "string",
+          "description": "限定库名或 owner/repo（仅 qa/doc；与 repo 二选一）"
+        },
+        "regex": {
+          "type": "boolean",
+          "description": "snippet 模式按正则匹配（默认字面或自动识别）"
+        },
+        "full": {
+          "type": "boolean",
+          "description": "二跳读取全文（AnySearch read_id 或 GitHub raw）"
+        },
+        "max_results": {
+          "type": "integer",
+          "description": "返回条数（1-10，默认 5）"
+        }
+      },
+      "required": [
+        "mode",
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "allowed": [
+      "mode",
+      "query",
+      "repo",
+      "lang",
+      "path",
+      "library",
+      "regex",
+      "full",
+      "max_results"
+    ]
   }
 };
 

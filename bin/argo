@@ -883,6 +883,7 @@ Usage:
   argo watch     {{add|check|list|remove}}  网页快照与变化监控
   argo job       "query"          招聘岗位多平台聚合
   argo cite      "doi" [doi...]   DOI → 引用条目（GB/T 7714 / APA / BibTeX）
+  argo code      {{qa|doc|snippet}} "query"  代码搜索（--repo/--lang/--path/--library/--regex/--full 二跳）
   argo seek      "query" [选项]   本机文件与代码三层检索
   argo table     {{profile|query}}  本地报表与日志只读 SQL 分析（可选 DuckDB）
   argo local-image {{index|search|stats}}  本地图片 Vision 检索（macOS 默认开，ARGO_LOCAL_IMAGE=0 可关）
@@ -932,6 +933,7 @@ Usage:
   argo local-image index [目录...]  本地图片建库（Vision；macOS+swiftc+numpy 默认开，ARGO_LOCAL_IMAGE=0 可关）
   argo local-image search "词"      搜本地图片（--similar-to 给图找相似；--sheet 出联络表）
   argo local-image stats            索引概况
+  argo code        {{qa|doc|snippet}} "查询词"  代码搜索（--repo/--lang/--path/--library/--regex/--full 二跳）
   argo seek        "查询词" [选项]  本机文件与代码三层检索（--path/--count/--outline/--lines）
   argo table       {{profile|query}} 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB）
   argo ego-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索（默认关，需先 enable）
@@ -1078,6 +1080,9 @@ def main():
         "daemon":    ("daemon.py", []),
         # cite：DOI → 引用条目（GB/T 7714/APA/BibTeX，Crossref+OpenAlex，免 key）
         "cite":     ("cite_cli.py",  []),
+        # code：代码搜索门面（qa/doc/snippet 三模式，规范过滤 + 托管二跳）；
+        # 底层复用 anysearch code.*、GitHub、Stack Overflow、MDN、grep.app，不新增索引。
+        "code":     ("code_cli.py",  ["--json"]),
         # local-image：本地图片检索（Vision 索引 + 以图找相似 + 联络表）。
         # 网络图走 `argo search`（image_search 域），本地图走这里——两者是
         # 「全网找图」与「在自己素材里找图」的分工，不重叠。

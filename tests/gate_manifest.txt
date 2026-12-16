@@ -36,6 +36,7 @@ tests/test_ci_drift_gate.py
 tests/test_ci_workflows.py
 tests/test_cite_bind_gate.py
 tests/test_cli_switches_are_live.py
+tests/test_code_search.py
 tests/test_config_integrity_gate.py
 tests/test_consistency_gates.py
 tests/test_context_budget.py

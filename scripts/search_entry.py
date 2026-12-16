@@ -44,7 +44,7 @@ def _emit_cache_hit(query: str, payload: dict[str, Any]) -> None:
     record: dict[str, Any] = {"query": q, "elapsed_ms": payload.get("elapsed_ms"), "count": payload.get("count"), "engines_used": list(used)[:8] if isinstance(used, list) else [], "domain": payload.get("domain"), "mode": payload.get("mode"), "depth": payload.get("depth"), "cache_level": payload.get("cache_level"), "cached": True}
     if payload.get("semantic_hit"): record["semantic_hit"] = True
     _emit_usage("cache_hit", record)
-def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: Any, skip_cache: bool, *, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, timing: StageTiming | None = None, hooks: _SearchHooks) -> _Prepared:
+def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: Any, skip_cache: bool, *, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, hooks: _SearchHooks) -> _Prepared:
     """请求侧整理 + 缓存查询；命中时 `cached` 非空（调用方直接返回它）。"""
     domain = decision.get("domain") or "general"; engine_label = decision.get("engine", "auto"); engines_combo = decision.get("engines_combo", decision.get("engines", [engine_label]))
     engines = [e for e in engines_combo if e] or ["anysearch"]; parallel = decision.get("parallel", False) and len(engines) > 1
@@ -52,6 +52,9 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
     since_iso, until_iso, since_ts, until_ts = _normalize_time_window(since, until); cache_engine_key = decision.get("engine_request") or "auto"
     if engine_domain: cache_engine_key += f"|ed={engine_domain}"
     if engine_sub_domain: cache_engine_key += f"|esd={engine_sub_domain}"
+    if engine_params:
+        from cache_key_vdom import cache_key_vdom as _cache_key_vdom
+        for _tag, _val in _cache_key_vdom({"engine_params": engine_params}): cache_engine_key += f"|{_tag}={_val}"
     try:
         from query_operators import operator_cache_suffix
         cache_engine_key += operator_cache_suffix((decision or {}).get("operators"))
@@ -136,6 +139,7 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
         engine_label=engine_label, cache_engine_key=cache_engine_key,
         emit_usage_log=_emit_usage, breaker=breaker,
         engine_domain=engine_domain, engine_sub_domain=engine_sub_domain,
+        engine_params=engine_params,
     ), run=_SearchRun(raw_results={}, engine_outcomes=[], merged=[]))
 def dispatch(req: _SearchRequest, run: _SearchRun, hooks: _SearchHooks) -> _SearchRun:
     """引擎编排：打网络、记账、返回填好 dispatch 字段的运行状态。"""
@@ -169,6 +173,7 @@ def dispatch(req: _SearchRequest, run: _SearchRun, hooks: _SearchHooks) -> _Sear
         serial_stagger_s=hooks.serial_stagger_s,
         engine_domain=req.engine_domain,
         engine_sub_domain=req.engine_sub_domain,
+        engine_params=req.engine_params,
     )
     raw_results = _dispatch.raw_results; engine_outcomes = _dispatch.engine_outcomes; engine_latency = _dispatch.engine_latency; wasted_ms = _dispatch.wasted_ms; useful_ms = _dispatch.useful_ms
     dispatch_tail = {"first_sufficient_ms": _dispatch.first_sufficient_ms, "tail_wait_ms": _dispatch.tail_wait_ms, "abandoned_engine_ms": _dispatch.abandoned_engine_ms}
