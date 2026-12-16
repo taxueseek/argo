@@ -208,6 +208,12 @@ if ! "$PY" scripts/sync_backends.py --check; then
     exit 1
 fi
 
+# 引擎规格契约 lint（改动 engines/specs 时触发，耗时 ~0.1s）
+if [ -f tools/lint/lint_spec_contracts.py ] \
+        && git diff --cached --name-only -- engines/specs | grep -q .; then
+    "$PY" tools/lint/lint_spec_contracts.py
+fi
+
 # 子技能快门禁（2026-11-21 方案 B 补盲）：ego-search 回归测试耗时 <1s；
 # 2026-12-14 改按改动触发（与 local-seek 同口径），未触及子技能目录时不占墙钟。
 if [ -d sub-skills/ego-search/tests ] \

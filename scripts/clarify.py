@@ -164,28 +164,33 @@ def recommend_routing(analysis: dict[str, Any]) -> dict[str, Any]:
         else:
             routing["engines"] = ["auto"]; routing["explanation"] = "无特殊意图，使用默认路由"
     return routing
-def main():
-    ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
+DAEMON_CONCURRENT = True
+
+def main(ctx=None):
+    if ctx is None:
+        ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
+    out = ctx.stdout if ctx is not None else None
+    _p = (lambda *a, **kw: print(*a, file=out, **kw)) if out is not None else print
     parser = argparse.ArgumentParser(description="意图消歧工具"); parser.add_argument("query", help="搜索查询"); parser.add_argument("--json", action="store_true", help="JSON 输出")
-    args = parser.parse_args(); analysis = analyze_query(args.query); routing = recommend_routing(analysis); analysis["routing"] = routing
-    if args.json: print(dumps(analysis))
+    args = parser.parse_args(ctx.args if ctx is not None else None); analysis = analyze_query(args.query); routing = recommend_routing(analysis); analysis["routing"] = routing
+    if args.json: _p(dumps(analysis))
     else:
-        print(f"\n查询分析：{analysis['query']}")
-        print(f"语言：{analysis['language']} | 置信度：{analysis['confidence']:.2f}")
-        print(f"推荐策略：{routing['strategy']}"); print(f"说明：{routing['explanation']}"); print()
+        _p(f"\n查询分析：{analysis['query']}")
+        _p(f"语言：{analysis['language']} | 置信度：{analysis['confidence']:.2f}")
+        _p(f"推荐策略：{routing['strategy']}"); _p(f"说明：{routing['explanation']}"); _p()
         if analysis["ambiguities"]:
-            print("── 歧义检测 ──")
+            _p("── 歧义检测 ──")
             for a in analysis["ambiguities"]:
-                print(f"  「{a['term']}」→ {a['confidence']:.0%} 置信度")
-                for m in a["possible_meanings"]: marker = "→" if m == a["top_choice"] else " "; print(f"    {marker} {m}")
-            print()
+                _p(f"  「{a['term']}」→ {a['confidence']:.0%} 置信度")
+                for m in a["possible_meanings"]: marker = "→" if m == a["top_choice"] else " "; _p(f"    {marker} {m}")
+            _p()
         if analysis["intents"]:
-            print("── 意图分类 ──")
-            for i in analysis["intents"]: print(f"  • {i['label']}")
-            print()
+            _p("── 意图分类 ──")
+            for i in analysis["intents"]: _p(f"  • {i['label']}")
+            _p()
         if analysis["entities"]:
-            print("── 实体识别 ──")
-            for e in analysis["entities"]: print(f"  • {e['text']} ({e['type']})")
-            print()
-        if routing["engines"] and routing["engines"] != ["auto"]: print(f"── 推荐引擎 ──"); print(f"  {', '.join(routing['engines'])}"); print()
+            _p("── 实体识别 ──")
+            for e in analysis["entities"]: _p(f"  • {e['text']} ({e['type']})")
+            _p()
+        if routing["engines"] and routing["engines"] != ["auto"]: _p("── 推荐引擎 ──"); _p(f"  {', '.join(routing['engines'])}"); _p()
 if __name__ == "__main__": main()

@@ -62,11 +62,13 @@ def run_filter_chain(
 ) -> tuple[list[dict[str, Any]], FilterReport, bool]:
     """阶段 3b：单阶段整合语言软排、视频/时长、截断、否定词、时间窗与图片可用性过滤。"""
     rep = FilterReport()
-    try:
-        p_lang = ((decision or {}).get("features") or {}).get("primary_lang")
-        if p_lang in lang_script: merged = lang_prefer_rerank_fn(merged, p_lang)
-    except (ImportError, TypeError, ValueError, KeyError, AttributeError):
-        pass
+    # 仅在即将截断 pool_limit 时才提前做语言软排；否则留到 dedupe 后执行，避免 minhash_dedupe 重排冲掉语言序
+    if pool_limit is not None:
+        try:
+            p_lang = ((decision or {}).get("features") or {}).get("primary_lang")
+            if p_lang in lang_script: merged = lang_prefer_rerank_fn(merged, p_lang)
+        except (ImportError, TypeError, ValueError, KeyError, AttributeError):
+            pass
     video_only = bool((decision or {}).get("video_only")); min_d = (decision or {}).get("min_duration"); max_d = (decision or {}).get("max_duration"); video_scope = video_only or min_d is not None or max_d is not None
     if merged and video_scope:
         from video_meta import filter_duration, filter_video_results

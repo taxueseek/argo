@@ -2254,7 +2254,7 @@ execution:
   # allow_paid: false 配置并不会拦住付费源——付费与成本控制走 quota.py 的引擎级
   # 预算，不读这两节。与上面的 parallel_timeout / retry_on_empty 同一类假承诺。
 
-# ── 语义证据层（可选，默认关闭）─────────────────────────────────────────
+# ── 语义证据层（可选，默认 auto：配置任一通道 key 自动启用，无 key 跳过）──
 # 为显式核验链路（search --verify / research --verify）补一层
 # 「正文是否支持该查询主张」的语义判定。通道是 gemini、jev、subq。
 # classify（classifier.dev）已删除：匿名路径 403，没 key 时会先失败一次才降级。

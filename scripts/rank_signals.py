@@ -68,7 +68,7 @@ _BM25_B = _DEFAULT_BM25_B
 _BM25_DEFAULT_DOMAINS = frozenset({"academic", "medical"})
 # 旧别名保留兼容；配置里的实际域名为后半段的 *_deep / *_search / *_data 等。
 _BM25_LONG_QUERY_DOMAINS = frozenset({
-    "tech", "docs", "code", "english_tech", "programming", "finance", "legal",
+    "general", "tech", "docs", "code", "english_tech", "programming", "finance", "legal",
     "tech_deep", "chinese_tech_deep", "cn_tech_community", "code_search", "local_code",
     "stackoverflow_search", "web_docs", "rfc_search",
     "finance_data", "stock_query", "us_stock", "fund_query", "sec_filings",

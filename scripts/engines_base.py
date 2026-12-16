@@ -462,6 +462,51 @@ def _detect_anti_bot(html: str) -> bool:
     return False
 
 
+def _parse_html_links_selectolax(
+    html: str,
+    selector: str,
+    *,
+    source: str,
+    limit: int = 5,
+    exclude_substrings: tuple[str, ...] = (),
+    require_http: bool = False,
+) -> list[dict[str, Any]]:
+    """用 selectolax (Lexbor) 从 SERP HTML 抽取链接列表，缺失时回退轻量正则。"""
+    results: list[dict[str, Any]] = []
+    if not html:
+        return results
+    try:
+        from selectolax.lexbor import LexborHTMLParser
+        tree = LexborHTMLParser(html)
+        for node in tree.css(selector):
+            href = (node.attributes.get("href") or "").strip()
+            title = node.text(strip=True)
+            if not title or not href:
+                continue
+            if require_http and not href.startswith(("http://", "https://")):
+                continue
+            if any(ex in href for ex in exclude_substrings):
+                continue
+            results.append({"title": title[:80], "url": href, "snippet": "", "source": source, "score": max(1.0 - len(results) * 0.1, 0.1)})
+            if len(results) >= limit:
+                break
+        return results
+    except ImportError:
+        pass
+    for m in re.finditer(r'<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html, re.S):
+        href, title = m.group(1).strip(), re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        if not title or not href:
+            continue
+        if require_http and not href.startswith(("http://", "https://")):
+            continue
+        if any(ex in href for ex in exclude_substrings):
+            continue
+        results.append({"title": title[:80], "url": href, "snippet": "", "source": source, "score": max(1.0 - len(results) * 0.1, 0.1)})
+        if len(results) >= limit:
+            break
+    return results
+
+
 def _parse_html_serp_selectolax(
     html: str,
     *,

@@ -3,52 +3,26 @@
 from __future__ import annotations
 import json, logging, re, urllib.request
 from typing import Any
-from engines_base import http_open, safe_search
+from engines_base import http_open, safe_search, _parse_html_links_selectolax
 logger = logging.getLogger("unified_search.engines")
+def _make_cn_serp_engine(spec: dict[str, Any], *, source: str, url_prefix: str, selector: str, headers: dict[str, str], label: str, exclude: tuple[str, ...] = (), require_http: bool = False) -> Any:
+    timeout = spec.get("timeout", 10)
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        import urllib.parse as up
+        req = urllib.request.Request(url_prefix + up.quote(query), headers=headers)
+        try:
+            with http_open(req, timeout=_timeout or timeout, engine=spec.get("_name", "")) as resp:
+                page = resp.read().decode("utf-8", "replace")
+            return _parse_html_links_selectolax(page, selector, source=source, limit=n, exclude_substrings=exclude, require_http=require_http)
+        except Exception as e:
+            logger.warning(f"{label}失败: {e}")
+            return []
+    return _engine
 def _build_so_engine(spec: dict[str, Any]) -> Any:
-    timeout = spec.get("timeout", 10)
-    @safe_search
-    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        import urllib.parse as up
-        to = _timeout or timeout
-        url = "https://www.so.com/s?q=" + up.quote(query)
-        headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.so.com/"}
-        req = urllib.request.Request(url, headers=headers)
-        try:
-            with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: page = resp.read().decode("utf-8", "replace")
-            results = []
-            for m in re.finditer(r'<h3[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S):
-                url_m, title_m = m.group(1), re.sub(r'<[^>]+>', '', m.group(2)).strip()
-                if not title_m or not url_m: continue
-                results.append({"title": title_m[:80], "url": url_m, "snippet": "", "source": "so", "score": max(1.0 - len(results) * 0.1, 0.1)})
-                if len(results) >= n: break
-            return results
-        except Exception as e:
-            logger.warning(f"360 搜索失败: {e}")
-            return []
-    return _engine
+    return _make_cn_serp_engine(spec, source="so", url_prefix="https://www.so.com/s?q=", selector="h3 a[href]", headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.so.com/"}, label="360 搜索")
 def _build_shenma_engine(spec: dict[str, Any]) -> Any:
-    timeout = spec.get("timeout", 10)
-    @safe_search
-    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        import urllib.parse as up
-        to = _timeout or timeout
-        url = "https://m.sm.cn/s?q=" + up.quote(query)
-        headers = {"User-Agent": ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"), "Referer": "https://m.sm.cn/"}
-        req = urllib.request.Request(url, headers=headers)
-        try:
-            with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: page = resp.read().decode("utf-8", "replace")
-            results = []
-            for m in re.finditer(r'<a[^>]*href="(https?://[^"]+)"[^>]*class="[^"]*result[^"]*"[^>]*>(.*?)</a>', page, re.S):
-                url_m, title_m = m.group(1), re.sub(r'<[^>]+>', '', m.group(2)).strip()
-                if not title_m or not url_m or "sm.cn" in url_m: continue
-                results.append({"title": title_m[:80], "url": url_m, "snippet": "", "source": "shenma", "score": max(1.0 - len(results) * 0.1, 0.1)})
-                if len(results) >= n: break
-            return results
-        except Exception as e:
-            logger.warning(f"神马搜索失败: {e}")
-            return []
-    return _engine
+    return _make_cn_serp_engine(spec, source="shenma", url_prefix="https://m.sm.cn/s?q=", selector='a[class*="result"][href]', headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", "Referer": "https://m.sm.cn/"}, label="神马搜索", exclude=("sm.cn",), require_http=True)
 def _build_repology_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 10)
     @safe_search

@@ -880,16 +880,10 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                         _lane_planner.remember_lane(host, win_lane)
                     result = win_res
             if not result.get("stop_signal") and _budget_left() > 0:
-                if (not gated and not need_html and _parallel_mcp_enabled() and _is_public_host(host)
-                        and (not result.get("success") or _needs_browser(result))):
-                    pm = _parallel_mcp_fetch(url, max_chars, timeout=min(_level_timeout(timeout), 25.0))
-                    if pm.get("success") and not _needs_browser(pm):
-                        pm["http_fallback"] = True; result = pm
-            if not result.get("stop_signal") and _budget_left() > 0:
-                if not result.get("success"):
-                    wb = _wayback_fetch(url, max_chars, timeout=_level_timeout(min(timeout * 1.5, 12.0)))
-                    if wb.get("success"):
-                        wb["http_fallback"] = True; result = wb
+                _p_fn = (lambda: _parallel_mcp_fetch(url, max_chars, timeout=min(_level_timeout(timeout), 25.0))) if (not gated and not need_html and _parallel_mcp_enabled() and _is_public_host(host) and (not result.get("success") or _needs_browser(result))) else None
+                _w_fn = (lambda: _wayback_fetch(url, max_chars, timeout=_level_timeout(min(timeout * 1.5, 12.0)))) if not result.get("success") else None
+                _pw = _lane_planner.run_parallel_wayback_race(_p_fn, _w_fn, is_parallel_winner=lambda r: bool(r.get("success")) and not _needs_browser(r))
+                if _pw is not None: result = _pw
                 if use_browser_fallback and _needs_browser(result) and _budget_left() > 0:
                     if _jsrun_enabled() and not need_html and result.get("html"):
                         _bo = min(15.0, _budget_left()) if deadline_s > 0 else None

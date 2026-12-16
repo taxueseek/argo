@@ -16,7 +16,7 @@
 
 - L1/L2：`engines/_template_http.yaml`
 - CLI 桥接：`engines/_template_cli.yaml`（参考实现 `engines/specs/realtime_index.yaml`）
-- L3：`engines/plugins/_template_plugin.py`
+- L3：在 `scripts/engines_builders_*.py` 新增 builder 并于 `scripts/engines.py` 登记
 
 CLI 桥接关键字段：
 

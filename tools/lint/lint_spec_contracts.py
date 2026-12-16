@@ -27,6 +27,8 @@ from typing import Any
 
 SKILL_DIR = Path(__file__).resolve().parents[2]
 SPECS_DIR = SKILL_DIR / "engines" / "specs"
+if str(SKILL_DIR / "scripts") not in sys.path:
+    sys.path.insert(0, str(SKILL_DIR / "scripts"))
 
 # C1 的显式豁免名单（engine_id）：规格声明的 CLI 默认输出就是机器可读、
 # 且无 --json 类旗标可传时，在此登记并注明依据。当前为空——出现新豁免

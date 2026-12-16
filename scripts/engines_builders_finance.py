@@ -19,10 +19,19 @@ def _build_finviz_engine(spec: dict[str, Any]) -> Any:
         req = urllib.request.Request(url, headers=headers)
         with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: html = resp.read().decode("utf-8", errors="replace")
         if _detect_anti_bot(html): return []
-        cells = re.findall(r'<td[^>]*class="[^"]*snapshot-td2[^"]*"[^>]*>(.*?)</td>', html, re.DOTALL); cleaned = [re.sub(r"<[^>]+>", "", c).strip() for c in cells]
+        try:
+            from selectolax.lexbor import LexborHTMLParser
+            tree = LexborHTMLParser(html)
+            cleaned = [td.text(strip=True) for td in tree.css('td[class*="snapshot-td2"]')]
+            title_node = tree.css_first("title")
+            company = title_node.text(strip=True).split("Stock")[0].strip() if title_node else ticker
+        except ImportError:
+            cells = re.findall(r'<td[^>]*class="[^"]*snapshot-td2[^"]*"[^>]*>(.*?)</td>', html, re.DOTALL)
+            cleaned = [re.sub(r"<[^>]+>", "", c).strip() for c in cells]
+            name_m = re.search(r'<title>([^<]+)</title>', html)
+            company = name_m.group(1).split("Stock")[0].strip() if name_m else ticker
         kv: dict[str, str] = {}
         for i in range(0, len(cleaned) - 1, 2): kv[cleaned[i]] = cleaned[i + 1]
-        name_m = re.search(r'<title>([^<]+)</title>', html); company = name_m.group(1).split("Stock")[0].strip() if name_m else ticker
         if not kv and company == ticker: return []
         price = kv.get("Price", ""); change = kv.get("Change", ""); market_cap = kv.get("Market Cap", ""); pe = kv.get("P/E", ""); snippet = (f"行业信息见页面 | 市值 {market_cap} | PE {pe} | " f"价格 {price} | 涨跌幅 {change}")
         return [{"title": f"{company} ({ticker}) 美股快照", "url": url, "snippet": snippet[:300], "source": "finviz", "score": 0.9, "facts": {"ticker": ticker, "price": price, "change": change, "market_cap": market_cap, "pe": pe}}]

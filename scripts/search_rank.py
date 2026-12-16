@@ -60,7 +60,6 @@ _ENGINE_FUSION_WEIGHTS: dict[str, float] = {
     "weibo": 0.7, "v2ex": 0.8, "zhihu": 0.8, "hackernews": 0.8, "zhihu_hot": 0.8,
     "baidu_hot": 0.8, "toutiao_hot": 0.8, "bilibili_hot": 0.8,
 }
-_rel_factor_cache: dict[str, tuple[float, float]] = {}
 _REL_FACTOR_TTL = 30.0
 _MAX_CACHE_SIZE = 256
 def _evict_cache(cache: dict, now: float) -> None:
@@ -122,9 +121,6 @@ def _url_data_key(url: str) -> tuple[str, str, str]:
     from urllib.parse import urlparse
     parsed = urlparse(url)
     return parsed.netloc, parsed.path, parsed.query
-def _distinct_data_rows(ka: str, kb: str) -> bool:
-    na, pa, qa = _url_data_key(ka); nb, pb, qb = _url_data_key(kb)
-    return (na, pa) == (nb, pb) and qa != qb
 _RERANK_POOL_FACTOR = 3
 _RERANK_POOL_MIN = 15
 def _rerank_pool_limit(max_results: int) -> int: return max(max_results * _RERANK_POOL_FACTOR, _RERANK_POOL_MIN)
@@ -322,7 +318,9 @@ def local_five_dim_rerank(
                 relevance = max(relevance, fl["relevance"])
         if _has_evidence:
             try:
-                authority = float(score_authority(url, source, query).get("score", 0.5))
+                _auth_obj = score_authority(url, source, query)
+                r["_auth_cache"] = _auth_obj
+                authority = float(_auth_obj.get("score", 0.5))
             except Exception:
                 authority = 0.5
             try:
@@ -390,7 +388,7 @@ def _attach_selection_signals(merged: list[dict[str, Any]], mode: str, depth: st
         from content_signals import score_evidence_density
         for r in merged:
             url = r.get("url", ""); source = r.get("source", ""); title = r.get("title", "") or ""; snippet = r.get("snippet", "") or ""
-            auth = score_authority(url, source); fresh = r.pop("_fresh_cache", None) or score_freshness(r); dens = score_evidence_density(snippet, title); selection = auth["score"]
+            auth = r.pop("_auth_cache", None) or score_authority(url, source); fresh = r.pop("_fresh_cache", None) or score_freshness(r); dens = score_evidence_density(snippet, title); selection = auth["score"]
             if auth.get("is_serp"): selection = min(selection, 0.15)
             cons = r.get("consensus_engines") or []
             if len(cons) >= 2 and not auth.get("is_serp"): selection = min(1.0, selection * (1.0 + 0.1 * min(len(cons) - 1, 2)))

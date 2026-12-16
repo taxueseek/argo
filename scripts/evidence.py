@@ -318,21 +318,27 @@ def compute_credibility(results: list[dict[str, Any]], query: str, *, high_stake
         "cross_validation": cross,
         "summary": {"total": len(scored_results), "high_credibility": sum(1 for r in scored_results if r["credibility"]["final"] >= 0.7), "medium_credibility": sum(1 for r in scored_results if 0.5 <= r["credibility"]["final"] < 0.7), "low_credibility": sum(1 for r in scored_results if r["credibility"]["final"] < 0.5), "serp_filtered": sum(1 for r in scored_results if r["credibility"]["authority"].get("is_serp")), "best_source": scored_results[0] if scored_results else None},
     }
-def main():
-    ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
+DAEMON_CONCURRENT = True
+
+def main(ctx=None):
+    if ctx is None:
+        ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
+    out = ctx.stdout if ctx is not None else None
+    _p = (lambda *a, **kw: print(*a, file=out, **kw)) if out is not None else print
+    _in = ctx.stdin if ctx is not None else sys.stdin
     parser = argparse.ArgumentParser(description="来源可信度评估工具（Selection×Absorption）"); parser.add_argument("query", nargs="?", default="", help="搜索查询词"); parser.add_argument("--stdin", action="store_true", help="从 stdin 读取 JSON 搜索结果")
-    parser.add_argument("--json", action="store_true", help="JSON 输出"); parser.add_argument("--high-stakes", action="store_true", help="高后果模式：启用共识微调"); args = parser.parse_args()
-    if args.stdin: data = json.load(sys.stdin); results = data.get("results", [])
+    parser.add_argument("--json", action="store_true", help="JSON 输出"); parser.add_argument("--high-stakes", action="store_true", help="高后果模式：启用共识微调"); args = parser.parse_args(ctx.args if ctx is not None else None)
+    if args.stdin: data = json.load(_in); results = data.get("results", [])
     else:
         results = []
     if not results and args.query:
-        print("需要提供搜索结果进行评估。用法：")
-        print('  echo \'{"results": [...]}\' | python3 evidence.py --stdin --query "查询词"')
-        sys.exit(1)
+        _p("需要提供搜索结果进行评估。用法：")
+        _p('  echo \'{"results": [...]}\' | python3 evidence.py --stdin --query "查询词"')
+        return 1 if ctx is not None else sys.exit(1)
     report = compute_credibility(results, args.query, high_stakes=args.high_stakes)
-    if args.json: print(dumps(report))
+    if args.json: _p(dumps(report))
     else:
-        print(f"\n来源可信度评估：{report['query']}  [{report['framework']}]"); print(f"{'='*50}")
+        _p(f"\n来源可信度评估：{report['query']}  [{report['framework']}]"); _p(f"{'='*50}")
         for r in report["results"]:
             c = r["credibility"]; level = "🟢" if c["final"] >= 0.7 else "🟡" if c["final"] >= 0.5 else "🔴"; ed = c.get("evidence_density") or {}; flags = []
             if ed.get("has_numbers"): flags.append("数")
@@ -340,12 +346,13 @@ def main():
             if ed.get("has_definition"): flags.append("义")
             if c["authority"].get("is_serp"): flags.append("SERP")
             flag_s = ",".join(flags) if flags else "-"
-            print(f"{level} [{c['final']:.2f}] sel={c['selection']:.2f} abs={c['absorption']:.2f} [{flag_s}] {r['title'][:48]}")
-            print(f"   权威：{c['authority']['score']:.2f} ({c['authority']['reason']})")
-            if c["authority"].get("upstream_level") is not None: print(f"   上游档：{c['authority']['upstream_level']}（upstream_authority 只透传）")
-            print(f"   时效：{c['freshness']['score']:.2f} ({c['freshness']['reason']})")
-            print()
+            _p(f"{level} [{c['final']:.2f}] sel={c['selection']:.2f} abs={c['absorption']:.2f} [{flag_s}] {r['title'][:48]}")
+            _p(f"   权威：{c['authority']['score']:.2f} ({c['authority']['reason']})")
+            if c["authority"].get("upstream_level") is not None: _p(f"   上游档：{c['authority']['upstream_level']}（upstream_authority 只透传）")
+            _p(f"   时效：{c['freshness']['score']:.2f} ({c['freshness']['reason']})")
+            _p()
         cv = report["cross_validation"]
-        print(f"交叉验证：{cv['corroboration_level']} (score={cv['score']:.2f})")
-        print(f"  {cv['detail']}"); s = report["summary"]; print(f"\n总结：🟢高={s['high_credibility']} 🟡中={s['medium_credibility']} " f"🔴低={s['low_credibility']} SERP={s.get('serp_filtered', 0)}")
+        _p(f"交叉验证：{cv['corroboration_level']} (score={cv['score']:.2f})")
+        _p(f"  {cv['detail']}"); s = report["summary"]; _p(f"\n总结：🟢高={s['high_credibility']} 🟡中={s['medium_credibility']} " f"🔴低={s['low_credibility']} SERP={s.get('serp_filtered', 0)}")
+    return 0
 if __name__ == "__main__": main()

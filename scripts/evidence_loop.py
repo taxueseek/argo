@@ -231,8 +231,14 @@ def verify_results(results: list[dict[str, Any]], query: str, cache: Any | None 
         try:
             from semantic_evidence import (assess_support, assess_source_types, assess_substantive_discussion, enabled as _semantic_enabled)
             if _semantic_enabled():
-                support = assess_support(query, scored_inputs, allow_heuristic=True); source_types = assess_source_types(scored_inputs, allow_heuristic=True)
-                substantive_map = assess_substantive_discussion(query, scored_inputs, allow_heuristic=True); primary_count = 0; substantive_count = 0; passing_count = 0
+                with ThreadPoolExecutor(max_workers=3) as _sem_ex:
+                    _f_sup = _sem_ex.submit(assess_support, query, scored_inputs, allow_heuristic=True)
+                    _f_typ = _sem_ex.submit(assess_source_types, scored_inputs, allow_heuristic=True)
+                    _f_sub = _sem_ex.submit(assess_substantive_discussion, query, scored_inputs, allow_heuristic=True)
+                    support = _f_sup.result()
+                    source_types = _f_typ.result()
+                    substantive_map = _f_sub.result()
+                primary_count = 0; substantive_count = 0; passing_count = 0
                 result_by_url = {r.get("url") or "": r for r in results}
                 def _apply_adjustment(url: str, delta: float) -> None:
                     row = result_by_url.get(url)

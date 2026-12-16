@@ -473,3 +473,34 @@ def detect_auth_upgrade_hint(result: dict[str, Any]) -> bool:
         return True
     err = f"{result.get('error') or ''} {result.get('content') or ''[:300]}".lower()
     return any(m in err for m in _AUTH_WALL_MARKERS)
+
+
+def run_parallel_wayback_race(
+    parallel_fn: Callable[[], dict[str, Any]] | None,
+    wayback_fn: Callable[[], dict[str, Any]] | None,
+    *,
+    is_parallel_winner: Callable[[dict[str, Any]], bool],
+) -> dict[str, Any] | None:
+    """L1 失败后在 Parallel 与 Wayback 间错峰竞速；单路可用时直接执行。"""
+    if parallel_fn is not None and wayback_fn is not None:
+        win_name, win_res, hit_stop = race_hedged_lanes(
+            [("parallel", parallel_fn), ("wayback", wayback_fn)],
+            is_winner=lambda r: bool(r.get("success")) and (r.get("fetch_method") == "wayback" or is_parallel_winner(r)),
+        )
+        if hit_stop and win_res is not None:
+            return win_res
+        if win_res is not None and win_name is not None:
+            win_res["http_fallback"] = True
+            return win_res
+        return None
+    if parallel_fn is not None:
+        pm = parallel_fn()
+        if is_parallel_winner(pm):
+            pm["http_fallback"] = True
+            return pm
+    elif wayback_fn is not None:
+        wb = wayback_fn()
+        if wb.get("success"):
+            wb["http_fallback"] = True
+            return wb
+    return None

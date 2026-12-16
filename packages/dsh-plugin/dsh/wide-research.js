@@ -273,7 +273,6 @@ export async function startStructured(ctx, providerName, parent, signal, label,
     return result.structured
   } finally { if (run) await run.dispose(); if (typeof untrackChild === 'function') untrackChild() }
 }
-export { boundedMap } from './wide-research-scheduler.js'
 export function renderReport(summary, answer, sources, warnings, options = {}) {
   const bibliography = sources.length
     ? sources.map(source => `- [${source.key}] ${source.title} — ${source.url}`).join('\n')

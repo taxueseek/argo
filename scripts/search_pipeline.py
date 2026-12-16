@@ -200,6 +200,12 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     time_filtered = _frep.time_filtered; image_dropped = _frep.image_dropped; time_filter_warning = _frep.time_filter_warning; _tock(timing, "filter", _tk_filter)
     _tk_dedupe = _tick(timing)
     (merged, _funnel_deduped, _funnel_serp_dropped, minhash_removed, image_dup_removed) = run_serp_and_dedupe(merged, pool_limit=_pool_limit, minhash_dedupe_fn=minhash_dedupe, log_fn=_log)
+    try:
+        _p_lang = ((decision or {}).get("features") or {}).get("primary_lang")
+        if _p_lang in _LANG_SCRIPT and merged:
+            merged = _lang_prefer_rerank(merged, _p_lang)
+    except (ImportError, TypeError, ValueError, KeyError, AttributeError):
+        pass
     _funnel_filtered = len(merged)
     _tock(timing, "dedupe", _tk_dedupe)
     from plan import URL_INPUT_ENGINES  # plan 模块级拖 argparse，热路径外导入
@@ -305,7 +311,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         if _weather_scope: merged = weather_chronological(merged)
     _attach_selection_signals(merged, mode, depth)
     fact_alignment: dict[str, Any] | None = _align_facts_safe(merged, mode, depth)
-    number_conflict = detect_number_conflict(query, merged, mode, depth, _log); _tock(timing, "signals", _tk_signals); _tk_cache_write = _tick(timing)
+    number_conflict = detect_number_conflict(query, merged, mode, depth, _log); _tock(timing, "signals", _tk_signals)
     if on_progress: on_progress(Stage.MERGING, {"count": len(merged)})
     funnel = build_funnel(len(engines), len({o.get("engine") for o in engine_outcomes if o.get("engine")} | set(raw_results) | _recovery_engines), sum(1 for items in raw_results.values() if isinstance(items, list) for it in items if isinstance(it, dict) and "error" not in it), _funnel_deduped, _funnel_filtered, len(merged), serp_dropped=_funnel_serp_dropped)
     result_payload = {"results": merged, "engines_used": list(raw_results.keys()), "engines": list(engines), "engines_combo": list(engines_combo), "route_reason": decision.get("reason"), "domain": domain, "engine_outcomes": engine_outcomes, "time_filtered": time_filtered, "time_filter_warning": time_filter_warning, "noise_dropped": _noise_dropped, "funnel": funnel}

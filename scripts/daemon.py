@@ -147,9 +147,108 @@ def _alive() -> dict | None:
         return None
     except Exception:
         return None
+from dataclasses import dataclass, field
+
+_UNSET = object()
 _EXEC_LOCK = threading.Lock()
 _EXEC_WAIT_S = 0.05
+_CONCURRENT_SEM = threading.BoundedSemaphore(8)
 _MAX_ENV_OVERRIDE_BYTES = 32768
+
+
+@dataclass
+class ExecContext:
+    """并发安全请求上下文：显式承载参数、环境、工作目录与 I/O，不改进程全局状态。"""
+    script: str
+    args: list[str]
+    env: dict[str, str] = field(default_factory=dict)
+    cwd: str = ""
+    stdin: io.StringIO = field(default_factory=io.StringIO)
+    stdout: io.StringIO = field(default_factory=io.StringIO)
+    stderr: io.StringIO = field(default_factory=io.StringIO)
+
+
+def _resolve_concurrent_module(script: str | None, req: dict):
+    """若目标模块声明 DAEMON_CONCURRENT=True 且请求不改进程全局 env，则返回模块以走并发快路径。"""
+    module = RUNNABLE.get(script or "")
+    if module is None:
+        return None
+    if req.get("env"):
+        return None
+    import importlib
+    mod = importlib.import_module(module)
+    if getattr(mod, "DAEMON_CONCURRENT", False) and callable(getattr(mod, "main", None)):
+        return mod
+    return None
+
+
+def _run_concurrent(mod, req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dict:
+    """并发直通执行：不持 _EXEC_LOCK，不修改 os.environ/sys.argv/sys.stdout/cwd。"""
+    _t_req = time.perf_counter()
+    script = req.get("script") or ""
+    args = req.get("args") or []
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        return {"ok": False, "error": "args 必须是字符串列表"}
+    stdin_text = req.get("stdin")
+    if stdin_text is not None and not isinstance(stdin_text, str):
+        return {"ok": False, "error": "stdin 必须是字符串"}
+    if not _cache_checked:
+        if ckey is _UNSET:
+            ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "", stdin_text)
+        if ckey is not None:
+            with _CACHE_LOCK:
+                hit = _RESP_CACHE.get(ckey)
+            if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S:
+                return _replayed(hit[1], _t_req)
+    t0 = time.perf_counter()
+    ctx = ExecContext(
+        script=script,
+        args=list(args),
+        env={},
+        cwd=req.get("cwd") or "",
+        stdin=io.StringIO(stdin_text or ""),
+    )
+    code = 0
+    try:
+        ret = mod.main(ctx)
+        if isinstance(ret, int):
+            code = ret
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except BaseException as e:
+        code = 1
+        ctx.stderr.write(f"\n[daemon] {type(e).__name__}: {e}\n")
+    resp = {
+        "ok": True,
+        "exit_code": code,
+        "stdout": ctx.stdout.getvalue(),
+        "stderr": ctx.stderr.getvalue(),
+        "took_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
+    if ckey is not None and code == 0 and resp["stdout"]:
+        with _CACHE_LOCK:
+            if len(_RESP_CACHE) >= _RESP_CACHE_MAX:
+                _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
+            _RESP_CACHE[ckey] = (time.monotonic(), resp)
+    return resp
+
+
+def _dispatch_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dict:
+    """统一执行调度：并发安全模块走无锁并发槽，其余走 _EXEC_LOCK 兼容路径。"""
+    cmod = _resolve_concurrent_module(req.get("script"), req)
+    if cmod is not None:
+        if not _CONCURRENT_SEM.acquire(timeout=_EXEC_WAIT_S):
+            return {"ok": False, "busy": True, "error": "daemon 并发槽已满（客户端应回退冷路径）"}
+        try:
+            return _run_concurrent(cmod, req, ckey=ckey, _cache_checked=_cache_checked)
+        finally:
+            _CONCURRENT_SEM.release()
+    if not _EXEC_LOCK.acquire(timeout=_EXEC_WAIT_S):
+        return {"ok": False, "busy": True, "error": "daemon 正忙（客户端应回退冷路径）"}
+    try:
+        return _run_request(req, ckey=ckey, _cache_checked=_cache_checked)
+    finally:
+        _EXEC_LOCK.release()
 def _apply_env_overrides(overrides) -> dict:
     """应用请求级环境变量。超过 32KB 整包拒绝，一项都不写。"""
     if not isinstance(overrides, dict):
@@ -237,7 +336,6 @@ def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "
         import hashlib
         stdin_sig = hashlib.sha1(stdin_text.encode("utf-8", "replace")).hexdigest()
     return (script, tuple(args), env_sig, stamp, stdin_sig)
-_UNSET = object()
 def _replayed(hit: dict, t_req: float) -> dict:
     """响应缓存回放：耗时与缓存标记写成本次调用的，不回放首次请求的数字。
 
@@ -410,15 +508,34 @@ class _Server:
                 if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S:
                     self.last_activity = time.monotonic()
                     return _replayed(hit[1], time.perf_counter())
+        cmod = _resolve_concurrent_module(script, req)
+        if cmod is not None:
+            if not _CONCURRENT_SEM.acquire(timeout=_EXEC_WAIT_S):
+                return {"ok": False, "busy": True, "error": "daemon 并发槽已满（客户端应回退冷路径）"}
+            try:
+                if self.stop_evt.is_set(): return {"ok": False, "error": "daemon 退役中（客户端应回退冷路径）"}
+                if _peer_closed(conn): return {"ok": False, "error": "客户端已断开，跳过执行"}
+                with self.active_lock:
+                    self.last_activity = time.monotonic(); self.in_run += 1
+                try:
+                    resp = _run_concurrent(cmod, req, ckey=ckey, _cache_checked=(ckey is not _UNSET))
+                finally:
+                    with self.active_lock:
+                        self.in_run -= 1; self.last_activity = time.monotonic()
+                return resp
+            finally:
+                _CONCURRENT_SEM.release()
         if not _EXEC_LOCK.acquire(timeout=_EXEC_WAIT_S): return {"ok": False, "busy": True, "error": "daemon 正忙（客户端应回退冷路径）"}
         try:
             if self.stop_evt.is_set(): return {"ok": False, "error": "daemon 退役中（客户端应回退冷路径）"}
             if _peer_closed(conn): return {"ok": False, "error": "客户端已断开，跳过执行"}
-            self.last_activity = time.monotonic(); self.in_run += 1
+            with self.active_lock:
+                self.last_activity = time.monotonic(); self.in_run += 1
             try:
                 resp = _run_request(req, ckey=ckey, _cache_checked=(ckey is not _UNSET))
             finally:
-                self.in_run -= 1
+                with self.active_lock:
+                    self.in_run -= 1
             self.last_activity = time.monotonic(); return resp
         finally:
             _EXEC_LOCK.release()

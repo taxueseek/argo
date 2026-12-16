@@ -10,7 +10,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import seek as s  # noqa: E402
 import seek_rank as r  # noqa: E402
-_OPTIONAL_THIRDPARTY = {"pypinyin"}
+_OPTIONAL_THIRDPARTY = {"pypinyin", "argo_rank"}
 DOMAIN_ALIASES = (
     ("天气", ("weather",)),
     ("音乐", ("music",)),
