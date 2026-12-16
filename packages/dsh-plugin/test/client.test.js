@@ -7,12 +7,13 @@ import { ARGO_ENV_SPECS, resolveArgoEnv } from '../dsh/specs.js'
 import { DEFAULTS } from '../dsh/runner.js'
 
 /** 在最小沙箱里执行 lazy-CJS bundle，返回 ModuleLoader 收到的定义。 */
-function loadBundle() {
+function loadBundle({ window: extraWindow, ...globals } = {}) {
   let definition
   const sandbox = {
-    window: { __ModuleLoader__: { load: (value) => { definition = value } } },
+    window: { __ModuleLoader__: { load: (value) => { definition = value } }, ...extraWindow },
     URL,
     console,
+    ...globals,
   }
   sandbox.globalThis = sandbox
   vm.runInNewContext(readFileSync(new URL('../dsh/client.js', import.meta.url), 'utf8'), sandbox)
@@ -121,6 +122,77 @@ test('client bundle: registers both settings seats for the wide-research namespa
   assert.equal(actionSeat.options.id, 'argo-dsh-github')
   assert.equal(typeof actionSeat.component, 'function')
 })
+
+for (const delayed of [false, true]) {
+  test(`lazy entries respect both switches with ${delayed ? 'late' : 'ready'} configForms`, () => {
+    const slots = new Map(), listeners = new Map(), subscribers = new Set()
+    let value = { selectionPill: false, sidebarEntry: false }
+    const form = {
+      getSnapshot: () => ({ status: 'ready', value }),
+      subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn) },
+    }
+    const forms = { get: name => name === 'wide-research' ? form : undefined, whileServed: (_ns, register) => register(new Set(['wide-research'])) }
+    let available = !delayed, onForms
+    const definition = loadBundle({
+      window: {
+        innerWidth: 800,
+        getSelection: () => ({
+          toString: () => 'Argo', rangeCount: 1,
+          getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 60, left: 20, width: 40, height: 16 }) }),
+        }),
+      },
+      document: {
+        addEventListener: (name, fn) => listeners.set(name, fn),
+        removeEventListener: name => listeners.delete(name),
+      },
+      setTimeout: fn => fn(), Element: class {},
+    })
+    const { react, reset } = statefulReact()
+    const cleanups = []
+    const originalUseEffect = react.useEffect
+    react.useEffect = fn => cleanups.push(fn())
+    const mod = definition.factory(() => react)
+    const ctx = {
+      // Cordis 只允许注入的作用域直接访问服务属性，外层 ctx 读 configForms 必须抛错。
+      get configForms() { throw new Error('cannot get property "configForms" without inject') },
+      get: name => name === 'configForms' && available ? forms : undefined,
+      inject(names, fn) {
+        if (names.length === 1 && names[0] === 'configForms') {
+          onForms = () => cleanups.push(fn({ configForms: forms, effect: cb => cleanups.push(cb()) }))
+          if (available) onForms()
+          return
+        }
+        // mountSettings 的三服务注入：scope 含已注入属性
+        fn({ configForms: forms, remote: {}, effect: cb => cleanups.push(cb()) })
+      },
+      slots: {
+        inject: (_, fn) => fn(),
+        register({ name }, component) { slots.set(name, component); return () => slots.delete(name) },
+      },
+      effect: fn => cleanups.push(fn()),
+    }
+    // effect 回调需返回 cleanup；syncSidebar 自身是无参函数
+    try { mod.apply(ctx) } finally { react.useEffect = originalUseEffect }
+    if (delayed) {
+      assert.ok(slots.has('sidebar.panellist'), '延迟场景未提供 configForms 前应回退默认开启侧栏')
+      available = true
+      onForms()
+    }
+    assert.ok(slots.has('main'))
+    const pill = slots.get('shell.overlay')
+    pill()
+    react.useEffect = () => {}
+    for (const [selectionPill, sidebarEntry] of [[false, false], [true, false], [false, true], [true, true], [false, false]]) {
+      value = { selectionPill, sidebarEntry }
+      for (const fn of subscribers) fn()
+      assert.equal(slots.has('sidebar.panellist'), sidebarEntry, `sidebarEntry=${sidebarEntry} 应控制侧栏`)
+      listeners.get('mouseup')()
+      reset()
+      assert.equal(Boolean(pill()), selectionPill, `selectionPill=${selectionPill} 应控制划词浮层`)
+    }
+    for (const off of cleanups.reverse()) off?.()
+  })
+}
 
 test('client TOOLS mirror native-tools.mjs (drift gate)', () => {
   // 面板工具表是 native-tools.mjs（mcp_tools.py 生成产物）的手工镜像：argo

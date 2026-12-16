@@ -820,7 +820,8 @@ window.__ModuleLoader__.load({
     }
     function apply(ctx) {
       const readLocale = () => {
-        try { return ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined); } catch { return undefined; }
+        // 外层只注入 slots，Cordis 会拒绝直接读取未注入的 locale 属性；与 readConfigForm 同口径优先 get。
+        try { return typeof ctx.get === 'function' ? ctx.get('locale') : ctx.locale; } catch { return undefined; }
       };
       const isEn = () => {
         const loc = readLocale();
@@ -830,7 +831,8 @@ window.__ModuleLoader__.load({
       const label = () => (isEn() ? 'Argo Search' : 'Argo 搜索');
       const readConfigForm = (target) => {
         try {
-          const svc = target?.configForms ?? (typeof target?.get === 'function' ? target.get('configForms') : undefined);
+          // 外层只注入 slots，Cordis 会拒绝直接读取未注入的 configForms 属性；优先 get 动态读取，scope 已注入时 get 不可用才读属性。
+          const svc = typeof target?.get === 'function' ? target.get('configForms') : target?.configForms;
           return svc?.get?.(NS);
         } catch { return undefined; }
       };
