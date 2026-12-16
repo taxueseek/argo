@@ -158,6 +158,10 @@ _FRESH_DOMAINS = frozenset({
     "news", "realtime", "trending", "hot", "breaking", "current_events",
     "sports", "sports_search", "hotspot", "hot_trending",
     "intl_news_flash", "financial_news", "cn_ai_news", "news_current",
+    # 配置中的实际新闻/实时域（旧别名保留兼容）
+    "news_realtime", "world_news", "global_event", "jin10_flash",
+    "ths_hot_search", "cls_telegraph_search", "em_news_search",
+    "zhihu_hot_list", "local_news",
 })
 _TECH_DOMAINS = frozenset({
     "tech_deep", "chinese_tech_deep", "cn_tech_community",
@@ -165,6 +169,11 @@ _TECH_DOMAINS = frozenset({
     "programming", "docs", "english_tech", "academic", "academic_paper",
     "package_search", "security_search", "dataset_search", "skill_search",
     "compare", "plugin",
+    # 配置中的实际技术/文档/学术域 + 研究选题键
+    "stackoverflow_search", "hackernews_search", "v2ex_search",
+    "web_docs", "ml_models", "ai_model", "rfc_search",
+    "package_intel", "lifecycle_search", "dsh_plugin_search",
+    "scholar_search", "local_academic", "ai", "tool",
 })
 _FACT_DOMAINS = frozenset({
     "finance", "finance_data", "macro", "macro_data",
@@ -172,6 +181,12 @@ _FACT_DOMAINS = frozenset({
     "fact_check", "claim_check", "verify",
     "company", "company_info", "org_entity", "industry",
     "regulation", "policy",
+    # 配置中的实际金融/法律/公司/核验域 + 研究选题键
+    "fund_query", "sec_filings", "hk_filings", "futures_market",
+    "us_fundamentals", "us_stock", "fx_query", "crypto_search",
+    "trade_stats", "us_legal", "law_text", "wenshu_query",
+    "japan_law", "kor_law", "standards", "outbreak_health",
+    "company_search", "investment",
 })
 
 # High-precision intent cues that prevent generic freshness words (e.g. "最新")

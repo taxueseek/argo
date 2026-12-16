@@ -106,11 +106,23 @@ def _route_cache_prune(entries: dict[str, Any]) -> dict[str, Any]:
     if len(fresh) > _ROUTE_CACHE_MAX_ENTRIES:
         newest = sorted(fresh.items(), key=lambda kv: float(kv[1].get("ts") or 0), reverse=True)
         fresh = dict(newest[:_ROUTE_CACHE_MAX_ENTRIES])
+    if not fresh:
+        return fresh
     try:
         import json
-        while fresh and len(json.dumps({"entries": fresh}, ensure_ascii=False).encode("utf-8")) > _ROUTE_CACHE_MAX_BYTES:
-            oldest = min(fresh, key=lambda k: float(fresh[k].get("ts") or 0))
-            fresh.pop(oldest, None)
+        blob = json.dumps({"entries": fresh}, ensure_ascii=False).encode("utf-8")
+        ordered_oldest = sorted(fresh, key=lambda k: float(fresh[k].get("ts") or 0))
+        while blob and len(blob) > _ROUTE_CACHE_MAX_BYTES:
+            excess = len(blob) - _ROUTE_CACHE_MAX_BYTES
+            avg = len(blob) / max(len(fresh), 1)
+            # 按平均条目体积一次裁掉足够多的最旧条目，避免每条序列化一次全表
+            drop_n = max(1, min(len(fresh), int(excess // max(avg, 1.0)) + 1))
+            for k in ordered_oldest[:drop_n]:
+                fresh.pop(k, None)
+            ordered_oldest = ordered_oldest[drop_n:]
+            if not fresh:
+                break
+            blob = json.dumps({"entries": fresh}, ensure_ascii=False).encode("utf-8")
     except (TypeError, ValueError):
         pass
     return fresh

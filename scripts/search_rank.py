@@ -217,11 +217,12 @@ def rerank_results(query: str, results: list[dict[str, Any]], top_n: int = 10, t
         except Exception:
             allowed = True
         if not allowed: return results, engine_states.RERANK_SKIPPED_CIRCUIT_OPEN
+    head = results[:50]
     documents = []
-    for r in results: doc_text = f"{r.get('title', '')} {r.get('snippet', '')}".strip(); documents.append(doc_text or "empty")
+    for r in head: doc_text = f"{r.get('title', '')} {r.get('snippet', '')}".strip(); documents.append(doc_text or "empty")
     import urllib.request
     from net_proxy import open_url  # 出口调度唯一入口（issue #13 同类修复）
-    payload = json.dumps({"model": "gte-rerank", "query": query, "documents": documents[:50], "top_n": min(top_n, len(documents)), "return_documents": False}).encode("utf-8")
+    payload = json.dumps({"model": "gte-rerank", "query": query, "documents": documents, "top_n": min(top_n, len(documents)), "return_documents": False}).encode("utf-8")
     req = urllib.request.Request("https://api.bocha.cn/v1/rerank", data=payload, headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
     try:
         with open_url(req, timeout=timeout) as resp:
@@ -234,12 +235,14 @@ def rerank_results(query: str, results: list[dict[str, Any]], top_n: int = 10, t
             rerank_results_list = data.get("data", {}).get("results", [])
             if not rerank_results_list: return results, engine_states.RERANK_FALLBACK
             scored = []
+            seen_idx: set[int] = set()
             for rr in rerank_results_list:
                 idx = rr.get("index", -1); score = rr.get("relevance_score", 0)
-                if 0 <= idx < len(results): item = dict(results[idx]); orig_score = item.get("score", 0) or 0; item["score"] = round(score * 0.7 + orig_score * 0.3, 4); item["_semantic_score"] = round(float(score), 6); scored.append(item)
+                if 0 <= idx < len(head): item = dict(head[idx]); orig_score = item.get("score", 0) or 0; item["score"] = round(score * 0.7 + orig_score * 0.3, 4); item["_semantic_score"] = round(float(score), 6); scored.append(item); seen_idx.add(idx)
             if scored:
                 scored.sort(key=lambda x: x.get("score", 0), reverse=True)
-                return scored[:top_n], engine_states.RERANK_OK
+                tail = [r for i, r in enumerate(head) if i not in seen_idx] + list(results[50:])
+                return (scored + tail)[:top_n], engine_states.RERANK_OK
     except urllib.error.HTTPError as e:
         cat = "rate_limited" if e.code == 429 else "auth"; _note_rerank_failure(breaker, cat, f"HTTP {e.code}"); return results, engine_states.RERANK_FALLBACK
     except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:

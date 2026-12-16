@@ -18,7 +18,6 @@ DB_DIR = _state_dir()  # 兼容旧引用
 DB_PATH = DB_DIR / "adaptive.db"
 WINDOW_DAYS = 7
 STALE_AFTER_SECONDS = 24 * 3600
-COST_FACTORS = {"free": 1.0, "low": 0.85, "paid": 0.6}
 import _argo_rank_bridge  # noqa: F401
 from argo_rank.select.contribution import (  # noqa: E402,F401
     QUALITY_FACTOR_MAX,

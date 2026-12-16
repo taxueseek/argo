@@ -317,9 +317,14 @@ def five_dim_greedy_rerank(
             pool = kept
 
     ranked: list[dict[str, Any]] = []
-    selected_toks: list[tuple[frozenset[str], str]] = []
     selected_clusters: set[int] = set()
     target_n = top_n if top_n > 0 else len(pool)
+    # Incremental max-similarity cache: each remaining candidate keeps its strongest
+    # jaccard overlap with the selected set, updated once per selection (O(n^2) total
+    # instead of re-scoring against every selected item on every round).
+    for e in pool:
+        e["_max_sim"] = 0.0
+        e["_sim_ref"] = None
 
     while pool and len(ranked) < target_n:
         best_idx = 0
@@ -328,37 +333,24 @@ def five_dim_greedy_rerank(
         best_sim_ref: str | None = None
         best_synd_repeat = False
 
-        if not selected_toks:
-            for i, e in enumerate(pool):
-                score = e["_ub"]
-                if score > best_score:
-                    best_idx, best_score, best_novelty = i, score, 1.0
-        else:
-            for i, e in enumerate(pool):
-                if e["_ub"] <= best_score:
-                    continue
-                toks = e["toks"]
-                max_sim = 0.0
-                sim_ref: str | None = None
-                if toks:
-                    for s_toks, s_label in selected_toks:
-                        sim = _jaccard(toks, s_toks)
-                        if sim > max_sim:
-                            max_sim = sim
-                            sim_ref = s_label
-                cid = e["cluster_id"]
-                synd_repeat = cid is not None and cid in selected_clusters
-                if synd_repeat and max_sim < _SYNDICATION_MIN_SIM:
-                    max_sim = _SYNDICATION_MIN_SIM
-                novelty = 1.0 - max_sim
-                repeat_factor = _SYNDICATION_REPEAT_FACTOR if synd_repeat else 1.0
-                score = e["_static4"] * repeat_factor + w_nov * novelty + eff_prior_w * e["prior"]
-                if score > best_score:
-                    best_idx = i
-                    best_score = score
-                    best_novelty = novelty
-                    best_sim_ref = sim_ref
-                    best_synd_repeat = synd_repeat
+        for i, e in enumerate(pool):
+            if e["_ub"] <= best_score:
+                continue
+            max_sim = e["_max_sim"]
+            sim_ref = e["_sim_ref"]
+            cid = e["cluster_id"]
+            synd_repeat = cid is not None and cid in selected_clusters
+            if synd_repeat and max_sim < _SYNDICATION_MIN_SIM:
+                max_sim = _SYNDICATION_MIN_SIM
+            novelty = 1.0 - max_sim
+            repeat_factor = _SYNDICATION_REPEAT_FACTOR if synd_repeat else 1.0
+            score = e["_static4"] * repeat_factor + w_nov * novelty + eff_prior_w * e["prior"]
+            if score > best_score:
+                best_idx = i
+                best_score = score
+                best_novelty = novelty
+                best_sim_ref = sim_ref
+                best_synd_repeat = synd_repeat
 
         chosen = pool.pop(best_idx)
         out_item = dict(chosen["r"])
@@ -396,7 +388,16 @@ def five_dim_greedy_rerank(
                 explain_obj["lexical_relevance"] = round(chosen["lexical_relevance"], 4)
                 explain_obj["semantic_calibrated"] = round(chosen["semantic"], 4)
             out_item["rank_explain"] = explain_obj
-        selected_toks.append((chosen["toks"], chosen["label"]))
+        chosen_toks = chosen["toks"]
+        if chosen_toks:
+            chosen_label = chosen["label"]
+            for e in pool:
+                toks = e["toks"]
+                if toks:
+                    sim = _jaccard(toks, chosen_toks)
+                    if sim > e["_max_sim"]:
+                        e["_max_sim"] = sim
+                        e["_sim_ref"] = chosen_label
         if chosen["cluster_id"] is not None:
             selected_clusters.add(chosen["cluster_id"])
             if syndication_clusters_out is not None:

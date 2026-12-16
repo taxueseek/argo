@@ -119,14 +119,42 @@ def quota_state(manager: Any = None) -> tuple[set[str], set[str]]:
     session = _ACTIVE_SESSION.get()
     if session is not None and session.quota_loaded:
         return session.exhausted, session.hard_down
-    exhausted, hard_down = _quota_state(manager)
+    if manager is None and session is not None and session.quota_manager is not None:
+        manager = session.quota_manager
+    try:
+        if manager is None:
+            from quota import get_quota_manager
+            manager = get_quota_manager()
+    except Exception:
+        _note_failed_read("quota")
+        manager = None
+    exhausted: set[str] = set()
+    hard: set[str] = set()
+    if manager is not None:
+        marks = getattr(manager, "remote_exhausted_marks", None)
+        if callable(marks):
+            try:
+                exhausted = set((marks() or {}).keys())
+            except Exception:
+                _note_failed_read("quota")
+        bulk = getattr(manager, "hard_down_engines", None)
+        if callable(bulk):
+            try:
+                hard = set(bulk() or ())
+            except Exception:
+                _note_failed_read("hard_down")
+        elif hasattr(manager, "is_hard_down"):
+            try:
+                hard = {e for e in (_specs_for_session(None) or {}) if manager.is_hard_down(e)}
+            except Exception:
+                _note_failed_read("hard_down")
     if session is not None:
         session.exhausted = exhausted
-        session.hard_down = hard_down
+        session.hard_down = hard
         session.quota_loaded = True
         if manager is not None:
             session.quota_manager = manager
-    return exhausted, hard_down
+    return exhausted, hard
 
 
 def quota_available(engine: str, mode: str, manager: Any = None) -> bool:
@@ -141,7 +169,7 @@ def quota_available(engine: str, mode: str, manager: Any = None) -> bool:
         if manager is None:
             from quota import get_quota_manager
             manager = get_quota_manager()
-        ok = bool(manager.is_available(engine, mode=mode))
+        ok = bool(manager.is_available(engine, mode=mode)) if hasattr(manager, "is_available") else True
     except Exception:
         _note_failed_read("quota")
         ok = True
@@ -155,19 +183,6 @@ GATE_LANG_MISMATCH = "lang_mismatch"
 GATE_EXPLICIT_ONLY = "explicit_only"
 GATE_PAID_BLOCKED = "paid_blocked"
 GATE_DEAD = "dead"
-GATE_REASONS = frozenset(
-    {
-        engine_states.ENGINE_BLOCK_DISABLED,
-        engine_states.ENGINE_BLOCK_MISSING_ENV,
-        engine_states.ENGINE_BLOCK_MISSING_DEPS,
-        engine_states.ENGINE_BLOCK_QUOTA_EXHAUSTED,
-        engine_states.ENGINE_BLOCK_NOT_ROUTABLE,
-        GATE_LANG_MISMATCH,
-        GATE_EXPLICIT_ONLY,
-        GATE_PAID_BLOCKED,
-        GATE_DEAD,
-    }
-)
 
 _DEFAULT_ROUTER_SHADOW_SAMPLE_RATE = 20
 _ROUTER_MMR_LAMBDA = 0.15
@@ -202,12 +217,8 @@ class SourceView:
     p75_ms: float | None = None
 
 
-@dataclass(frozen=True)
-class SelectionResult:
-    """排序结果与逐源效用（供影子日志与测试使用）。"""
-
-    order: tuple[str, ...]
-    utility: dict[str, float] = field(default_factory=dict)
+# 排序结果与纯算子包共用同一数据结构（order + 逐源效用），不再维护第二份壳类。
+SelectionResult = _AlgebraSelectionResult
 
 
 def router_mode() -> str:
@@ -344,32 +355,6 @@ def _breaker_status(engine: str) -> tuple[bool, str]:
     return result
 
 
-def _quota_state(manager: Any = None) -> tuple[set[str], set[str]]:
-    """返回 (远程耗尽集合, 硬降级集合)，一次读取供整批视图复用。"""
-    try:
-        if manager is None:
-            from quota import get_quota_manager
-
-            manager = get_quota_manager()
-        exhausted: set[str] = set()
-        try:
-            exhausted = set((manager.remote_exhausted_marks() or {}).keys())
-        except Exception:
-            _note_failed_read("quota")
-            exhausted = set()
-        hard: set[str] = set()
-        bulk = getattr(manager, "hard_down_engines", None)
-        try:
-            hard = set(bulk() or ()) if callable(bulk) else set()
-        except Exception:
-            _note_failed_read("hard_down")
-            hard = set()
-        return exhausted, hard
-    except Exception:
-        _note_failed_read("quota")
-        return set(), set()
-
-
 def _family(engine: str, spec: dict[str, Any]) -> str:
     session = _ACTIVE_SESSION.get()
     if session is not None and engine in session.families:
@@ -470,65 +455,6 @@ def build_views(
     return views
 
 
-def _session_quota(manager: Any) -> tuple[set[str], set[str]]:
-    """按会话缓存 (远程耗尽, 硬降级)；兼容只实现部分方法的测试替身。"""
-    session = _ACTIVE_SESSION.get()
-    if session is not None and session.quota_loaded:
-        return session.exhausted, session.hard_down
-    if manager is None:
-        try:
-            from quota import get_quota_manager
-            manager = get_quota_manager()
-        except Exception:
-            _note_failed_read("quota")
-            return set(), set()
-    exhausted: set[str] = set()
-    marks = getattr(manager, "remote_exhausted_marks", None)
-    if callable(marks):
-        try:
-            exhausted = set((marks() or {}).keys())
-        except Exception:
-            _note_failed_read("quota")
-    hard: set[str] = set()
-    bulk = getattr(manager, "hard_down_engines", None)
-    if callable(bulk):
-        try:
-            hard = set(bulk() or ())
-        except Exception:
-            _note_failed_read("hard_down")
-    elif hasattr(manager, "is_hard_down"):
-        try:
-            hard = {e for e in (_specs_for_session(None) or {}) if manager.is_hard_down(e)}
-        except Exception:
-            _note_failed_read("hard_down")
-    if session is not None:
-        session.exhausted = exhausted
-        session.hard_down = hard
-        session.quota_loaded = True
-        session.quota_manager = manager
-    return exhausted, hard
-
-
-def _is_available(engine: str, mode: str, manager: Any) -> bool:
-    session = _ACTIVE_SESSION.get()
-    key = (engine, mode)
-    if session is not None and key in session.available:
-        return session.available[key]
-    if manager is None:
-        try:
-            from quota import get_quota_manager
-            manager = get_quota_manager()
-        except Exception:
-            return True
-    try:
-        ok = bool(manager.is_available(engine, mode=mode)) if hasattr(manager, "is_available") else True
-    except Exception:
-        ok = True
-    if session is not None:
-        session.available[key] = ok
-    return ok
-
-
 def filter_candidates(
     candidates: Iterable[str],
     *,
@@ -551,7 +477,7 @@ def filter_candidates(
     if not names:
         return []
     specs_map = _specs_for_session(specs)
-    exhausted, hard_down = _session_quota(quota_manager)
+    exhausted, hard_down = quota_state(quota_manager)
     if build_view_cache:
         views = build_views(names, specs=specs_map, enabled=enabled, mode=mode, lang=lang, domain=domain, purpose=purpose)
         by_name = {v.engine: v for v in views}
@@ -569,7 +495,7 @@ def filter_candidates(
         if quota_manager is None and view is not None:
             ok = not (view.quota_exhausted or view.hard_down)
         else:
-            ok = _is_available(e, mode, quota_manager)
+            ok = quota_available(e, mode, quota_manager)
         if ok:
             available.append(e)
     if not available:
@@ -613,14 +539,7 @@ def _build_views(
         return []
     enabled_set = set(names) if enabled is None else set(enabled)
     session = _ACTIVE_SESSION.get()
-    if session is not None and session.quota_loaded:
-        exhausted, hard_down = session.exhausted, session.hard_down
-    else:
-        if session is not None and session.quota_manager is not None:
-            exhausted, hard_down = _quota_state(session.quota_manager)
-            session.exhausted, session.hard_down, session.quota_loaded = exhausted, hard_down, True
-        else:
-            exhausted, hard_down = quota_state()
+    exhausted, hard_down = quota_state(session.quota_manager if session is not None else None)
     view_session = _ACTIVE_SESSION.get()
     if view_session is not None and view_session.quarantined is not None:
         quarantined = view_session.quarantined
@@ -769,13 +688,12 @@ def select_order(
     """家族感知 MMR 排序：先放种子，再按效用减同族/同覆盖惩罚（真源 argo_rank.select.algebra）。"""
     lam = _mmr_lambda() if mmr_lambda is None else max(0.0, min(1.0, float(mmr_lambda)))
     bonus = _ucb_bonus() if ucb is None else max(0.0, float(ucb))
-    result: _AlgebraSelectionResult = _algebra_select_order(
+    return _algebra_select_order(
         [_to_algebra_view(view) for view in views],
         seeds=seeds,
         mmr_lambda=lam,
         ucb=bonus,
     )
-    return SelectionResult(order=result.order, utility=dict(result.utility))
 
 
 def final_order(

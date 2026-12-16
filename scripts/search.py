@@ -370,7 +370,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     if search_query != original_query: result["query_original"] = original_query
     try:
         from plan import build_plan, should_attach_plan
-        if should_attach_plan(mode, depth, context, plan_only=False): result["plan"] = build_plan(original_query, mode=mode, depth=depth, max_results=n, engine=engine if not local_first else "local_search", input_kind=kind if kind != "auto" else "auto", context=context)
+        if should_attach_plan(mode, depth, context, plan_only=False): result["plan"] = build_plan(original_query, mode=mode, depth=depth, max_results=n, engine=engine if not local_first else "local_search", input_kind=kind if kind != "auto" else "auto", context=context, decision=decision)
     except (OSError, ValueError, TypeError, KeyError):
         pass
     extra_lim: list[str] = []

@@ -133,7 +133,10 @@ def enabled() -> bool:
     """开关判定：环境变量优先，其次 config.yaml；`auto` 在任一通道有密钥时自动启用。"""
     try:
         from engine_env import env_flag, get_env
-        if get_env("ARGO_SEMANTIC_EVIDENCE").strip(): return env_flag("ARGO_SEMANTIC_EVIDENCE", default=False)
+        raw = get_env("ARGO_SEMANTIC_EVIDENCE").strip()
+        if raw:
+            if raw.lower() == "auto": return _has_any_semantic_key()
+            return env_flag("ARGO_SEMANTIC_EVIDENCE", default=False)
     except Exception:  # pragma: no cover - 环境层不可用时不冒险开启
         return False
     cfg_val = _config().get("enabled", False)

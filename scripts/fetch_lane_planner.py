@@ -243,14 +243,6 @@ def record_lane_outcome(lane: str, success: bool, elapsed_ms: float = 0.0) -> No
         _dirty = True
 
 
-def lane_stats(lane: str) -> dict[str, Any] | None:
-    """暴露车道统计（测试与诊断）；无样本返回 None。"""
-    with _lock:
-        _load_locked()
-        row = _stats.get(lane)
-        return dict(row) if row else None
-
-
 def _lane_p75(row: dict[str, Any]) -> float | None:
     lats = sorted(float(x) for x in (row.get("latencies") or []) if isinstance(x, (int, float)))
     if len(lats) < 2:
@@ -449,9 +441,6 @@ def run_cost_ordered_lanes(
     if fallback_last is not None:
         return fallback_last[0], fallback_last[1]
     return None, None
-
-
-run_ordered_lanes = run_cost_ordered_lanes
 
 
 def attach_cached_schema(url: str, result: dict[str, Any]) -> None:

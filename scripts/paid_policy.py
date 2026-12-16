@@ -6,14 +6,8 @@ __all__ = ["PAID_DOMAIN_HEDGES", "hedge_for", "insert_hedge"]
 PAID_DOMAIN_HEDGES: dict[str, str] = {"english_tech": "deepseek_search", "intl_news_flash": "deepseek_search", "global_event": "deepseek_search"}
 _DEFER_DOMAINS = frozenset({"english_tech", "general_search"})
 _FREE_FALLBACK = "tinyfish"
-def _flag(name: str, default: bool = False) -> bool:
-    try:
-        from engine_env import env_flag
-        return bool(env_flag(name, default=default))
-    except Exception:
-        raw = os.environ.get(name)
-        if raw is None: return default
-        return raw.strip().lower() not in ("", "0", "false", "no", "off")
+_DEFER_FALSE = frozenset({"0", "false", "no", "off", "disable", "disabled"})
+_DEFER_TRUE = frozenset({"1", "true", "yes", "on"})
 def _budget_tight(engine: str = "deepseek_search", threshold: float = 0.25) -> bool:
     """付费源剩余预算比例低于阈值时返回 True（读失败按不紧张处理）。"""
     try:
@@ -32,10 +26,11 @@ def _hedge_position(domain: str) -> int:
         raw = str(get_env("ARGO_PAID_HEDGE_DEFER") or "").strip().lower()
     except Exception:
         raw = str(os.environ.get("ARGO_PAID_HEDGE_DEFER") or "").strip().lower()
-    if raw:
-        return 2 if raw in ("1", "true", "yes", "on") else 1
-    if _flag("ARGO_PAID_HEDGE_DEFER"):
+    if raw in _DEFER_TRUE:
         return 2
+    if raw in _DEFER_FALSE:
+        return 1
+    # 未设置或 auto：DeepSeek 剩余预算 <25% 时自动降位
     return 2 if _budget_tight("deepseek_search") else 1
 def _enabled() -> bool:
     try:

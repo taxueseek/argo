@@ -48,7 +48,7 @@ def classify_input_kind(query: str, explicit: str = "auto") -> str:
     if is_pure_url(query): return "known-url"
     discover = re.search(r"(搜索|检索|引用|讨论|关联|提到|关于该|关于此|related|discuss|mention|site:)", query or "", re.I)
     return "url-seed" if discover else "known-url"
-def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results: int = 5, engine: str = "auto", input_kind: str = "auto", login_approved: bool = False, context: str = "search", timing: Any = None) -> dict[str, Any]:
+def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results: int = 5, engine: str = "auto", input_kind: str = "auto", login_approved: bool = False, context: str = "search", timing: Any = None, decision: dict[str, Any] | None = None) -> dict[str, Any]:
     """离线计划。永不调用搜索后端；永不回调 super_search/research。"""
     kind = classify_input_kind(query, input_kind); urls = extract_urls(query)
     limitations: list[str] = []
@@ -98,9 +98,10 @@ def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results:
             "depth": depth,
         }
     try:
-        from route import route_query_cached
-        _t_route = time.perf_counter() if timing is not None else None; decision = route_query_cached(search_query, engine_override=engine, mode=mode, depth=depth, context=context)
-        if timing is not None and _t_route is not None: timing.add("route", (time.perf_counter() - _t_route) * 1000.0)
+        if decision is None:
+            from route import route_query_cached
+            _t_route = time.perf_counter() if timing is not None else None; decision = route_query_cached(search_query, engine_override=engine, mode=mode, depth=depth, context=context)
+            if timing is not None and _t_route is not None: timing.add("route", (time.perf_counter() - _t_route) * 1000.0)
     except Exception as e:
         return {"schema_version": "1.0", "status": "invalid_request", "authorization": "not_applicable", "input_kind": kind, "query": query, "execution_tier": tier, "requires_confirmation": False, "route": None, "steps": [], "limitations": [f"route_query failed offline: {type(e).__name__}"], "mode": mode, "depth": depth}
     engines = decision.get("engines_combo") or decision.get("engines") or []; primary = decision.get("engine") or (engines[0] if engines else "auto"); domain = decision.get("domain")

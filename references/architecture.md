@@ -73,7 +73,7 @@ test_state_literal_drift.py` 用 AST 扫「已登记状态值又退回裸字面�
 | | 运行时健康 verdict | auth_down→suspect→auto_disabled→flapping→watch→unknown（`health_severity_index`） |
 | | 调用结局 outcome | ok/ok-cached/partial/no-results/timeout/error/auth-failed/quota-exhausted/rate-limited/blocked/skipped-*/cancelled |
 | | 失败归因 category | dependency/auth/rate_limited/quota_exhausted/blocked/upstream/network/unknown |
-| | 重试判据 retry | `is_retryable_outcome`（派生自 outcome） |
+| | 重试判据 retry | `retry_policy.is_retryable_failure`（按失败类别与 `NON_RETRYABLE_OUTCOMES` 派生） |
 | | 抓取降级链 fetch method | http_md→http→tls→jina→wayback→browser→chrome_cdp→…；`is_degraded_fetch_method` |
 | | 展示态 engine_detail | ready/unknown/disabled/env_filtered/missing_key/missing_dep/quota_exhausted/blocked/admitted |
 | 加工层 | 精排 reranker | ok 与 7 个 skipped_*；`RERANK_DEGRADED_STATUSES` = 全集减 ok，漏一个就是静默退化 |

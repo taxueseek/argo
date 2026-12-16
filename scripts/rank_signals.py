@@ -66,7 +66,14 @@ def _env_flag(name: str, default: bool = True) -> bool:
 _BM25_K1 = _DEFAULT_BM25_K1
 _BM25_B = _DEFAULT_BM25_B
 _BM25_DEFAULT_DOMAINS = frozenset({"academic", "medical"})
-_BM25_LONG_QUERY_DOMAINS = frozenset({"tech", "docs", "code", "english_tech", "programming", "finance", "legal"})
+# 旧别名保留兼容；配置里的实际域名为后半段的 *_deep / *_search / *_data 等。
+_BM25_LONG_QUERY_DOMAINS = frozenset({
+    "tech", "docs", "code", "english_tech", "programming", "finance", "legal",
+    "tech_deep", "chinese_tech_deep", "cn_tech_community", "code_search", "local_code",
+    "stackoverflow_search", "web_docs", "rfc_search",
+    "finance_data", "stock_query", "us_stock", "fund_query", "sec_filings",
+    "futures_market", "us_legal", "law_text", "wenshu_query",
+})
 _BM25_LONG_QUERY_MIN_UNITS = 4
 
 
@@ -76,7 +83,7 @@ def stuffing_density_penalty(title: str, snippet: str, units: set[str]) -> float
 
 
 def relevance_bm25_enabled(domain: str | None = None, *, query_units: set[str] | None = None) -> bool:
-    """按域默认 + 环境变量覆盖：显式 =1/=0 优先；未设时 academic/medical 常开，tech/docs 长查询（>=4 单元）自启。"""
+    """按域默认 + 环境变量覆盖：显式 =1/=0 优先；未设时 academic/medical 常开，技术/金融/法律长查询（>=4 单元）自启。"""
     try:
         raw = get_env("ARGO_RELEVANCE_BM25")
     except Exception:

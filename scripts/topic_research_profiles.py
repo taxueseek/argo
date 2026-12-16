@@ -191,9 +191,11 @@ ALIASES: dict[str, str] = {
     "口碑": "social",
 }
 def get_profile(topic: str) -> dict[str, Any] | None:
-    """根据 topic 名称或别名查找 profile。"""
+    """根据 topic 名称或别名查找 profile；返回值自带解析后的 ``key`` 供下游域感知排序复用。"""
     if not topic: return None
-    key = topic.strip().lower(); profile_key = ALIASES.get(topic.strip()) or ALIASES.get(key) or key; return TOPIC_PROFILES.get(profile_key)
+    key = topic.strip().lower(); profile_key = ALIASES.get(topic.strip()) or ALIASES.get(key) or key
+    profile = TOPIC_PROFILES.get(profile_key)
+    return {**profile, "key": profile_key} if profile is not None else None
 def list_profiles() -> list[dict[str, Any]]:
     """列出所有可用 profile。"""
     return [{"key": key, "name": p["name"], "description": p["description"], "engines": p["engines_priority"], "depth": p["depth"], "discipline": p.get("discipline", "general")} for key, p in TOPIC_PROFILES.items()]

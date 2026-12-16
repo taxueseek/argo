@@ -127,7 +127,6 @@ def build_domain_must_keep(domain: dict[str, Any], features: dict[str, Any] | No
         if domain.get("name") == "modal_card":
             for e in domain.get("engines_combo") or []:
                 if e not in must_keep and (e in enabled or pure_combo): must_keep.append(e)
-        elif p and p in enabled and p not in must_keep and not is_dead_fn(p): must_keep.append(p)
         if domain.get("name") == "geo_places" and "local_openstreetmap" in enabled:
             if "local_openstreetmap" not in must_keep: must_keep.append("local_openstreetmap")
     return must_keep

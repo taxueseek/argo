@@ -75,7 +75,6 @@ EXTRA_PASSTHROUGH: tuple[str, ...] = (
     "ARGO_QUOTA_GROK_WEB_LIMIT", "ARGO_QUOTA_GROK_X_LIMIT",
 )
 DEFAULT_QUOTA: dict[str, Any] = {"qps": 2, "limit": None, "period": "second", "cost_per_call": 0.0, "cost_unit": "free", "cost_tier": "free", "priority": 50}
-DEFAULT_COST_FACTOR = {"free": 1.0, "low": 0.7, "api": 0.5, "paid": 0.3}
 _COST_TIER_TO_REGISTRY_COST = {"free": "free", "low": "api", "api": "api", "paid": "api"}
 
 def _load_yaml(path: Path) -> dict:
