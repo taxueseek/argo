@@ -3,7 +3,7 @@
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。
 
-## 命令总览（37 个，唯一事实=bin/argo 分发表）
+## 命令总览（38 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
@@ -40,6 +40,7 @@
 | `argo budget` | 按引擎的月度预算（原生币种；list/set/unset） |
 | `argo quota` | 知乎开放平台当日额度（官方 API，不消耗业务额度） |
 | `argo doctor` | 源健康度审计（基于使用日志给出去留建议；`--days`/`--json`） |
+| `argo capabilities` | 能力台账（引擎五态生命周期与缺失条件；`--json`/`--engine E`/`--state S`） |
 | `argo local-image` | 本地图片检索（Vision 缩图分流 + FTS5 + 矩阵点积；默认关，见「图片检索」节） |
 | `argo seek` | 本机文件与代码三层检索（rg/fd/mdfind/FTS5，见「local-seek」节） |
 | `argo table` | 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB，见「argo table」节） |
@@ -77,6 +78,29 @@ argo doctor --json          # 机器可读（紧凑 JSON，走 cli_io.dumps）
 作粗信号——**不要**只看 `engine_results`，会把主力源误判成低价值。
 
 > SKILL.md 只留核心命令；本页是参数大全与输出字段说明。
+
+## argo capabilities — 能力台账（五态生命周期）
+
+回答「这个源现在到底能不能用、为什么不能自动用」。状态全部从引擎声明、域组合、
+模式种子、平台原生、语言补充、语义画像与本地检索展开规则派生，不新增状态文件：
+
+| 状态 | 含义 |
+|------|------|
+| `auto` | 默认 balanced 预算内可达 |
+| `pattern` | 命中确定性通道时可达（模式种子、平台原生、语言补充、语义画像、本地展开）或仅 deep 全量组合可达 |
+| `explicit` | 仅 `--engine` 显式调用 |
+| `quarantined` | 已启用但未接入任何自动或确定性通道（待接线或退役） |
+| `retired` | 声明停用或运行期依赖缺失（`enabled=false`） |
+
+```bash
+argo capabilities                    # 汇总五态计数与就绪数
+argo capabilities --engine crossref  # 单引擎状态、原因与缺失条件
+argo capabilities --state quarantined --all
+argo capabilities --json             # 机器可读（紧凑 JSON，走 cli_io.dumps）
+```
+
+使用日志驱动的「升为自动 / 降为显式 / 建议停用」仍由 `argo doctor` 负责；
+本命令只做确定性的可达性分类，两者不重复计算。
 
 ## 新源发现 — 协议探测与 HAR 合成（2026-11-21）
 

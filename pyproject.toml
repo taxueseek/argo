@@ -27,10 +27,15 @@ dependencies = [
 # requires-python 到 3.10 会把 macOS 原生 python3.9 与 python:3.9 容器挡在
 # 门外——那正是 install.sh 注释里刻意保留的兼容面。
 [project.optional-dependencies]
+# fast = 默认加速档：TLS 指纹、近重复去重、SERP 解析、macOS 本地图片检索与
+# 畸形页兜底提取。后两件在缺失时仍由主流程降级（numpy 仅 macOS；trafilatura
+# 保持 3.10 下限，3.9 走惰性导入降级）。
 fast = [
     "curl_cffi>=0.7.0",
     "rapidfuzz>=3.0.0",
     "selectolax>=0.3.20",
+    "numpy; sys_platform == 'darwin'",
+    "trafilatura; python_version >= '3.10'",
 ]
 analytics = [
     "duckdb>=1.1.0; python_version >= '3.10'",

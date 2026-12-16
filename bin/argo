@@ -105,7 +105,7 @@ _PY_PROFILE_CHECK = (
     "import sys, json, importlib.util as u\n"
     "if sys.version_info < (%s,): sys.exit(1)\n"
     "import yaml\n"
-    "fast = [m for m in ('curl_cffi', 'rapidfuzz', 'selectolax') if u.find_spec(m) is not None]\n"
+    "fast = [m for m in ('curl_cffi', 'rapidfuzz', 'selectolax', 'trafilatura') if u.find_spec(m) is not None]\n"
     "print(json.dumps({'v': [sys.version_info[0], sys.version_info[1]], 'fast': fast}))\n"
     "sys.exit(0)" % _PY_MIN_VER
 )
@@ -364,7 +364,7 @@ def _managed_uv_venv_python() -> str:
 def _self_profile_score() -> int:
     """进程内计算当前解释器的性能分（零子进程）。"""
     import importlib.util as _util
-    fast = [m for m in ("curl_cffi", "rapidfuzz", "selectolax") if _util.find_spec(m) is not None]
+    fast = [m for m in ("curl_cffi", "rapidfuzz", "selectolax", "trafilatura") if _util.find_spec(m) is not None]
     bonus = 10 if os.path.realpath(sys.executable) in (
         os.path.realpath(_venv_python()) if _venv_python() else "",
         os.path.realpath(_managed_uv_venv_python()) if _managed_uv_venv_python() else "",
@@ -465,7 +465,7 @@ def _resolve_python():
 _RUNTIME_PROBE = (
     "import sys, json, importlib.util as u\n"
     "print(json.dumps({'v': [sys.version_info[0], sys.version_info[1]],"
-    " 'fast': [m for m in ('curl_cffi', 'rapidfuzz', 'selectolax') if u.find_spec(m) is not None],"
+    " 'fast': [m for m in ('curl_cffi', 'rapidfuzz', 'selectolax', 'trafilatura') if u.find_spec(m) is not None],"
     " 'numpy': u.find_spec('numpy') is not None,"
     " 'yaml': u.find_spec('yaml') is not None}))\n"
 )
@@ -483,7 +483,7 @@ def _runtime_report() -> dict:
         import importlib.util as _util
         info = {
             "v": [sys.version_info[0], sys.version_info[1]],
-            "fast": [m for m in ("curl_cffi", "rapidfuzz", "selectolax") if _util.find_spec(m) is not None],
+            "fast": [m for m in ("curl_cffi", "rapidfuzz", "selectolax", "trafilatura") if _util.find_spec(m) is not None],
             "numpy": _util.find_spec("numpy") is not None,
             "yaml": _util.find_spec("yaml") is not None,
         }
@@ -943,6 +943,7 @@ Usage:
   argo budget  {{list|set|unset}}        按引擎的月度预算（原生币种；默认 DeepSeek ¥5/月）
   argo quota   [--json] [--refresh]    知乎开放平台当日额度（官方 API，不消耗业务额度）
   argo doctor [--days N] [--json]      源健康度审计（基于使用日志给出去留建议）
+  argo capabilities [--json] [--engine E] [--state S]  能力台账（引擎五态生命周期与缺失条件）
   argo engine {{list|status|revive|add}}  引擎注册与状态运维（新源准入 / 复活被停用的源）
   argo settings [子命令]               本地设置页 + 配置写回（页面/list 看透视；--edit/--apply）
   argo ui                               唤起 argo settings（issue #44 承诺的同义别名）
@@ -1099,6 +1100,8 @@ def main():
         # doctor：源健康度审计（基于真实使用日志给出去留建议）。
         # 300 个源只进不出会累积维护债，这条命令让「该留谁」有数据可依。
         "doctor":    ("source_audit.py", []),
+        # capabilities：能力台账（引擎五态生命周期、缺失条件；路由事实派生，无新状态文件）
+        "capabilities": ("capability_ledger.py", []),
         # seek：本机文件与代码三层检索（rg/fd/mdfind/FTS5 统一入口）
         "seek":      ("../sub-skills/local-seek/scripts/seek.py", []),
         # table：本地结构化报表、日志与 SQLite 只读分析（可选 DuckDB 惰性导入）

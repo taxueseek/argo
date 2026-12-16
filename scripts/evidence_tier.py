@@ -7,6 +7,7 @@ from argo_rank.verify.evidence_tier import (
     TIER_WEIGHTS,
     EvidenceAssessment,
     EvidenceTier,
+    _extract_host,
     assess_evidence_tier,
 )
 

@@ -178,7 +178,79 @@ _PATTERN_SEED_RULES: tuple[dict[str, Any], ...] = (
         "match": re.compile(r"(?i)(?:知乎).{0,20}(?:知识库|专栏|收藏|我的)"),
         "domains": frozenset({"zhihu_content"}),
     },
+    # 零基接线：此前落预算窗外的 13 个源，改为命中明确形态时作为模式种子进入。
+    # 不匹配窄形态时不打扰默认预算；requires 依赖（如 xhs CLI）缺失时不注入。
+    {
+        "engine": "crossref",
+        "match": re.compile(r"(?i)crossref|(?:10\.\d{4,9}/\S+.{0,40}(?:元数据|metadata|文献信息|引用信息|citation))"),
+    },
+    {
+        "engine": "dblp",
+        "match": re.compile(r"(?i)\bdblp\b"),
+        "requires": re.compile(r"(?i)(?:论文|文献|paper|bibliography|conference|会议|期刊)"),
+    },
+    {
+        "engine": "europepmc",
+        "match": re.compile(r"(?i)(?:europe\s*pmc|\bpubmed\b|\bpmc\b|生物医学|临床(?:试验|研究)|clinical\s+trial|medrxiv|biorxiv)"),
+    },
+    {
+        "engine": "cn_ai_news",
+        "match": re.compile(r"(?i)(?:(?:人工智能|大模型|AI).{0,24}(?:新闻|快讯|动态|资讯|融资)|(?:新闻|快讯|动态|资讯).{0,12}(?:人工智能|大模型|AI))"),
+    },
+    {
+        "engine": "docker_hub",
+        "match": re.compile(r"(?i)(?:docker\s*hub|docker\s*镜像|docker\s*image|docker\s*pull|容器镜像)"),
+    },
+    {
+        "engine": "zhihu_hot_app",
+        "match": re.compile(r"(?i)(?:知乎热榜|知乎热搜)"),
+    },
+    {
+        "engine": "parallel",
+        "match": re.compile(r"(?i)(?:parallel\.ai|parallel\s*(?:搜索|搜索api|search|api))"),
+    },
+    {
+        "engine": "you",
+        "match": re.compile(r"(?i)(?:you\.com|you\s*搜索|you\s*search|\bydc\b)"),
+    },
+    {
+        "engine": "weibo",
+        "match": re.compile(r"(?i)(?:微博|weibo)"),
+        "domains": frozenset({"social"}),
+    },
+    {
+        "engine": "xiaohongshu",
+        "match": re.compile(r"(?i)(?:小红书|xiaohongshu|\bxhs\b)"),
+        "domains": frozenset({"social"}),
+    },
+    {
+        "engine": "nasa_images",
+        "match": re.compile(r"(?i)(?:nasa.{0,20}(?:图片|图像|照片|image|photo)|nasa_images)"),
+    },
+    {
+        "engine": "vam",
+        "match": re.compile(r"(?i)(?:v\s*&\s*a\b|维多利亚(?:与)?阿尔伯特|vam\s*(?:藏品|博物馆))"),
+    },
+    {
+        "engine": "wallhaven",
+        "match": re.compile(r"(?i)(?:wallhaven|壁纸|wallpaper)"),
+    },
 )
+
+
+def _required_bins_ready(spec: dict[str, Any]) -> bool:
+    """模式种子也要过「必需二进制就绪」：缺 xhs 等 CLI 时不得把死源塞进组合。"""
+    reqs = spec.get("requires")
+    if not isinstance(reqs, list) or not reqs:
+        return True
+    import shutil
+    for req in reqs:
+        if not isinstance(req, dict) or req.get("optional"):
+            continue
+        bin_name = req.get("bin")
+        if isinstance(bin_name, str) and bin_name and shutil.which(bin_name) is None:
+            return False
+    return True
 
 
 def pattern_seeds_enabled() -> bool:
@@ -223,6 +295,8 @@ def pattern_seed_engines(
             continue
         spec = specs_map.get(engine)
         if not isinstance(spec, dict) or not spec.get("enabled", True):
+            continue
+        if not _required_bins_ready(spec):
             continue
         if not rule["match"].search(query):
             continue

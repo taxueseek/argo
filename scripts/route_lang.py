@@ -180,7 +180,7 @@ _LANG_EXCLUSIVE_ENGINES: frozenset[str] = frozenset({
     "cnii",      # 日本学术总库（ja）：中文/英文查询拿不到任何可用结果
 })
 _LANG_PREFERRED_ENGINES: dict[str, list[str]] = {"ja": ["local_bing"], "ko": ["local_bing"]}
-_LANG_AUX_ENGINES: dict[str, list[str]] = {"ja": ["hatena_bookmark"]}
+_LANG_AUX_ENGINES: dict[str, list[str]] = {"ja": ["hatena_bookmark", "qiita"]}
 def _lang_must_keep(features: dict | None, enabled: set[str], combo: list[str] | None = None, query: str = "") -> list[str]:
     if not features or not enabled: return []
     lang = _family_lang(features, query)

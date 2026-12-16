@@ -22,10 +22,10 @@ const PY_PROBE_CODE =
   '    import yaml\n' +
   'except Exception:\n' +
   '    raise SystemExit(4)\n' +
-  'fast = [m for m in ("curl_cffi", "rapidfuzz", "selectolax") if u.find_spec(m) is not None]\n' +
+  'fast = [m for m in ("curl_cffi", "rapidfuzz", "selectolax", "trafilatura") if u.find_spec(m) is not None]\n' +
   'print(json.dumps({"v": [sys.version_info[0], sys.version_info[1]], "fast": fast, "exe": sys.executable}))\n';
 const UV_PREFIX_ARGS = ['run', '--no-project', '--with', 'pyyaml>=6.0', '--python', '>=3.9', 'python'];
-const UV_FAST_PREFIX_ARGS = ['run', '--no-project', '--with', 'pyyaml>=6.0', '--with', 'curl_cffi>=0.7.0', '--with', 'rapidfuzz>=3.0.0', '--with', 'selectolax>=0.3.20', '--python', '>=3.11', 'python',];
+const UV_FAST_PREFIX_ARGS = ['run', '--no-project', '--with', 'pyyaml>=6.0', '--with', 'curl_cffi>=0.7.0', '--with', 'rapidfuzz>=3.0.0', '--with', 'selectolax>=0.3.20', '--with', 'numpy; sys_platform == "darwin"', '--with', 'trafilatura; python_version >= "3.10"', '--python', '>=3.11', 'python',];
 function getPackageVersion(repoRoot = REPO_ROOT, readFileSync = fs.readFileSync) {
   try {
     const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')); return pkg.version || 'unknown';
@@ -240,7 +240,7 @@ function ensureManagedUvVenv(uvCmd, options = {}) {
   if (profile !== 'core') {
     let lastCoreOkVer = null;
     for (const pySpec of pyChain) {
-      if (!tryCreateVenv(pySpec)) continue; lastCoreOkVer = pySpec; const fastInstall = runSync(uvCmd, ['pip', 'install', '--python', venvPy, '--quiet', 'curl_cffi>=0.7.0', 'rapidfuzz>=3.0.0', 'selectolax>=0.3.20'], fastTimeout,);
+      if (!tryCreateVenv(pySpec)) continue; lastCoreOkVer = pySpec; const fastInstall = runSync(uvCmd, ['pip', 'install', '--python', venvPy, '--quiet', 'curl_cffi>=0.7.0', 'rapidfuzz>=3.0.0', 'selectolax>=0.3.20', 'numpy; sys_platform == "darwin"', 'trafilatura; python_version >= "3.10"'], fastTimeout,);
       if (fastInstall && fastInstall.status === 0) {
         return { command: venvPy, pyVersion: pySpec, tier: 'fast', created: true };
       }
@@ -301,7 +301,7 @@ function upgradeToManagedIfBetter(runtime, options = {}) {
       source: 'uv-venv',
       pyVersion: managed.pyVersion || null,
       tier: managed.tier,
-      fastPackages: managed.tier === 'fast' ? ['curl_cffi', 'rapidfuzz', 'selectolax'] : [],
+      fastPackages: managed.tier === 'fast' ? ['curl_cffi', 'rapidfuzz', 'selectolax', 'trafilatura'] : [],
       score: managed.tier === 'fast' ? 95 : 25,
       cacheHit: false,
     };
@@ -412,7 +412,7 @@ function resolveRuntime(options = {}) {
       source: uvFound.source,
       pyVersion: null,
       tier: wantFast ? 'fast' : 'core',
-      fastPackages: wantFast ? ['curl_cffi', 'rapidfuzz', 'selectolax'] : [],
+      fastPackages: wantFast ? ['curl_cffi', 'rapidfuzz', 'selectolax', 'trafilatura'] : [],
       score: wantFast ? 50 : 10,
       cacheHit: false,
     };

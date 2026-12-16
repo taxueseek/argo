@@ -20,6 +20,12 @@ _KEYS_END = "    // </generated:keys>\n"
 DSH_RUNNER_PATH = SKILL_DIR / "packages" / "dsh-plugin" / "dsh" / "runner.js"
 _KEYREFS_BEGIN = "  // <generated:keyrefs> 由 scripts/sync_backends.py 从引擎声明生成，勿手改\n"
 _KEYREFS_END = "  // </generated:keyrefs>\n"
+DSH_SPECS_PATH = SKILL_DIR / "packages" / "dsh-plugin" / "dsh" / "specs.js"
+CAPABILITIES_PATH = SKILL_DIR / "contracts" / "dsh-capabilities.json"
+_ENV_SPECS_BEGIN = "// <generated:env-specs> 由 scripts/sync_backends.py 从 contracts/dsh-capabilities.json 生成，勿手改\n"
+_ENV_SPECS_END = "// </generated:env-specs>\n"
+_ENV_TOGGLES_BEGIN = "    // <generated:env-toggles> 由 scripts/sync_backends.py 从 contracts/dsh-capabilities.json 生成，勿手改\n"
+_ENV_TOGGLES_END = "    // </generated:env-toggles>\n"
 DSH_LEGACY_REFS = {"ARGO_BYTED_API_KEY": "WEB_SEARCH_API_KEY"}
 DSH_KEEP_PREFIX_REFS = frozenset({"ARGO_GROK_API_KEY"})
 GROK_LABELS = {"XAI_API_KEY": "Grok (api.x.ai)", "ARGO_GROK_API_KEY": "Grok (自定义地址)"}
@@ -233,6 +239,96 @@ def write_keyrefs_block(block: str) -> None:
     s = DSH_RUNNER_PATH.read_text(encoding="utf-8"); i, j = s.find(_KEYREFS_BEGIN), s.find(_KEYREFS_END)
     if i < 0 or j < i: raise SystemExit(f"{DSH_RUNNER_PATH} 缺 <generated:keyrefs> 标记区")
     atomic_write_text(DSH_RUNNER_PATH, s[:i] + block + s[j + len(_KEYREFS_END):], mode=0o644)
+
+
+def load_dsh_env_specs() -> list[dict[str, Any]]:
+    """读 DSH 设置面板可露出开关的唯一真源（contracts/dsh-capabilities.json）。"""
+    if not CAPABILITIES_PATH.exists():
+        raise SystemExit(f"缺能力清单真源：{CAPABILITIES_PATH}")
+    data = json.loads(CAPABILITIES_PATH.read_text(encoding="utf-8"))
+    rows = data.get("env_specs") if isinstance(data, dict) else data
+    if not isinstance(rows, list) or not rows:
+        raise SystemExit(f"{CAPABILITIES_PATH} 缺非空 env_specs 列表")
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise SystemExit(f"{CAPABILITIES_PATH} 条目不是对象：{row!r}")
+        name = row.get("name")
+        if not isinstance(name, str) or not name.startswith("ARGO_") or name in seen:
+            raise SystemExit(f"{CAPABILITIES_PATH} 开关名非法或重复：{name!r}")
+        for required in ("kind", "group", "zh", "en"):
+            if not isinstance(row.get(required), str) or not row[required]:
+                raise SystemExit(f"{CAPABILITIES_PATH} {name} 缺字段 {required}")
+        seen.add(name)
+        out.append(row)
+    return out
+
+
+def _js_scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return json.dumps(value)
+    text = str(value).replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
+    return "'" + text + "'"
+
+
+_ENV_SPEC_FIELDS = ("name", "kind", "group", "def", "min", "max", "step", "zh", "en", "hintZh", "hintEn")
+
+
+def _render_env_row(spec: dict[str, Any], indent: str) -> str:
+    parts = [f"{key}: {_js_scalar(spec[key])}" for key in _ENV_SPEC_FIELDS if key in spec]
+    return f"{indent}{{ {', '.join(parts)} }},\n"
+
+
+def render_dsh_env_specs(specs: list[dict[str, Any]]) -> str:
+    body = "".join(_render_env_row(s, "  ") for s in specs)
+    return (_ENV_SPECS_BEGIN + "export const ARGO_ENV_SPECS = Object.freeze([\n"
+            + body + "])\n" + _ENV_SPECS_END)
+
+
+def render_dsh_env_toggles(specs: list[dict[str, Any]]) -> str:
+    body = "".join(_render_env_row(s, "      ") for s in specs)
+    return (_ENV_TOGGLES_BEGIN + "    const ENGINE_TOGGLES = [\n"
+            + body + "    ];\n" + _ENV_TOGGLES_END)
+
+
+def _read_marked_block(path: Path, begin: str, end: str) -> str:
+    if not path.exists():
+        return ""
+    text = path.read_text(encoding="utf-8")
+    i, j = text.find(begin), text.find(end)
+    return text[i:j + len(end)] if i >= 0 and j > i else ""
+
+
+def _write_marked_block(path: Path, begin: str, end: str, block: str, label: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    i, j = text.find(begin), text.find(end)
+    if i < 0 or j < i:
+        raise SystemExit(f"{path} 缺 <generated:{label}> 标记区")
+    atomic_write_text(path, text[:i] + block + text[j + len(end):], mode=0o644)
+
+
+def read_dsh_env_specs_block() -> str:
+    return _read_marked_block(DSH_SPECS_PATH, _ENV_SPECS_BEGIN, _ENV_SPECS_END)
+
+
+def read_dsh_env_toggles_block() -> str:
+    return _read_marked_block(DSH_CLIENT_PATH, _ENV_TOGGLES_BEGIN, _ENV_TOGGLES_END)
+
+
+def check_capability_surfaces() -> list[str]:
+    """DSH specs.js / client.js 两个 UI 消费方必须与能力清单逐字节一致。"""
+    specs = load_dsh_env_specs()
+    issues: list[str] = []
+    if DSH_SPECS_PATH.exists() and read_dsh_env_specs_block() != render_dsh_env_specs(specs):
+        issues.append("packages/dsh-plugin/dsh/specs.js 的 ARGO_ENV_SPECS 与 contracts/dsh-capabilities.json 不一致")
+    if DSH_CLIENT_PATH.exists() and read_dsh_env_toggles_block() != render_dsh_env_toggles(specs):
+        issues.append("packages/dsh-plugin/dsh/client.js 的 ENGINE_TOGGLES 与 contracts/dsh-capabilities.json 不一致")
+    return issues
+
+
 AUTO_EMPTY_PROFILE_BASELINE = 182
 
 def _profile_docs(profiles: dict[str, Any], name: str) -> list[str]:
@@ -317,6 +413,7 @@ def collect_issues(engines: dict[str, dict[str, Any]],
         issues.append("packages/dsh-plugin/dsh/client.js 的 KEYS 标记区与引擎声明不一致")
     if DSH_RUNNER_PATH.exists() and read_keyrefs_block() != render_keyrefs(dsh_rows):
         issues.append("packages/dsh-plugin/dsh/runner.js 的 keyRefs 标记区与引擎声明不一致")
+    issues.extend(check_capability_surfaces())
     try:
         import dormant_ledger
         issues.extend(dormant_ledger.check_dormant_ledger())
@@ -388,6 +485,14 @@ def main() -> int:
         if DSH_RUNNER_PATH.exists():
             write_keyrefs_block(render_keyrefs(keys_new)); print(f"  dsh runner.js keyRefs {len(keys_new)} 个转发名")
         print(f"  dsh client.js KEYS    {len(keys_new)} 把 key")
+    env_specs = load_dsh_env_specs()
+    if DSH_SPECS_PATH.exists():
+        _write_marked_block(DSH_SPECS_PATH, _ENV_SPECS_BEGIN, _ENV_SPECS_END,
+                            render_dsh_env_specs(env_specs), "env-specs")
+    if DSH_CLIENT_PATH.exists():
+        _write_marked_block(DSH_CLIENT_PATH, _ENV_TOGGLES_BEGIN, _ENV_TOGGLES_END,
+                            render_dsh_env_toggles(env_specs), "env-toggles")
+    print(f"  dsh capability specs  {len(env_specs)} 个开关（specs.js + client.js 同源生成）")
     print(f"  quota_profiles.json   {len(quota_new) - 1} 条"); print(f"  engine_registry.yaml  {len(registry_new['engines'])} 条"); print(f"  domain_profiles.json  {len([k for k in domain_new if not k.startswith('_')])} 条（缺失已补空模板）")
     try:
         import gen_engine_catalog

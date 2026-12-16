@@ -33,7 +33,7 @@ export const DEFAULTS = Object.freeze({
   childToolDeny: [],
   childToolAllow: [...DEFAULT_CHILD_TOOLS],
   searchProviderEnabled: true,
-  nativeTools: ['argo_search', 'argo_fetch'],
+  nativeTools: ['argo_search', 'argo_fetch', 'argo_evidence', 'argo_extract', 'argo_clarify', 'argo_crawl'],
   nativeTimeoutMs: 60_000,
   nativeMaxChars: 24_000,
   searchProviderId: 'argo',

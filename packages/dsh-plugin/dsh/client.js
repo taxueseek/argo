@@ -216,6 +216,7 @@ window.__ModuleLoader__.load({
       { id: 'tinyfish', nameZh: 'TinyFish', nameEn: 'TinyFish', roleZh: '无头渲染抓取兜底', roleEn: 'Headless Render Fallback', ref: 'TINYFISH_API_KEY', keyless: true },
       { id: 'zhihu', nameZh: '知乎 Zhihu', nameEn: 'Zhihu', roleZh: '中文专业问答舆情', roleEn: 'Professional Q&A / Social', ref: 'ZHIHU_ACCESS_SECRET', keyless: true },
     ];
+    // <generated:env-toggles> 由 scripts/sync_backends.py 从 contracts/dsh-capabilities.json 生成，勿手改
     const ENGINE_TOGGLES = [
       { name: 'ARGO_GROK_BASE_URL', kind: 'str', group: 'grok', def: 'https://api.x.ai/v1', zh: 'Grok API 基础地址', en: 'Grok API base URL', hintZh: '自动追加 /responses。改用自定义地址后，请到「密钥」页重新保存专用密钥。', hintEn: 'Appends /responses. After changing the custom URL, save its dedicated key again under Keys.' },
       { name: 'ARGO_GROK_MODEL', kind: 'str', group: 'grok', def: 'grok-4.7', zh: 'Grok 模型', en: 'Grok model', hintZh: '仅显式指定 grok_x 或 grok_web 时使用，可能产生费用。', hintEn: 'Only used for explicit grok_x or grok_web searches. Charges may apply.' },
@@ -259,6 +260,7 @@ window.__ModuleLoader__.load({
       { name: 'ARGO_CONFIG_STAMP_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '配置戳记忆 TTL（秒）', en: 'Config stamp memo TTL (s)', hintZh: '外部引擎扫描记忆时长，默认 1；0 每次现扫', hintEn: 'External engine scan memo window, default 1; 0 = always rescan' },
       { name: 'ARGO_MCP_TOOLS', kind: 'str', group: 'misc', def: '', zh: 'MCP 工具面', en: 'MCP tool surface', hintZh: '留空=核心 4 个；all=全部 19 个；或逗号名单。也决定原生工具是否优先复用 MCP 连接', hintEn: 'Empty = 4 core tools; all = all 19; or a comma list. Also lets native tools reuse the MCP connection' },
     ];
+    // </generated:env-toggles>
     const ENV_NAMES = new Set(ENGINE_TOGGLES.map((spec) => spec.name));
     const GROK_DEFAULT = ENGINE_TOGGLES.find(s => s.name === 'ARGO_GROK_BASE_URL').def;
     const grokBase = (text) => {

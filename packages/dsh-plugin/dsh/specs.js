@@ -14,6 +14,7 @@ export function buildChildToolFilters(config, toolName) {
   const allow = [...new Set(asStringArray(base, 100).filter(tool => !blocked.has(tool) && !denySet.has(tool)))]
   return { allow, deny }
 }
+// <generated:env-specs> 由 scripts/sync_backends.py 从 contracts/dsh-capabilities.json 生成，勿手改
 export const ARGO_ENV_SPECS = Object.freeze([
   { name: 'ARGO_GROK_BASE_URL', kind: 'str', group: 'grok', def: 'https://api.x.ai/v1', zh: 'Grok API 基础地址', en: 'Grok API base URL', hintZh: '自动追加 /responses。改用自定义地址后，请到「密钥」页重新保存专用密钥。', hintEn: 'Appends /responses. After changing the custom URL, save its dedicated key again under Keys.' },
   { name: 'ARGO_GROK_MODEL', kind: 'str', group: 'grok', def: 'grok-4.7', zh: 'Grok 模型', en: 'Grok model', hintZh: '仅显式指定 grok_x 或 grok_web 时使用，可能产生费用。', hintEn: 'Only used for explicit grok_x or grok_web searches. Charges may apply.' },
@@ -57,6 +58,7 @@ export const ARGO_ENV_SPECS = Object.freeze([
   { name: 'ARGO_CONFIG_STAMP_TTL_S', kind: 'num', group: 'misc', def: 1, min: 0, max: 60, step: 0.5, zh: '配置戳记忆 TTL（秒）', en: 'Config stamp memo TTL (s)', hintZh: '外部引擎扫描记忆时长，默认 1；0 每次现扫', hintEn: 'External engine scan memo window, default 1; 0 = always rescan' },
   { name: 'ARGO_MCP_TOOLS', kind: 'str', group: 'misc', def: '', zh: 'MCP 工具面', en: 'MCP tool surface', hintZh: '留空=核心 4 个；all=全部 19 个；或逗号名单。也决定原生工具是否优先复用 MCP 连接', hintEn: 'Empty = 4 core tools; all = all 19; or a comma list. Also lets native tools reuse the MCP connection' },
 ])
+// </generated:env-specs>
 export const ARGO_ENV_NAMES = new Set(ARGO_ENV_SPECS.map(spec => spec.name))
 export function parseArgoEnvLine(line) {
   const eq = line.indexOf('='); if (eq <= 0) return null; const name = line.slice(0, eq).trim(); const value = line.slice(eq + 1)

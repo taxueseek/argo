@@ -38,9 +38,10 @@
   ```
 
 ### 2. 休眠账本（Dormant Ledger）
-- **契约规则**：休眠状态没有持久化文件——`dormant_engines()` 从 config.yaml 引擎组合、路由槽位与档位预算**派生计算**（引擎在它出现的每一个域里都落预算外才算休眠）。登记真源是 `DORMANT_ALLOWLIST` 常量：对账时允许处于休眠的引擎白名单，条目必须写明原因。
+- **契约规则**：休眠状态没有持久化文件——`dormant_engines()` 从 config.yaml 引擎组合、有效预算（含新源槽位扩容）与确定性通道（模式种子、平台原生、语言补充）**派生计算**（引擎在它出现的每一个域里都落预算外，且没有任何确定性通道可达，才算休眠）。登记真源是 `DORMANT_ALLOWLIST` 常量：对账时允许处于休眠的引擎白名单，条目必须写明原因。
 - **对账入口**：`sync_backends` 流程内调 `check_dormant_ledger()` 双向对账（新增休眠未登记、台账过期、条目缺原因）；`badcase_ledger.py overview` 的 `reconciliation_issues` 字段暴露同一结果。
-- **撤账方式**：上游恢复或接入路由槽位后，直接删改 `DORMANT_ALLOWLIST` 条目（如 2026-11-12 keenable 撤账）。
+- **能力台账视图**：`argo capabilities`（`scripts/capability_ledger.py`）在同一批路由事实上派生引擎五态（auto / pattern / explicit / quarantined / retired）与缺失条件，供排障与零基盘点；不新增持久化文件，使用日志驱动的升退建议仍归 `argo doctor`。
+- **撤账方式**：上游恢复、接入路由槽位或确定性通道后，直接删改 `DORMANT_ALLOWLIST` 条目（如 2026-11-12 keenable 撤账）。
 
 ### 3. 配额熔断台账（Quota Ledger）
 - **真源定义**：`backends/quota_profiles.json` 声明各付费/私有源额度规则（如 Exa 月度 USD 上限、Bocha 每日调用次数）；运行时熔断状态落 `<state>/quota.json`（`QUOTA_STATE_PATH` 可覆盖）。
