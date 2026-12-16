@@ -583,8 +583,11 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           const env = await resolveArgoEnv(config, { credentials }).catch(() => ({}))
           const clarifyPromise = runClarifyIfShort(query, effectiveMode, env, ac.signal); let cards; let payload; let trackStats
           let cached = !refresh ? getCached(cacheKey) : null
+          let evidenceSummary = null; let cachedScored = false
           if (cached) {
             cards = cached.cards; payload = cached.payload; trackStats = cached.trackStats
+            cachedScored = Object.prototype.hasOwnProperty.call(cached, 'evidenceSummary')
+            evidenceSummary = cached.evidenceSummary || null
           } else {
             let pending = !refresh ? inflight.get(cacheKey) : null
             if (!pending) {
@@ -607,21 +610,28 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
               if (!refresh) inflight.set(cacheKey, pending)
             }
             const resData = await pending; cards = resData.cards; payload = resData.payload; trackStats = resData.trackStats
-            if (cards.length > 0) setCached(cacheKey, { cards, payload, trackStats })
           }
-          if (ac.signal.aborted) return; const clarify = await clarifyPromise; if (clarify) sendSse(res, 'clarify', clarify)
-          if (scope !== 'local' && cards.length > 0) {
-            sendSse(res, 'status', { stage: 'verifying', message: '正在核对来源可信度…' })
-            const scored = await runEvidenceScoring(query, cards, env, ac.signal); cards = scored.cards; if (scored.evidenceSummary) sendSse(res, 'evidence', scored.evidenceSummary)
-          }
-          cards = annotateEvidenceTier(cards)
-          sendSse(res, 'cards', {
+          const emitCards = () => sendSse(res, 'cards', {
             cards,
             funnel: payload?.funnel || null,
             engines: [...new Set(cards.map(c => c.source))],
             intentResolution: payload?.intent_resolution || null,
             warnings: Array.isArray(payload?.warnings) ? payload.warnings : [],
           })
+          if (ac.signal.aborted) return
+          const shouldScore = scope !== 'local' && cards.length > 0
+          const firstPaint = cards.length > 0 && (shouldScore || Boolean(cached))
+          if (firstPaint) emitCards()
+          const clarify = await clarifyPromise; if (clarify) sendSse(res, 'clarify', clarify)
+          let scoredNow = false
+          if (shouldScore && !cachedScored) {
+            sendSse(res, 'status', { stage: 'verifying', message: '正在核对来源可信度…' })
+            const scored = await runEvidenceScoring(query, cards, env, ac.signal); cards = scored.cards; evidenceSummary = scored.evidenceSummary || null; scoredNow = true
+          }
+          if (evidenceSummary) sendSse(res, 'evidence', evidenceSummary)
+          if (!cached || scoredNow) cards = annotateEvidenceTier(cards)
+          if (!cached && cards.length > 0) setCached(cacheKey, { cards, payload, trackStats, evidenceSummary })
+          if (!(firstPaint && !scoredNow)) emitCards()
           if (ac.signal.aborted) return
           sendSse(res, 'status', { stage: 'synthesizing', message: '正在结合检索证据生成结构化分析…' })
           const system = buildSystemPrompt(effectiveMode, domainPack); const evidence = buildEvidenceContext(cards); const userPrompt = cards.length > 0

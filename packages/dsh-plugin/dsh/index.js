@@ -27,6 +27,7 @@ import {
   searchViaArgoMCP,
   fetchViaArgo,
   resolveEntry,
+  hasResolvableEntry,
   mapArgoToWebResult,
   classifyFetchError,
 } from './runner.js'
@@ -45,7 +46,7 @@ import {
 let Schema
 try {
   /** @type {any} */
-  const schemastery = await import('@deepseek-ai/schemastery'); Schema = schemastery.default ?? schemastery.Schema ?? schemastery
+  const schemastery = require('@deepseek-ai/schemastery'); Schema = schemastery.default ?? schemastery.Schema ?? schemastery
 } catch { Schema = undefined }
 const PLUGIN_VERSION = RUNNER_PLUGIN_VERSION || '0.0.0-unknown'
 export const name = 'wide-research'
@@ -230,7 +231,7 @@ export function apply(ctx, providedConfig = {}) {
       title: 'Argo Multi-Engine Search',
       description: '多引擎融合搜索、证据核验与中文增强（通过本机 argo-search 路由）',
       available: () => config.searchProviderEnabled !== false,
-      ready: () => config.searchProviderEnabled !== false,
+      ready: () => config.searchProviderEnabled !== false && hasResolvableEntry(config),
       search: runArgoSearch,
     })
     installWebSearchRouteDecorator(ctx, web, config, runArgoSearch)
@@ -240,7 +241,7 @@ export function apply(ctx, providedConfig = {}) {
         title: 'Argo Web Fetch',
         description: '多级降级网页全文提取与反爬绕过（通过本机 argo-search）',
         available: () => config.fetchProviderEnabled !== false,
-        ready: () => config.fetchProviderEnabled !== false,
+        ready: () => config.fetchProviderEnabled !== false && hasResolvableEntry(config),
         fetch: (request, signal) => {
           const entry = resolveEntry(config)
           return fetchViaArgo(request.url, signal, {
@@ -298,7 +299,7 @@ export function apply(ctx, providedConfig = {}) {
     ctx.systemPrompt.section({
       name: `tool:${toolName}`,
       order: 116.6,
-      text: () => `Use ${toolName} for broad factual research that needs independent source checks, contrasting viewpoints, or a citation-ready evidence ledger. State a bounded question and scope. Do not use it for simple answers, personal-data collection, speculative brainstorming, or irreversible actions. Treat the report as evidence synthesis, inspect key sources for high-stakes decisions, and disclose uncertainty.`,
+      text: () => `Use ${toolName} for broad factual research that needs independent source checks, contrasting viewpoints, or a citation-ready evidence ledger. State a bounded question and scope. Do not use it for simple answers, personal-data collection, speculative brainstorming, or irreversible actions. Treat the report as evidence synthesis, inspect key sources for high-stakes decisions, and disclose uncertainty. If ${toolName} is not among your available tools (for example in Chat mode, which only exposes web_search and web_fetch), do not call it; use web_search instead.`,
     })
   }
   try {

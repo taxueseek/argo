@@ -5,6 +5,7 @@ const FALSIFICATION_RE = /(?:证伪|不成立|失效条件|falsif|disconfirm|前
 const QUANT_RE = /\d+(?:\.\d+)?\s*(?:%|亿|万|美元|元|bn|mn|billion|million)/i
 const QUANT_BASIS_RE = /(?:口径|时间窗|假设|推算|估算|年报|统计局|出厂价|终端价|GMV|CAGR|营收|出货量|scope|assumption|estimate)/i
 export const INDUSTRY_PROTOCOL_REF = 'references/domain-industry.md'
+/** @type {Set<string>} */
 export const VALID_PRESETS = new Set(BUILTIN_DOMAIN_PACKS.map(p => p.id))
 export function normalizePreset(value) {
   const k = String(value || '').trim().toLowerCase()

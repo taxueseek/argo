@@ -31,15 +31,17 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 ### 当前启用状态（web profile）
 
 `wide_research` 编排、原生 `argo_search` / `argo_fetch`、搜索分析工作台（`/argo`）与 DSH `v0.2.2-rc.5` 路由感知 `web_search` 装饰器均已默认启用：
-- **DSH `v0.2.2-rc.5` 及以上**：`web` 服务行的 `searchProvider` 建议**留空**（自动选择）——DeepSeek 模型路由透传宿主原生 `deepseek-official` 免费搜索，其他模型路由由本插件的路由装饰器透明转交 `argo`；如希望所有模型一律走 `argo`，仍可在 `web` 行显式设置 `searchProvider: argo`。
+- **DSH `v0.2.2-rc.5` 及以上**：`web` 服务行的 `searchProvider` 建议**留空**（自动选择）——DeepSeek 模型路由透传宿主原生 `deepseek-official` 免费搜索，其他模型路由由本插件的路由装饰器透明转交 `argo`；如希望所有模型一律走 `argo`，仍可在 `web` 行显式设置 `searchProvider: argo`。**DSH 0.3.0-rc.3 起 Chat 预设只开放 `web_search` 与 `web_fetch`**：希望 Chat 模式搜索也走 Argo，必须在 `web` 行显式 `searchProvider: argo`（未 pin 时 DeepSeek 路由走官方免费搜索，Chat 的 `web_search` 不会转交 Argo）。
 - `mcp-argo` 段注释掉的「按需开启」只针对 MCP 完整工具面，不代表整个插件未启用。
 
-该 patch 的 `fetchProviderEnabled: false` 是主动关闭 fetch seam，因此 `web` 服务行不 pin `fetchProvider`；若改为启用 fetch seam，必须按本文「web seam 的 pin 必读」一节在 `web` 服务行加 `fetchProvider: argo`，否则多个可用 provider 会触发 `WEB_PROVIDER_AMBIGUOUS`。
+本 bundle 的 `cordis.patch.yml` 在 `wide-research` 行显式设置 `fetchProviderEnabled: false`（主动关闭 fetch seam），因此默认 `web` 服务行不 pin `fetchProvider`，`web_fetch` 走宿主官方 HTTP；若改为启用 fetch seam，必须按本文「web seam 的 pin 必读」一节在 `web` 服务行加 `fetchProvider: argo`，否则多个可用 provider 会触发 `WEB_PROVIDER_AMBIGUOUS`。
+
+**DSH 0.3.0-rc.3 的 Chat 模式**：内置 `chat` 预设通过 `tool-registry-native.allow` 只提供 `web_search` 与 `web_fetch`，`argo_search`、`argo_fetch`、`wide_research` 在 Chat 模式不可见（调用返回 `UNKNOWN_TOOL`），也不注入工作目录上下文。`web` 行 pin `searchProvider: argo` 时，Chat 的 `web_search` 由 Argo 接管，结果附带引擎与核验口径摘要（`content`）以及来源发布时间；深度研究、证据核验、本机搜索请切换到标准模式。
 
 本 bundle 提供 **三形态接入**——同一套 argo 检索能力（同引擎、同压缩、同守卫），三种调用通道互为冗余，按宿主能力自动降级：
 
 - **原生一等工具**（默认开）：`argo_search` / `argo_fetch`（`ctx.tools.register`），优先经插件自持的常驻 MCP 连接池执行，连接不可用时回退 CLI 单发（`--call`），与宿主 MCP 工具面共用同一套引擎与守卫；**不向宿主常驻注入工具 schema、零常驻 token 开销**；`nativeTools: []` 关闭
-- **原生 web seam**（默认开）：注册 `argo` 搜索与抓取两个 provider，宿主内置 `web_search` 路由到 argo 引擎链、`web_fetch` 走 argo 抓取链（HTTP 优先，遇 Cloudflare/JS 渲染自动升级反检测浏览器）；`searchProviderEnabled: false` / `fetchProviderEnabled: false` 时对应 provider 注册但不可选
+- **原生 web seam**（搜索默认开、抓取默认关）：注册 `argo` 搜索与抓取两个 provider，宿主内置 `web_search` 路由到 argo 引擎链（结果附带引擎/核验口径摘要与来源发布时间）、`web_fetch` 走 argo 抓取链（HTTP 优先，遇 Cloudflare/JS 渲染自动升级反检测浏览器）；`searchProviderEnabled: false` / `fetchProviderEnabled: false` 时对应 provider 注册但不可选
 - **MCP 形态**（按需开）：19 个 `mcp__argo__*` 完整工具面（`argo_search` / `argo_local_search` / `argo_local_read` / `argo_recompute` / `argo_research` / `argo_evidence` / `argo_clarify` / `argo_fetch` / `argo_crawl` / `argo_screenshot` / `argo_pdf` / `argo_social_search` / `argo_article` / `argo_job` / `argo_extract` / `argo_preflight` / `argo_answer` / `argo_watch` / `argo_cite`，与 CLI 能力面对齐）。工具定义每轮注入上下文且压缩清不掉（实测 19 工具 ≈3.7K token/轮），而搜索/抓取高频路径已由原生工具与 web seam 覆盖，故默认不挂载；需要长尾取证能力（screenshot / pdf / social / article / job / evidence / clarify / crawl / local_*）时在 profile patch 中取消 `mcp-argo` 行注释
 
 另有 1 个 `wide_research`：规划互补轨道（`depends_on` 依赖分阶段，默认并行）→ 有界并发子代理取证 → 来源账本（仅 http(s) URL 入账）→ 综合报告；输出自带 `quality_gate_results`（`conclusion_cap`：low/medium/high），`passed=false` 时降级表述、先核验账本来源再下结论。行业研究传 `preset=industry`（MECE 四轨，缺证伪条件或定量口径时封顶 `medium`），`write_html=true` 时在 Markdown 旁写离线 HTML，与 `wide_research.py --preset industry --write-html` 相同。worker 取证工具白名单默认双写 MCP 与原生工具名（allow 语义）——MCP 挂载与否两态自洽：MCP 在时用全量面，缺席时自动落到 `argo_search` / `argo_fetch` 与宿主 `web_search` / `web_fetch`。
@@ -48,7 +50,7 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 
 ### CUA（自动电脑操作）协同
 
-模型侧的桌面操作由 DSH 内置「自动电脑操作」提供（DSH 0.3.0-rc.2+，默认关闭，在「插件 → 内置插件配置」开启并授予系统权限）；本插件不重复实现桌面控制，只提供检索与核验工具。同一条任务里两者可并行调用（原生工具声明 `host: 'independent'` 与 `isConcurrencySafe`）。其他 MCP 客户端（Claude Code、Cursor、OpenCode 等）可用 `argo mcp inject --client <id> --cua` 一键接入 `dsh_cua`（`DSH_CUA_CONSENT` 默认 `elicit`），详见仓内 `references/cua.md`。
+模型侧的桌面操作由 DSH 内置「自动电脑操作」提供（DSH 0.3.0-rc.2+；0.3.0-rc.3 起在 macOS / Windows 默认开启，可在「插件 → 内置插件配置」关闭，并默认注册内置 `computer-use` skill）；本插件不重复实现桌面控制，只提供检索与核验工具。同一条任务里两者可并行调用（原生工具声明 `host: 'independent'` 与 `isConcurrencySafe`）。其他 MCP 客户端（Claude Code、Cursor、OpenCode 等）可用 `argo mcp inject --client <id> --cua` 一键接入 `dsh_cua`（`DSH_CUA_CONSENT` 默认 `elicit`），详见仓内 `references/cua.md`。
 
 ## 搜索与情报追踪工作台（`/argo`）
 
@@ -95,7 +97,7 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
     fetchProvider: argo     # 已默认启用抓取 seam 时必配
 ```
 
-用户层 `cordis.patch.yml` 同 id 覆盖（同 id + name 匹配才是替换）。`searchProviderEnabled: false` / `fetchProviderEnabled: false` 可整体关掉对应 seam（provider 仍注册但不可选，不影响另一个）。
+用户层 `cordis.patch.yml` 同 id 覆盖（同 id + name 匹配才是替换）。`searchProviderEnabled: false` / `fetchProviderEnabled: false` 可整体关掉对应 seam（provider 仍注册但不可选，不影响另一个）。DSH 0.3.0-rc.3 的 Chat 模式只开放 `web_search` / `web_fetch`，要让 Chat 搜索走 Argo 必须显式 pin `searchProvider: argo`。
 
 搜索引擎侧，Firecrawl 等匿名可用引擎 **keyless 免配置即用**（免费层额度），配置了密钥的引擎自动升级为认证请求；缺密钥不阻断路由。
 
@@ -131,7 +133,8 @@ argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，
 
 | argo-dsh | DSH Harness | 说明 |
 |----------|-------------|------|
-| 2.26.0（当前） | 0.3.0-rc.2 | 对齐 DSH 0.3.0-rc.2：原生工具与 `wide_research` 声明 `host: 'independent'`（远程执行主机 / PTC 下可用）与 `isConcurrencySafe`；`ARGO_MCP_TOOLS` 进面板白名单并修复 `argoEnv` 数组读取；新增 CUA 协同接入（`argo mcp --cua` + `references/cua.md`） |
+| 2.27.0 | 0.3.0-rc.3 | 适配 DSH 0.3.0-rc.3：宿主类型差分 0 破坏性变更、冒烟通过；`package.json` 补登 `0.3.0-rc.3` 兼容准入（`engines.dsh` / `dsh.compatibility.dsh` / `dshReleases`） |
+| 2.26.0 | 0.3.0-rc.2 | 对齐 DSH 0.3.0-rc.2：原生工具与 `wide_research` 声明 `host: 'independent'`（远程执行主机 / PTC 下可用）与 `isConcurrencySafe`；`ARGO_MCP_TOOLS` 进面板白名单并修复 `argoEnv` 数组读取；新增 CUA 协同接入（`argo mcp --cua` + `references/cua.md`） |
 | 2.16.0 | 0.2.2-rc.5 | 新增路由感知 `web_search` 装饰器（未 pin `searchProvider` 时 DeepSeek 路由透传官方免费搜索，其余路由自动转交 argo）；补齐 `WebSearchProvider` / `WebFetchProvider` 的 `title`/`description`/`ready` 契约；新增 `/argo` 搜索分析工作台（8 专题模式 + 左答右证 SSE + 多轮追问 + 定时监控） |
 | 2.11.2 | 0.2.2-rc.1 | `package.json` 的 compatibility 已含该版本；`wide_research` 与原生工具走既有工具面，插件侧无需改动 |
 | 2.9.9（上一版，兼容） | 0.2.1-rc.2 | 自带设置页（接入 / 工具 / API 密钥 / 研究 / 高级）新增路由观测卡片（getRouteHealth 只读本机 usage_log / route.jsonl 汇总最近路由决策，无日志不假装有数据）与工具推荐组合（按场景一键套用工具勾选，中英双语）；双栈入口 `startActivation({provider, label, request, signal, delivery})`；rc.2 移除 `toolFilter` 启动期字段后由插件内 tool guard 阻止 worker 嵌套调用 `wide_research`；`wide_research` 端到端实测通过（planner → 2 worker → synthesis，passed=true / 14 sources） |

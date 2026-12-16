@@ -51,7 +51,7 @@ export async function deleteCustomSource(engineId, { env = process.env } = {}) {
   const id = String(engineId || '').trim(); if (!id) throw new Error('缺少 engineId')
   return runProbeAdapt(['delete', '--id', id], { timeoutMs: 8000, env })
 }
-export async function probeAndAdaptSource(payload, { env = process.env } = {}) {
+export async function probeAndAdaptSource(payload, { env = process.env, runProbe = runProbeAdapt } = {}) {
   if (!payload || typeof payload !== 'object') { throw new Error('请求体必须是 JSON 对象') }
   const kind = String(payload.kind || '').trim().toLowerCase(); const args = []
   if (kind === 'mcp') {
@@ -73,14 +73,18 @@ export async function probeAndAdaptSource(payload, { env = process.env } = {}) {
   } else {
     throw new Error(`不支持的源类型 kind: ${kind || '(空)'}（仅支持 mcp 或 http）`)
   }
+  let headers = null
   if (payload.headers && typeof payload.headers === 'object') {
+    const clean = {}
     for (const [k, v] of Object.entries(payload.headers)) {
-      if (k && typeof v === 'string') args.push('--header', `${k}: ${v}`)
+      if (k && typeof v === 'string') clean[k] = v
     }
+    if (Object.keys(clean).length > 0) headers = clean
   }
   if (payload.engineId) args.push('--id', String(payload.engineId).trim()); if (payload.canary) args.push('--canary', String(payload.canary).trim())
   if (payload.timeout) args.push('--timeout', String(Number(payload.timeout) || 20)); if (payload.save) args.push('--save'); if (payload.overwrite) args.push('--overwrite')
-  return runProbeAdapt(args, { timeoutMs: 30000, env })
+  const probeEnv = headers ? { ...env, ARGO_PROBE_HEADERS_JSON: JSON.stringify(headers) } : env
+  return runProbe(args, { timeoutMs: 30000, env: probeEnv })
 }
 function stripQuotes(raw) {
   const s = String(raw || '').trim()

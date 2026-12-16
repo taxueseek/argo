@@ -155,6 +155,31 @@ def test_probe_and_adapt_http_end_to_end(monkeypatch, tmp_path):
         server.server_close()
 
 
+def test_probe_main_merges_headers_from_env(monkeypatch, capsys):
+    captured = {}
+
+    def fake_probe(**kwargs):
+        captured.update(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(pa, "probe_and_adapt_http", fake_probe)
+    monkeypatch.setenv(
+        "ARGO_PROBE_HEADERS_JSON",
+        json.dumps({"X-Env-Header": "from-env", "Authorization": "Bearer demo-token"}),
+    )
+    rc = pa.main(["probe-http", "--url", "https://example.com", "--header", "X-Cli: one"])
+    assert rc == 0
+    assert captured["headers"]["X-Cli"] == "one"
+    assert captured["headers"]["X-Env-Header"] == "from-env"
+    assert captured["headers"]["Authorization"] == "Bearer demo-token"
+    capsys.readouterr()
+
+    monkeypatch.setenv("ARGO_PROBE_HEADERS_JSON", "{bad json")
+    assert pa._parse_env_headers() == []
+    monkeypatch.delenv("ARGO_PROBE_HEADERS_JSON", raising=False)
+    assert pa._parse_env_headers() == []
+
+
 # ── 4. MCP stdio 真实子进程探测、自适配与 fail-visible ───────────────────────
 
 _FAKE_MCP_SERVER = textwrap.dedent("""\

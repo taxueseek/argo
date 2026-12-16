@@ -512,7 +512,9 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
     return { ok: true, item: record, companies: nextState.companies }
   }
 
-  function setCompanyFlags(id, { pinned, archived } = {}) {
+  /** @param {{ pinned?: boolean, archived?: boolean }} [flags] */
+  function setCompanyFlags(id, flags = {}) {
+    const { pinned, archived } = flags
     const cleanId = String(id || '').trim()
     const state = mutateState((s) => {
       const idx = s.companies.findIndex(c => c.id === cleanId)

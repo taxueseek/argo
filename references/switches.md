@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 179 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 180 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -190,7 +190,7 @@
 | `ARGO_USAGE_LOG_DIR` | 本地使用日志（JSONL 流）存放目录 | 默认 <状态目录>/usage_log/ |
 | `ARGO_CACHE_DIR` | local-seek 多跳检索的缓存目录 | 默认 `$XDG_CACHE_HOME/argo/local_seek_multihop`，否则 `~/.cache/argo/local_seek_multihop` |
 
-### MCP 运行配置（6）
+### MCP 运行配置（7）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -200,6 +200,7 @@
 | `ARGO_MCP_TIMEOUT_CRAWL` | crawl 专用超时秒 | server 层接管，模型不可见 |
 | `ARGO_MCP_TIMEOUT_FETCH` | fetch 专用超时秒 | server 层接管，模型不可见 |
 | `ARGO_MCP_TOOLS` | tools/list 注入范围（CORE 4 个正交集/all/逗号名单） | server 层接管；DSH 面板可配（同时决定原生工具是否优先复用 MCP 连接） |
+| `ARGO_PROBE_HEADERS_JSON` | 自定义源探测请求头 JSON（DSH 插件经子进程环境传入，避免密钥进入 argv） | 仅由插件 `custom-sources` 写入；不用手配 |
 
 ### 抓取降级链分级开关（13）
 

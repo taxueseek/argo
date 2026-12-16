@@ -22,6 +22,8 @@ import {
 } from '../dsh/wide-research.js'
 import {
   mapArgoToWebResult,
+  buildWebSearchContent,
+  hasResolvableEntry,
   resolveNativeSpawn,
   makeNativeTool,
   mcpToolExposed,
@@ -60,6 +62,63 @@ test('mapArgoToWebResult tolerates empty and malformed payloads', () => {
   assert.deepEqual(junk.sources, [])
   const nonArray = mapArgoToWebResult({ results: [42, { url: 7 }] }, 'q')
   assert.deepEqual(nonArray.sources, [])
+})
+
+test('mapArgoToWebResult fills web search content and publishedAt from argo metadata', () => {
+  const mapped = mapArgoToWebResult({
+    query: 'q',
+    engines_used: ['octen', 'bing'],
+    evidence_loop: { verified_count: 2, pending_count: 1 },
+    fetch_required: true,
+    syndication_folded: 3,
+    results: [
+      { title: '甲', url: 'https://a.com/1', snippet: 's1', published_at: '2026-12-15T08:00:00Z' },
+      { title: '乙', url: 'https://b.com/2', snippet: 's2', published_at: 'not-a-date' },
+    ],
+  }, 'q')
+  assert.match(mapped.content, /2 条来源/)
+  assert.match(mapped.content, /引擎：octen、bing/)
+  assert.match(mapped.content, /已核验 2 条/)
+  assert.match(mapped.content, /待核验 1 条/)
+  assert.match(mapped.content, /关键结论需抓取全文核对/)
+  assert.match(mapped.content, /已合并 3 条同源通稿/)
+  assert.equal(mapped.sources[0].publishedAt, '2026-12-15T08:00:00Z')
+  assert.equal('publishedAt' in mapped.sources[1], false)
+  assert.equal(buildWebSearchContent({}, 0), undefined)
+})
+
+test('hasResolvableEntry rejects missing absolute entry paths and accepts the default npx entry', () => {
+  assert.equal(hasResolvableEntry({}), true)
+  assert.equal(hasResolvableEntry(
+    { searchCommand: '/no/such/python', searchArgs: ['/no/such/mcp_server.py'] },
+    { exists: () => false },
+  ), false)
+  assert.equal(hasResolvableEntry(
+    { searchCommand: '/opt/homebrew/bin/python3', searchArgs: ['/tmp/mcp_server.py'] },
+    { exists: (p) => p === '/opt/homebrew/bin/python3' || p === '/tmp/mcp_server.py' },
+  ), true)
+  assert.equal(hasResolvableEntry(
+    { searchCommand: '/opt/homebrew/bin/python3', searchArgs: ['/missing/mcp_server.py'] },
+    { exists: (p) => p === '/opt/homebrew/bin/python3' },
+  ), false)
+})
+
+test('apply: web seam ready() goes false when the local argo entry cannot be resolved', () => {
+  const { ctx, providers, fetchProviders } = makeCtx()
+  apply(ctx, { searchCommand: '/no/such/python', searchArgs: ['/no/such/mcp_server.py'], fetchProviderEnabled: true })
+  assert.equal(providers[0].available(), true)
+  assert.equal(providers[0].ready(), false)
+  assert.equal(fetchProviders[0].ready(), false)
+})
+
+test('apply: system prompt tells the model not to call wide_research when it is unavailable', () => {
+  const sections = []
+  const ctx = makeCtx().ctx
+  ctx.systemPrompt = { section: (def) => sections.push(def) }
+  apply(ctx, {})
+  const text = sections.find(s => s.name === 'tool:wide_research')?.text()
+  assert.match(text, /not among your available tools/)
+  assert.match(text, /use web_search instead/)
 })
 
 test('normalizeTracks keeps depends_on and dedupes ids', () => {

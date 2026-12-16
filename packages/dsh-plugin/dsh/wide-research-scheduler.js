@@ -1,3 +1,11 @@
+export async function boundedMap(items, concurrency, mapper) {
+  const results = new Array(items.length); let cursor = 0
+  const worker = async () => {
+    while (true) { const index = cursor; cursor += 1; if (index >= items.length) return; results[index] = await mapper(items[index], index) }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
+  return results
+}
 export async function quorumBoundedMap(items, concurrency, mapper, options = {}) {
   const total = items.length; if (total === 0) return []; const parentSignal = options.signal; const graceMs = Number.isFinite(options.graceMs) ? Math.max(0, options.graceMs) : 15_000
   const quorumRatio = Number.isFinite(options.quorumRatio)

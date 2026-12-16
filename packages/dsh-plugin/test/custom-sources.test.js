@@ -152,3 +152,31 @@ for line in sys.stdin:
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('probeAndAdaptSource passes headers through the child env, not argv', async () => {
+  let captured = null
+  const baseEnv = { PATH: '/usr/bin' }
+  const result = await probeAndAdaptSource(
+    {
+      kind: 'mcp',
+      transport: 'stdio',
+      command: ['/usr/bin/python3', '/tmp/fake_mcp.py'],
+      tool: 'web_search',
+      headers: { Authorization: 'Bearer demo-token', 'X-Env': 'dev' },
+      engineId: 'probe_env_headers',
+    },
+    {
+      env: baseEnv,
+      runProbe: async (args, opts) => { captured = { args, opts }; return { ok: true } },
+    },
+  )
+  assert.equal(result.ok, true)
+  assert.ok(captured)
+  assert.ok(!captured.args.includes('--header'))
+  assert.ok(!JSON.stringify(captured.args).includes('demo-token'))
+  assert.equal('ARGO_PROBE_HEADERS_JSON' in baseEnv, false, 'caller env must not be mutated')
+  assert.deepEqual(JSON.parse(captured.opts.env.ARGO_PROBE_HEADERS_JSON), {
+    Authorization: 'Bearer demo-token',
+    'X-Env': 'dev',
+  })
+})

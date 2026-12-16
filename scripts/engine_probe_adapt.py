@@ -507,6 +507,19 @@ def _parse_kv_headers(raw_headers: list[str] | None) -> dict[str, str]:
             out[k.strip()] = v.strip()
     return out
 
+def _parse_env_headers(env: dict[str, str] | None = None) -> list[str]:
+    """从 ARGO_PROBE_HEADERS_JSON 读取请求头，避免把密钥放进子进程 argv。"""
+    raw = (env if env is not None else os.environ).get("ARGO_PROBE_HEADERS_JSON", "").strip()
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return []
+    if not isinstance(data, dict):
+        return []
+    return [f"{k}: {v}" for k, v in data.items() if isinstance(k, str) and k and isinstance(v, str)]
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Argo 通用自定义源探测与管理 CLI"); sub = parser.add_subparsers(dest="cmd", required=True); p_mcp = sub.add_parser("probe-mcp", help="探测并适配 MCP 搜索源")
     p_mcp.add_argument("--transport", choices=("http", "stdio"), default="http"); p_mcp.add_argument("--url", default=""); p_mcp.add_argument("--command", nargs="+", default=None); p_mcp.add_argument("--tool", default="")
@@ -515,6 +528,10 @@ def main(argv: list[str] | None = None) -> int:
     p_http.add_argument("--curl", default=""); p_http.add_argument("--method", default=""); p_http.add_argument("--header", action="append", default=[]); p_http.add_argument("--id", dest="engine_id", default="")
     p_http.add_argument("--canary", default="python"); p_http.add_argument("--timeout", type=float, default=15.0); p_http.add_argument("--save", action="store_true"); p_http.add_argument("--overwrite", action="store_true")
     sub.add_parser("list", help="列出用户级自定义源"); p_del = sub.add_parser("delete", help="删除用户级自定义源"); p_del.add_argument("--id", required=True); args = parser.parse_args(argv)
+    if args.cmd in ("probe-mcp", "probe-http"):
+        env_headers = _parse_env_headers()
+        if env_headers:
+            args.header = list(args.header or []) + env_headers
     if args.cmd == "list":
         print(json.dumps({"ok": True, "dir": str(user_engines_dir()), "engines": list_user_engines()}, ensure_ascii=False))
         return 0

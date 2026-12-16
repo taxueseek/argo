@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { buildSearchCliArgs, createWorkbenchHandler } from '../dsh/workbench.js'
@@ -710,5 +712,55 @@ test('workbench followup filters blank history entries before slicing and preser
     assert.ok(res.text().includes('simulated transport crash'))
   } finally {
     errHandler.dispose()
+  }
+})
+
+test('workbench /stream sends cards before evidence and reuses cached evidence on repeat', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'argo-dsh-stream-'))
+  const logFile = join(dir, 'calls.log')
+  const fakeBin = join(dir, 'fake-argo')
+  writeFileSync(fakeBin, [
+    '#!/bin/sh',
+    `printf '%s\\n' "$1" >> "${logFile}"`,
+    'if [ "$1" = "evidence" ]; then cat >/dev/null 2>&1; fi',
+    'case "$1" in',
+    `  search) printf '%s\\n' '{"query":"q","engine":"mock","results":[{"title":"Mock title","url":"https://example.com/a","snippet":"mock snippet","source":"mock"}]}' ;;`,
+    `  evidence) printf '%s\\n' '{"summary":"mock-evidence","results":[]}' ;;`,
+    `  *) printf '%s\\n' '{}' ;;`,
+    'esac',
+  ].join('\n') + '\n', 'utf8')
+  chmodSync(fakeBin, 0o755)
+  const prevBin = process.env.ARGO_BIN
+  const prevState = process.env.ARGO_STATE_DIR
+  const prevLegacy = process.env.ARGO_LEGACY_WATCHES_FILE
+  process.env.ARGO_BIN = fakeBin
+  process.env.ARGO_STATE_DIR = join(dir, 'state')
+  process.env.ARGO_LEGACY_WATCHES_FILE = join(dir, 'legacy-watches.json')
+  const handler = createWorkbenchHandler({}, {}, () => ({}))
+  const url = '/argo/api/stream?q=workbench%20first%20paint%20latency%20check&mode=general&depth=search&domain=general&scope=web&refresh=0'
+  const eventsOf = (res) => [...res.text().matchAll(/^event: (.+)$/gm)].map(m => m[1].trim())
+  const callsOf = () => readFileSync(logFile, 'utf8').trim().split('\n')
+  try {
+    const first = mockRes()
+    await handler(mockReq('GET', url), first)
+    const events1 = eventsOf(first)
+    const cards1 = events1.indexOf('cards')
+    const evidence1 = events1.indexOf('evidence')
+    assert.ok(cards1 >= 0, `first response should include cards: ${events1.join(',')}`)
+    assert.ok(evidence1 > cards1, `cards must arrive before evidence: ${events1.join(',')}`)
+    assert.equal(events1.filter(e => e === 'cards').length, 2, `expected early and scored cards: ${events1.join(',')}`)
+    assert.equal(callsOf().filter(c => c === 'evidence').length, 1, 'first request should score evidence once')
+
+    const second = mockRes()
+    await handler(mockReq('GET', url), second)
+    const events2 = eventsOf(second)
+    assert.ok(events2.includes('cards') && events2.includes('evidence'), events2.join(','))
+    assert.equal(callsOf().filter(c => c === 'evidence').length, 1, 'cache hit must not rerun evidence scoring')
+  } finally {
+    handler.dispose()
+    if (prevBin === undefined) delete process.env.ARGO_BIN; else process.env.ARGO_BIN = prevBin
+    if (prevState === undefined) delete process.env.ARGO_STATE_DIR; else process.env.ARGO_STATE_DIR = prevState
+    if (prevLegacy === undefined) delete process.env.ARGO_LEGACY_WATCHES_FILE; else process.env.ARGO_LEGACY_WATCHES_FILE = prevLegacy
+    rmSync(dir, { recursive: true, force: true })
   }
 })

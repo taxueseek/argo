@@ -49,6 +49,7 @@
       config:
         toolName: wide_research
         provider: spawn
+        fetchProviderEnabled: false
         defaultWorkers: 6
         maxWorkers: 9
         maxTracks: 9

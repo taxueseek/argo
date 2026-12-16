@@ -273,14 +273,7 @@ export async function startStructured(ctx, providerName, parent, signal, label,
     return result.structured
   } finally { if (run) await run.dispose(); if (typeof untrackChild === 'function') untrackChild() }
 }
-export async function boundedMap(items, concurrency, mapper) {
-  const results = new Array(items.length); let cursor = 0
-  const worker = async () => {
-    while (true) { const index = cursor; cursor += 1; if (index >= items.length) return; results[index] = await mapper(items[index], index) }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
-  return results
-}
+export { boundedMap } from './wide-research-scheduler.js'
 export function renderReport(summary, answer, sources, warnings, options = {}) {
   const bibliography = sources.length
     ? sources.map(source => `- [${source.key}] ${source.title} — ${source.url}`).join('\n')

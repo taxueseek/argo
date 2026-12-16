@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DEFAULTS, stripBoundary } from './runner.js'
 import { runArgoCli } from './workbench-io.js'
-import { boundedMap } from './wide-research.js'
+import { boundedMap } from './wide-research-scheduler.js'
 import { normalizeLlmMessages, validateMessage } from './message-contract.js'
 export const CITATION_RULE = [
   '严格基于提供的检索证据回答，所有事实判断、数据与观点必须在句末使用方括号编号引用，例如 [1] 或 [2][3]。',

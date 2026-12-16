@@ -147,6 +147,7 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
   }),
 ])
 
+/** @type {Map<string, (typeof BUILTIN_DOMAIN_PACKS)[number]>} */
 const BUILTIN_MAP = new Map(BUILTIN_DOMAIN_PACKS.map(p => [p.id, p]))
 
 export function domainPacksFile(stateDir) {

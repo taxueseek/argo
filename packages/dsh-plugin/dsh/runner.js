@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -102,6 +103,31 @@ export function argoToolError(message) { const err = new Error(message); err.cod
 export const stripBoundary = (v) => typeof v === 'string'
   ? v.replace(/<\s*\/?\s*untrusted-web-content\b[^>]*>/gi, '')
   : v
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+function mapPublishedAt(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text !== '' && ISO_DATE_RE.test(text) ? text.replace(' ', 'T') : undefined
+}
+function textList(value) {
+  if (Array.isArray(value)) return value.filter(item => typeof item === 'string' && item !== '')
+  return typeof value === 'string' && value !== '' ? [value] : []
+}
+export function buildWebSearchContent(payload, sourceCount = 0) {
+  const parts = []
+  if (sourceCount > 0) parts.push(`${sourceCount} 条来源`)
+  const engines = textList(payload?.engines_used ?? payload?.engines ?? payload?.engine)
+  if (engines.length > 0) parts.push(`引擎：${engines.slice(0, 4).join('、')}`)
+  const loop = payload?.evidence_loop && typeof payload.evidence_loop === 'object' ? payload.evidence_loop : null
+  const verified = Number(loop?.verified_count) || 0
+  const pending = Number(loop?.pending_count) || 0
+  if (verified > 0) parts.push(`已核验 ${verified} 条`)
+  if (pending > 0) parts.push(`待核验 ${pending} 条`)
+  if (payload?.fetch_required) parts.push('关键结论需抓取全文核对')
+  const folded = Number(payload?.syndication_folded) || 0
+  if (folded > 0) parts.push(`已合并 ${folded} 条同源通稿`)
+  if (parts.length === 0) return undefined
+  return `Argo 多源检索：${parts.join('；')}。以下来源按相关度排序，高价值结论请核对原文。`
+}
 export function mapArgoToWebResult(payload, query) {
   const results = Array.isArray(payload?.results)
     ? payload.results.filter(r => r && typeof r.url === 'string' && r.url !== '')
@@ -109,9 +135,13 @@ export function mapArgoToWebResult(payload, query) {
   const sources = results.map(r => {
     const source = { url: r.url }
     const title = stripBoundary(r.title); const snippet = stripBoundary(r.snippet); if (typeof title === 'string' && title !== '') source.title = title
-    if (typeof snippet === 'string' && snippet !== '') source.snippet = snippet; return source
+    if (typeof snippet === 'string' && snippet !== '') source.snippet = snippet
+    const publishedAt = mapPublishedAt(r.published_at)
+    if (publishedAt !== undefined) source.publishedAt = publishedAt
+    return source
   })
-  return { content: undefined, sources, truncated: false, engine: payload?.engine ?? 'argo' }
+  const content = buildWebSearchContent(payload, sources.length)
+  return { ...(content !== undefined ? { content } : {}), sources, truncated: false, engine: payload?.engine ?? 'argo' }
 }
 let activeEnvResolver = null
 export function setEnvResolver(fn) { activeEnvResolver = fn }
@@ -487,6 +517,16 @@ export function resolveEntry(config) {
     ? config.searchArgs
     : DEFAULTS.searchArgs
   return { command, args }
+}
+export function hasResolvableEntry(config, { exists = existsSync } = {}) {
+  const { command, args } = resolveEntry(config || {})
+  const isAbs = (p) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p)
+  if (typeof command === 'string' && isAbs(command) && !exists(command)) return false
+  for (const arg of Array.isArray(args) ? args : []) {
+    if (typeof arg !== 'string') continue
+    if (isAbs(arg) && /\.(?:py|mjs|cjs|js)$/i.test(arg) && !exists(arg)) return false
+  }
+  return true
 }
 export function pickArgs(args, allowed) {
   const out = {}
