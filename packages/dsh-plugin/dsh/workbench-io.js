@@ -9,7 +9,7 @@ import { resolveStateDir } from './diagnostics.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MONOREPO_ROOT = join(HERE, '..', '..', '..')
 const MONOREPO_ARGO_BIN = join(MONOREPO_ROOT, 'bin', 'argo')
-const DAEMON_SUBS = new Set(['search', 'clarify', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight', 'seek', 'research', 'wide-research'])
+const DAEMON_SUBS = new Set(['search', 'clarify', 'evidence', 'paths', 'doctor', 'stats', 'budget', 'cite', 'list-engines', '--list-engines', 'fetch', 'extract', 'preflight', 'seek', 'research', 'wide-research'])
 const CLI_CACHEABLE_SUBS = new Set(['search', 'clarify', 'paths', 'stats', 'budget', 'list-engines', '--list-engines', 'seek', 'research', 'wide-research'])
 const STATEFUL_RESEARCH_FLAGS = new Set(['--write-report', '--write-html', '--pointer-only', '--auto-note', '--allow-recompute', '--run-dir', '--archive-dir', '--archive-tag', '--archive-note', '--search-archive', 'merge', 'followup'])
 const CLI_CACHE_TTL_MS = 60_000
@@ -103,7 +103,7 @@ function computeCliCacheKey(args, env = {}) {
   const envSig = Object.keys(passEnv).sort().map(k => `${k}=${passEnv[k]}`).join('\0')
   return `${args.join('\0')}\x01${envSig}${stamp}`
 }
-function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {}) {
+function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null, stdin = undefined } = {}) {
   let sub = args[0]; if (!DAEMON_SUBS.has(sub)) return Promise.resolve(null); let rest = args.slice(1)
   if (sub === 'list-engines' || sub === '--list-engines') { sub = 'search'; rest = ['--list-engines', ...rest] }
   if (rest.some(a => a === '-h' || a === '--help' || a === '--schema')) return Promise.resolve(null)
@@ -113,6 +113,7 @@ function tryDaemonRpc(args, { env = {}, timeoutMs = 30000, signal = null } = {})
   const payload = JSON.stringify({
     op: 'run', script: sub, args: [...defaults, ...rest],
     cwd: process.cwd(), env: passEnv, send_timeout: Math.ceil(timeoutMs / 1000) + 5,
+    ...(typeof stdin === 'string' ? { stdin } : {}),
   }) + '\n'
   return new Promise((resolve) => {
     if (signal?.aborted) { resolve(null); return }
@@ -161,7 +162,9 @@ export function resolveSpawnCommand(bin, args = [], env = {}, platform = process
 }
 export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 30000, signal = null } = {}) {
   if (signal?.aborted) throw new Error('aborted')
-  const useCache = (stdin === null || stdin === undefined) && !/** @type {Record<string, any>} */ (env).ARGO_BIN && !process.env.ARGO_BIN
+  const stdinText = stdin === null || stdin === undefined ? null : (typeof stdin === 'string' ? stdin : JSON.stringify(stdin))
+  const hasStdin = stdinText !== null
+  const useCache = !hasStdin && !/** @type {Record<string, any>} */ (env).ARGO_BIN && !process.env.ARGO_BIN
   const ckey = useCache ? computeCliCacheKey(args, env) : null
   if (ckey !== null) {
     const hit = cliResultCache.get(ckey)
@@ -176,8 +179,8 @@ export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 300
   }
   let exitCode = 0
   const execPromise = (async () => {
-    if (stdin === null || stdin === undefined) {
-      const rpc = await tryDaemonRpc(args, { env, timeoutMs, signal })
+    if (!hasStdin || String(args[0] || '') === 'evidence') {
+      const rpc = await tryDaemonRpc(args, { env, timeoutMs, signal, stdin: stdinText ?? undefined })
       if (rpc) {
         exitCode = Number(rpc.exit_code || 0)
         const text = String(rpc.stdout || '').trim()
@@ -225,8 +228,8 @@ export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 300
         }
       })
       child.stdin.on('error', () => {})
-      if (stdin !== null && stdin !== undefined) {
-        child.stdin.end(typeof stdin === 'string' ? stdin : JSON.stringify(stdin))
+      if (stdinText !== null) {
+        child.stdin.end(stdinText)
       } else { child.stdin.end() }
     })
   })()

@@ -15,7 +15,7 @@ POINTER_NAME = ".daemon_sock"  # 指针文件：落 bin/argo 可预测的缓存�
 MARKER_NAME = ".daemon_autostart"  # 自启节流文件：落 _cache_root()
 MAX_REQ_BYTES = 1 << 20  # 单请求上限 1MB（args 很小，此值纯防失控）
 _SEND_TIMEOUT_S = 300.0
-RUNNABLE = {"search": "search", "clarify": "clarify", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe", "seek": "seek", "research": "research_cli", "wide-research": "wide_research"}
+RUNNABLE = {"search": "search", "clarify": "clarify", "evidence": "evidence", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe", "seek": "seek", "research": "research_cli", "wide-research": "wide_research"}
 _fp_memo: tuple[float, str] | None = None
 _FP_TTL_S = 1.0  # 与 config_stamp() 同口径：1s 内突发请求免扫 220 个文件
 def _code_fingerprint(force: bool = False) -> str:
@@ -148,7 +148,7 @@ def _alive() -> dict | None:
     except Exception:
         return None
 _EXEC_LOCK = threading.Lock()
-_EXEC_WAIT_S = 0.2
+_EXEC_WAIT_S = 0.05
 _MAX_ENV_OVERRIDE_BYTES = 32768
 def _apply_env_overrides(overrides) -> dict:
     """应用请求级环境变量。超过 32KB 整包拒绝，一项都不写。"""
@@ -214,7 +214,7 @@ def _requests_grok_engine(args: list[str]) -> bool:
         if any(part.strip() in GROK_ENGINES for part in value.split(",")):
             return True
     return False
-def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "") -> tuple | None:
+def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "", stdin_text: str | None = None) -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
     if script in ("research", "wide-research") and any(a in _STATEFUL_RESEARCH_FLAGS or a.startswith(("--run-dir=", "--archive-dir=", "--archive-tag=", "--archive-note=", "--search-archive=")) for a in args): return None
@@ -231,7 +231,12 @@ def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "
         stamp = config_stamp()
     except Exception:
         stamp = 0.0
-    env_sig = tuple(sorted((k, str(v)) for k, v in e.items())); return (script, tuple(args), env_sig, stamp)
+    env_sig = tuple(sorted((k, str(v)) for k, v in e.items()))
+    stdin_sig = None
+    if stdin_text is not None:
+        import hashlib
+        stdin_sig = hashlib.sha1(stdin_text.encode("utf-8", "replace")).hexdigest()
+    return (script, tuple(args), env_sig, stamp, stdin_sig)
 _UNSET = object()
 def _replayed(hit: dict, t_req: float) -> dict:
     """响应缓存回放：耗时与缓存标记写成本次调用的，不回放首次请求的数字。
@@ -272,9 +277,11 @@ def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dic
     script = req.get("script"); module = RUNNABLE.get(script or ""); args = req.get("args") or []
     if module is None: return {"ok": False, "error": f"script 不在白名单: {script!r}"}
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args): return {"ok": False, "error": "args 必须是字符串列表"}
+    stdin_text = req.get("stdin")
+    if stdin_text is not None and not isinstance(stdin_text, str): return {"ok": False, "error": "stdin 必须是字符串"}
     if not _cache_checked:
         if ckey is _UNSET:
-            ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "")
+            ckey = _resp_cache_key(script, args, req.get("env"), req.get("cwd") or "", stdin_text)
         if ckey is not None:
             with _CACHE_LOCK:
                 hit = _RESP_CACHE.get(ckey)
@@ -282,10 +289,11 @@ def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dic
     if script == "seek":
         seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
         if seek_dir not in sys.path: sys.path.insert(0, seek_dir)
-    script_path = os.path.join(SCRIPTS_DIR, f"{module}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd = sys.argv, os.getcwd(); saved_env = _apply_env_overrides(req.get("env"))
+    script_path = os.path.join(SCRIPTS_DIR, f"{module}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd, old_stdin = sys.argv, os.getcwd(), sys.stdin; saved_env = _apply_env_overrides(req.get("env"))
     try:
         cwd = req.get("cwd")
         if cwd and os.path.isdir(cwd): os.chdir(cwd)
+        if stdin_text is not None: sys.stdin = io.StringIO(stdin_text)
         sys.argv = [script_path] + args
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
@@ -307,7 +315,7 @@ def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dic
         code = 1
         err.write(f"\n[daemon] {type(e).__name__}: {e}\n")
     finally:
-        _restore_env(saved_env); sys.argv = old_argv
+        _restore_env(saved_env); sys.argv = old_argv; sys.stdin = old_stdin
         with contextlib.suppress(OSError): os.chdir(old_cwd)
     resp = {"ok": True, "exit_code": code, "stdout": out.getvalue(), "stderr": err.getvalue(), "took_ms": round((time.perf_counter() - t0) * 1000, 1)}
     if ckey is not None and code == 0 and resp["stdout"]:
@@ -395,7 +403,7 @@ class _Server:
             if script == "search" and _requests_grok_engine(args):
                 # 付费请求只在调用者进程执行：避开常驻环境、响应缓存及断线后的二次计费。
                 return {"ok": False, "busy": True, "error": "Grok 搜索须由客户端单次执行"}
-            ckey = _resp_cache_key(script or "", args, req.get("env"), req.get("cwd") or "")
+            ckey = _resp_cache_key(script or "", args, req.get("env"), req.get("cwd") or "", req.get("stdin") if isinstance(req.get("stdin"), str) else None)
             if ckey is not None:
                 with _CACHE_LOCK:
                     hit = _RESP_CACHE.get(ckey)

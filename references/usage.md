@@ -1,4 +1,4 @@
-# Argo 详细用法（v2.26.0）
+# Argo 详细用法（v2.27.0）
 
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。

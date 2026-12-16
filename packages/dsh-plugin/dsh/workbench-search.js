@@ -32,7 +32,7 @@ export function normalizeCandidates(payload) {
   for (const item of rawList) {
     if (!item || typeof item.url !== 'string' || !item.url.startsWith('http')) continue; const key = item.url.trim(); if (seen.has(key)) continue; seen.add(key)
     const index = cards.length + 1; const title = stripBoundary(item.title) || key; const snippet = stripBoundary(item.snippet || item.content || '') || ''
-    const verifiedText = stripBoundary(item.verified_excerpt || item.fetched_excerpt || '') || ''; const source = item.engine || item.source || item.provider || 'web'
+    const verifiedText = stripBoundary(item.verified_excerpt || item.fetched_excerpt || (item.has_fetched_evidence ? item.summary : '') || '') || ''; const source = item.engine || item.source || item.provider || 'web'
     cards.push({
       id: `c${index}`,
       index,
@@ -42,7 +42,7 @@ export function normalizeCandidates(payload) {
       source,
       snippet,
       verifiedText,
-      verified: Boolean(item.verified || verifiedText),
+      verified: Boolean(item.verified || verifiedText || item.has_fetched_evidence),
       credibility: typeof item.credibility_fast === 'number'
         ? item.credibility_fast
         : (typeof item.credibility === 'number' ? item.credibility : null),
@@ -232,11 +232,28 @@ export async function runClarifyIfShort(query, mode, env, signal) {
     }
   } catch { return null }
 }
+export function mergeEvidenceScores(cards, scored) {
+  const byUrl = new Map()
+  for (const item of Array.isArray(scored) ? scored : []) {
+    const key = typeof item?.url === 'string' ? item.url.trim() : ''
+    if (key && !byUrl.has(key)) byUrl.set(key, item)
+  }
+  return cards.map((c) => {
+    const ev = byUrl.get(String(c?.url || '').trim())?.credibility
+    if (!ev) return c
+    return {
+      ...c,
+      credibility: typeof ev.final === 'number' ? ev.final : c.credibility,
+      authorityTier: ev.authority?.tier || null,
+      authorityReason: ev.authority?.reason || '',
+    }
+  })
+}
 export async function runEvidenceScoring(query, cards, env, signal) {
   if (!cards.length) return { cards, evidenceSummary: null }
   try {
     const payload = await runArgoCli(
-      ['evidence', '--', query],
+      ['evidence', '--stdin', '--json', '--', query],
       {
         env,
         stdin: {
@@ -253,15 +270,7 @@ export async function runEvidenceScoring(query, cards, env, signal) {
       },
     )
     const scored = Array.isArray(payload?.results) ? payload.results : []
-    const enriched = cards.map((c, idx) => {
-      const ev = scored[idx]?.credibility; if (!ev) return c
-      return {
-        ...c,
-        credibility: typeof ev.final === 'number' ? ev.final : c.credibility,
-        authorityTier: ev.authority?.tier || null,
-        authorityReason: ev.authority?.reason || '',
-      }
-    })
+    const enriched = mergeEvidenceScores(cards, scored)
     return {
       cards: enriched,
       evidenceSummary: {

@@ -60,7 +60,7 @@ CUA（自动电脑操作）协同见 `references/cua.md`：DSH 内置 CUA 在插
 
 ## DeepSeek Harness 插件接入
 
-一键安装（18 个原生工具即 MCP 19 个剔除 `argo_research`，默认只开 `argo_search` / `argo_fetch` + `web_search` seam + `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索/抓取高频路径走 CLI 单发同引擎同守卫，零常驻 token 开销）：
+一键安装（18 个原生工具即 MCP 19 个剔除 `argo_research`，默认只开 `argo_search` / `argo_fetch` + `web_search` seam + `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索/抓取高频路径由插件自持的常驻 MCP 连接池执行，不可用时回退 CLI 单发，共用同一引擎与守卫；不向宿主常驻注入工具 schema，零常驻 token 开销）：
 
 ```bash
 dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"

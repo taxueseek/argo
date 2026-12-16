@@ -830,3 +830,22 @@ def test_requests_grok_engine_parsing_boundaries():
     assert daemon_mod._requests_grok_engine(["q", "--explain", "grok_x"]) is False
     assert daemon_mod._requests_grok_engine(["q", "--", "--engine", "grok_x"]) is False
     assert daemon_mod._requests_grok_engine(["q", "--engine", "tavily"]) is False
+
+
+def test_evidence_runs_in_daemon_with_stdin_and_is_whitelisted():
+    """evidence 支持 daemon 直跑与 stdin 注入，避免工作台每次冷启 Python。"""
+    import daemon as daemon_mod
+    assert daemon_mod.RUNNABLE.get("evidence") == "evidence"
+    import json as _json
+    payload = {"results": [{"title": "Python docs", "url": "https://docs.python.org/3/", "source": "docs", "snippet": "Python 3.12 docs with numbers."}]}
+    resp = daemon_mod._run_request({
+        "script": "evidence",
+        "args": ["--stdin", "--json", "--", "python docs"],
+        "stdin": _json.dumps(payload),
+    })
+    assert resp["ok"] is True and resp["exit_code"] == 0, resp
+    out = _json.loads(resp["stdout"])
+    assert out["query"] == "python docs"
+    assert out["results"][0]["url"] == "https://docs.python.org/3/"
+    js = (ROOT / "packages" / "dsh-plugin" / "dsh" / "workbench-io.js").read_text(encoding="utf-8")
+    assert "'evidence'" in js.split("const DAEMON_SUBS", 1)[1].split(")", 1)[0]

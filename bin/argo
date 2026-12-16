@@ -711,7 +711,7 @@ def _daemon_autostart(root, py):
     return 0
 
 
-def _daemon_run(rest, py="", script="search") -> bool:
+def _daemon_run(rest, py="", script="search", stdin_text=None) -> bool:
     """UDS 快路径：daemon 在位时零 import 直达常驻进程执行。"""
     if os.environ.get("ARGO_NO_DAEMON", "").strip().lower() in ("1", "true", "yes"):
         return False
@@ -732,6 +732,8 @@ def _daemon_run(rest, py="", script="search") -> bool:
         req = {"op": "run", "script": script, "args": rest,
                "cwd": os.getcwd(), "env": _daemon_env(),
                "send_timeout": tmo + 5}
+        if stdin_text is not None:
+            req["stdin"] = stdin_text
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             s.settimeout(tmo + 5); s.connect(sock); s.sendall((json.dumps(req) + "\n").encode("utf-8")); buf = b""
@@ -1154,8 +1156,10 @@ def main():
             stdin_text = result.stdout
 
         if stdin_text.strip():
-            # 管道模式：stdin → evidence（内容已读出，用 input= 转发给子进程）
+            # 管道模式：stdin → evidence。优先走 daemon，失败再回退子进程。
             evidence_args = defaults + rest
+            if _daemon_run(evidence_args, py, script="evidence", stdin_text=stdin_text):
+                return
             proc = subprocess.run([py, path] + evidence_args, input=stdin_text,
                                   capture_output=True, text=True, timeout=60,
                                   encoding="utf-8", errors="replace")
@@ -1178,7 +1182,7 @@ def main():
 
     args = defaults + rest
 
-    _DAEMON_SUBS = ("search", "clarify", "paths", "doctor", "stats", "budget", "cite", "fetch", "extract", "preflight", "seek", "research", "wide-research")
+    _DAEMON_SUBS = ("search", "clarify", "evidence", "paths", "doctor", "stats", "budget", "cite", "fetch", "extract", "preflight", "seek", "research", "wide-research")
     if sub in _DAEMON_SUBS and not any(a in ("-h", "--help", "--schema") for a in rest):
         if _daemon_run(args, py, script=sub):
             return
