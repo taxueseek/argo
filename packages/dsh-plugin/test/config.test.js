@@ -19,7 +19,12 @@ test('Config: volatile settings expose defaults and reject unknown native tools'
   assert.equal(plain(parsed, 'fetchProviderEnabled'), true)
   assert.equal(plain(parsed, 'nativeTimeoutMs'), 60000)
   assert.equal(plain(parsed, 'searchConcurrency'), 3)
-  assert.deepEqual(plain(parsed, 'nativeTools'), ['argo_search', 'argo_fetch', 'argo_evidence', 'argo_extract', 'argo_clarify', 'argo_crawl'])
+  assert.deepEqual(plain(parsed, 'nativeTools'), [
+    'argo_search', 'argo_local_search', 'argo_local_read', 'argo_recompute', 'argo_evidence',
+    'argo_clarify', 'argo_crawl', 'argo_fetch', 'argo_screenshot', 'argo_pdf',
+    'argo_social_search', 'argo_article', 'argo_job', 'argo_extract', 'argo_preflight',
+    'argo_answer', 'argo_watch', 'argo_cite', 'argo_code',
+  ])
   // keyRefs 默认名单由 sync_backends.py 派生（issue #41 收口），不再是单条硬编码
   const keyRefs = plain(parsed, 'keyRefs')
   assert.ok(Array.isArray(keyRefs) && keyRefs.length > 1,

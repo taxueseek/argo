@@ -119,6 +119,26 @@ def test_dispatch_paper_and_pdf_and_fallback(monkeypatch):
     assert fetch_dispatch.dispatch_specialized_fetch("https://example.org/index.html") is None
 
 
+def test_fetch_pages_parallel_reuses_fetch_v3(monkeypatch):
+    """旧 fetch.py 删除后，research deep-read 的并行抓取复用 fetch_v3 契约。"""
+    import fetch_v3
+
+    seen = []
+
+    def fake_fetch(url, max_chars=3000, timeout=8, raw=False):
+        seen.append((url, max_chars, timeout, raw))
+        return {"url": url, "content": "ok", "length": 2, "success": True, "error": ""}
+
+    monkeypatch.setattr(fetch_v3, "fetch_page_v3", fake_fetch)
+    out = fetch_dispatch.fetch_pages_parallel(
+        ["https://a.example", "https://b.example"], max_chars=123, timeout=5, max_workers=2,
+    )
+    assert {r["url"] for r in out} == {"https://a.example", "https://b.example"}
+    assert all(r["success"] and r["content"] == "ok" for r in out)
+    assert seen and all(x[1] == 123 and x[2] == 5 and x[3] is False for x in seen)
+    assert fetch_dispatch.fetch_pages_parallel([]) == []
+
+
 def test_guard_empty_unknown_result_lives_in_fetch_quality():
     import fetch_quality
 

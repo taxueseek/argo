@@ -1037,12 +1037,6 @@
     },
     "boost_combos": {}
   },
-  "local_goodreads": {
-    "label": "Goodreads本地",
-    "documents": [],
-    "boost_keywords": {},
-    "boost_combos": {}
-  },
   "local_openstreetmap": {
     "label": "OpenStreetMap本地",
     "documents": [
@@ -2234,12 +2228,6 @@
     "boost_keywords": {},
     "boost_combos": {}
   },
-  "jikan": {
-    "label": "jikan",
-    "documents": [],
-    "boost_keywords": {},
-    "boost_combos": {}
-  },
   "jolpica": {
     "label": "jolpica",
     "documents": [],
@@ -2296,12 +2284,6 @@
   },
   "satnogs": {
     "label": "satnogs",
-    "documents": [],
-    "boost_keywords": {},
-    "boost_combos": {}
-  },
-  "soilgrids": {
-    "label": "soilgrids",
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}
@@ -2606,18 +2588,6 @@
   },
   "shenma": {
     "label": "神马搜索",
-    "documents": [],
-    "boost_keywords": {},
-    "boost_combos": {}
-  },
-  "qwant": {
-    "label": "Qwant",
-    "documents": [],
-    "boost_keywords": {},
-    "boost_combos": {}
-  },
-  "ecosia": {
-    "label": "Ecosia",
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}

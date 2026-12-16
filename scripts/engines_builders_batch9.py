@@ -383,35 +383,6 @@ def _build_ror_engine(spec: dict[str, Any]) -> Any:
             results.append({"title": name[:200], "url": o.get("id") or "", "snippet": (f"ROR {str(o.get('id','')).rsplit('/',1)[-1]} · " f"{country} · {domains}（研究机构唯一标识）")[:300], "source": "ror", "score": rank_score(0.8, _rk)})
         return results
     return _engine
-def _build_soilgrids_engine(spec: dict[str, Any]) -> Any:
-    timeout = spec.get("timeout", 25); PROPS = ["clay", "sand", "silt", "soc", "phh2o", "nitrogen", "cec", "bdod"]
-    @safe_search
-    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        to = _timeout or timeout; q = (query or "").strip()
-        if not q: return []
-        try:
-            geo = _json("https://geocoding-api.open-meteo.com/v1/search?name=" f"{urllib.parse.quote(q)}&count=1&language=zh", to, spec.get("_name", ""))
-        except Exception as e:
-            logger.warning(f"SoilGrids 地理编码失败: {e}")
-            return []
-        places = geo.get("results") or []
-        if not places: return []
-        lat, lon = places[0].get("latitude"), places[0].get("longitude"); place = places[0].get("name", "")
-        if lat is None or lon is None: return []
-        results = []
-        for _rk, prop in enumerate(PROPS[:n]):
-            try:
-                d = _json("https://rest.isric.org/soilgrids/v2.0/properties/query?" f"lon={lon}&lat={lat}&property={prop}&depth=0-5cm&value=mean", to, spec.get("_name", ""))
-            except Exception:
-                continue
-            try:
-                val = d["properties"]["layers"][0]["depths"][0]["values"]["mean"]
-            except (KeyError, IndexError, TypeError):
-                continue
-            if val is None: continue
-            results.append({"title": f"{place} 土壤属性 · {prop}"[:200], "url": f"https://soilgrids.org/?lat={lat}&lon={lon}", "snippet": (f"{place}（{round(lat,3)},{round(lon,3)}）0-5cm {prop} 均值 " f"{val}（ISRIC SoilGrids）")[:300], "source": "soilgrids", "score": rank_score(0.8, _rk)})
-        return results
-    return _engine
 def _build_noaa_swpc_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 15)
     @safe_search

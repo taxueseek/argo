@@ -20,8 +20,6 @@ _ENGINE_FAMILY_OVERRIDES: dict[str, str] = {
     "local_sogou": "web_general",
     "local_360": "web_general",
     "local_jisilu": "social",
-    "ecosia": "web_general",
-    "qwant": "web_general",
     "shenma": "web_general",
     "so": "web_general",
     "bing_rss": "web_general",
@@ -182,13 +180,11 @@ _ENGINE_FAMILY_OVERRIDES: dict[str, str] = {
     "wikisource": "knowledge",
     "zdic": "knowledge",       # 汉典：字义/音韵/字源
     "bangumi": "media_book",
-    "jikan": "media_book",
     "tvmaze": "media_book",
     "douban_movie": "media_book",
     "deezer": "media_book",
     "listenbrainz": "media_book",
     "netease_music": "media_book",
-    "local_goodreads": "media_book",
     "artic": "media_book",     # 芝加哥艺术博物馆馆藏
     "cleveland": "media_book",
     "met_museum": "media_book",
@@ -198,7 +194,6 @@ _ENGINE_FAMILY_OVERRIDES: dict[str, str] = {
     "iplant": "science_bio",   # 中文植物名 → 学名/分类（补 gbif 的中文盲区）
     "who_don": "science_bio",  # WHO 疫情暴发通报
     "who_gho": "science_bio",  # WHO 全球卫生指标
-    "soilgrids": "science_geo",
     "noaa_swpc": "science_geo",
     "satnogs": "science_geo",
     "tle_mirror": "science_geo",

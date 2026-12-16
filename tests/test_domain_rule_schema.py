@@ -52,7 +52,7 @@ ALLOWED_FIELDS = frozenset({
     "name", "desc", "patterns", "intent_required", "priority", "intents",
     "zh_lang_gated", "pure_combo", "zh_filter_en_only",
     "engines_combo", "primary", "fallback", "parallel",
-    "no_early_stop", "early_stop_min_results", "quote", "research_only",
+    "no_early_stop", "early_stop_min_results", "research_only",
     # search.py 的 `_domain_score_floors()` 消费：按域/源设相关性地板
     "score_floors",
 })

@@ -23,7 +23,7 @@ CATEGORY_PRIORITY = {
     "japanese": ["local_yandex", "local_duckduckgo", "local_bing"],
     "korean": ["local_yandex", "local_duckduckgo"],
     "reference": ["local_wikipedia", "local_wiktionary", "local_wikiquote"],
-    "vertical": ["local_openstreetmap", "local_imdb", "local_goodreads"],
+    "vertical": ["local_openstreetmap"],
     "web_general": ["local_yandex", "local_duckduckgo", "local_yahoo", "local_brave", "local_bing"],
 }
 def extract_features(query: str) -> dict[str, Any]:

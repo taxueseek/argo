@@ -109,7 +109,7 @@ def main() -> None:
                 print(f"  [verify error] {type(e).__name__}: {e}", file=sys.stderr); return None
         def _do_deep_read() -> list[dict[str, Any]] | None:
             try:
-                from fetch import fetch_pages_parallel
+                from fetch_dispatch import fetch_pages_parallel
                 targets = []
                 for c in report.get("citations") or report.get("sources") or []:
                     if isinstance(c, dict) and c.get("url"): targets.append({"url": c.get("url"), "title": c.get("title") or "", "snippet": c.get("snippet") or "", "score": c.get("score", 0)})

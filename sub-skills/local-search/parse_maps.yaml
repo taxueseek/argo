@@ -55,22 +55,6 @@ html:
     url_attr: href
     score: 0.8
 
-  local_imdb:
-    container: ".findResult"
-    title: "td.result_text a"
-    url: "td.result_text a"
-    snippet: "td.result_text"
-    url_attr: href
-    score: 0.7
-
-  local_goodreads:
-    container: "tr.bookBox"
-    title: "a.bookTitle"
-    url: "a.bookTitle"
-    snippet: "span.smallText, span.greyText"
-    url_attr: href
-    score: 0.7
-
   know_your_meme:
     container: "a.item"
     title: "h3"

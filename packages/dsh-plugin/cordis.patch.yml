@@ -1,7 +1,7 @@
 # argo-dsh bundle：默认一行 —
-#   wide-research：本包 apply() 注册 wide_research 编排 + 原生一等工具
-#   （argo_search / argo_fetch / argo_evidence / argo_extract / argo_clarify /
-#   argo_crawl）+ 原生 web_search seam（argo 引擎链）+ 原生 web_fetch seam
+#   wide-research：本包 apply() 注册 wide_research 编排 + 全部 19 个原生一等工具
+#   （argo_search / argo_fetch / argo_code 等，argo_research 除外）
+#   + 原生 web_search seam（argo 引擎链）+ 原生 web_fetch seam
 #   （argo 抓取链；本 bundle 默认关闭，开启需 pin fetchProvider: argo）
 #
 # fetch seam 的 pin 说明（必读，漏配会打挂 web_fetch）：

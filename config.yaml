@@ -234,7 +234,6 @@ domains:
   - match: '(?i)(QDII|外管局|外汇管理局)'
     unless: '(?i)(管理办法|条例|法规|规定|征求意见|证监会令|逐条解读|政策解读|立方米|平米)'
   primary: eastmoney
-  quote: true
 - desc: 美股申报文件（SEC EDGAR 官方全文检索）
   engines_combo:
   - sec_edgar
@@ -350,7 +349,6 @@ domains:
   - match: '(?i)(营收|营业收入|净利润|净利|利润|毛利率|市盈率|市净率|股息率|净资产收益率|\bROE\b|估值|现金流)'
     unless: '(?i)(美股|NASDAQ|NYSE|纳斯达克|标普|10-?[KQ]|\bSEC\b|EDGAR|怎么写|模板|格式|范文|入门|公告)'
   primary: sina_quote
-  quote: true
   # early_stop=3：行情快照 1 条即满，不抬阈值 eastmoney 永远没机会；3 条
   # 以上（行情 + 至少 2 条资讯）才收工。纯行情问法多等 eastmoney 一次
   # 193ms，换来最新公告/研报。
@@ -2227,7 +2225,6 @@ domains:
   - (?i)(xhs|douyin|tweet|retweet|up主|博主|粉丝|点赞|转发|收藏)
   - (?i)(from\s*:|to\s*:|subreddit\s*:|lang\s*:|filter\s*:images|min_faves\s*:|min_retweets\s*:|since\s*:|until\s*:|nitter\b|via\s*:)
   primary: zhihu
-  quote: false
 
 # 引擎声明已迁移到 engines/specs/*.yaml（每引擎一文件，唯一声明源）。
 # engines: {} 保留空键是为了兼容读 config.yaml 顶层键的调用方；运行时引擎集

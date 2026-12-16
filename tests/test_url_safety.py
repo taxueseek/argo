@@ -336,7 +336,7 @@ class TestFetchGuard(unittest.TestCase):
         self.assertEqual(out.get("fetch_method"), "blocked")
 
     def test_fetch_page_blocks_private(self):
-        from fetch import fetch_page
+        from fetch_v3 import fetch_page_v3 as fetch_page
         out = fetch_page("http://127.0.0.1:8000/")
         self.assertFalse(out.get("success"))
         self.assertIn("SSRF", out.get("error", ""))

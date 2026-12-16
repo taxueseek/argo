@@ -620,16 +620,6 @@
     "cost_tier": "free",
     "priority": 3
   },
-  "ecosia": {
-    "label": "Ecosia",
-    "qps": 2,
-    "limit": null,
-    "period": "second",
-    "cost_per_call": 0.0,
-    "cost_unit": "free",
-    "cost_tier": "free",
-    "priority": 20
-  },
   "egov_law": {
     "label": "egov_law",
     "qps": 2,
@@ -1280,16 +1270,6 @@
     "cost_tier": "free",
     "priority": 30
   },
-  "jikan": {
-    "label": "jikan",
-    "qps": 2,
-    "limit": null,
-    "period": "second",
-    "cost_per_call": 0.0,
-    "cost_unit": "free",
-    "cost_tier": "free",
-    "priority": 50
-  },
   "jin10": {
     "label": "金十数据",
     "qps": 2,
@@ -1499,16 +1479,6 @@
     "cost_unit": "free",
     "cost_tier": "free",
     "priority": 37
-  },
-  "local_goodreads": {
-    "label": "Goodreads本地",
-    "qps": 2,
-    "limit": null,
-    "period": "second",
-    "cost_per_call": 0.0,
-    "cost_unit": "free",
-    "cost_tier": "free",
-    "priority": 43
   },
   "local_google_news": {
     "label": "Google News本地",
@@ -2190,16 +2160,6 @@
     "cost_tier": "free",
     "priority": 63
   },
-  "qwant": {
-    "label": "Qwant",
-    "qps": 2,
-    "limit": null,
-    "period": "second",
-    "cost_per_call": 0.0,
-    "cost_unit": "free",
-    "cost_tier": "free",
-    "priority": 20
-  },
   "qweather": {
     "label": "和风天气",
     "qps": 2,
@@ -2442,16 +2402,6 @@
   },
   "sogou_weixin_browser": {
     "label": "sogou_weixin_browser",
-    "qps": 2,
-    "limit": null,
-    "period": "second",
-    "cost_per_call": 0.0,
-    "cost_unit": "free",
-    "cost_tier": "free",
-    "priority": 50
-  },
-  "soilgrids": {
-    "label": "soilgrids",
     "qps": 2,
     "limit": null,
     "period": "second",

@@ -105,7 +105,7 @@ def render() -> str:
     L.append("| 可复算 | MCP `argo_recompute` / `--allow-recompute` | " "数值重算，默认关闭，需要显式授权 |"); L.append("| 网页截图 / PDF | MCP `argo_screenshot` / `argo_pdf` | 长尾取证能力，默认不挂载 MCP 时用不到 |"); L.append("")
     L.append("## 四、默认关闭的能力怎么打开")
     L.append(""); L.append("- **MCP 20 工具面**（与 CLI 能力面对齐）：默认关（工具定义会常驻注入上下文）。DSH 用户在 profile patch " "里取消 `mcp-argo` 段注释后重启；其他客户端见 README「MCP 接入」。")
-    L.append("- **原生工具**：默认只注册 `argo_search` / `argo_fetch`；" "`nativeTools` 配置可按需放开全部 19 个（`argo_research` 除外）。"); L.append("- **需密钥的源**：把密钥写进 `~/.config/argo/env`（600 权限）或环境变量，" "下表中「需自备密钥」一列即变量名。")
+    L.append("- **原生工具**：默认注册全部 19 个（`argo_research` 除外）；" "`nativeTools` 配置可按需裁剪或置空关闭。"); L.append("- **需密钥的源**：把密钥写进 `~/.config/argo/env`（600 权限）或环境变量，" "下表中「需自备密钥」一列即变量名。")
     L.append("- **显式专用源**：不进自动路由，用 `argo search \"词\" --engine <引擎名>` 调用。"); L.append("")
     L.append("## 五、逐源清单（按能力族）")
     L.append(""); L.append("状态含义：**可直接用** = 自动路由会用上；**需自配密钥 / 需装后端工具** = 配好后即可用；" "**被上游封锁** = 源站当前拒绝；**已停用** = 配置层面关闭。"); L.append("")

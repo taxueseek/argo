@@ -40,7 +40,7 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 
 本 bundle 提供 **三形态接入**——同一套 argo 检索能力（同引擎、同压缩、同守卫），三种调用通道互为冗余，按宿主能力自动降级：
 
-- **原生一等工具**（默认开）：`argo_search` / `argo_fetch` / `argo_evidence` / `argo_extract` / `argo_clarify` / `argo_crawl`（`ctx.tools.register`），优先经插件自持的常驻 MCP 连接池执行，连接不可用时回退 CLI 单发（`--call`），与宿主 MCP 工具面共用同一套引擎与守卫；**不向宿主常驻注入工具 schema、零常驻 token 开销**；`nativeTools: []` 关闭
+- **原生一等工具**（默认全部 19 个；即 MCP 20 个剔除 `argo_research`）：`argo_search` / `argo_local_search` / `argo_local_read` / `argo_recompute` / `argo_evidence` / `argo_clarify` / `argo_crawl` / `argo_fetch` / `argo_screenshot` / `argo_pdf` / `argo_social_search` / `argo_article` / `argo_job` / `argo_extract` / `argo_preflight` / `argo_answer` / `argo_watch` / `argo_cite` / `argo_code`（`ctx.tools.register`），优先经插件自持的常驻 MCP 连接池执行，连接不可用时回退 CLI 单发（`--call`），与宿主 MCP 工具面共用同一套引擎与守卫；**不向宿主常驻注入工具 schema、零常驻 token 开销**；`nativeTools: []` 关闭
 - **原生 web seam**（搜索默认开、抓取默认关）：注册 `argo` 搜索与抓取两个 provider，宿主内置 `web_search` 路由到 argo 引擎链（结果附带引擎/核验口径摘要与来源发布时间）、`web_fetch` 走 argo 抓取链（HTTP 优先，遇 Cloudflare/JS 渲染自动升级反检测浏览器）；`searchProviderEnabled: false` / `fetchProviderEnabled: false` 时对应 provider 注册但不可选
 - **MCP 形态**（按需开）：20 个 `mcp__argo__*` 完整工具面（`argo_search` / `argo_local_search` / `argo_local_read` / `argo_recompute` / `argo_research` / `argo_evidence` / `argo_clarify` / `argo_fetch` / `argo_crawl` / `argo_screenshot` / `argo_pdf` / `argo_social_search` / `argo_article` / `argo_job` / `argo_extract` / `argo_preflight` / `argo_answer` / `argo_watch` / `argo_cite` / `argo_code`，与 CLI 能力面对齐）。工具定义每轮注入上下文且压缩清不掉（实测 20 工具 ≈3.9K token/轮），而搜索、抓取、核验、抽取、澄清、爬站高频路径已由原生工具与 web seam 覆盖，故默认不挂载；需要长尾取证能力（screenshot / pdf / social / article / job / preflight / answer / watch / cite / code / local_*）时在 profile patch 中取消 `mcp-argo` 行注释
 
@@ -74,7 +74,7 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 六个分区：
 
 - **接入**：`web_search` / `web_fetch` seam 开关；引擎入口命令与参数（npx 或本机 `mcp_server.py`）；搜索/抓取超时、正文上限、连接空闲回收、并发连接数
-- **工具**：19 个原生一等工具的勾选（即 MCP 全量 20 个剔除长耗时编排 `argo_research`，默认开 `argo_search` / `argo_fetch` / `argo_evidence` / `argo_extract` / `argo_clarify` / `argo_crawl`）；单次调用超时与返回文本上限
+- **工具**：19 个原生一等工具的勾选（即 MCP 全量 20 个剔除长耗时编排 `argo_research`，默认全部开启）；单次调用超时与返回文本上限
 - **引擎**：argo 本体的行为开关（原环境变量，curated 白名单 41 个，分九组：Grok / 缓存与排序 / 抓取层 / 语义与自适应 / 引擎启停 / 网络出口 / 本机检索 / **额度与预算** / 其他）。「缓存与排序」组第一项是**测试模式（关闭结果缓存）**，默认关、日常结果缓存 1 小时；只有改进 Skill/插件、需要实时结果时才打开。「额度与预算」组把免费与付费源放在同一套 QuotaManager 下：金额计费的源设月度预算（DeepSeek 元 / Exa 美元），按次数限额的源设日/月次数上限（AnySearch / 知乎按日，元宝默认 2000/月、Tavily 按月）；博查按量付费，不设固定次数上限，由服务商侧结算。额度或预算用尽后该源自动跳过并回落免费源。开关类即时生效，数字 / 文本 / 名单类分组保存；未配置行显示 argo 默认态并标注「默认」。授权类开关（可复算执行、内网 URL）刻意不进面板
 - **密钥**：常用引擎 key 的填写、更新、清除；显示「已配置 / 未配置 + 来源层（凭证库 / 启动环境 / .env）+ 只读态」，明文不回显；每行可勾选「转发」，等价于把引用名加进 `keyRefs`
 - **研究**：worker / 轨道 / 每轨信源 / token 上限与报告落盘目录
@@ -163,11 +163,8 @@ argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，
     defaultWorkers: 6
     maxWorkers: 9
     maxTracks: 9
-    # 原生一等工具（可选调整）：默认注册 argo_search / argo_fetch / argo_evidence /
-    # argo_extract / argo_clarify / argo_crawl（高频路径，零常驻 token 开销）。
-    # 其余长尾工具（article / job / social_search / pdf / screenshot / preflight /
-    # answer / watch / cite / local_search / local_read / recompute，共 12 个，schema
-    # 自动派生自 MCP 真源）都可按需追加，例如：
+    # 原生一等工具（可选调整）：默认注册全部 19 个（MCP 20 个剔除 argo_research，
+    # 零常驻 token 开销）。可按需裁剪，例如：
     # nativeTools: ['argo_search', 'argo_fetch', 'argo_pdf', 'argo_article']
     # nativeTools: []                               # 空数组关闭
     # nativeTimeoutMs: 60000                        # 单次进程超时（ms）

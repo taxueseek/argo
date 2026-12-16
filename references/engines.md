@@ -62,7 +62,7 @@
 key 缺失/额度耗尽/REST 失败时由它接住，自带 excerpts 长摘录省一次 fetch。
 `duckduckgo` 2026-09-07 移出保底链（实测 45% 错误率 + 11 秒 0 条）；2026-09-26 两引擎（Instant Answer API + local_duckduckgo）随本机可达性门下线：出口对本域 TLS 层阻断，html/api 子域全灭，curl_cffi 三种指纹亦无法穿透，同类项目（ddgs 等）同样处于与该封锁的军备竞赛中，无客户端解法。
 
-## 四、本地零成本引擎（`local_search` 聚合，30 个子引擎声明，28 个默认启用）
+## 四、本地零成本引擎（`local_search` 聚合，28 个子引擎声明，28 个默认启用）
 
 `local_bing` / `local_baidu` / `local_sogou` /
 `local_github` / `local_gitlab` /
@@ -71,8 +71,8 @@ key 缺失/额度耗尽/REST 失败时由它接住，自带 excerpts 长摘录�
 本地 SERP 直连引擎的可达性判决（2026-09-26 实测口径）：`local_bing`（稳定）/`local_baidu`（BAIDUID={UUID} 随机身份 + 2s 间隔 + chrome131/safari184 TLS 指纹仿冒 + /link 跳转链解析后可用）/`local_sogou`（跳转链解析后可用）；google（JS 壳）/startpage（Blocked）/mojeek（Captcha）/yandex（SmartCaptcha）四源为 IP 级反爬墙，curl_cffi 三种指纹均无法穿透，已下线——yandex 需求由 local-search 子技能的 ddgs cli 后端承接（实测可用）。
 `local_npm` / `local_stackoverflow` / `local_arxiv` / `local_pubmed` /
 `local_semantic_scholar` / `local_crossref` / `local_wikipedia` / `local_wikiquote` /
-`local_wiktionary` / `local_imdb` / `local_openstreetmap` / `local_bing_news` /
-`local_google_news` / `local_goodreads` / `local_search`（聚合入口）。
+`local_wiktionary` / `local_openstreetmap` / `local_bing_news` /
+`local_google_news` / `local_search`（聚合入口）。
 
 `--local-first` 强制本地聚合优先；fast / budget 模式自动前置 `local_search`。
 零密钥、零额度，语言相关的查询由它兜（`setlang` 按查询语言下推）。

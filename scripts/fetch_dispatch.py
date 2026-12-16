@@ -93,3 +93,14 @@ def dispatch_specialized_fetch(url: str, *, max_chars: int = 8000, timeout: floa
     if kind == "paper": return _dispatch_paper(url, max_chars)
     if kind == "pdf": return _dispatch_pdf(url, max_chars)
     return None
+def fetch_pages_parallel(urls: list[str], max_chars: int = 3000, timeout: int = 8, max_workers: int = 3) -> list[dict[str, Any]]:
+    """并行抓取多个页面（复用 fetch_v3 降级链与 SSRF 防护）。总时限 timeout+3 秒，到点未完成的页面以失败结果占位返回。"""
+    from bounded_run import run_bounded, TaskError
+    if not urls: return []
+    from fetch_v3 import fetch_page_v3
+    def _fail(url: str) -> dict[str, Any]: return {"url": url, "content": "", "length": 0, "success": False}
+    finished, unfinished = run_bounded(urls, lambda u: fetch_page_v3(u, max_chars, int(timeout)), timeout + 3, max_workers=min(len(urls), max_workers))
+    results: list[dict[str, Any]] = []
+    for url, page in finished: results.append(_fail(url) if isinstance(page, TaskError) else page)
+    for url in unfinished: results.append(_fail(url))
+    return results
