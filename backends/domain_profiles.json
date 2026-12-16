@@ -982,7 +982,10 @@
   },
   "local_bing_news": {
     "label": "Bing News本地",
-    "documents": [],
+    "documents": [
+      "Bing News local news RSS headlines latest breaking news 最新新闻 快讯 新闻",
+      "Bing 新闻 RSS 本地新闻 热点 最新报道"
+    ],
     "boost_keywords": {},
     "boost_combos": {}
   },
@@ -1316,7 +1319,10 @@
   },
   "nbs_stats": {
     "label": "国家统计局",
-    "documents": [],
+    "documents": [
+      "国家统计局 中国 GDP CPI PPI 人口 宏观数据 分省 年度 季度",
+      "National Bureau of Statistics China GDP CPI PPI population macro data"
+    ],
     "boost_keywords": {},
     "boost_combos": {}
   },

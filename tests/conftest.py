@@ -217,6 +217,24 @@ def _isolate_adaptive_and_breaker(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_engine_status_memo():
+    """清掉 engine_status 的 1s 路由明细记忆，避免 mock 场景跨用例串味。
+
+    实测：若干用例把 quota.get_quota_manager 换成未配置返回值的 MagicMock，
+    remote_exhausted_marks() 对所有引擎判真 → 整张 routable 表被缓存 1 秒，
+    后续路由/恢复用例在 1 秒内拿到空路由集（单跑绿、全量红）。
+    """
+    try:
+        import engine_status
+    except ImportError:
+        yield
+        return
+    engine_status._DETAIL_MEMO.clear()
+    yield
+    engine_status._DETAIL_MEMO.clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_local_search_registry(monkeypatch, tmp_path):
     """本地检索注册表是**进程级单例**，其健康状态跨用例共享。
 

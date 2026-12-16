@@ -24,6 +24,9 @@ if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
 import engines_builders_tech as ebt  # noqa: E402
+import engines_base as eb  # noqa: E402
+import yaml  # noqa: E402
+from engines_base import _parse_http_payload, _parse_xml  # noqa: E402
 
 # fixture 覆盖三类形态：CDATA+中文+HTML 片段、纯文本+实体、坏 pubDate
 _FIXTURE_RSS = """<?xml version="1.0" encoding="UTF-8"?>
@@ -146,3 +149,51 @@ class TestHonestEmpty:
                             '<rss version="2.0"><channel><title>x</title>'
                             "</channel></rss>")
         assert ebt._build_bing_rss_engine({})("python", n=5) == []
+
+
+class TestGenericXmlRssAdapter:
+    """通用 XML 引擎（local_bing_news 等）必须能解析 RSS <item>，不只是 Atom。"""
+
+    def test_parse_xml_reads_rss_items_and_limit(self):
+        out = _parse_xml(_FIXTURE_RSS, "local_bing_news", limit=1)
+        assert len(out) == 1
+        assert out[0]["title"] == "Python 官方中文教程"
+        assert out[0]["url"] == "https://docs.python.org/zh-cn/3/tutorial/"
+        assert out[0]["source"] == "local_bing_news"
+        assert "<b>" not in out[0]["snippet"]
+        assert out[0]["published_at"]
+
+    def test_parse_http_payload_xml_uses_rss_items(self):
+        out = _parse_http_payload(_FIXTURE_RSS, "xml", "local_bing_news", 5, {}, {})
+        assert [r["title"] for r in out] == ["Python 官方中文教程", "PEP 8 风格指南要点"]
+
+    def test_parse_xml_still_reads_atom_entries(self):
+        atom = (
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            '<entry><title>Atom 样本</title><id>https://example.org/a</id>'
+            '<summary>摘要</summary></entry></feed>'
+        )
+        out = _parse_xml(atom, "atom_engine", limit=3)
+        assert out == [{"title": "Atom 样本", "url": "https://example.org/a",
+                        "snippet": "摘要", "source": "atom_engine"}]
+
+    def test_parse_xml_malformed_returns_empty(self):
+        assert _parse_xml("<html>503</html>", "local_bing_news") == []
+
+    def test_local_bing_news_builder_sends_single_rss_format(self, monkeypatch):
+        """format: xml 是响应格式，不得同时作为查询参数拼成 format=xml&format=rss。"""
+        spec_path = os.path.join(SCRIPT_DIR, "..", "engines", "specs", "local_bing_news.yaml")
+        with open(spec_path, encoding="utf-8") as fh:
+            spec = yaml.safe_load(fh)
+        spec["_name"] = "local_bing_news"
+        seen = {}
+
+        def fake(url, headers, timeout, engine=None):
+            seen["url"] = url
+            return _FIXTURE_RSS
+
+        monkeypatch.setattr(eb, "_http_get_raw", fake)
+        out = eb._build_http_engine(spec)("python", n=5)
+        assert seen["url"].count("format=rss") == 1
+        assert "format=xml" not in seen["url"]
+        assert len(out) == 2

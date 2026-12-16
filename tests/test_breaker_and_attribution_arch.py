@@ -75,7 +75,12 @@ def test_engine_dispatch_network_note_maps_to_transient_not_unknown(monkeypatch)
         },
     )
     import quota as _quota
-    monkeypatch.setattr(_quota, "get_quota_manager", lambda: MagicMock())
+    # 未配置返回值的 MagicMock 会让 remote_exhausted_marks() 对所有引擎都判真，
+    # 污染 engine_status 的 1s routable 记忆并串味后续搜索用例。
+    quota_stub = MagicMock()
+    quota_stub.remote_exhausted_marks.return_value = {}
+    quota_stub.is_hard_down.return_value = False
+    monkeypatch.setattr(_quota, "get_quota_manager", lambda: quota_stub)
 
     decision = {
         "engines_combo": ["hackernews"],

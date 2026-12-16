@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
-from engines_base import (safe_search, _run, _resolve, _get_path, _coerce_field, rank_score, UA, _http_get_raw, mcp_error_of as _mcp_error_of, http_open, _note_http_failure, note_failure)
+from engines_base import (safe_search, _run, _resolve, _get_path, _coerce_field, rank_score, UA, _http_get_raw, _parse_rss_feed_items, mcp_error_of as _mcp_error_of, http_open, _note_http_failure, note_failure)
 from engine_env import get_env
 from engines_http import lazy_logger
 logger = lazy_logger()
@@ -558,23 +558,8 @@ def _build_bing_rss_engine(spec: dict[str, Any]) -> Any:
         u = (f"https://www.bing.com/search?q={urllib.parse.quote(q)}" f"&format=rss&count={min(max(int(n), 1), 20)}")
         raw = _http_get_raw(u, {"Accept": "application/rss+xml, application/xml, text/xml"}, to, engine=spec.get("_name", ""))
         if not raw: return []
-        text = re.sub(r"^\s*<\?xml[^>]*\?>", "", raw.strip())
-        try:
-            root = ET.fromstring(text)
-        except ET.ParseError:
-            return []
-        out: list[dict[str, Any]] = []
-        for i, item in enumerate(root.findall(".//item")[:max(1, int(n))]):
-            title = (item.findtext("title") or "").strip(); link = (item.findtext("link") or "").strip()
-            if not title or not link: continue
-            desc = re.sub(r"<[^>]+>", "", item.findtext("description") or "").strip()
-            r: dict[str, Any] = {"title": title[:200], "url": link, "snippet": desc[:300], "source": "bing_rss", "score": rank_score(0.7, i)}
-            pub = (item.findtext("pubDate") or "").strip()
-            if pub:
-                try:
-                    r["published_at"] = parsedate_to_datetime(pub).astimezone().isoformat(timespec="seconds")
-                except (TypeError, ValueError):
-                    r["published_at"] = pub
-            out.append(r)
+        out = _parse_rss_feed_items(raw, "bing_rss", limit=min(max(int(n), 1), 20))
+        for i, r in enumerate(out):
+            r["score"] = rank_score(0.7, i)
         return out
     return _engine

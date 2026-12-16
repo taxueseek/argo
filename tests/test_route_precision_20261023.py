@@ -114,7 +114,9 @@ def test_china_macro_queries_front_worldbank_not_fred():
         decision = route_query(q)
         assert decision.get("domain") == "macro_data", q
         combo = decision.get("engines_combo") or []
-        assert combo and combo[0] == "worldbank", (q, combo)
+        # nbs_stats 2026-12-16 恢复启用后，带「中国」的查询可优先本国官方源；
+        # 美国序列 FRED 仍不得在宏观域领队。
+        assert combo and combo[0] in ("nbs_stats", "worldbank"), (q, combo)
     assert is_foreign_macro_query("国家统计局 一季度 GDP") is True
     assert is_foreign_macro_query("国内 CPI 数据") is True
     # 同一句话里同时有美国词时不能误判成中国口径

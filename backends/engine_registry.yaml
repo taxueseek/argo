@@ -1869,7 +1869,7 @@ engines:
   - general
   latency_ms: 2000
   cost: free
-  status: disabled
+  status: ok
   recommended: true
   explicit_only: false
   desc: Bing News本地（http）
@@ -2327,7 +2327,7 @@ engines:
   - macro
   latency_ms: 2000
   cost: free
-  status: disabled
+  status: ok
   recommended: true
   explicit_only: false
   desc: 国家统计局分省/全国宏观数据（GDP/CPI/PPI/人口，data.stats.gov.cn V2 免认证）

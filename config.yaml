@@ -409,6 +409,7 @@ domains:
   engines_combo:
   - fred
   - worldbank
+  - nbs_stats
   - eurostat
   - fx_rate
   - frankfurter

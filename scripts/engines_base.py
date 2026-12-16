@@ -359,7 +359,7 @@ def _apply_url_kind(rows: list[dict[str, Any]], spec: dict) -> list[dict[str, An
     return rows
 _TAGISH_RE = re.compile(r"</?[a-zA-Z][^>]{0,160}?>")
 def _parse_http_payload(raw: str, fmt: str, eng: str, n: int, output_map: dict, spec: dict) -> list[dict[str, Any]]:
-    if fmt == "xml": return _parse_xml(raw, eng)
+    if fmt == "xml": return _parse_xml(raw, eng, limit=max(1, int(n or 5)))
     try:
         data = json.loads(raw)
     except (json.JSONDecodeError, ValueError):
@@ -747,11 +747,49 @@ def _parse_yaml_output(text: str, engine_name: str, n: int = 10) -> list[dict[st
         if published: r["published_at"] = str(published)[:64]
         results.append(r)
     return results[:max(1, n)]
-def _parse_xml(text: str, engine_name: str) -> list[dict[str, Any]]:
+def _strip_xml_decl(text: str) -> str:
+    return re.sub(r"^\s*<\?xml[^>]*\?>", "", (text or "").strip())
+
+
+def _rss_items_from_root(root: Any, engine_name: str, limit: int | None = None) -> list[dict[str, Any]]:
+    """RSS 2.0 / RSS 1.0 的 `<item>` 行；Bing News 等 RSS 出口共用。"""
+    from email.utils import parsedate_to_datetime
+    results: list[dict[str, Any]] = []
+    for item in root.findall(".//item"):
+        if limit is not None and len(results) >= max(1, int(limit)):
+            break
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        if not title or not link:
+            continue
+        desc = re.sub(r"<[^>]+>", "", item.findtext("description") or "").strip()
+        if "&" in desc:
+            desc = _htmllib.unescape(desc)
+        row: dict[str, Any] = {"title": title[:200], "url": link, "snippet": desc[:300], "source": engine_name}
+        pub = (item.findtext("pubDate") or "").strip()
+        if pub:
+            try:
+                row["published_at"] = parsedate_to_datetime(pub).astimezone().isoformat(timespec="seconds")
+            except (TypeError, ValueError):
+                row["published_at"] = pub
+        results.append(row)
+    return results
+
+
+def _parse_rss_feed_items(text: str, engine_name: str, limit: int | None = None) -> list[dict[str, Any]]:
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(_strip_xml_decl(text))
+    except ET.ParseError:
+        return []
+    return _rss_items_from_root(root, engine_name, limit)
+
+
+def _parse_xml(text: str, engine_name: str, limit: int | None = None) -> list[dict[str, Any]]:
     import xml.etree.ElementTree as ET
     results = []
     try:
-        root = ET.fromstring(text)
+        root = ET.fromstring(_strip_xml_decl(text))
         ns = {"atom": "http://www.w3.org/2005/Atom"}
         entries = root.findall(".//atom:entry", ns) or root.findall(".//{http://www.w3.org/2005/Atom}entry")
         for entry in entries:
@@ -762,9 +800,11 @@ def _parse_xml(text: str, engine_name: str) -> list[dict[str, Any]]:
             for link in entry.findall("atom:link", ns):
                 if link.get("title") == "pdf": url = link.get("href", url); break
             if title: results.append({"title": title, "url": url, "snippet": summary, "source": engine_name})
+        if not results:
+            results = _rss_items_from_root(root, engine_name, limit)
     except ET.ParseError:
-        pass
-    return results
+        return []
+    return results[:limit] if limit is not None else results
 def _parse_generic(data: dict[str, Any] | list, engine_name: str = "?", limit: int = 10, spec: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     from engines_parsers import parse_smart_generic
     return parse_smart_generic(data, engine_name, limit, spec)
