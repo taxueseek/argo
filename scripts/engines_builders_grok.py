@@ -102,7 +102,12 @@ def build_grok_engine(spec):
 
     def search(query, n=5, timeout=None, *, since=None, until=None, include_domains=None,
                exclude_domains=None, grok_explicit=False, **kwargs):
-        if not grok_explicit or engine not in GROK_ENGINES:
+        if engine not in GROK_ENGINES:
+            return error("Select a single Grok engine explicitly", st.PLUGIN_UNAVAILABLE)
+        # explicit_only 才是「只许点名」的开关：Grok 按次计费，默认如此。
+        # 把它改成 false（config.local.yaml 覆盖层或自建 spec）时允许自动路由选中，
+        # 此时一次请求也只会命中一个 Grok 引擎，不会叠加两份计费。
+        if not grok_explicit and spec.get("explicit_only", True):
             return error("Select a single Grok engine explicitly", st.PLUGIN_UNAVAILABLE)
         if not (spec.get("enabled", True) and is_engine_allowed_by_env(engine) and env_flag("ARGO_PAID_SEARCH")):
             return error("Grok or paid search disabled", st.PLUGIN_UNAVAILABLE)
