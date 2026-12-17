@@ -245,11 +245,42 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             if cached_cl is not None: return _ok(cached_cl, pretty=pretty)
             clarify_mod = _lazy_cached("clarify"); analysis = clarify_mod.analyze_query(arguments["query"]); routing = clarify_mod.recommend_routing(analysis); analysis["routing"] = routing; _l1_set(cl_ckey, analysis); return _ok(analysis, pretty=pretty)
         elif name == "argo_crawl":
-            crawl_mod = _lazy_cached("crawl"); strategy = arguments.get("strategy", "bfs"); max_pages = _clamp_int(arguments.get("max_pages", 10), 10, 1, 50)
-            max_depth = _clamp_int(arguments.get("max_depth", 2), 2, 1, 5); timeout = _env_int("ARGO_MCP_TIMEOUT_CRAWL", _int_param(arguments, "timeout", 8))
-            if strategy == "sitemap": result = crawl_mod.crawl_sitemap(arguments["url"], max_pages=max_pages, timeout=timeout)
+            from engine_states import FETCH_CONTEXTDEV as _CONTEXTDEV
+            crawl_mod = _lazy_cached("crawl"); strategy = str(arguments.get("strategy", "auto")).strip().lower()
+            if strategy not in ("auto", "bfs", "sitemap", _CONTEXTDEV, "map"): raise _InvalidParam(f"strategy 不支持: {strategy}")
+            if strategy == "map": max_pages = _clamp_int(arguments.get("max_pages", 100), 100, 1, 1000)
+            elif strategy in (_CONTEXTDEV, "auto"): max_pages = _clamp_int(arguments.get("max_pages", 10), 10, 1, 500)
+            else: max_pages = _clamp_int(arguments.get("max_pages", 10), 10, 1, 50)
+            max_depth = _clamp_int(arguments.get("max_depth", 2), 2, 0 if strategy in (_CONTEXTDEV, "auto") else 1, 5)
+            if "stop_after_ms" in arguments:
+                stop_after_ms = _int_param(arguments, "stop_after_ms", 30000)
+                if not 10000 <= stop_after_ms <= 110000: raise _InvalidParam("stop_after_ms 需在 10000-110000 之间")
+            else: stop_after_ms = 30000
+            if "wait_ms" in arguments:
+                wait_ms = _int_param(arguments, "wait_ms", 500)
+                if not 0 <= wait_ms <= 30000: raise _InvalidParam("wait_ms 需在 0-30000 之间")
+            else: wait_ms = 500
+            timeout = _env_int("ARGO_MCP_TIMEOUT_CRAWL", _int_param(arguments, "timeout", 8))
+            query = str(arguments.get("query") or ""); url = arguments["url"]
+            include_subdomains = bool(arguments.get("include_subdomains", False)); pdf = bool(arguments.get("pdf", False))
+            url_rx = str(arguments.get("url_regex") or ""); exclude_rx = str(arguments.get("exclude_url_regex") or "")
+            main_only = bool(arguments.get("main_only", True))
+            if strategy == "sitemap": result = crawl_mod.crawl_sitemap(url, max_pages=max_pages, timeout=timeout)
+            elif strategy == "bfs": result = crawl_mod.crawl_bfs(url, max_pages=max_pages, max_depth=max_depth, timeout=timeout)
+            elif strategy == _CONTEXTDEV:
+                result = crawl_mod.crawl_contextdev(url, max_pages=max_pages, max_depth=max_depth, stop_after_ms=stop_after_ms,
+                    query=query, wait_for_ms=wait_ms, include_subdomains=include_subdomains, pdf=pdf, url_regex=url_rx,
+                    exclude_url_regex=exclude_rx, main_content_only=main_only)
+            elif strategy == "map":
+                result = crawl_mod.crawl_map(url, max_pages=max_pages, include_subdomains=include_subdomains,
+                    url_regex=url_rx, exclude_url_regex=exclude_rx, query=query)
             else:
-                result = crawl_mod.crawl_bfs(arguments["url"], max_pages=max_pages, max_depth=max_depth, timeout=timeout)
+                result = crawl_mod.crawl_auto(url, max_pages=max_pages, max_depth=max_depth, timeout=timeout,
+                    query=query, stop_after_ms=stop_after_ms, wait_for_ms=wait_ms, include_subdomains=include_subdomains, pdf=pdf,
+                    url_regex=url_rx, exclude_url_regex=exclude_rx, main_content_only=main_only)
+            if isinstance(result, dict) and result.get("outcome") == "error":
+                payload = {k: v for k, v in result.items() if k != "pages"}; payload["error"] = payload.get("error") or "crawl failed"
+                res = _ok(payload, pretty=pretty); res["isError"] = True; return res
             return _ok(result, pretty=pretty)
         elif name == "argo_fetch":
             url = arguments["url"]; mode = arguments.get("mode", "text")

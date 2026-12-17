@@ -7,6 +7,7 @@ from typing import Any
 from engines_base import safe_search, http_open, mcp_error_of as _mcp_error_of
 from engine_env import get_env
 from engines_http import lazy_logger
+import contextdev
 logger = lazy_logger()
 _PARALLEL_URL = "https://api.parallel.ai/v1/search"
 def _parallel_key() -> str: return get_env(["ARGO_PARALLEL_API_KEY", "PARALLEL_API_KEY"])
@@ -170,23 +171,7 @@ def _build_you_engine(spec: dict[str, Any]) -> Any:
                 results.append({"title": title, "url": url, "snippet": str(item.get("description") or "")[:300], "source": f"you_{kind}", "published_at": str(item.get("page_age") or "")[:10]})
         return results
     return _engine
-_CONTEXTDEV_URL = "https://api.context.dev/v1/search"
 def _contextdev_key() -> str: return get_env(["ARGO_CONTEXT_DEV_API_KEY", "CONTEXT_DEV_API_KEY"])
-def _contextdev_error(e: Exception) -> str:
-    code = getattr(e, "code", 0) or 0
-    detail = ""
-    try:
-        raw = e.read().decode("utf-8", errors="replace") if hasattr(e, "read") else ""
-        data = json.loads(raw) if raw.strip() else {}
-        if isinstance(data, dict):
-            ec = str(data.get("error_code") or "").strip(); msg = str(data.get("message") or "").strip()
-            detail = f"{ec}: {msg}" if ec and msg else (msg or ec)
-        elif raw:
-            detail = raw[:200]
-    except Exception:
-        detail = ""
-    if not detail: detail = str(e)[:200]
-    return f"contextdev HTTP {code}: {detail}" if code else f"contextdev: {detail}"
 def _build_contextdev_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 20); hl_chars = int(spec.get("highlights_max_chars") or 600)
     @safe_search
@@ -201,18 +186,10 @@ def _build_contextdev_engine(spec: dict[str, Any]) -> Any:
         for k in ("includeDomains", "excludeDomains", "languages", "date"):
             if hints.get(k): index[k] = hints[k]
         if key: index["highlights"] = {"maxCharacters": hl_chars}
-        headers = {"Content-Type": "application/json"}
-        if key: headers["Authorization"] = f"Bearer {key}"
-        body = {"query": str(query or "")[:500], "limit": limit, "index": index}
-        req = urllib.request.Request(_CONTEXTDEV_URL, data=json.dumps(body).encode("utf-8"), headers=headers)
         try:
-            with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            err = _contextdev_error(e); logger.warning(f"contextdev 请求失败: {err}")
-            return make_error_outcome("contextdev", err, source="contextdev")
-        except Exception as e:
-            err = _contextdev_error(e); logger.warning(f"contextdev 请求失败: {err}")
+            data = contextdev.search(query, limit=limit, index=index, timeout=to, opener=http_open, engine=spec.get("_name", "contextdev"))
+        except contextdev.ContextDevError as e:
+            err = str(e); logger.warning(f"contextdev 请求失败: {err}")
             return make_error_outcome("contextdev", err, source="contextdev")
         results: list[dict[str, Any]] = []
         for item in (data.get("results") or [])[:limit]:

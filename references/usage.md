@@ -14,7 +14,7 @@
 | `argo evidence` | 可信度评估（选拔×吸收两维） |
 | `argo clarify` | 意图消歧（歧义检测+意图分类+路由建议） |
 | `argo fetch` | 单页正文抓取（六级降级链，`--full` 全文存档） |
-| `argo crawl` | 站点爬取（sitemap/BFS 多页；`--question` 问题驱动自适应停机） |
+| `argo crawl` | 站点爬取与 URL 地图（`--strategy auto/BFS/sitemap/contextdev/map`；`--question` 问题驱动自适应停机；`--out-dir` 落盘） |
 | `argo extract` | 结构化提取（表格/Meta/JSON-LD；`--schema-file` 手动 schema、`--describe` LLM 生成并按 host 缓存自动套用） |
 | `argo article` | 公众号文章全文（标题/正文/图片） |
 | `argo wx` | 微信文章多级降级抓取（HTTP→CDP→搜狗兜底，仅 mp.weixin.qq.com 链接） |
@@ -49,6 +49,8 @@
 | `argo ego-search` | 登录态专业搜索（默认关，见「ego-search」节） |
 
 **crawl 自适应停机**（`--question`/`--query` 非空时启用）：按批计算新增信息增益（新页数 + 新独特正文块数，原文块跨页哈希去重，不拿聚焦交付文本判停）。达标即停：累积独特块 ≥ 20 → `stopped_reason=covered`；连续 2 批零增益 → `no_gain`；跑满 `--max-pages` → `max_pages`；队列耗尽 → `exhausted`。输出恒带 `stopped_reason`，启用自适应时另带 `covered_blocks`/`covered_goal`。无 `--query` 时不启用增益判定，输出形状与旧版一致（仅统一加 `stopped_reason`）。
+
+**crawl 策略与 Context.dev 云端能力**：`--strategy auto|bfs|sitemap|contextdev|map`（默认 auto）。auto 在配置 `CONTEXT_DEV_API_KEY` 且目标为公网主机时优先 `POST /v1/web/crawl`；缺 Key、`ARGO_CRAWL_CONTEXTDEV=0`、超时或上游错误时自动回退本地 BFS，并在输出中写 `source` 与 `fallback_reason`。`contextdev` 一次请求返回多页 Markdown（`--max-pages` 1–500，默认 10；`--stop-after-ms` 10000–110000，默认 30000；`--wait-ms` 0–30000，默认 500；支持 `--include-subdomains`、`--pdf`、`--url-regex`、`--exclude-url-regex`、`--no-main-only`）。`map` 走 `GET /v1/web/urls` 只列 URL（`--query` 作为主题排序；`--max-pages` 默认 100）。`--out-dir DIR` 落盘：crawl 写 `index.json` 与 `pages/*.md`，map 写 `index.json`。结果统一带 `outcome`、`source`、`partial`、`credits_consumed`、`credits_remaining` 与 `stopped_reason`。
 
 ## argo doctor — 源健康度审计（2026-11-10）
 

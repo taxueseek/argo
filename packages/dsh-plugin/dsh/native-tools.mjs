@@ -285,7 +285,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_crawl": {
-    "description": "站点级爬取：按 sitemap 或 BFS 批量抓取整站页面，返回 URL、正文片段与深度。适合整站内容审计、站内多页对比。",
+    "description": "站点级爬取与 URL 地图：按 BFS、sitemap 或 Context.dev 云端抓取整站页面（Markdown），或仅列出站点 URL。auto 有 Key 优先云端并透明回退本地 BFS。适合整站内容审计、站内多页对比、批量阅读。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -296,18 +296,53 @@ export const NATIVE_TOOLS = {
         "strategy": {
           "type": "string",
           "enum": [
+            "auto",
+            "bfs",
             "sitemap",
-            "bfs"
+            "contextdev",
+            "map"
           ],
-          "description": "爬取策略，默认 bfs"
+          "description": "爬取策略：auto=有 Key 优先 Context.dev 并回退本地 BFS（默认）；bfs/sitemap=本地；contextdev=云端多页 Markdown；map=只列站点 URL"
         },
         "max_pages": {
           "type": "integer",
-          "description": "最大抓取页数（1-50，默认 10）"
+          "description": "最大页数/URL 数（bfs/sitemap 默认 10，上限 50；contextdev/auto 默认 10，上限 500；map 默认 100，上限 1000）"
         },
         "max_depth": {
           "type": "integer",
-          "description": "BFS 最大深度（1-5，默认 2）"
+          "description": "最大链接深度（默认 2；bfs 1-5，contextdev 支持 0）"
+        },
+        "query": {
+          "type": "string",
+          "description": "聚焦词：抓取时按 BM25 聚焦正文；map 时按主题排序 URL"
+        },
+        "stop_after_ms": {
+          "type": "integer",
+          "description": "Context.dev crawl 软时间预算（10000-110000 毫秒，默认 30000）"
+        },
+        "wait_ms": {
+          "type": "integer",
+          "description": "Context.dev 每页加载后额外等待毫秒（0-30000，默认 500）"
+        },
+        "include_subdomains": {
+          "type": "boolean",
+          "description": "跟随子域名（contextdev/map）"
+        },
+        "pdf": {
+          "type": "boolean",
+          "description": "解析 PDF 页面（contextdev）"
+        },
+        "url_regex": {
+          "type": "string",
+          "description": "只保留匹配的 URL（contextdev/map，RE2）"
+        },
+        "exclude_url_regex": {
+          "type": "string",
+          "description": "跳过匹配的 URL（contextdev/map，RE2）"
+        },
+        "main_only": {
+          "type": "boolean",
+          "description": "只取正文（contextdev，默认开）"
         }
       },
       "required": [
@@ -319,7 +354,15 @@ export const NATIVE_TOOLS = {
       "url",
       "strategy",
       "max_pages",
-      "max_depth"
+      "max_depth",
+      "query",
+      "stop_after_ms",
+      "wait_ms",
+      "include_subdomains",
+      "pdf",
+      "url_regex",
+      "exclude_url_regex",
+      "main_only"
     ]
   },
   "argo_fetch": {
