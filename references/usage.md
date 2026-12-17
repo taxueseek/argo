@@ -456,6 +456,10 @@ argo screenshot "https://example.com" [--full-page] [--output /tmp/page.png]
 
 ### argo_pdf
 
+MCP 和 DSH 原生工具可直接用 `argo_fetch` 读取 PDF，无需另开 `argo_pdf`。例如，`argo_fetch(url="https://example.com/paper.pdf", mode="pdf", pages="2-4")` 只读第 2 至 4 页。`url` 也可传本地 PDF 路径；链接不以 `.pdf` 结尾时，显式指定 `mode="pdf"`。
+
+选取不连续的页用 `pages="1,3,5"`，省略 `pages` 则读取全部页。加密文档可另传 `password` 作为打开密码。
+
 ```bash
 argo pdf "https://example.com/paper.pdf" [--pages "1-5"] [--password "secret"]   # 支持本地路径
 argo paper "1706.03762" --outline          # 分节大纲（先看 id）

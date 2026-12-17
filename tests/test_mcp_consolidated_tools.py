@@ -43,6 +43,31 @@ def test_core_tools_mece_and_minimal():
     assert "pdf" in fetch_tool["inputSchema"]["properties"]["mode"]["enum"]
 
 
+def test_fetch_pdf_options_are_optional_and_match_alias():
+    schemas = {t["name"]: t["inputSchema"] for t in TOOLS}
+    fetch = schemas["argo_fetch"]
+    assert fetch["required"] == ["url"]
+    for key in ("pages", "password"):
+        field = fetch["properties"][key]
+        assert field["type"] == "string"
+        assert field == schemas["argo_pdf"]["properties"][key]
+
+
+@pytest.mark.parametrize("name, args", [
+    ("argo_fetch", {"url": "https://example.org/paper.pdf?id=1"}),
+    ("argo_fetch", {"url": "https://example.org/download", "mode": "pdf"}),
+    ("argo_pdf", {"url": "paper.pdf"}),
+])
+def test_fetch_pdf_options_reach_extractor(name, args):
+    with patch("mcp_handlers._lazy_cached") as lazy:
+        extract = lazy.return_value.extract_pdf
+        extract.return_value = {"success": True, "markdown": "selected"}
+        options = {"pages": "1,3", "password": "test only"}
+        resp = execute_tool(name, {**args, **options})
+        extract.assert_called_once_with(url_or_path=args["url"], **options)
+        assert "selected" in resp["content"][0]["text"]
+
+
 def test_argo_search_domain_routing():
     """验证 argo_search 的 domain 参数能正确分发至对应业务模块。"""
     # 1. 默认 web 路由

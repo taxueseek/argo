@@ -675,6 +675,40 @@ test('makeNativeTool: forwards intent through picked args', async () => {
   assert.deepEqual(seen[0], { query: 'self-evidence', intent: 'academic', depth: 'fast' })
 })
 
+test('makeNativeTool: argo_fetch passes PDF options through the native allowlist', async () => {
+  const seen = []
+  const tool = makeNativeTool({}, 'argo_fetch', {
+    mcpCall: async (_config, kind, args) => { seen.push({ kind, args }); return '{}' },
+  })
+  const args = { url: 'paper.pdf', pages: '2-4', password: 'test only' }
+  await tool.execute({ ...args, unknown: true })
+  assert.deepEqual(seen, [{ kind: 'argo_fetch', args }])
+})
+
+test('makeNativeTool: PDF passwords stay on MCP stdio even for the optional alias', async () => {
+  for (const kind of ['argo_fetch', 'argo_pdf']) {
+    let spawned = 0
+    const tool = makeNativeTool({}, kind, {
+      mcpCall: async () => { throw new Error('connection closed') },
+      run: async () => { spawned++; return '{}' },
+    })
+    await assert.rejects(tool.execute({ url: 'paper.pdf', password: 'test only' }), /connection closed/)
+    assert.equal(spawned, 0)
+  }
+})
+
+test('makeNativeTool: encrypted PDF alias uses the enabled MCP entry', async () => {
+  const args = { url: 'https://example.org/download', pages: '1,3', password: 'test only' }
+  for (const [tools, expected] of [['core', 'argo_fetch'], ['pdf', 'argo_pdf']]) {
+    const seen = []
+    const tool = makeNativeTool({ argoEnv: [`ARGO_MCP_TOOLS=${tools}`] }, 'argo_pdf', {
+      mcpCall: async (_config, kind, params) => { seen.push([kind, params]); return '{}' },
+    })
+    await tool.execute(args)
+    assert.deepEqual(seen, [[expected, tools === 'core' ? { ...args, mode: 'pdf' } : args]])
+  }
+})
+
 test('makeNativeTool: argo_fetch failure is surfaced as error without single-shot replay', async () => {
   let spawned = 0
   const body = JSON.stringify({ success: false, error: 'robots.txt 禁止抓取', next_step: '改用其它来源' })

@@ -627,7 +627,13 @@ export function makeNativeTool(config, kind, deps = {}) {
       },
     },
     async execute(args, exec) {
-      const argsObj = pickArgs(args, spec.allowed); const payload = JSON.stringify(argsObj); const timeoutMs = currentTimeout(); const signal = exec?.signal
+      const argsObj = pickArgs(args, spec.allowed); const timeoutMs = currentTimeout(); const signal = exec?.signal
+      // 单发命令把 JSON 放进 argv。密码只走 stdio，默认工具集未开放旧别名时走等价的核心入口。
+      if (argsObj.password !== undefined) {
+        const useFetch = kind === 'argo_pdf' && !mcpToolExposed(config, kind)
+        return { stdout: await mcpCall(config, useFetch ? 'argo_fetch' : kind,
+          useFetch ? { ...argsObj, mode: 'pdf' } : argsObj, timeoutMs, signal) }
+      }
       if (!forceSpawn && allowMcpFirst) {
         try {
           return { stdout: await mcpCall(config, kind, argsObj, timeoutMs, signal) }
@@ -637,7 +643,7 @@ export function makeNativeTool(config, kind, deps = {}) {
           if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err
         }
       }
-      const spawnSpec = resolveNativeSpawn(config, kind, payload); const env = await resolveEnv(undefined, config)
+      const spawnSpec = resolveNativeSpawn(config, kind, JSON.stringify(argsObj)); const env = await resolveEnv(undefined, config)
       const stdout = await spawnRun(env !== undefined ? { ...spawnSpec, env } : spawnSpec, timeoutMs, signal)
       return { stdout }
     },
