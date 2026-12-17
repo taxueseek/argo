@@ -79,7 +79,7 @@ export const Config = Schema === undefined ? undefined : Schema.object({
   fetchProviderId: Schema.string().default(DEFAULTS.fetchProviderId)
     .description('web_fetch provider id（结构性设置；改动需同步 web 行 fetchProvider）'),
   nativeTools: Schema.array(Schema.union(NATIVE_TOOL_NAMES)).default([...DEFAULTS.nativeTools])
-    .description('注册为原生一等工具的 argo 工具名；空数组关闭。默认全部 19 个原生工具（MCP 20 个剔除 argo_research）')
+    .description('注册为原生一等工具的 argo 工具名；空数组关闭。默认 6 个规范工具（argo_search / argo_fetch / argo_code / argo_evidence / argo_clarify / argo_crawl）；全部 19 个可在此按需开启（MCP 20 个剔除 argo_research）')
     .volatile(),
   nativeTimeoutMs: Schema.number().default(DEFAULTS.nativeTimeoutMs)
     .description('原生工具单次进程超时（毫秒）')

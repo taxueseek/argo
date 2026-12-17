@@ -1,6 +1,7 @@
 # argo-dsh bundle：默认一行 —
-#   wide-research：本包 apply() 注册 wide_research 编排 + 全部 19 个原生一等工具
-#   （argo_search / argo_fetch / argo_code 等，argo_research 除外）
+#   wide-research：本包 apply() 注册 wide_research 编排 + 默认 6 个原生一等工具
+#   （argo_search / argo_fetch / argo_code / argo_evidence / argo_clarify / argo_crawl；
+#   全部 19 个可按需在设置页开启，argo_research 除外）
 #   + 原生 web_search seam（argo 引擎链）+ 原生 web_fetch seam
 #   （argo 抓取链；本 bundle 默认关闭，开启需 pin fetchProvider: argo）
 #
@@ -15,11 +16,11 @@
 #   自动转交 argo（替代按次收费的 deepseek-search-api）。
 #
 # MCP 形态（mcp-argo，20 个 mcp__argo__* 完整工具面）默认不挂载：
-# 工具定义每轮注入上下文且压缩清不掉（实测 20 工具 ≈3.9K token/轮），而搜索 /
-# 抓取高频路径已由原生工具与 web seam 覆盖，走 CLI 单发同引擎同守卫、
-# 零常驻开销。需要长尾取证能力（screenshot / pdf / social / article /
-# job / extract / preflight / answer / watch / cite / evidence / clarify /
-# crawl / local_*）时取消下方注释按需开启。
+# 工具定义每轮注入上下文且压缩清不掉（实测 20 工具 ≈3.9K token/轮），原生工具
+# 默认覆盖搜索 / 抓取 / 代码 / 核验 / 消歧 / 爬站 6 个规范能力，其余走 CLI 单发
+# 同引擎同守卫。需要长尾取证能力（screenshot / pdf / social / article /
+# job / extract / preflight / answer / watch / cite / local_*）时，优先在设置页
+# 勾选对应原生工具，或取消下方注释按需开启 MCP。
 #
 # 依赖：Node.js ≥ 18（npx）+ Python 3.9+（pip install pyyaml）。
 # 安装由官方 plugin manager 应用；RC2 profile HMR 可同 PID 重组 bundle，

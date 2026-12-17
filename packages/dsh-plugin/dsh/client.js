@@ -162,6 +162,7 @@ window.__ModuleLoader__.load({
     ];
     const TOOL_GROUPS = [{id: 'core', zh: '高频路径', en: 'Hot path'}, {id: 'forensics', zh: '取证与核验', en: 'Forensics'}, {id: 'local', zh: '本机', en: 'Local'}, {id: 'longtail', zh: '长尾', en: 'Long tail'},];
     const TOOL_PRESETS = [
+      { id: 'recommended', zh: '推荐默认', en: 'Recommended', tools: ['argo_search', 'argo_fetch', 'argo_code', 'argo_evidence', 'argo_clarify', 'argo_crawl'], descZh: '默认 6 个规范能力：搜索/抓取/代码/核验/消歧/爬站', descEn: 'Default six: search, fetch, code, evidence, clarify & crawl' },
       { id: 'daily', zh: '日常', en: 'Daily', tools: ['argo_search', 'argo_fetch'], descZh: '一问一搜，最快', descEn: 'Fastest for simple queries' },
       { id: 'research', zh: '研究', en: 'Research', tools: ['argo_search', 'argo_fetch', 'argo_evidence', 'argo_clarify'], descZh: '加证据分级与消歧', descEn: 'Add evidence grading + disambiguation' },
       { id: 'forensics', zh: '取证', en: 'Forensics', tools: ['argo_search', 'argo_fetch', 'argo_crawl', 'argo_pdf', 'argo_screenshot', 'argo_extract'], descZh: '整站/多页/PDF 留档', descEn: 'Site/multi-page/PDF archiving' },

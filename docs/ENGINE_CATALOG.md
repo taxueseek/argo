@@ -75,12 +75,12 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | 批量预检 | `argo preflight "url1" "url2" …` | 开工前判定哪些能拿、哪些要登录、哪些已死，三档结论 go / go_with_skips / stop |
 | 本地文件搜索 | `argo search "词" --include-local` | 并入本机文件/笔记命中（source=local_files，不参与融合评分） |
 | 可复算 | MCP `argo_recompute` / `--allow-recompute` | 数值重算，默认关闭，需要显式授权 |
-| 网页截图 / PDF | MCP `argo_screenshot` / `argo_pdf` | 长尾取证能力，默认不挂载 MCP 时用不到 |
+| 网页截图 / PDF | `argo screenshot` / `argo pdf` 或 MCP `argo_screenshot` / `argo_pdf` | 长尾取证能力，按需在 DSH 设置页开启原生工具或挂载 MCP |
 
 ## 四、默认关闭的能力怎么打开
 
 - **MCP 20 工具面**（与 CLI 能力面对齐）：默认关（工具定义会常驻注入上下文）。DSH 用户在 profile patch 里取消 `mcp-argo` 段注释后重启；其他客户端见 README「MCP 接入」。
-- **原生工具**：默认注册全部 19 个（`argo_research` 除外）；`nativeTools` 配置可按需裁剪或置空关闭。
+- **原生工具**：默认注册 6 个规范工具（`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`），全部 19 个（`argo_research` 除外）可按需在设置页勾选或通过 `nativeTools` 配置开启；`nativeTools: []` 关闭。
 - **需密钥的源**：把密钥写进 `~/.config/argo/env`（600 权限）或环境变量，下表中「需自备密钥」一列即变量名。
 - **显式专用源**：不进自动路由，用 `argo search "词" --engine <引擎名>` 调用。
 

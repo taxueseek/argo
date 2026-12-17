@@ -21,6 +21,14 @@ export const DEFAULT_CHILD_TOOLS = Object.freeze([
   'web_search',
   'web_fetch',
 ])
+export const DEFAULT_NATIVE_TOOLS = Object.freeze([
+  'argo_search',
+  'argo_fetch',
+  'argo_code',
+  'argo_evidence',
+  'argo_clarify',
+  'argo_crawl',
+])
 export const DEFAULTS = Object.freeze({
   toolName: 'wide_research',
   provider: 'spawn',
@@ -33,7 +41,7 @@ export const DEFAULTS = Object.freeze({
   childToolDeny: [],
   childToolAllow: [...DEFAULT_CHILD_TOOLS],
   searchProviderEnabled: true,
-  nativeTools: Object.freeze(Object.keys(NATIVE_TOOL_SPECS)),
+  nativeTools: DEFAULT_NATIVE_TOOLS,
   nativeTimeoutMs: 60_000,
   nativeMaxChars: 24_000,
   searchProviderId: 'argo',

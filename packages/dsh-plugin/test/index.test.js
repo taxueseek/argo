@@ -21,6 +21,7 @@ import {
   createWideResearchTool,
 } from '../dsh/wide-research.js'
 import {
+  DEFAULTS,
   mapArgoToWebResult,
   buildWebSearchContent,
   hasResolvableEntry,
@@ -852,6 +853,11 @@ test('apply: default config registers native tools and an available web provider
   const names = registered.map(t => t.name)
   assert.ok(names.includes('argo_search'), 'argo_search 应注册')
   assert.ok(names.includes('argo_fetch'), 'argo_fetch 应注册')
+  assert.deepEqual(
+    names.filter(name => name.startsWith('argo_')).sort(),
+    [...DEFAULTS.nativeTools].sort(),
+    '默认只应注册 DEFAULTS.nativeTools 中的规范原生工具',
+  )
   assert.ok(names.includes('wide_research'))
   assert.equal(providers.length, 1)
   assert.equal(providers[0].id, 'argo')
