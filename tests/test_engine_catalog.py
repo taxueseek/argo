@@ -63,6 +63,19 @@ def test_declared_totals_match_runtime():
         f"文档可用数 ≠ 声明口径可用 {len(usable)}（{len(enabled)} 启用 - 需密钥/需工具）"
 
 
+def test_explicit_only_split_is_documented():
+    """显式专用 50 个必须按生命周期拆开写清，不能把命中模式自动带入的源也说成仅 --engine。"""
+    from capability_ledger import build_report
+    split = build_report()["summary"]["explicit_only"]
+    text = DOC.read_text(encoding="utf-8")
+    assert f"显式专用 {split['total']} 个" in text
+    assert f"仅 `--engine` 显式调用 {split['explicit']} 个" in text
+    assert f"命中确定性模式可自动带入 {split['pattern']} 个" in text
+    if split.get("retired"):
+        assert f"已停用 {split['retired']} 个" in text
+    assert split["explicit"] + split["pattern"] + split.get("retired", 0) == split["total"]
+
+
 def test_routable_only_flag_actually_filters():
     """--routable-only 必须真筛（曾因 available_engines 不收参数而静默失效）。"""
     plain = _run_argo("--list-engines")

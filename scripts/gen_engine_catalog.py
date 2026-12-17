@@ -29,8 +29,10 @@ def _collect() -> dict[str, Any]:
     from engine_families import family_of
     from engine_policy import GENERAL_FREE_FALLBACK, get_engine_tier
     from engine_status import list_engines_detail
+    from capability_ledger import classify_engines
     import research as _research
     cfg = load_config(include_local=False); specs = cfg.get("engines", {}); rows = list_engines_detail(include_local=False); quota = json.loads((SKILL_DIR / "backends" / "quota_profiles.json") .read_text(encoding="utf-8"))
+    lifecycle = {row["engine"]: row["lifecycle"] for row in classify_engines()}
     dispatch: dict[str, list[str]] = defaultdict(list)
     for d in get_domains(cfg):
         for e in d.get("engines_combo") or []: dispatch[e].append(f"域 {d['name']}")
@@ -47,6 +49,7 @@ def _collect() -> dict[str, Any]:
         r["tier"] = get_engine_tier(r["engine_id"], spec); r["cost_label"] = COST_LABEL.get(q.get("cost_tier", "free"), q.get("cost_tier", "免费")); r["limit"] = q.get("limit")
         r["period"] = q.get("period"); r["enabled"] = bool(spec.get("enabled", True)); r["required_env"] = list(r.get("required_env") or []); r["requires"] = list(r.get("requires") or [])
         r["dispatch"] = sorted(set(dispatch.get(r["engine_id"], []))); r["desc"] = (spec.get("desc") or spec.get("label") or "").strip(); r["doc_status"] = _doc_status(r)
+        r["lifecycle"] = lifecycle.get(r["engine_id"], ""); r["explicit_pattern"] = bool(r.get("explicit_only") and r["lifecycle"] == "pattern")
     return {"rows": rows, "specs": specs, "cfg": cfg, "domains": get_domains(cfg)}
 def _fmt_quota(row: dict[str, Any]) -> str:
     limit, period = row.get("limit"), row.get("period")
@@ -54,10 +57,11 @@ def _fmt_quota(row: dict[str, Any]) -> str:
     unit = {"second": "秒", "minute": "分", "hour": "小时", "day": "天", "month": "月"}.get(str(period), str(period))
     return f"{limit}/{unit}"
 def _where(row: dict[str, Any]) -> str:
-    if row["dispatch"]: return "、".join(row["dispatch"])
-    if row.get("explicit_only"): return "显式调用（--engine）"
-    if row["engine_id"].startswith("local_"): return "经 local_search 展开"
     if not row["enabled"]: return "已停用"
+    if row["dispatch"]: return "、".join(row["dispatch"]) + ("；命中模式可自动带入" if row.get("explicit_pattern") else "")
+    if row.get("explicit_only"):
+        return "显式调用；命中确定性模式可自动带入" if row.get("explicit_pattern") else "显式调用（--engine）"
+    if row["engine_id"].startswith("local_"): return "经 local_search 展开"
     return "—"
 def _table(rows: list[dict[str, Any]]) -> list[str]:
     out = ["| 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |", "|---|---|---|---|---|---|---|"]
@@ -71,6 +75,9 @@ def render() -> str:
     cost_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows: cost_groups[r["cost_label"]].append(r)
     explicit = [r for r in rows if r.get("explicit_only")]
+    explicit_explicit = [r for r in explicit if r.get("lifecycle") == "explicit"]
+    explicit_pattern = [r for r in explicit if r.get("lifecycle") == "pattern"]
+    explicit_retired = [r for r in explicit if r.get("lifecycle") == "retired"]
     by_family: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in columns_sorted(rows): by_family[r["family_label"]].append(r)
     d_domains = d["domains"]
@@ -78,9 +85,14 @@ def render() -> str:
     L.append("# Argo 搜索源使用文档（自动生成）")
     L.append(""); L.append("> 本文件由 `scripts/gen_engine_catalog.py` 生成，**勿手改**。"); L.append("> 改引擎声明后重新生成：`python3 scripts/gen_engine_catalog.py`；"); L.append("> 过期会被 `tests/test_engine_catalog.py` 拦下。"); L.append("")
     L.append("## 一、总量与口径")
-    L.append(""); L.append(f"- **收录 {len(rows)} 个源**（`engines/specs/*.yaml` 声明总数）"); L.append(f"- **开箱可用 {len(usable)} 个**：不需要你配任何密钥或装额外工具" "（其中显式专用源需 `--engine` 调用，见下方「显式专用」清单）")
+    L.append(""); L.append(f"- **收录 {len(rows)} 个源**（`engines/specs/*.yaml` 声明总数）"); L.append(f"- **开箱可用 {len(usable)} 个**：不需要你配任何密钥或装额外工具" "（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）")
     L.append(f"- **需自备密钥 {len(keyed)} 个**：{_names(keyed)}" "（没配也不影响搜索，路由会跳过）"); L.append(f"- **需装后端工具 {len(needs_dep)} 个**：{_names(needs_dep)}" "（装好并登录后即可用）"); L.append(f"- **已停用 {len(disabled)} 个**：{_names(disabled)}")
-    L.append(f"- **显式专用 {len(explicit)} 个**：{_names(explicit)}" "（设计上不进自动路由，按 `--engine` 或交接提示调用）"); L.append(""); L.append("自己核一遍（口径不同，别混用）："); L.append(""); L.append("```bash")
+    L.append(f"- **显式专用 {len(explicit)} 个**（默认不进自动路由候选池）：{_names(explicit)}")
+    L.append(f"  - 仅 `--engine` 显式调用 {len(explicit_explicit)} 个：{_names(explicit_explicit)}")
+    L.append(f"  - 命中确定性模式可自动带入 {len(explicit_pattern)} 个：{_names(explicit_pattern)}")
+    if explicit_retired:
+        L.append(f"  - 已停用 {len(explicit_retired)} 个：{_names(explicit_retired)}")
+    L.append(""); L.append("自己核一遍（口径不同，别混用）："); L.append(""); L.append("```bash")
     L.append("argo search --list-engines | wc -l                  # 有实现的源（可实例化）")
     L.append("argo search --list-engines --detail | wc -l         # 收录总数（含已停用）")
     L.append("argo search --list-engines --routable-only | wc -l  # 本机此刻真能路由的")
@@ -90,7 +102,9 @@ def render() -> str:
     L.append(""); billable = [(r["engine_id"], r["cost_label"], bool(r["dispatch"]), r["required_env"]) for r in rows if r["cost_label"] != "免费"]; free_rows = cost_groups.get("免费") or []
     free_keyed = sorted(r["engine_id"] for r in free_rows if r["required_env"]); L.append(f"- **免费档 {len(free_rows)} 个**（含已停用）：无需密钥，或只需免费注册的密钥" + (f"；其中 {len(free_keyed)} 个要自备密钥（免费额度）：" f"{'、'.join(free_keyed)}" if free_keyed else ""))
     L.append(f"- **计费档 {len(billable)} 个**（下表逐个列出，" "档位取自各源自己的 `cost_tier` 声明）"); L.append(""); L.append("| 引擎 | 档位 | 是否进自动路由 | 需自备密钥 |"); L.append("|---|---|---|---|")
-    for name, label, on_path, env in sorted(billable, key=lambda x: (x[1], x[0])): L.append(f"| `{name}` | {label} | {'是' if on_path else '否，仅显式调用'} " f"| {'、'.join(env) if env else '—'} |")
+    explicit_pattern_names = {r["engine_id"] for r in explicit_pattern}
+    disabled_names = {r["engine_id"] for r in disabled}
+    for name, label, on_path, env in sorted(billable, key=lambda x: (x[1], x[0])): L.append(f"| `{name}` | {label} | {'是' if on_path else ('否，已停用' if name in disabled_names else ('否，命中确定性模式可带入' if name in explicit_pattern_names else '否，仅显式调用'))} " f"| {'、'.join(env) if env else '—'} |")
     L.append(""); paid_on_path = [n for n, lab, on, _ in billable if lab == "付费" and on]
     L.append("**结论**：" + ("付费档（paid）目前**没有**接进自动路由，只有显式 `--engine` 才会用到；" if not paid_on_path else f"付费档里有 {len(paid_on_path)} 个进了自动路由（{', '.join(paid_on_path)}），" "用之前先确认额度；") + "低价/按量计费的源有 " f"{len([1 for _, lab, on, _ in billable if lab in ('低价计费', '按调用计费') and on])} " "个在自动路由路径上，多数带免费额度或已配密钥。" "额度记在本地配额表（`backends/quota_profiles.json` 的 limit / period，" "用量存在本机状态库），用尽后该源在语义路由里被降权；" "本地表统计的是 argo 自己的调用，若同一密钥还被别的工具用，" "实际额度以服务商侧为准。想彻底避开计费源，用 `--engine` 显式指定免费源，" "或走 `--mode budget`。")
     L.append("")
@@ -106,7 +120,7 @@ def render() -> str:
     L.append("## 四、默认关闭的能力怎么打开")
     L.append(""); L.append("- **MCP 20 工具面**（与 CLI 能力面对齐）：默认关（工具定义会常驻注入上下文）。DSH 用户在 profile patch " "里取消 `mcp-argo` 段注释后重启；其他客户端见 README「MCP 接入」。")
     L.append("- **原生工具**：默认注册 6 个规范工具（`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`），全部 19 个（`argo_research` 除外）可按需在设置页勾选或通过 `nativeTools` 配置开启；`nativeTools: []` 关闭。"); L.append("- **需密钥的源**：把密钥写进 `~/.config/argo/env`（600 权限）或环境变量，" "下表中「需自备密钥」一列即变量名。")
-    L.append("- **显式专用源**：不进自动路由，用 `argo search \"词\" --engine <引擎名>` 调用。"); L.append("")
+    L.append("- **显式专用源**：默认不进自动路由候选池；无确定性通道的用 `argo search \"词\" --engine <引擎名>` 调用，命中确定性模式（如 DOI、应用商店等明确形态）时自动带入。"); L.append("")
     L.append("## 五、逐源清单（按能力族）")
     L.append(""); L.append("状态含义：**可直接用** = 自动路由会用上；**需自配密钥 / 需装后端工具** = 配好后即可用；" "**被上游封锁** = 源站当前拒绝；**已停用** = 配置层面关闭。"); L.append("")
     for fam in sorted(by_family, key=lambda f: (-len(by_family[f]), f)):

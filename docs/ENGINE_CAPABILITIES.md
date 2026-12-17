@@ -10,7 +10,7 @@
 
 | 引擎 | 支持 as_of | 必须带 as_of | 状态 | 需自备密钥 | 说明 |
 |---|---|---|---|---|---|
-| `epochal_time_portal` | 是 | 是 | 需密钥 + 显式专用 | EPOCHAL_API_KEY | Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY） |
+| `epochal_time_portal` | 是 | 是 | 已停用 | EPOCHAL_API_KEY | Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY） |
 
 共 1 个引擎声明支持 `--as-of`。
 
@@ -31,6 +31,7 @@
 | 引擎 | 原因 |
 |---|---|
 | `epochal_free` | 本机实测 403 url_not_allowed：Epochal 仅限美国地区访问，待地区限制放开后再启用 |
+| `epochal_time_portal` | 未完成真实联网验收（本机缺 EPOCHAL_API_KEY）；补 key 验收后启用 |
 | `realtime_index` | 运行时按 realtime-index CLI 是否存在翻转（config._validate_engine_paths）；未安装 CLI 时等效停用，装好后无需改代码自动启用 |
 
-统计：共 322 个引擎声明；支持 as_of 1 个；非纯文本输入 5 个；停用 2 个。
+统计：共 322 个引擎声明；支持 as_of 1 个；非纯文本输入 5 个；停用 3 个。

@@ -7,11 +7,14 @@
 ## 一、总量与口径
 
 - **收录 322 个源**（`engines/specs/*.yaml` 声明总数）
-- **开箱可用 267 个**：不需要你配任何密钥或装额外工具（其中显式专用源需 `--engine` 调用，见下方「显式专用」清单）
-- **需自备密钥 47 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`byted_global`、`byted_global_image`、`byted_global_visual`、`deepseek_search`、`em_miaoxiang`、`epochal`、`epochal_time_portal`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
+- **开箱可用 267 个**：不需要你配任何密钥或装额外工具（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）
+- **需自备密钥 46 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`byted_global`、`byted_global_image`、`byted_global_visual`、`deepseek_search`、`em_miaoxiang`、`epochal`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
 - **需装后端工具 6 个**：`digup`、`reddit`、`twitter`、`twitter_cli`、`xiaohongshu`、`youtube`（装好并登录后即可用）
-- **已停用 2 个**：`epochal_free`、`realtime_index`
-- **显式专用 50 个**：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`epochal`、`epochal_time_portal`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`（设计上不进自动路由，按 `--engine` 或交接提示调用）
+- **已停用 3 个**：`epochal_free`、`epochal_time_portal`、`realtime_index`
+- **显式专用 50 个**（默认不进自动路由候选池）：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`epochal`、`epochal_time_portal`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`
+  - 仅 `--engine` 显式调用 30 个：`animetrace`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_search`、`digup`、`epochal`、`feed`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`wolframalpha`、`x_trending`
+  - 命中确定性模式可自动带入 19 个：`ai_labs`、`appstore`、`doi`、`europeana`、`felo`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`unpaywall`、`zbmath`、`zhihu_kb`、`zhihu_questions`
+  - 已停用 1 个：`epochal_time_portal`
 
 自己核一遍（口径不同，别混用）：
 
@@ -51,7 +54,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `metaso_scholar` | 低价计费 | 是 | ARGO_METASO_API_KEY |
 | `metaso_video` | 低价计费 | 是 | ARGO_METASO_API_KEY |
 | `epochal` | 按调用计费 | 否，仅显式调用 | EPOCHAL_API_KEY |
-| `epochal_time_portal` | 按调用计费 | 否，仅显式调用 | EPOCHAL_API_KEY |
+| `epochal_time_portal` | 按调用计费 | 否，已停用 | EPOCHAL_API_KEY |
 | `exa` | 按调用计费 | 是 | — |
 | `octen` | 按调用计费 | 是 | ARGO_OCTEN_API_KEY |
 | `parallel` | 按调用计费 | 是 | PARALLEL_API_KEY |
@@ -87,7 +90,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 - **MCP 20 工具面**（与 CLI 能力面对齐）：默认关（工具定义会常驻注入上下文）。DSH 用户在 profile patch 里取消 `mcp-argo` 段注释后重启；其他客户端见 README「MCP 接入」。
 - **原生工具**：默认注册 6 个规范工具（`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`），全部 19 个（`argo_research` 除外）可按需在设置页勾选或通过 `nativeTools` 配置开启；`nativeTools: []` 关闭。
 - **需密钥的源**：把密钥写进 `~/.config/argo/env`（600 权限）或环境变量，下表中「需自备密钥」一列即变量名。
-- **显式专用源**：不进自动路由，用 `argo search "词" --engine <引擎名>` 调用。
+- **显式专用源**：默认不进自动路由候选池；无确定性通道的用 `argo search "词" --engine <引擎名>` 调用，命中确定性模式（如 DOI、应用商店等明确形态）时自动带入。
 
 ## 五、逐源清单（按能力族）
 
@@ -126,14 +129,14 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `deepseek_search` | 需自备密钥 + 显式专用 | 付费 | 不限 | DEEPSEEK_API_KEY | 显式调用（--engine） | DeepSeek Search |
 | `epochal` | 需自备密钥 + 显式专用 | 按调用计费 | 不限 | EPOCHAL_API_KEY | 显式调用（--engine） | Epochal Live Search（自建索引，返回正文摘要 + published_at；垂类参数未启用） |
 | `epochal_free` | 已停用 | 免费 | 不限 | — | 已停用 | Epochal Live Search 免 key 通道（按 IP 限流，最多 10 条） |
-| `epochal_time_portal` | 需自备密钥 + 显式专用 | 按调用计费 | 不限 | EPOCHAL_API_KEY | 显式调用（--engine） | Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY） |
-| `felo` | 需自备密钥 + 显式专用 | 付费 | 不限 | ARGO_FELO_API_KEY | 语义画像命中 | Felo AI 搜索 API（需自备 API key，显式指定 --engine felo 时生效） |
+| `epochal_time_portal` | 已停用 | 按调用计费 | 不限 | EPOCHAL_API_KEY | 已停用 | Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY） |
+| `felo` | 需自备密钥 + 显式专用 | 付费 | 不限 | ARGO_FELO_API_KEY | 语义画像命中；命中模式可自动带入 | Felo AI 搜索 API（需自备 API key，显式指定 --engine felo 时生效） |
 | `fourget` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_FOURGET_URL | 显式调用（--engine） | 4get 极简无状态隐私元搜索引擎（支持自建节点，替代重型 SearXNG） |
 | `grok_web` | 需自备密钥 + 显式专用 | 付费 | 不限 | XAI_API_KEY、ARGO_GROK_API_KEY | 显式调用（--engine） | Grok 服务端网页检索，返回引用和生成摘要，按工具调用和模型用量计费。 |
 | `helve` | 需自备密钥 + 显式专用 | 付费 | 不限 | HELVE_API_KEY | 显式调用（--engine） | Helve web search API (/v1/search，按次付费，仅 --engine helve 显式调用) |
 | `keenable` | 需自备密钥 | 免费 | 100000/月 | ARGO_KEENABLE_API_KEY | 域 english_tech、语义画像命中 | Keenable 通用网页搜索（ranked results，含 published_at，按 credits 计费） |
-| `local_baidu` | 显式专用 | 免费 | 不限 | — | 语义画像命中 | 百度本地 |
-| `local_yandex` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | Yandex 本地通道（local-search 实测最稳后端，多语言兜底） |
+| `local_baidu` | 显式专用 | 免费 | 不限 | — | 语义画像命中；命中模式可自动带入 | 百度本地 |
+| `local_yandex` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | Yandex 本地通道（local-search 实测最稳后端，多语言兜底） |
 | `metaso` | 需自备密钥 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 域 chinese_general、语义画像命中 | 秘塔搜索 API（中文 AI 搜索） |
 | `octen` | 需自备密钥 | 按调用计费 | 不限 | ARGO_OCTEN_API_KEY | 域 chinese_general、域 chinese_tech_deep、域 english_tech、域 news_realtime、深度研究 boost、通用兜底链 | Octen AI 高速搜索（需 OCTEN_API_KEY；支持 broad-search） |
 | `parallel` | 需自备密钥 | 按调用计费 | 不限 | PARALLEL_API_KEY | 域 chinese_tech_deep | Parallel AI 批量搜索（excerpts 长文摘录，结果自带正文省 fetch） |
@@ -177,18 +180,18 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `weather_cn` | 可直接用 | 免费 | 不限 | — | 域 weather_query | 中国天气网城市实况（城市联想取 cityid → sk JSON，免认证，两步） |
 | `wikimedia_commons` | 可直接用 | 免费 | 不限 | — | 域 image_search | Wikimedia Commons 通用图库（免 key，CC 素材，原图直链+许可+宽高） |
 | `animetrace` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | AnimeTrace 动漫角色识别（query 为图片 URL 或本地图片路径，免 key，给作品名与角色名，按 IP 限频） |
-| `appstore` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | Apple App Store 应用搜索（iTunes Search API，免 Key，带版本更新时间、评分与分类） |
+| `appstore` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | Apple App Store 应用搜索（iTunes Search API，免 Key，带版本更新时间、评分与分类） |
 | `byted_global_image` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_BYTED_API_KEY | 显式调用（--engine） | 豆包搜索 Global 文搜图（SearchType=image，按 Type=image 过滤 Snippet 图片项，最多返回 n 张） |
 | `byted_global_visual` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_BYTED_API_KEY | 显式调用（--engine） | 豆包搜索 Global 图搜图（SearchType=visual；query 为图片 URL 或本地图片路径，返回相似商品/图片页与结果图） |
 | `datagov_uk` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | data.gov.uk 英国政府开放数据目录（CKAN，免 key） |
 | `feed` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | RSS 种子注册表（美联储新闻稿、Nature 期刊新闻、Lobsters、Solidot；固定窗口本地过滤，显式调用） |
 | `google_lens` | 需自备密钥 + 显式专用 | 付费 | 不限 | ARGO_SERPAPI_API_KEY | 显式调用（--engine） | Google Lens 通用视觉反查（query 为公网图片 URL 或本地图片路径，本地图经 SerpAPI Image API 上传，付费档 250 次/月免费额度，回精确匹配/视觉相似/相关网页三档）；cost_per_call ¥0.11 按 Developer 计划 $75/5000 次折算，仅面板估算，不代表实扣 |
-| `metaso_image` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中 | 秘塔搜索（图片） |
-| `metaso_podcast` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中 | 秘塔搜索（播客） |
-| `metaso_video` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中 | 秘塔搜索（视频） |
+| `metaso_image` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中；命中模式可自动带入 | 秘塔搜索（图片） |
+| `metaso_podcast` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中；命中模式可自动带入 | 秘塔搜索（播客） |
+| `metaso_video` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中；命中模式可自动带入 | 秘塔搜索（视频） |
 | `pixiv` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | Pixiv 作品检索：关键词搜图或按画师（user:<id>、画师主页链接、画师:<名>）列作品；结果标通道，默认过滤 R-18 |
 | `qweather` | 需自备密钥 | 免费 | 不限 | ARGO_QWEATHER_KEY | 域 weather_query | 和风天气实时天气（需 QWEATHER_KEY） |
-| `realtime_index` | 已停用 | 免费 | 不限 | — | 域 news_realtime | 实时索引数据源（免 Key，结构化输出，带发布时间维度与时间窗过滤） |
+| `realtime_index` | 已停用 | 免费 | 不限 | — | 已停用 | 实时索引数据源（免 Key，结构化输出，带发布时间维度与时间窗过滤） |
 | `saucenao` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_SAUCENAO_API_KEY | 显式调用（--engine） | SauceNAO 二次元图源反查（query 为图片 URL 或本地图片路径，免费 key 150 次/日，给相似度与 Pixiv 等出处页） |
 | `tracemoe` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | trace.moe 动画场景识别（query 为图片 URL，免 key，给作品名+集数+时间点，按出口 IP 限频） |
 
@@ -220,14 +223,14 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `openreview` | 可直接用 | 免费 | 不限 | — | 域 academic、深度研究 boost | OpenReview 顶会论文（含评审可见性与 PDF，AI/ML 研究为主） |
 | `semantic_scholar` | 可直接用 | 免费 | 不限 | — | 域 academic、域 local_academic、域 patent_search、域 tech_deep、深度研究 boost、语义画像命中 | Semantic Scholar API（备选） |
 | `zenodo` | 可直接用 | 免费 | 不限 | — | 域 dataset_search | Zenodo 科研数据集搜索（CERN 托管，免认证，DOI 可引用） |
-| `doi` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | DOI 内容协商（doi.org 官方解析器，Accept 头直出 CSL JSON 结构化元数据，keyless 免 key 免限次，查询词传裸 DOI） |
-| `metaso_doc` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中 | 秘塔文档（原文） |
-| `metaso_scholar` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中 | 秘塔学术（题录） |
-| `ncpssd` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | NCPSSD（国家哲学社会科学文献中心）——中文期刊/集刊题录与摘要，命中常带全文 PDF 直链（表单 POST 经 CLI 桥） |
+| `doi` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | DOI 内容协商（doi.org 官方解析器，Accept 头直出 CSL JSON 结构化元数据，keyless 免 key 免限次，查询词传裸 DOI） |
+| `metaso_doc` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中；命中模式可自动带入 | 秘塔文档（原文） |
+| `metaso_scholar` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中；命中模式可自动带入 | 秘塔学术（题录） |
+| `ncpssd` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | NCPSSD（国家哲学社会科学文献中心）——中文期刊/集刊题录与摘要，命中常带全文 PDF 直链（表单 POST 经 CLI 桥） |
 | `sciverse` | 需自备密钥 + 显式专用 | 按调用计费 | 不限 | ARGO_SCIVERSE_API_TOKEN | 显式调用（--engine） | Sciverse（题录） |
 | `tinyfish_paper` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_TINYFISH_API_KEY | 显式调用（--engine） | TinyFish 学术论文搜索（免费，含作者/发表处/年份/被引/pdf_url） |
-| `unpaywall` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_UNPAYWALL_EMAIL | 显式调用（--engine） | Unpaywall 开放获取定位（DOI → 是否有合法免费全文及链接；需 ARGO_UNPAYWALL_EMAIL） |
-| `zbmath` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | zbMATH Open 数学文献索引（含 MSC 分类号，免 key） |
+| `unpaywall` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_UNPAYWALL_EMAIL | 显式调用；命中确定性模式可自动带入 | Unpaywall 开放获取定位（DOI → 是否有合法免费全文及链接；需 ARGO_UNPAYWALL_EMAIL） |
+| `zbmath` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | zbMATH Open 数学文献索引（含 MSC 分类号，免 key） |
 
 ### 社区 UGC（23）
 
@@ -255,7 +258,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `xiaohongshu` | 需装后端工具 | 免费 | 不限 | — | 域 social、语义画像命中 | 小红书 |
 | `youtube` | 需装后端工具 | 免费 | 不限 | — | 域 video、语义画像命中 | YouTube 视频搜索（rsrc CLI 桥接，yt-dlp 后端，免 Key，带发布时间维度与频道名） |
 | `zhihu` | 需自备密钥 | 免费 | 5000/天 | ARGO_ZHIHU_ACCESS_SECRET | 域 shopping、域 social、域 zhihu_content、域 zhihu_hot_list、语义画像命中 | 知乎站内搜索（结构化 AuthorityLevel/赞同数/时间 + 纯问题自动下钻精选回答；需 ZHIHU_ACCESS_SECRET） |
-| `zhihu_questions` | 需自备密钥 + 显式专用 | 免费 | 100/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用（--engine） | 知乎主题荐题（question_recommendations，按关键词）与问题下回答摘要（question_answers，传 q:<id> 或 answers <问题URL>）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
+| `zhihu_questions` | 需自备密钥 + 显式专用 | 免费 | 100/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用；命中确定性模式可自动带入 | 知乎主题荐题（question_recommendations，按关键词）与问题下回答摘要（question_answers，传 q:<id> 或 answers <问题URL>）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
 
 ### 代码 / 包 / 文档（22）
 
@@ -281,8 +284,8 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `repology` | 可直接用 | 免费 | 不限 | — | 域 package_intel | Repology 全网 Linux/UNIX 跨包管理器生态版本真相（Debian/Arch/Nix/Homebrew 等，免认证） |
 | `stackoverflow` | 可直接用 | 免费 | 300/天 | — | 域 stackoverflow_search、域 web_docs、语义画像命中 | Stack Overflow（Stack Exchange API，编程问答） |
 | `grepapp_mcp` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | GitHub 全网代码字面模式搜索，经 MCP 通用连接器接入 mcp.grep.app（免 key 匿名可用） |
-| `local_npm` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | NPM本地 |
-| `local_seek` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | 本机技能与文件检索（seek.py，rg/fd/Spotlight，毫秒级免网络） |
+| `local_npm` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | NPM本地 |
+| `local_seek` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | 本机技能与文件检索（seek.py，rg/fd/Spotlight，毫秒级免网络） |
 
 ### 媒体 / 图书（21）
 
@@ -332,7 +335,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `wikisource` | 可直接用 | 免费 | 不限 | — | 域 local_reference | 维基文库（古文/公版文献全文检索，中文引文溯源，免认证） |
 | `zdic` | 可直接用 | 免费 | 不限 | — | 域 dictionary_search | 汉典（中文字词典：字义/音韵/字源，HTML 解析，免认证） |
 | `zh_wikipedia` | 可直接用 | 免费 | 不限 | — | 域 anime_encyclopedia、域 cn_encyclopedia、域 entity_search、域 geo_places、域 org_entity、域 sports_search | 中文维基百科（MediaWiki API，与 en.wikipedia 同构） |
-| `europeana` | 显式专用 | 免费 | 不限 | — | 语义画像命中 | 欧洲 27 国文化遗产聚合（官方公共 demo key，共享限额，故显式调用） |
+| `europeana` | 显式专用 | 免费 | 不限 | — | 语义画像命中；命中模式可自动带入 | 欧洲 27 国文化遗产聚合（官方公共 demo key，共享限额，故显式调用） |
 | `opencorporates` | 需自备密钥 | 免费 | 不限 | OPENCORPORATES_API_TOKEN | 域 company_search | OpenCorporates 全球公司注册（尽调/反欺诈，需 api_token） |
 
 ### 本地新闻流（17）
@@ -497,7 +500,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
 | `digup` | 需装后端工具 + 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | DigUp（EmbeddingGemma 2 本地多模态嵌入，全程离线）——照片/截图/PDF/文档/音视频按内容检索 |
-| `zhihu_kb` | 需自备密钥 + 显式专用 | 免费 | 500/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用（--engine） | 知乎知识库只读 RAG 检索与列库（knowledge/search 与 knowledge/bases；支持 scope/kb 过滤与 bases 列库）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
+| `zhihu_kb` | 需自备密钥 + 显式专用 | 免费 | 500/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用；命中确定性模式可自动带入 | 知乎知识库只读 RAG 检索与列库（knowledge/search 与 knowledge/bases；支持 scope/kb 过滤与 bases 列库）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
 | `zhihu_user` | 需自备密钥 | 免费 | 10000/天 | ARGO_ZHIHU_ACCESS_SECRET | 域 zhihu_user_data | 知乎个人数据（本人创作内容/收藏/关注；Access Secret 直查本人无需 OAuth，user_data 池 10000/天） |
 
 ### 化学 / 药学（3）
@@ -533,7 +536,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
-| `ai_labs` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | AI 实验室与研究者一手博客聚合（OpenAI/DeepMind/Apple ML/HF 官方公告与研究原文，免 key） |
+| `ai_labs` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | AI 实验室与研究者一手博客聚合（OpenAI/DeepMind/Apple ML/HF 官方公告与研究原文，免 key） |
 
 ## 六、分发域清单（自动生成）
 

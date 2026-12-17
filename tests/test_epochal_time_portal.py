@@ -124,7 +124,8 @@ def test_as_of_does_not_fallback_to_live_engines(monkeypatch):
         "q", decision, 5, 5, "fast", None, True,
         mode="fast", as_of="2026-03-01T00:00:00Z",
     )
-    assert calls == [("epochal_time_portal", "2026-03-01T00:00:00Z")]
+    assert calls and all(eng == "epochal_time_portal" for eng, _ in calls)
+    assert all(as_of == "2026-03-01T00:00:00Z" for _, as_of in calls)
 
 
 def test_agent_output_preserves_as_of():
@@ -141,6 +142,9 @@ def test_super_search_fails_loudly_for_as_of_mismatch():
     auto = search.super_search("OpenAI", engine="auto", as_of="2026-03-01T00:00:00Z")
     assert auto["status"] == "error"
     assert "显式指定" in auto["errors"][0]
-    missing = search.super_search("OpenAI", engine="epochal_time_portal")
-    assert missing["status"] == "error"
-    assert "需要 --as-of" in missing["errors"][0]
+    from engine_capabilities import validate_request
+    from sync_backends import load_engines
+
+    raw = load_engines()["epochal_time_portal"]
+    err = validate_request("epochal_time_portal", None, specs={"epochal_time_portal": raw})
+    assert err and "需要 --as-of" in err

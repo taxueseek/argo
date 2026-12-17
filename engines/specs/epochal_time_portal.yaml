@@ -3,8 +3,11 @@ engine_id: epochal_time_portal
 # 文档：https://docs.epochal.com/docs/time-portal/search.md
 # 计费：$10/1k 次（与 Live Search 分开计价），故独立引擎、explicit_only。
 # 必须显式带 --as-of（归一为 RFC 3339 UTC，写入 Accept-Datetime 请求头）。
+# 2026-12-17 暂停启用：本机无 EPOCHAL_API_KEY，未完成真实联网验收；
+# 补 key 完成验收后改回 enabled: true（离线契约与缺钥报错已通过测试）。
 type: http
-enabled: true
+enabled: false
+disabled_reason: "未完成真实联网验收（本机缺 EPOCHAL_API_KEY）；补 key 验收后启用"
 explicit_only: true
 supports_as_of: true
 requires_as_of: true

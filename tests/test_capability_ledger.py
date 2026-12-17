@@ -41,6 +41,39 @@ def test_lifecycle_partition_is_mec_and_ordered():
     assert sum(counts.values()) == len(rows) == report["summary"]["total"]
 
 
+def test_explicit_only_is_orthogonal_to_lifecycle():
+    """explicit_only 是默认候选池标记：50 个声明源必须拆成 explicit + pattern 且对账一致。"""
+    report = capability_ledger.build_report()
+    rows = report["engines"]
+    eo = [r for r in rows if r["explicit_only"]]
+    split = report["summary"]["explicit_only"]
+    assert split["total"] == len(eo)
+    assert split["explicit"] == sum(1 for r in eo if r["lifecycle"] == "explicit")
+    assert split["pattern"] == sum(1 for r in eo if r["lifecycle"] == "pattern")
+    assert split["retired"] == sum(1 for r in eo if r["lifecycle"] == "retired")
+    assert split["explicit"] + split["pattern"] + split["retired"] == split["total"]
+    assert set(r["lifecycle"] for r in eo) <= {"explicit", "pattern", "retired"}
+    for r in eo:
+        if r["lifecycle"] == "pattern":
+            assert r["mechanisms"], f"{r['engine']} 标为 pattern 却无确定性机制"
+            assert "确定性" in r["reason"]
+        elif r["lifecycle"] == "explicit":
+            assert "仅 --engine" in r["reason"]
+
+
+def test_pattern_seed_reaches_explicit_only_engine(monkeypatch):
+    import engine_env
+    import source_lifecycle
+
+    monkeypatch.setattr(engine_env, "missing_env_for", lambda *a, **k: [])
+    monkeypatch.setattr(source_lifecycle, "is_quarantined", lambda *a, **k: False)
+    seeded = route_policy.pattern_seed_engines("10.1038/s41586-020-2649-2", "academic")
+    assert "doi" in seeded
+    rows = {r["engine"]: r for r in capability_ledger.build_report()["engines"]}
+    assert rows["doi"]["explicit_only"] is True
+    assert rows["doi"]["lifecycle"] == "pattern"
+
+
 def test_wired_sources_are_no_longer_quarantined_or_dormant():
     from dormant_ledger import DORMANT_ALLOWLIST
     rows = _reported()

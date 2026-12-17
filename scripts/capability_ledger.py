@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """capability_ledger — 能力台账：引擎五态生命周期与缺失条件。
 
-状态（MECE，按可达性从强到弱）：
+状态（按可达性从强到弱，互斥穷尽）：
   auto       默认 balanced 预算内可达
   pattern    命中确定性通道时可达（模式种子、平台原生、语言补充）或仅 deep 全量组合可达
-  explicit   仅 --engine 显式调用
+  explicit   仅 --engine 显式调用（且无任何确定性通道）
   quarantined 启用但未接入任何自动或确定性通道（待接线或退役）
   retired    声明停用（enabled=false / 运行期依赖缺失）
+
+注意：`explicit_only` 是声明层的「默认不进候选池」标记，正交于生命周期状态。
+显式专用源一旦接线到确定性通道（如命中模式种子），生命周期为 pattern——默认不进
+自动路由候选池，但命中明确形态时会自动带入；只有无确定性通道的显式专用源才
+归入 explicit。因此统计时以 `explicit_only` 总数分别对账 explicit + pattern。
 
 本台账不新增持久化文件：状态全部由引擎声明、域组合、路由规则派生，
 位置性休眠（原 dormant_ledger）与五态生命周期共用同一套路由事实；`dormant_ledger`
@@ -30,7 +35,7 @@ LIFECYCLE_STATES = ("auto", "pattern", "explicit", "quarantined", "retired")
 _STATE_LABELS = {
     "auto": "自动可达",
     "pattern": "确定性触发",
-    "explicit": "显式专用",
+    "explicit": "仅显式调用",
     "quarantined": "待接线或退役",
     "retired": "已停用",
 }
@@ -261,7 +266,7 @@ def classify_engines() -> list[dict[str, Any]]:
             mechs: list[str] = []
         elif explicit_only and not pmechs:
             lifecycle = "explicit"
-            reason = "explicit_only：仅 --engine 显式调用"
+            reason = "explicit_only 且无确定性通道：仅 --engine 显式调用"
             mechs = []
         elif name in auto:
             lifecycle = "auto"
@@ -303,9 +308,17 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         curated = json.loads(_CAPABILITIES_FILE.read_text(encoding="utf-8")).get("env_specs") or []
     except (OSError, ValueError):
         curated = []
+    explicit_only_rows = [row for row in rows if row["explicit_only"]]
+    explicit_only_split = {
+        "total": len(explicit_only_rows),
+        "explicit": sum(1 for row in explicit_only_rows if row["lifecycle"] == "explicit"),
+        "pattern": sum(1 for row in explicit_only_rows if row["lifecycle"] == "pattern"),
+        "retired": sum(1 for row in explicit_only_rows if row["lifecycle"] == "retired"),
+    }
     return {
         "total": len(rows),
         "by_lifecycle": counts,
+        "explicit_only": explicit_only_split,
         "ready": sum(1 for row in rows if row["lifecycle"] != "retired" and row["ready"]),
         "dsh_curated_env_specs": len(curated),
     }
@@ -330,8 +343,10 @@ def _print_human(report: dict[str, Any], *, verbose: bool) -> None:
     counts = summary["by_lifecycle"]
     print(f"能力台账：共 {summary['total']} 个引擎 | " + " | ".join(
         f"{_STATE_LABELS[state]} {counts[state]}" for state in LIFECYCLE_STATES))
+    eo = summary["explicit_only"]
     print(f"就绪（已启用且密钥与依赖齐全）：{summary['ready']} 个；"
-          f"DSH 面板开关真源：{summary['dsh_curated_env_specs']} 个")
+          f"DSH 面板开关真源：{summary['dsh_curated_env_specs']} 个；"
+          f"显式声明（默认不进候选池）{eo['total']} 个（仅显式调用 {eo['explicit']} 个、命中确定性模式可自动带入 {eo['pattern']} 个、已停用 {eo['retired']} 个）")
     if verbose:
         for row in report["engines"]:
             missing = []

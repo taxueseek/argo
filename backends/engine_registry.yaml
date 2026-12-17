@@ -997,7 +997,7 @@ engines:
   - legal
   latency_ms: 2000
   cost: api
-  status: ok
+  status: disabled
   recommended: true
   explicit_only: true
   desc: Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY）

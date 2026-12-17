@@ -3,7 +3,7 @@
 from __future__ import annotations
 from typing import Any, Callable
 SUPPORTED_INTENTS: tuple[str, ...] = ("news", "academic", "social", "image-reverse", "calc")
-_REVERSE_IMAGE_CANDIDATES: tuple[str, ...] = ("animetrace", "tracemoe", "saucenao", "google_lens")
+_REVERSE_IMAGE_CANDIDATES: tuple[str, ...] = ("animetrace", "tracemoe", "saucenao", "google_lens", "byted_global_visual")
 _INTENT_BOOST: dict[str, list[str]] = {"academic": ["arxiv", "openalex", "semantic_scholar", "local_pubmed"], "social": ["anysearch", "reddit", "zhihu", "hackernews"], "news_fallback": ["anysearch", "google_news", "em_global_news", "cn_ai_news"]}
 def _default_get_engines() -> dict[str, dict[str, Any]]:
     from config import get_engines
