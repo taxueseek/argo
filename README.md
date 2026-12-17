@@ -80,7 +80,7 @@ Zero-config works out of the box (API keys are optional). Pick your client:
   ```bash
   dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"
   ```
-- **Bundled ranking engine**: `argo-rank` ships with Argo (repository, Skill directory, npm package, and Python wheel/sdist) and is enabled by default (`ARGO_RANK_V2=1`); no separate `pip install argo-rank` is needed. Installing only the Skill still requires the CLI/runtime prerequisites below.
+- **Bundled ranking engine**: [`argo-rank`](https://github.com/taxueseek/argo-rank) ships with Argo (repository, Skill directory, npm package, and Python wheel/sdist) and is enabled by default (`ARGO_RANK_V2=1`); no separate `pip install argo-rank` is needed. Installing only the Skill still requires the CLI/runtime prerequisites below.
 
 <details>
 <summary>Verify installation, requirements &amp; optional API keys</summary>

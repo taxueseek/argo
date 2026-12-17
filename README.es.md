@@ -61,7 +61,7 @@
   ```bash
   dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"
   ```
-- **Motor de ranking incluido**: `argo-rank` se distribuye con el repositorio, el directorio Skill, el paquete npm y el wheel/sdist de Python, y está activado por defecto (`ARGO_RANK_V2=1`); no hace falta `pip install argo-rank`. Instalar solo el Skill sigue requiriendo los requisitos de CLI/entorno (Python 3.9+ / PyYAML y Node.js 18+ al usar npx).
+- **Motor de ranking incluido**: [`argo-rank`](https://github.com/taxueseek/argo-rank) se distribuye con el repositorio, el directorio Skill, el paquete npm y el wheel/sdist de Python, y está activado por defecto (`ARGO_RANK_V2=1`); no hace falta `pip install argo-rank`. Instalar solo el Skill sigue requiriendo los requisitos de CLI/entorno (Python 3.9+ / PyYAML y Node.js 18+ al usar npx).
 
 ---
 

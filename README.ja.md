@@ -61,7 +61,7 @@
   ```bash
   dsh plugin --profile web add "github:taxueseek/argo#main&path=packages/dsh-plugin"
   ```
-- **同梱ランキングエンジン**：`argo-rank` はリポジトリ、Skill ディレクトリ、npm パッケージ、Python wheel/sdist に同梱され、既定で有効（`ARGO_RANK_V2=1`）です。別途 `pip install argo-rank` は不要です。Skill のみのインストールでは CLI・実行環境（Python 3.9+ / PyYAML、npx 使用時は Node.js 18+）が別途必要です。
+- **同梱ランキングエンジン**：[`argo-rank`](https://github.com/taxueseek/argo-rank) はリポジトリ、Skill ディレクトリ、npm パッケージ、Python wheel/sdist に同梱され、既定で有効（`ARGO_RANK_V2=1`）です。別途 `pip install argo-rank` は不要です。Skill のみのインストールでは CLI・実行環境（Python 3.9+ / PyYAML、npx 使用時は Node.js 18+）が別途必要です。
 
 ---
 

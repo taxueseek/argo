@@ -61,7 +61,7 @@
   ```bash
   dsh plugin --profile web add "github:taxueseek/argo#main&path=packages/dsh-plugin"
   ```
-- **내장 랭킹 엔진**: `argo-rank`는 저장소, Skill 디렉터리, npm 패키지, Python wheel/sdist에 함께 포함되며 기본 활성화(`ARGO_RANK_V2=1`)됩니다. 별도 `pip install argo-rank`는 필요 없습니다. Skill만 설치한 경우 CLI·실행 환경(Python 3.9+ / PyYAML, npx 사용 시 Node.js 18+)은 별도로 준비해야 합니다.
+- **내장 랭킹 엔진**: [`argo-rank`](https://github.com/taxueseek/argo-rank)는 저장소, Skill 디렉터리, npm 패키지, Python wheel/sdist에 함께 포함되며 기본 활성화(`ARGO_RANK_V2=1`)됩니다. 별도 `pip install argo-rank`는 필요 없습니다. Skill만 설치한 경우 CLI·실행 환경(Python 3.9+ / PyYAML, npx 사용 시 Node.js 18+)은 별도로 준비해야 합니다.
 
 ---
 
