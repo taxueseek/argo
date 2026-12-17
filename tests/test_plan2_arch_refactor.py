@@ -172,3 +172,17 @@ def test_selectolax_links_helper_for_cn_serp():
         html, 'a[class*="result"][href]', source="shenma", limit=5, exclude_substrings=("sm.cn",), require_http=True
     )
     assert [r["url"] for r in sm_rows] == ["https://example.org/b"]
+
+
+def test_route_label_extend_chain_scripts_exist():
+    """清理死脚本不得误删路由标注语料的复现链（build_route_labels --reproduce）。"""
+    import importlib.util
+
+    eval_dir = ROOT / "tools" / "eval"
+    if str(eval_dir) not in sys.path:
+        sys.path.insert(0, str(eval_dir))
+    import build_route_labels
+
+    missing = [name for name in build_route_labels._EXTEND_CHAIN
+               if importlib.util.find_spec(name) is None]
+    assert missing == [], f"路由标注复现链缺脚本: {missing}"

@@ -78,8 +78,9 @@ with patch('subprocess.run') as run:
 
     def test_all_social_engine_scripts_importable_without_pythonpath(self):
         # 锁死全部社交引擎脚本的顶层导入顺序：无 PYTHONPATH 隔离模式下均须可加载。
+        # v2ex_engine.py 已删除（v2ex 走 engines_builders_tech 声明式 builder），现存 5 个脚本。
         scripts = sorted((SCRIPT_DIR / "social_engines").glob("*_engine.py"))
-        self.assertGreaterEqual(len(scripts), 6)
+        self.assertGreaterEqual(len(scripts), 5)
         probe = (
             "import runpy, sys\n"
             "for p in sys.argv[1:]:\n"

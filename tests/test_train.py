@@ -373,14 +373,18 @@ class TestRowIdentityUrl(unittest.TestCase):
 
     def test_identity_survives_canonicalization(self) -> None:
         """管线契约钉死：url_canon 归一化必须保留行身份参数，且
-        search_rank 的 _distinct_data_rows（minhash 数据行豁免）认得它。"""
+        minhash 数据行豁免认得它（同内容不同行身份 URL 不得合并）。"""
         from url_canon import canonical_url
-        from search_rank import _distinct_data_rows
+        from search_rank import minhash_dedupe
         t2 = dict(self.ticket, trainCode="G103")
         rows = train._build_rows([self.ticket, t2], 5, self.route)
         ka, kb = canonical_url(rows[0]["url"]), canonical_url(rows[1]["url"])
         self.assertNotEqual(ka, kb, "归一 URL 丢掉了行身份参数")
-        self.assertTrue(_distinct_data_rows(ka, kb), "数据行豁免未认出行身份")
+        a = {"title": rows[0]["title"], "snippet": rows[0]["snippet"], "url": ka, "score": 0.9}
+        b = {"title": rows[0]["title"], "snippet": rows[0]["snippet"], "url": kb, "score": 0.8}
+        kept, removed = minhash_dedupe([a, b])
+        self.assertEqual(removed, 0, "minhash 数据行豁免未认出行身份")
+        self.assertEqual(len(kept), 2)
 
     def test_no_route_keeps_legacy_bare_url(self) -> None:
         rows = train._build_rows([self.ticket], 5)

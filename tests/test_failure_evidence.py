@@ -261,7 +261,7 @@ class TestReliabilityFactor(unittest.TestCase):
     def tearDown(self) -> None:
         self.cbm.get_breaker = self._old_gb
         import search_rank
-        search_rank._rel_factor_cache.clear()
+        search_rank.invalidate_engine_weight_cache()
 
     def test_suspected_stale_factor_07(self):
         br = self.cbm.CircuitBreaker(state_path=self.path)
@@ -270,14 +270,14 @@ class TestReliabilityFactor(unittest.TestCase):
             br.record_failure("eng", kind="empty", query=q)
         self.cbm.get_breaker = lambda: br
         import search_rank
-        search_rank._rel_factor_cache.clear()
+        search_rank.invalidate_engine_weight_cache()
         self.assertAlmostEqual(search_rank._single_reliability("eng"), 0.7)
 
     def test_healthy_factor_1(self):
         br = self.cbm.CircuitBreaker(state_path=self.path)
         self.cbm.get_breaker = lambda: br
         import search_rank
-        search_rank._rel_factor_cache.clear()
+        search_rank.invalidate_engine_weight_cache()
         self.assertAlmostEqual(search_rank._single_reliability("eng"), 1.0)
 
 
