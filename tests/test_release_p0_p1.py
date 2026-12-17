@@ -80,8 +80,13 @@ def test_sync_from_release_notes_idempotent():
         acts1 = release_audit.sync_from_release_notes(r, "2.19.0", langs, dry=False)
         assert any("派生插入 ## v2.19.0" in a for a in acts1)
         assert "## v2.19.0" in (r / "docs/CHANGELOG.md").read_text(encoding="utf-8")
-        assert "### v2.19.0:" in (r / "README.md").read_text(encoding="utf-8")
-        assert "| **v2.19.0** |" in (r / "README.zh.md").read_text(encoding="utf-8")
+        readme_en = (r / "README.md").read_text(encoding="utf-8")
+        readme_zh = (r / "README.zh.md").read_text(encoding="utf-8")
+        assert "### v2.19.0:" in readme_en
+        assert "| **v2.19.0** |" in readme_zh
+        # 旧版 RELEASE_NOTES 会随发版移出 npm 包，历史摘要只链接始终入包的 CHANGELOG。
+        assert "docs/RELEASE_NOTES_v2.19.0.md" not in readme_en
+        assert "docs/RELEASE_NOTES_v2.19.0.md" not in readme_zh
 
         # 二次执行幂等跳过
         acts2 = release_audit.sync_from_release_notes(r, "2.19.0", langs, dry=False)

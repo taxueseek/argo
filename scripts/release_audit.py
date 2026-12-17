@@ -202,7 +202,7 @@ def sync_from_release_notes(root: Path, ver: str, readme_langs: tuple[str, ...],
         if not re.search(rf"(?m)^### v{re.escape(ver)}", txt):
             m_prev = re.search(r"(?m)^### v\d+\.\d+\.\d+", txt)
             if m_prev:
-                see_line = (f"详见 [docs/RELEASE_NOTES_v{ver}.md](docs/RELEASE_NOTES_v{ver}.md) 与 [docs/CHANGELOG.md](docs/CHANGELOG.md)。" if is_zh else f"See [docs/RELEASE_NOTES_v{ver}.md](docs/RELEASE_NOTES_v{ver}.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).")
+                see_line = ("详见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。" if is_zh else "See [docs/CHANGELOG.md](docs/CHANGELOG.md).")
                 sec = f"### v{ver}: {headline[:80]}\n\n{see_line}\n\n"
                 txt = txt[:m_prev.start()] + sec + txt[m_prev.start():]
                 changed = True
