@@ -21,12 +21,12 @@
 | `argo_evidence` | 来源可信度评估（Selection×Absorption） |
 | `argo_clarify` | 意图消歧 |
 | `argo_crawl` | 站点级爬取（sitemap/BFS） |
-| `argo_fetch` | 智能抓取（mode=extract 结构化提取） |
+| `argo_fetch` | 正文、结构化提取（`mode=extract`）、公众号（`mode=article`）与 PDF（`mode=pdf`，可传 `pages="1-5"` 或 `"1,3,5"`，加密文档可传 `password`） |
 | `argo_extract` | 网页结构化提取（表格 / Meta / JSON-LD） |
 | `argo_screenshot` | 网页截图 |
-| `argo_pdf` | PDF 结构化提取 |
+| `argo_pdf` | `argo_fetch(mode="pdf")` 的兼容入口 |
 | `argo_social_search` | 社交平台搜索（mode=sentiment 舆情聚合） |
-| `argo_article` | 微信公众号文章全文 |
+| `argo_article` | `argo_fetch(mode="article")` 的兼容入口 |
 | `argo_job` | 招聘岗位多平台聚合 |
 | `argo_preflight` | 批量 URL 预检（可用 / 登录墙 / 已失效） |
 | `argo_answer` | 直答（带引用的合成答案） |

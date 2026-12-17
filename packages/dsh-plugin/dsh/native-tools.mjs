@@ -378,13 +378,21 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_fetch": {
-    "description": "智能页面/长文/PDF抓取：HTTP 优先，遇反爬自动升级反检测浏览器；微信公众号文章（mp.weixin.qq.com）与 PDF 自动感知适配解析；支持 BM25 聚焦提取（focus 省 80%+ token）与结构化提取（mode=extract 抽表格/元数据/JSON-LD）。通读正文与获取文档的首选工具。",
+    "description": "读取网页和文档，自动识别微信公众号与 PDF。HTTP 失败时尝试浏览器。长文用 focus 聚焦，表格、元数据或 JSON-LD 用 mode=extract。",
     "parameters": {
       "type": "object",
       "properties": {
         "url": {
           "type": "string",
           "description": "目标 URL 或本地 PDF 路径"
+        },
+        "pages": {
+          "type": "string",
+          "description": "PDF 页码，如 1-5 或 1,3,5（默认全部）"
+        },
+        "password": {
+          "type": "string",
+          "description": "加密 PDF 的打开密码"
         },
         "mode": {
           "type": "string",
@@ -394,7 +402,7 @@ export const NATIVE_TOOLS = {
             "article",
             "pdf"
           ],
-          "description": "抓取模式：text=正文/聚焦文本（默认 text）, extract=结构化提取, article=公众号全文, pdf=PDF解析。微信与PDF链接自动识别"
+          "description": "默认 text 正文；extract 结构化，article 公众号，pdf 解析 PDF（无扩展名时指定）"
         },
         "extract_mode": {
           "type": "string",
@@ -408,11 +416,11 @@ export const NATIVE_TOOLS = {
         },
         "focus": {
           "type": "string",
-          "description": "BM25 聚焦查询词：只返回相关段落，省 token（仅 mode=text）"
+          "description": "仅 text：按 BM25 返回相关段落"
         },
         "max_chars": {
           "type": "integer",
-          "description": "返回正文最大字符数（500-50000，默认 8000）"
+          "description": "正文字符上限（500-50000，默认 8000，公众号默认 20000）"
         },
         "answer_offset": {
           "type": "integer",
@@ -420,11 +428,11 @@ export const NATIVE_TOOLS = {
         },
         "use_browser": {
           "type": "boolean",
-          "description": "强制用反检测浏览器（HTTP 失败时已自动升级，默认关）"
+          "description": "强制使用浏览器（默认关）"
         },
         "include_links": {
           "type": "boolean",
-          "description": "附带正文内链接（最多 30 条；默认只回 links_count，省 token，默认关）"
+          "description": "附带最多 30 条正文链接（默认只回 links_count）"
         }
       },
       "required": [
@@ -434,6 +442,8 @@ export const NATIVE_TOOLS = {
     },
     "allowed": [
       "url",
+      "pages",
+      "password",
       "mode",
       "extract_mode",
       "focus",
@@ -473,7 +483,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_pdf": {
-    "description": "PDF 结构化提取：转为 Markdown（含表格、目录、元数据），支持 URL 下载与本地文件。",
+    "description": "PDF 转 Markdown，等同 argo_fetch(mode=pdf)。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -483,11 +493,11 @@ export const NATIVE_TOOLS = {
         },
         "pages": {
           "type": "string",
-          "description": "页码范围，如 \"1-5\" 或 \"1,3,5\"（默认全部）"
+          "description": "PDF 页码，如 1-5 或 1,3,5（默认全部）"
         },
         "password": {
           "type": "string",
-          "description": "加密 PDF 密码"
+          "description": "加密 PDF 的打开密码"
         }
       },
       "required": [
@@ -540,7 +550,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_article": {
-    "description": "微信公众号文章全文抓取：标题/作者/发布时间/正文纯文本/图片列表。仅支持 mp.weixin.qq.com 链接；要读公众号文章全文时用（普通网页走 argo_fetch）。",
+    "description": "微信公众号文章全文，等同 argo_fetch(mode=article)。",
     "parameters": {
       "type": "object",
       "properties": {
