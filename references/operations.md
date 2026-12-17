@@ -169,6 +169,12 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 python3 -m pytest --splits 4 --group 2 --durations-path tests/.test_durations --timeout=120
 ```
 
+本地跑**全量回归**用 `bash scripts/test-full`：同一份 pytest-split 与耗时文件，
+4 片并行（`ARGO_TEST_SPLITS` 可改），实测约 96s；串行 `pytest tests/ -q` 约 390~450s。
+分片日志在 `$ARGO_TEST_LOG_DIR` 指定的目录（默认系统临时目录），任一分片失败整体非零。
+耗时文件过期会让分片失衡：旧表 4328 条时 4 片墙钟 132s，刷新到 6530 条后 96s，
+所以用例增删较多后按下面一节重新生成一次。
+
 `requirements-dev.txt` 里除 pytest 插件外还有三件**测试自身要用**的可选依赖
 （`curl_cffi` / `bs4` / `lxml` / `selectolax`）：一批用例用 mock 替换 `curl_cffi.requests`，
 补丁目标必须真实存在；HTML 引擎解析链缺 bs4 会让 keep 数归零、红成「解析坏了」。

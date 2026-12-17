@@ -94,7 +94,7 @@ def _wait_sock(tmp_path: Path, want: bool, timeout: float = 10.0) -> None:
             alive = False
         if alive == want and _pointer(tmp_path).exists() == want:
             return
-        time.sleep(0.05)
+        time.sleep(0.01)  # 纯轮询：10ms 间隔即可，不必等 50ms
     pytest.fail(f"socket 未在 {timeout}s 内变为 {'存在' if want else '消失'}")
 
 
@@ -190,7 +190,7 @@ def _no_stray_daemon(tmp_path):
             os.kill(pid, 0)
         except OSError:
             return
-        time.sleep(0.05)
+        time.sleep(0.01)  # 纯轮询
     # stop 没送走（例如 socket 已死）：核实命令行后补刀
     try:
         r = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
@@ -512,7 +512,7 @@ def test_client_falls_back_when_daemon_busy(tmp_path):
         for _ in range(100):
             if sock_path.exists():
                 break
-            time.sleep(0.05)
+            time.sleep(0.01)  # 纯轮询
         (state / (".daemon_sock-" + _tag())).write_text(str(sock_path) + "\n", encoding="utf-8")
         env = _env(tmp_path)
         env["ARGO_NO_DAEMON"] = ""  # 确保快路径开启
