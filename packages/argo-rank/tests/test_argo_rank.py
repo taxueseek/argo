@@ -381,9 +381,8 @@ def test_five_dim_semantic_slot_boosts_semantic_match_and_explains() -> None:
     assert "semantic_calibrated" not in ranked_lex[0]["rank_explain"]
 
 
-def test_benchmark_ci_gate_passes_on_60_mece_suite() -> None:
+def _load_bench_module():
     import importlib.util
-    import json
     from pathlib import Path
 
     bench_path = Path(__file__).resolve().parent.parent / "benchmarks" / "run_benchmarks.py"
@@ -391,14 +390,61 @@ def test_benchmark_ci_gate_passes_on_60_mece_suite() -> None:
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
 
+
+def test_benchmark_ci_gate_passes_on_300_mece_suite() -> None:
+    """300 条 MECE 评测集（90 条对抗/边缘）全项过关，v2−v1 提升的 95% CI 不跨 0。"""
+    import json
+
+    mod = _load_bench_module()
     data = json.loads(mod.DATASET_PATH.read_text(encoding="utf-8"))
-    report = {
-        "benchmarks": {
-            "end_to_end_ranking": mod.bench_end_to_end(data["end_to_end_ranking"]),
-        }
-    }
+    e2e = data["end_to_end_ranking"]
+    assert len(e2e) == 300
+    adv = [c for c in e2e if c.get("category") in mod.ADVERSARIAL_CATEGORIES]
+    assert len(adv) == 90, len(adv)
+    assert len({c["id"] for c in e2e}) == 300
+    report = {"benchmarks": {"end_to_end_ranking": mod.bench_end_to_end(e2e)}}
     assert mod.check_gates(report) == []
+    result = report["benchmarks"]["end_to_end_ranking"]
+    for metric in mod.CI_METRICS:
+        ci = result["delta_ci_vs_v1"][metric]
+        assert ci["ci_low"] > 0 and ci["excludes_zero"] is True, (metric, ci)
+
+
+def test_benchmark_dataset_matches_deterministic_builder() -> None:
+    """离线评测集必须与生成器输出逐字节一致（防手改题目、防改模板忘记重建）。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    pkg = Path(__file__).resolve().parent.parent
+    builder = pkg / "benchmarks" / "datasets" / "build_offline_suite.py"
+    proc = subprocess.run(
+        [sys.executable, str(builder), "--check"],
+        cwd=str(pkg), capture_output=True, text=True, timeout=30,
+        env={**__import__("os").environ, "PYTHONPATH": str(pkg / "src")},
+    )
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+
+
+def test_paired_bootstrap_ci_and_claim_gate_semantics() -> None:
+    """成对重采样：同均值噪声跨 0、稳定正提升下界 > 0、跨 0 不得默认开启、缺数据不得放行。"""
+    mod = _load_bench_module()
+    base = [0.5] * 80
+    noise = [0.52 if i % 2 else 0.48 for i in range(80)]
+    ci_noise = mod.paired_bootstrap_ci(noise, base)
+    assert ci_noise["ci_low"] <= 0 <= ci_noise["ci_high"]
+    assert ci_noise["excludes_zero"] is False
+    assert mod.claim_gate(ci_noise) is not None
+    signal = [0.62 if i % 2 else 0.50 for i in range(80)]
+    ci_signal = mod.paired_bootstrap_ci(signal, base)
+    assert ci_signal["ci_low"] > 0 and ci_signal["excludes_zero"] is True
+    assert mod.claim_gate(ci_signal) is None
+    assert mod.claim_gate({"ci_low": 0.0, "ci_high": 0.1}) is not None
+    assert mod.claim_gate(None) is not None
+    # 同种子可复现；不同种子区间略有差异但判定一致
+    assert mod.paired_bootstrap_ci(signal, base, trials=500, seed=7) == mod.paired_bootstrap_ci(signal, base, trials=500, seed=7)
 
 
 def test_infer_rank_profile_workbench_domains_and_anti_hijack() -> None:

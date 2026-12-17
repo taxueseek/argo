@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import sys
 import time
 from pathlib import Path
@@ -70,6 +71,62 @@ def unique_cluster_ratio_at_k(clusters: Sequence[str], k: int = 5) -> float:
     if not top:
         return 1.0
     return len(set(top)) / len(top)
+
+
+BOOTSTRAP_TRIALS = 2000
+BOOTSTRAP_SEED = 20261217
+CI_ALPHA = 0.05
+CI_METRICS = ("ndcg_at_5", "mrr", "unique_cluster_at_5")
+ADVERSARIAL_CATEGORIES = frozenset({"seo_stuffing", "syndication_flood", "edge_adversarial"})
+
+
+def paired_bootstrap_ci(
+    v2_values: Sequence[float],
+    v1_values: Sequence[float],
+    *,
+    trials: int = BOOTSTRAP_TRIALS,
+    alpha: float = CI_ALPHA,
+    seed: int = BOOTSTRAP_SEED,
+) -> dict[str, Any]:
+    """按题成对重采样，返回 (v2 − v1) 均值的百分位置信区间。
+
+    同一道题同时抽 v2 与 v1，差值抵消题目难度差异；95% 区间下界 > 0 才算真提升。
+    """
+    n = len(v2_values)
+    if n == 0 or n != len(v1_values) or trials <= 0:
+        return {"delta": 0.0, "ci_low": 0.0, "ci_high": 0.0, "excludes_zero": False, "trials": 0, "alpha": alpha}
+    diffs = [float(a) - float(b) for a, b in zip(v2_values, v1_values)]
+    observed = sum(diffs) / n
+    rng = random.Random(seed)
+    means: list[float] = []
+    for _ in range(trials):
+        total = 0.0
+        for _ in range(n):
+            total += diffs[rng.randrange(n)]
+        means.append(total / n)
+    means.sort()
+    lo = means[max(0, min(trials - 1, int((alpha / 2) * trials)))]
+    hi = means[max(0, min(trials - 1, int((1 - alpha / 2) * trials)))]
+    return {
+        "delta": round(observed, 4),
+        "ci_low": round(lo, 4),
+        "ci_high": round(hi, 4),
+        "excludes_zero": lo > 0.0,
+        "trials": trials,
+        "alpha": alpha,
+    }
+
+
+def claim_gate(ci: Mapping[str, Any] | None) -> str | None:
+    """默认开启的排序改动：声称的提升必须 95% 置信区间整体 > 0；跨 0 只能留作开关。"""
+    if not isinstance(ci, Mapping):
+        return "缺少置信区间"
+    low = ci.get("ci_low")
+    if low is None:
+        return "缺少置信区间下界"
+    if float(low) <= 0.0:
+        return f"95% CI 跨 0（下界 {low}，上界 {ci.get('ci_high')}）"
+    return None
 
 
 def _percentile(values: Sequence[float], pct: float) -> float:
@@ -157,7 +214,7 @@ def score_end_to_end_case(
     }
 
 
-def bench_end_to_end(cases: list[dict[str, Any]]) -> dict[str, Any]:
+def bench_end_to_end(cases: list[dict[str, Any]], *, bootstrap_trials: int = BOOTSTRAP_TRIALS) -> dict[str, Any]:
     if not cases:
         return {"cases": 0}
     prepared_all = [prepare_end_to_end_items(c) for c in cases]
@@ -196,8 +253,19 @@ def bench_end_to_end(cases: list[dict[str, Any]]) -> dict[str, Any]:
         }
         for cat, rows in sorted(by_cat.items())
     }
+    adv_cases = sum(1 for c in cases if c.get("category") in ADVERSARIAL_CATEGORIES)
+    delta_ci = {
+        metric: paired_bootstrap_ci(
+            [float(r[metric]) for r in v2_rows],
+            [float(r[metric]) for r in v1_rows],
+            trials=bootstrap_trials,
+        )
+        for metric in CI_METRICS
+    }
     return {
         "cases": len(cases),
+        "adversarial_cases": adv_cases,
+        "adversarial_share": round(adv_cases / len(cases), 4),
         "ndcg_at_5": v2_ndcg,
         "mrr": v2_mrr,
         "unique_cluster_at_5": v2_uc,
@@ -214,6 +282,7 @@ def bench_end_to_end(cases: list[dict[str, Any]]) -> dict[str, Any]:
             "mrr": round(v2_mrr - v1_mrr, 4),
             "unique_cluster_at_5": round(v2_uc - v1_uc, 4),
         },
+        "delta_ci_vs_v1": delta_ci,
         "by_category": cat_summary,
     }
 
@@ -343,8 +412,10 @@ def check_gates(report: Mapping[str, Any]) -> list[str]:
     """Return list of failed CI gate descriptions (empty means PASS)."""
     failures: list[str] = []
     e2e = report["benchmarks"].get("end_to_end_ranking") or {}
-    if e2e.get("cases", 0) < 60:
-        failures.append(f"end_to_end_ranking cases={e2e.get('cases', 0)} < 60")
+    if e2e.get("cases", 0) < 300:
+        failures.append(f"end_to_end_ranking cases={e2e.get('cases', 0)} < 300")
+    if float(e2e.get("adversarial_share", 0.0)) < 0.30:
+        failures.append(f"adversarial_share={e2e.get('adversarial_share')} < 0.30")
     if float(e2e.get("ndcg_at_5", 0.0)) < 0.85:
         failures.append(f"ndcg_at_5={e2e.get('ndcg_at_5')} < 0.85")
     if float(e2e.get("mrr", 0.0)) < 0.88:
@@ -360,6 +431,13 @@ def check_gates(report: Mapping[str, Any]) -> list[str]:
         failures.append(f"v2 regressed ndcg_at_5 vs v1: {delta.get('ndcg_at_5')}")
     if float(delta.get("unique_cluster_at_5", -1.0)) < 0.0:
         failures.append(f"v2 regressed unique_cluster_at_5 vs v1: {delta.get('unique_cluster_at_5')}")
+    # 默认开启的排序改动必须拿出统计上站得住的提升：三项指标的 95% 置信区间下界都要 > 0。
+    # 区间跨 0（含负）说明提升可能是噪声，只能留作开关，不许默认发。
+    ci = e2e.get("delta_ci_vs_v1") or {}
+    for metric in CI_METRICS:
+        why = claim_gate(ci.get(metric))
+        if why:
+            failures.append(f"v2 default-on claim not significant on {metric}: {why}")
     return failures
 
 
@@ -367,6 +445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run argo-rank offline benchmarks and optional CI gates.")
     parser.add_argument("--gate", action="store_true", help="Enforce CI quality & latency gates (non-zero exit on fail).")
     parser.add_argument("--no-write-baseline", action="store_true", help="Do not overwrite baseline.json.")
+    parser.add_argument("--bootstrap-trials", type=int, default=BOOTSTRAP_TRIALS, help="Paired bootstrap resamples for the 95%% CI of delta (v2 − v1).")
     args = parser.parse_args(argv)
 
     data = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
@@ -379,7 +458,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "source_independence": bench_independence(data["source_independence"]),
             "select_algebra": bench_select(data["select_algebra"]),
             "multihop_bridge": bench_multihop(data["multihop_bridge"]),
-            "end_to_end_ranking": bench_end_to_end(data.get("end_to_end_ranking") or []),
+            "end_to_end_ranking": bench_end_to_end(data.get("end_to_end_ranking") or [], bootstrap_trials=args.bootstrap_trials),
         },
     }
     if not args.no_write_baseline:

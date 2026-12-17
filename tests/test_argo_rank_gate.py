@@ -2,7 +2,8 @@
 """argo-rank v2 回归门禁与 Argo 主链路接线契约测试。
 
 覆盖：
-1. packages/argo-rank 60 条 MECE 评测集门禁（nDCG@5 / MRR / unique_cluster@5 / profile_routing_acc / p95 延迟）
+1. packages/argo-rank 300 条 MECE 评测集门禁（90 条对抗/边缘题；nDCG@5 / MRR / unique_cluster@5 /
+   profile_routing_acc / p95 延迟 / v2−v1 提升的 95% bootstrap 置信区间不跨 0）
 2. search_pipeline / mcp_compact 通稿折叠观测字段（syndication_folded / syndicated_count / also_seen_on）透传
 3. research.py 多子查询合并启用 ARGO_RANK_V2 口径权重与跨子查询通稿折叠
 4. local_five_dim_rerank 语义精排统一槽位（_semantic_score 融合与内部键清理）
@@ -20,7 +21,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 
 def test_argo_rank_mece_benchmark_gate():
-    """60 条 MECE 评测集 CI 门禁必须在当前代码上全项通过。"""
+    """300 条 MECE 评测集 CI 门禁必须在当前代码上全项通过。"""
     bench = ROOT / "packages" / "argo-rank" / "benchmarks" / "run_benchmarks.py"
     proc = subprocess.run(
         [sys.executable, str(bench), "--gate", "--no-write-baseline"],
@@ -30,6 +31,90 @@ def test_argo_rank_mece_benchmark_gate():
         timeout=30,
     )
     assert proc.returncode == 0, f"argo-rank benchmark gate failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def _load_bench():
+    import importlib.util
+
+    bench = ROOT / "packages" / "argo-rank" / "benchmarks" / "run_benchmarks.py"
+    spec = importlib.util.spec_from_file_location("run_benchmarks_gate", bench)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _report300(mod):
+    import json
+
+    data = json.loads(mod.DATASET_PATH.read_text(encoding="utf-8"))
+    return {"benchmarks": {"end_to_end_ranking": mod.bench_end_to_end(data["end_to_end_ranking"])}}
+
+
+def test_claim_gate_blocks_ci_crossing_zero_and_allows_significant():
+    """默认开启的排序改动：提升的 95% CI 必须整体 > 0；跨 0（含下界=0）一律拦下。"""
+    mod = _load_bench()
+    assert mod.claim_gate({"ci_low": 0.01, "ci_high": 0.05}) is None
+    assert mod.claim_gate({"ci_low": 0.0, "ci_high": 0.05}) is not None
+    assert mod.claim_gate({"ci_low": -0.02, "ci_high": 0.05}) is not None
+    assert mod.claim_gate(None) is not None
+    assert mod.claim_gate({}) is not None
+
+
+def test_current_v2_improvement_is_statistically_significant_on_all_metrics():
+    """当前 v2 相对 v1 的三项提升，95% CI 下界都 > 0（不是靠个别题撑起来的）。"""
+    mod = _load_bench()
+    report = _report300(mod)
+    e2e = report["benchmarks"]["end_to_end_ranking"]
+    assert e2e["cases"] == 300 and e2e["adversarial_cases"] == 90
+    assert mod.check_gates(report) == []
+    for metric in mod.CI_METRICS:
+        ci = e2e["delta_ci_vs_v1"][metric]
+        assert ci["excludes_zero"] is True and ci["ci_low"] > 0, (metric, ci)
+        assert ci["trials"] == mod.BOOTSTRAP_TRIALS
+        assert ci["delta"] >= ci["ci_low"] and ci["delta"] <= ci["ci_high"]
+
+
+def test_gate_rejects_claim_whose_ci_crosses_zero():
+    """把某指标的 CI 下界压到 0 → check_gates 必须报错（回退测试：旧门禁只比点估计会漏放）。"""
+    import copy
+
+    mod = _load_bench()
+    report = copy.deepcopy(_report300(mod))
+    report["benchmarks"]["end_to_end_ranking"]["delta_ci_vs_v1"]["ndcg_at_5"]["ci_low"] = 0.0
+    failures = mod.check_gates(report)
+    assert any("ndcg_at_5" in f for f in failures), failures
+    report2 = copy.deepcopy(_report300(mod))
+    report2["benchmarks"]["end_to_end_ranking"].pop("delta_ci_vs_v1")
+    assert any("ndcg_at_5" in f for f in mod.check_gates(report2))
+
+
+def test_gate_enforces_dataset_size_and_adversarial_share():
+    """评测集缩水或对抗题占比不足三成 → 门禁失败，避免悄悄删题把指标抬上去。"""
+    import copy
+
+    mod = _load_bench()
+    report = copy.deepcopy(_report300(mod))
+    e2e = report["benchmarks"]["end_to_end_ranking"]
+    e2e["cases"] = 60
+    e2e["adversarial_share"] = 0.0
+    failures = mod.check_gates(report)
+    assert any("cases=60" in f for f in failures), failures
+    assert any("adversarial_share" in f for f in failures), failures
+
+
+def test_paired_bootstrap_ci_detects_noise_and_signal():
+    """同均值噪声 → 区间跨 0；稳定正提升 → 区间下界 > 0；同种子结果可复现。"""
+    mod = _load_bench()
+    base = [0.5] * 60
+    noisy = [0.51 if i % 2 else 0.49 for i in range(60)]
+    ci_noise = mod.paired_bootstrap_ci(noisy, base)
+    assert ci_noise["ci_low"] < 0 < ci_noise["ci_high"] and ci_noise["excludes_zero"] is False
+    better = [0.60 if i % 2 else 0.50 for i in range(60)]
+    ci_sig = mod.paired_bootstrap_ci(better, base)
+    assert ci_sig["ci_low"] > 0 and ci_sig["excludes_zero"] is True
+    assert mod.paired_bootstrap_ci(better, base) == ci_sig
+    assert mod.paired_bootstrap_ci([], [])["trials"] == 0
 
 
 def test_mcp_compact_preserves_syndication_fields():
