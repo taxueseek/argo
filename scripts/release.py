@@ -22,7 +22,7 @@ def parse_version(v: str) -> tuple[int, int, int]:
     if not VERSION_RE.match(v): raise ReleaseError(f"版本号必须是 X.Y.Z 三段数字，收到 {v!r}")
     return tuple(int(x) for x in v.split("."))  # type: ignore[return-value]
 def rules(old: str, new: str) -> list[tuple[str, str, str, int]]:
-    """五语 README 改号规则（字面替换；散文位置，正则匹配会误伤历史文案）。"""
+    """五语 README 与其余版本面的改号规则（字面替换；散文位置，正则匹配会误伤历史文案）。"""
     o, n = old, new
     return [
         ("README.md", f"badge/version-{o}-", f"badge/version-{n}-", 1),
@@ -41,6 +41,13 @@ def rules(old: str, new: str) -> list[tuple[str, str, str, int]]:
         ("README.ko.md", f"### 현재 기능 개요 (v{o})", f"### 현재 기능 개요 (v{n})", 1),
         ("README.es.md", f"### Capacidades actuales (v{o})",
          f"### Capacidades actuales (v{n})", 1),
+        # 以下版本面容易被漏改：子技能前置字段/标题、引用文档标题、可编辑包锁文件。
+        ("sub-skills/local-seek/SKILL.md", f"version: {o}", f"version: {n}", 1),
+        ("sub-skills/local-seek/SKILL.md", f"（v{o}）", f"（v{n}）", 2),
+        ("sub-skills/argo-wide-research/SKILL.md", f"version: {o}", f"version: {n}", 1),
+        ("references/usage.md", f"# Argo 详细用法（v{o}）", f"# Argo 详细用法（v{n}）", 1),
+        ("references/architecture.md", f"# Argo 架构与原理（v{o}）", f"# Argo 架构与原理（v{n}）", 1),
+        ("uv.lock", f'name = "argo-search"\nversion = "{o}"', f'name = "argo-search"\nversion = "{n}"', 1),
     ]
 def apply_rules(root: Path, old: str, new: str, dry: bool) -> list[str]:
     """按规则改写：先机器声明（从 MACHINE_DECL_SPECS 正则派生），再五语 README。"""

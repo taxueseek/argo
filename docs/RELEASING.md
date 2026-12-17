@@ -30,6 +30,7 @@ mcp-publisher validate && mcp-publisher publish
 
 - 8 处机器声明：pyproject / package.json / dsh 插件包 / server.json（顶层 + packages）/ `__version__` / SKILL.md / `ARGO_MCP_VERSION`
 - 五语 README 徽标、安装段「当前版本」散文、能力段标题
+- 其余版本面：`uv.lock` 可编辑包版本、子技能 `SKILL.md` 版本与标题、`references/usage.md` / `references/architecture.md` 标题
 - package.json 的 files 白名单补新发布说明；缺发布说明时生成带 `<!-- release-todo -->` 的骨架
 - `check`：release_check（结构）+ 内容清单 + `gen_engine_catalog.py --check`（目录计数）+ `gen_readme_art.py --check`（对外证据图）
 - `publish`：全量 pytest → commit → tag → push main/tag → npm 发双包 → 轮询 registry 与 GitHub Release
@@ -37,6 +38,14 @@ mcp-publisher validate && mcp-publisher publish
 不管（要判断）：
 
 - 发布说明正文、五语「最近更新」、能力段新段落、发布记录表行——这些要写和翻，脚本只检查在不在
+- `assets/readme/hero.svg`（生成器读取 package.json；改号后跑 `python3 tools/lint/gen_readme_art.py`，`check` 会拦住未刷新）
+- `packages/dsh-plugin/README.md` 的版本兼容对照表（新增版本行由人补充）
+
+## 安装文档与版本一致性
+
+- 所有发行路径必须同源：Skill 目录、`install.sh` / git clone、npm `argo-search`、wheel/sdist 与 DSH 插件引用的根包都从同一版本发布。`argo-rank` 随根包分发，不单独发版，用户不需要另行执行 `pip install argo-rank`。
+- Skill 安装（`npx skills add taxueseek/argo`）只复制 Skill 文件，不代替 CLI 与运行环境安装；DSH 插件默认通过 `npx -y github:taxueseek/argo` 拉起根包，发布插件时必须同步 GitHub `main` 或修改入口。
+- 改号后按顺序运行 `python3 scripts/release.py sync`（从发布说明派生 CHANGELOG 与五语 README）、`python3 tools/lint/gen_readme_art.py`（刷新 hero 版本），再执行 `python3 scripts/release.py check`；发版说明中的安装边界、默认开关与 `argo-rank` 分发方式必须与 `README.md`、`AGENT_INSTALL_GUIDE.md`、`packages/dsh-plugin/README.md` 保持一致。
 
 ## Release 资产（scripts/build_release_assets.sh）
 

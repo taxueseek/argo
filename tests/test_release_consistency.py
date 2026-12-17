@@ -145,6 +145,30 @@ class TestReleaseConsistency(unittest.TestCase):
         self.assertTrue(any("README.ko.md" in p and "读取失败" in p for p in problems),
                         problems)
 
+    def test_secondary_version_surfaces_are_checked(self):
+        """子技能、引用文档与 uv.lock 的版本面漂移也必须被点名。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(root)
+            (root / "sub-skills" / "local-seek").mkdir(parents=True)
+            (root / "sub-skills" / "argo-wide-research").mkdir(parents=True)
+            (root / "sub-skills" / "local-seek" / "SKILL.md").write_text(
+                "---\nversion: 9.9.8\n---\n", encoding="utf-8")
+            (root / "sub-skills" / "argo-wide-research" / "SKILL.md").write_text(
+                "---\nversion: 9.9.8\n---\n", encoding="utf-8")
+            (root / "references").mkdir()
+            (root / "references" / "usage.md").write_text(
+                "# Argo 详细用法（v9.9.8）\n", encoding="utf-8")
+            (root / "references" / "architecture.md").write_text(
+                "# Argo 架构与原理（v9.9.8）\n", encoding="utf-8")
+            (root / "uv.lock").write_text(
+                '[[package]]\nname = "argo-search"\nversion = "9.9.8"\n',
+                encoding="utf-8")
+            problems = release_check.check(root)
+        for name in ("sub-skills/local-seek/SKILL.md", "sub-skills/argo-wide-research/SKILL.md",
+                     "references/usage.md", "references/architecture.md", "uv.lock"):
+            self.assertTrue(any(name in p for p in problems), (name, problems))
+
 
 if __name__ == "__main__":
     unittest.main()

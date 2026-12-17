@@ -90,6 +90,35 @@ def check(root: Path) -> list[str]:
             problems.append("SKILL.md: 前置字段缺 version")
         elif m.group(1) != ver:
             problems.append(f"SKILL.md: {m.group(1)} ≠ {ver}")
+    for rel in ("sub-skills/local-seek/SKILL.md", "sub-skills/argo-wide-research/SKILL.md"):
+        if not (root / rel).is_file():
+            continue
+        text = _safe_read(root, rel, problems)
+        if text is None:
+            continue
+        m = re.search(r"(?m)^version:\s*(\S+)\s*$", text[:2000])
+        if not m:
+            problems.append(f"{rel}: 前置字段缺 version")
+        elif m.group(1) != ver:
+            problems.append(f"{rel}: {m.group(1)} ≠ {ver}")
+    for rel, title in (("references/usage.md", "Argo 详细用法"),
+                       ("references/architecture.md", "Argo 架构与原理")):
+        if not (root / rel).is_file():
+            continue
+        text = _safe_read(root, rel, problems)
+        if text is not None and f"{title}（v{ver}）" not in text:
+            problems.append(f"{rel}: 标题未同步到 v{ver}")
+    if (root / "uv.lock").is_file():
+        text = _safe_read(root, "uv.lock", problems)
+        if text is not None:
+            m = re.search(
+                r'\[\[package\]\]\nname\s*=\s*"argo-search"\nversion\s*=\s*"([^"]+)"',
+                text,
+            )
+            if not m:
+                problems.append("uv.lock: 找不到可编辑包 argo-search 的版本块")
+            elif m.group(1) != ver:
+                problems.append(f"uv.lock: argo-search {m.group(1)} ≠ {ver}")
     for rel in README_LANGS:
         text = _safe_read(root, rel, problems)
         if text is None:
