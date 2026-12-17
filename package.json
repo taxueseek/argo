@@ -47,6 +47,9 @@
     "mcp/clients.yaml",
     "packages/dsh-plugin/",
     "packages/argo-rank/src/",
+    "packages/argo-rank/LICENSE",
+    "packages/argo-rank/NOTICE",
+    "packages/argo-rank/README.md",
     "README.md",
     "SKILL.md",
     "AGENTS.md",
@@ -67,7 +70,8 @@
     "!sub-skills/**/tests/**",
     "!sub-skills/**/references/**",
     "!assets/readme/*.webp",
-    "!data/jobs"
+    "!data/jobs",
+    "!**/*.egg-info/**"
   ],
   "dsh": {
     "bundle": {

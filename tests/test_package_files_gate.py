@@ -67,6 +67,18 @@ class TestFilesFieldOrdering(unittest.TestCase):
         self.assertIn("sub-skills/", self.files,
                       "sub-skills/ 必须在包含列表里：local-seek/local-search 都在其中")
 
+    def test_argo_rank_is_included_with_license(self):
+        """argo-rank 源码与 MPL-2.0 许可证必须随 npm 包一起分发。
+
+        主链路直接 import argo_rank；缺源码会导致安装后首次搜索失败，
+        缺 LICENSE/NOTICE 则不符合随包分发的许可证义务。
+        """
+        for rel in ("packages/argo-rank/src/", "packages/argo-rank/LICENSE",
+                    "packages/argo-rank/NOTICE"):
+            self.assertIn(rel, self.files, f"package.json files 缺少 {rel}")
+        self.assertIn("!**/*.egg-info/**", self.files,
+                      "本地生成的 egg-info 不得随 npm 包发布")
+
     def test_user_data_dirs_are_excluded(self):
         """data/jobs 是用户本机使用痕迹（求职记录等）。
 

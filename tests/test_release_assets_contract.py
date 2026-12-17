@@ -95,3 +95,25 @@ def test_sdist_includes_docs_and_agents():
     mf = _read(MANIFEST)
     for name in ("AGENTS.md", "docs/"):
         assert name in mf, f"MANIFEST.in 该包含 {name}"
+
+
+def test_build_staging_ships_argo_rank_source_and_license():
+    """argo-rank 必须随 wheel/sdist 一起分发，不能要求用户二次安装。
+
+    主链路脚本通过 `_argo_rank_bridge.py` 按 `packages/argo-rank/src` 注入
+    sys.path；wheel 里运行树位于 `argo_search/_data/`，所以 staging 必须把
+    packages/argo-rank 复制到 `$STAGE_DIR/packages/argo-rank/`，并附带
+    MPL-2.0 的 LICENSE 与 NOTICE。
+
+    回退测试：从 build_release_assets.sh 删掉这两行复制，这条会挂。
+    """
+    sh = _read(BUILD_SH)
+    assert 'mkdir -p "$STAGE_DIR/packages/argo-rank"' in sh, (
+        "staging 缺少 packages/argo-rank 目录，wheel 安装后会缺 argo_rank"
+    )
+    for rel in ("packages/argo-rank/src", "packages/argo-rank/LICENSE",
+                "packages/argo-rank/NOTICE"):
+        assert rel in sh, f"staging 必须复制 {rel}，确保 argo-rank 随包分发"
+    assert '-name "*.egg-info"' in sh, (
+        "staging 必须清理本地 *.egg-info，避免安装元数据随发行包泄露"
+    )

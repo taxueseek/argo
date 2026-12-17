@@ -59,9 +59,15 @@ mkdir -p "$DIST_DIR" "$STAGE_DIR"
 # 1. 组织 wheel 的运行时数据（与此前同口径：运行时必需文件，排除测试与缓存）
 echo "--> 组织运行时数据..."
 cp -r bin config.yaml engines backends data mcp scripts sub-skills README.md SKILL.md LICENSE package.json pyproject.toml AGENTS.md docs "$STAGE_DIR/"
+# argo-rank 是排序/选源/核验算子的单真源，主链路必须随包导入，用户不应再单独安装。
+# 必须落在 packages/argo-rank/src：_argo_rank_bridge.py 与 local-seek/seek_graph.py
+# 都按相对仓库/_data 根的 packages/argo-rank/src 路径注入 sys.path。
+mkdir -p "$STAGE_DIR/packages/argo-rank"
+cp -r packages/argo-rank/src packages/argo-rank/LICENSE packages/argo-rank/NOTICE packages/argo-rank/README.md "$STAGE_DIR/packages/argo-rank/"
 
 # 清理 staging 内的多余缓存与测试
 find "$STAGE_DIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+find "$STAGE_DIR" -type d -name "*.egg-info" -exec rm -rf {} + 2>/dev/null || true
 find "$STAGE_DIR" -name "*.pyc" -delete 2>/dev/null || true
 rm -rf "$STAGE_DIR/data/jobs" 2>/dev/null || true
 find "$STAGE_DIR/sub-skills" -type d -name "tests" -exec rm -rf {} + 2>/dev/null || true

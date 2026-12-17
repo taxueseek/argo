@@ -49,6 +49,12 @@ argo_search-<ver>-py3-none-any.whl.sha256
 argo_search-<ver>.tar.gz.sha256
 ```
 
+**为什么 wheel/sdist 内置 argo-rank**：`packages/argo-rank` 是排序、选源与
+核验算子的单真源，主链路通过 `_argo_rank_bridge.py` 按相对路径导入。wheel 与
+sdist 必须把 `packages/argo-rank/src`（连同 MPL-2.0 的 LICENSE 与 NOTICE）放进
+运行树，安装后即可直接使用，不要求用户另行安装 `argo-rank`；npm 侧由
+`package.json` 的 `files` 白名单携带同一组文件。
+
 **为什么没有运行时源码包**：GitHub 每个 Release 页面自动生成 Source code
 (tar.gz) 与 (zip)，那是完整仓库快照，「要源码」的需求已被平台覆盖。同类项目
 （psf/requests、pandas、astral-sh/uv）的 Release 资产都是 wheel + sdist 两件
@@ -63,7 +69,7 @@ CI 配置）。`MANIFEST.in` 里 `recursive-exclude tests *` 负责排除。
 单点——它损坏则所有校验都不可用；且校验时必须先下清单再逐项对。独立文件可以
 边下边校，一个损坏不影响其余。格式照 astral-sh/uv：`<sha256>  <filename>`。
 
-这三条由 `tests/test_release_assets_contract.py` 机械锁住。
+以上契约由 `tests/test_release_assets_contract.py` 机械锁住。
 
 ## 已知环境事实
 
