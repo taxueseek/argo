@@ -102,6 +102,7 @@ tests/test_p0_dangling_combo.py
 tests/test_p0_rss_family.py
 tests/test_p0_sec_edgar_url.py
 tests/test_p2_followup.py
+tests/test_package_boundary.py
 tests/test_package_files_gate.py
 tests/test_patch_target_gate.py
 tests/test_plan12_arch_optimization.py
