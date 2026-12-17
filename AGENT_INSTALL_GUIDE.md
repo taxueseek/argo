@@ -35,7 +35,7 @@ dsh plugin --profile web add @taxueseek/argo-dsh                              # 
 dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"  # GitHub main
 ```
 
-`argo-search` 是 CLI 包，不是 DSH 插件包；两者不能互换。本地开发推荐用 `dsh plugin --profile web add "link:<仓库>/packages/dsh-plugin"` 直连源码（改完即生效，无需手动同步）；仅当旧环境用 `file:` 装成目录副本时，用 `packages/dsh-plugin/scripts/sync-local.sh`（先 `--check` 比对，再不带参数同步，改后按 Host 同 PID 热加载或刷新面板），详见 `packages/dsh-plugin/README.md`。
+`argo-search` 是 CLI 包，不是 DSH 插件包；两者不能互换。本地开发推荐用 `dsh plugin --profile web add "link:<仓库>/packages/dsh-plugin"` 直连源码（改完即生效，无需手动同步）；仅当旧环境用 `file:` 装成目录副本时，用 `packages/dsh-plugin/scripts/sync-local.sh`（先 `--check` 比对，再不带参数同步，改后按 Host 同 PID 热加载或刷新面板），详见 `packages/dsh-plugin/README.md`。插件默认通过 `npx -y github:taxueseek/argo` 拉起根包；根包携带 `argo-rank`，不需要单独安装它。
 
 ### 方式四：MCP 客户端直接填入（免预装）
 
@@ -53,6 +53,22 @@ dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugi
 ```
 已支持一键探测与自动配置的客户端（11 个）：Claude Code、Claude Desktop、Cursor、Windsurf、Codex、Zed、Roo Code、Cline、OpenCode、WorkBuddy、Antigravity。
 本地克隆后也可直接执行：`python3 scripts/mcp_setup.py inject --all`。
+
+### 方式五：Agent Skill（`skills.sh`）
+
+```bash
+npx skills add taxueseek/argo
+# 或一次安装全部 3 个独立 Skill（argo / argo-wide-research / local-seek）：
+npx skills add taxueseek/argo --full-depth --all
+```
+
+Skill 安装器把仓库根目录的 Skill 文件复制到 Agent 的 skills 目录，`argo-rank` 随 Skill 目录一起分发；但它不负责安装 Python 依赖或把 `argo` 放进 PATH，完整使用仍需按方式一或方式二准备 CLI 与运行环境。
+
+### 内置算法库 `argo-rank`
+
+- `argo-rank` 已随仓库、Skill 目录、npm 包与 Python wheel/sdist 分发，**不需要单独执行 `pip install argo-rank`**。
+- 默认 `ARGO_RANK_V2=1`、本地五维重排开启，新用户无需配置；需要回退时设 `ARGO_RANK_V2=0`。
+- 运行前提：Python 3.9+、PyYAML；使用 `npx` 或 DSH 插件时还需 Node.js 18+。所有 API Key 均为可选。
 
 ## 能力速查
 

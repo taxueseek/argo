@@ -3,6 +3,7 @@
 > 状态：已实施（2026-08-26）。目标：让 argo 的 MCP 工具（argo_search/argo_fetch/argo_research 等）能被
 > 主流 AI 客户端一键接入，无需手动贴 JSON。客户端描述声明式化（改客户端不改代码），写入安全可逆。
 > `tools/list` 默认 CORE 4 个正交集（search/fetch/research/screenshot）；全量 20 个设环境变量 `ARGO_MCP_TOOLS=all`。
+> `argo-rank` 随仓库、Skill 目录、npm 包与 Python wheel/sdist 分发，按上述任一方式安装后无需单独 `pip install argo-rank`；默认 `ARGO_RANK_V2=1` 生效。
 
 ## 0. 背景与问题重定义
 

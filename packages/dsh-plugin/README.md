@@ -11,7 +11,7 @@ dsh plugin --profile web add @taxueseek/argo-dsh                              # 
 dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"  # GitHub main
 ```
 
-`@taxueseek/argo-dsh` 是 DSH 插件包，`argo-search` 是 CLI 包，两者不能互换。安装由官方 plugin manager 应用；RC2 profile HMR 可同 PID 重组 bundle，默认保持同一个 DSH PID，不需要也不应默认重启 Host。本机 `dsh` CLI 只有 `dsh plugin --profile <name> add|remove`，没有 `restart` 子命令；`activation-plan` / `restart-supervised` 属于外部工作台 `dshx`（需单独安装，本机当前未装），不要把它们写成官方命令。激活证据要分开报：`ARTIFACT_SYNCED`、`HOST_TREE_ACTIVE`、`CLIENT_LOADED`、`VISUAL_BEHAVIOR_VERIFIED`；只看到安装成功、配置行、HTTP 200 或 boot manifest 都不算插件已生效。见 `dsh-external-plugin-devkit/knowledge/contracts/live-activation.md`。
+`@taxueseek/argo-dsh` 是 DSH 插件包，`argo-search` 是 CLI 包，两者不能互换。插件本身是 DSH 集成层，默认通过 `npx -y github:taxueseek/argo` 拉起根 `argo` 包（也可在配置中指向本地 `mcp_server.py`）；`argo-rank` 随根包分发，不需要单独 `pip install argo-rank`。发布插件时要确保对应的 GitHub `main` 或本地入口已更新到同一版本。运行需要 Node.js 18+、Python 3.9+ 与 PyYAML，API Key 可选。安装由官方 plugin manager 应用；RC2 profile HMR 可同 PID 重组 bundle，默认保持同一个 DSH PID，不需要也不应默认重启 Host。本机 `dsh` CLI 只有 `dsh plugin --profile <name> add|remove`，没有 `restart` 子命令；`activation-plan` / `restart-supervised` 属于外部工作台 `dshx`（需单独安装，本机当前未装），不要把它们写成官方命令。激活证据要分开报：`ARTIFACT_SYNCED`、`HOST_TREE_ACTIVE`、`CLIENT_LOADED`、`VISUAL_BEHAVIOR_VERIFIED`；只看到安装成功、配置行、HTTP 200 或 boot manifest 都不算插件已生效。见 `dsh-external-plugin-devkit/knowledge/contracts/live-activation.md`。
 
 ### 本地开发：改完源码直接生效（推荐 `link:` 直连）
 

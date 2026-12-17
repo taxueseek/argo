@@ -72,6 +72,7 @@
   curl -fsSL https://raw.githubusercontent.com/taxueseek/argo/main/scripts/install.sh | bash
   # 或 npm install -g argo-search
   ```
+- **内置算法库**：`argo-rank` 随仓库、Skill 目录、npm 包与 Python wheel/sdist 一起分发，默认启用（`ARGO_RANK_V2=1`），无需另行执行 `pip install argo-rank`。仅安装 Skill 仍需要下方 CLI 与运行环境前提。
 - **DeepSeek Harness（DSH）插件**：
   ```bash
   dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"

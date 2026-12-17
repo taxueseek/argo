@@ -57,6 +57,11 @@
   ```bash
   curl -fsSL https://raw.githubusercontent.com/taxueseek/argo/main/scripts/install.sh | bash
   ```
+- **Plugin de DeepSeek Harness (DSH)**:
+  ```bash
+  dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"
+  ```
+- **Motor de ranking incluido**: `argo-rank` se distribuye con el repositorio, el directorio Skill, el paquete npm y el wheel/sdist de Python, y está activado por defecto (`ARGO_RANK_V2=1`); no hace falta `pip install argo-rank`. Instalar solo el Skill sigue requiriendo los requisitos de CLI/entorno (Python 3.9+ / PyYAML y Node.js 18+ al usar npx).
 
 ---
 
@@ -80,7 +85,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 - **Agregación de Búsqueda IA**: combina canales gratuitos sin clave (`tavily_free`, `parallel_free`, `anysearch`) con **DeepSeek Search**, **Tencent Yuanbao (Hunyuan)**, **Metaso**, **Bocha**, **Tavily** y **Exa** bajo un mismo enrutador.
 - **20 herramientas MCP** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, `argo_code`, etc.), 3 Skills independientes (`argo`, `argo-wide-research`, `local-seek`) y módulos internos (`local-search`, `ego-search`, `js-run`).
-- **Plugin DSH** (`dsh plugin --profile web add argo-search`) con 19 herramientas nativas, 41 interruptores de comportamiento y orquestación paralela ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
+- **Plugin DSH** (`dsh plugin --profile web add @taxueseek/argo-dsh`) con 19 herramientas nativas (6 activadas por defecto), 41 interruptores de comportamiento y orquestación paralela ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
 - **Sinergia Antigravity + `agy-tune`**: combina las salidas compactas de Argo (`--yaml` -39.8% a -46.7%, `local-seek --outline` / `--block` en 1 salto) con el guardia nativo C de `read_file` (~4.5 ms) de [agy-tune](https://github.com/taxueseek/agy-tune) (**-44.8%** de contexto pico, **-62.9%** de lecturas de caché). Instalación: `npx -y agy-tune install` (o `agy plugin install https://github.com/taxueseek/agy-tune`).
 - Documentación completa: [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
