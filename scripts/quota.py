@@ -241,14 +241,37 @@ class QuotaManager:
             if cls._engine_key_fp(engine) != saved_fp: return True
         elif "key_fp" in mark and cls._engine_key_fp(engine): return True
         return False
+    @classmethod
+    def _engines_sharing_key(cls, engine: str, key_fp: str) -> list[str]:
+        """与 engine 共用同一把已配置密钥的其它引擎（余额耗尽按密钥共享，不按引擎名各记各的）。"""
+        if not key_fp: return []
+        try:
+            from config import get_engines
+            names = list((get_engines() or {}).keys())
+        except Exception:
+            return []
+        base = engine.split(":", 1)[-1] if ":" in engine else engine
+        out: list[str] = []
+        for name in names:
+            if name in (engine, base): continue
+            if cls._engine_key_fp(name) == key_fp: out.append(name)
+        return out
     def mark_remote_exhausted(self, engine: str, reason: str = "", period: str | None = None, category: str | None = None) -> None:
-        """远端明示「配额耗尽」（如火山 10406 Free quota exhausted）时调用。"""
+        """远端明示「配额耗尽」（如火山 10406 Free quota exhausted）时调用。
+
+        配额/余额是密钥级事实：同账号余额不足时，共用同一把密钥的兄弟引擎
+        （如 bocha 与 bocha_ai 都用 BOCHA_API_KEY）一并退避，避免一个已 403
+        另一个还去撞同一堵墙。仅余额类错误跨引擎传播；按产品计的周期配额仍只标自己。
+        """
         key_fp = self._engine_key_fp(engine)
+        is_balance = category == engine_states.FAILURE_QUOTA_EXHAUSTED and _looks_like_balance_error(reason)
+        siblings = self._engines_sharing_key(engine, key_fp) if is_balance else []
         with self._lock:
             def _apply() -> None:
                 st = self._state.setdefault(engine, {"used": 0, "limit": 0, "calls": [], "errors": 0, "last_reset": time.time(), "total_cost": 0.0})
                 profile = self._profiles.get(engine, {}); p = period or profile.get("period") or "day"; seconds = _quota_cooldown_seconds(category, reason, p); now = time.time()
-                if (category == engine_states.FAILURE_QUOTA_EXHAUSTED and _looks_like_balance_error(reason)):
+                streak = None
+                if is_balance:
                     prev_streak = max(0, int(st.get("_balance_streak") or 0)); prev_marked = float(st.get("_balance_marked_at") or 0); prev_fp = str(st.get("_balance_key_fp") or ""); same_key = (not prev_fp) or (prev_fp == key_fp)
                     if same_key and prev_marked and \
                             now - prev_marked <= 2 * _balance_cooldown_for(prev_streak):
@@ -263,16 +286,27 @@ class QuotaManager:
                         safe_reason = redact_text(safe_reason)
                     except ImportError:
                         pass
-                st["remote_exhausted"] = {"until": now + seconds, "reason": safe_reason[:200], "marked_at": now, "key_fp": key_fp}
+                mark = {"until": now + seconds, "reason": safe_reason[:200], "marked_at": now, "key_fp": key_fp}
+                st["remote_exhausted"] = dict(mark)
+                for sib in siblings:
+                    st_sib = self._state.setdefault(sib, {"used": 0, "limit": 0, "calls": [], "errors": 0, "last_reset": now, "total_cost": 0.0})
+                    if is_balance:
+                        st_sib["_balance_streak"] = streak; st_sib["_balance_marked_at"] = now; st_sib["_balance_key_fp"] = key_fp
+                    st_sib["remote_exhausted"] = dict(mark)
             self._mutate_locked(_apply)
-    def clear_remote_exhausted(self, engine: str) -> bool:
-        """手动清除远端耗尽标记（充值后提前恢复）。同时清零余额类退避计数："""
+    def clear_remote_exhausted(self, engine: str, include_shared: bool = True) -> bool:
+        """手动清除远端耗尽标记（充值后提前恢复）。同时清零余额类退避计数；
+        include_shared=True（手动重置）时共用密钥的兄弟引擎一并清除；
+        按产品同步额度的调用方（如知乎 quota）传 False，只清自己。"""
+        key_fp = self._engine_key_fp(engine)
+        targets = [engine] + (self._engines_sharing_key(engine, key_fp) if (include_shared and key_fp) else [])
         cleared = False
         with self._lock:
             def _apply() -> None:
                 nonlocal cleared
-                st = self._state.get(engine)
-                if st and any(k in st for k in ("remote_exhausted", "_balance_streak", "_balance_marked_at", "_balance_key_fp")): st.pop("remote_exhausted", None); st.pop("_balance_streak", None); st.pop("_balance_marked_at", None); st.pop("_balance_key_fp", None); cleared = True
+                for eng in targets:
+                    st = self._state.get(eng)
+                    if st and any(k in st for k in ("remote_exhausted", "_balance_streak", "_balance_marked_at", "_balance_key_fp")): st.pop("remote_exhausted", None); st.pop("_balance_streak", None); st.pop("_balance_marked_at", None); st.pop("_balance_key_fp", None); cleared = True
             with argo_paths.file_lock(_state_path()):
                 self._load_state(); _apply()
                 if cleared: argo_paths.atomic_write_json(_state_path(), self._state)

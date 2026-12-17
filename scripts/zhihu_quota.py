@@ -65,7 +65,7 @@ def _sync_quota_marks(items: list[dict]) -> None:
         if rem_val <= 0:
             qm.mark_remote_exhausted(str(eng), reason="zhihu /api/v1/quota remaining=0", period="day")
         else:
-            qm.clear_remote_exhausted(str(eng))
+            qm.clear_remote_exhausted(str(eng), include_shared=False)
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="argo quota", description="知乎开放平台当日额度（官方 API）"); ap.add_argument("--json", action="store_true"); ap.add_argument("--refresh", action="store_true")
     args = ap.parse_args(argv); out = fetch_quota(refresh=args.refresh)
