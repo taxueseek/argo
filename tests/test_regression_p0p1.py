@@ -146,17 +146,17 @@ def test_parse_pages_specs():
 # ── MCP schema 契约（单来源；argo_fetch 无死 actions）────────────────────────
 
 def test_mcp_tools_full_list_single_source():
+    # 方案乙（2026-12-17）：五个纯别名工具退出模型可见面，全量 20 → 15；
+    # 计数棘轮见 tests/test_tool_surface_ratchet.py。
+    from mcp_tools import TOOL_SURFACE_BASELINE
     names = [t["name"] for t in TOOLS]
-    assert len(TOOLS) == 20  # 与 CLI 能力面对齐（extract/preflight/answer/watch/cite/code）
+    assert len(TOOLS) == TOOL_SURFACE_BASELINE
     assert names == [
         "argo_search", "argo_local_search", "argo_local_read", "argo_recompute",
         "argo_research",
         "argo_evidence", "argo_clarify", "argo_crawl", "argo_fetch",
-        "argo_screenshot", "argo_pdf", "argo_social_search",
-        "argo_article", "argo_job",
-        # CLI 面对齐补齐（2026-09-26）：argo_extract/argo_preflight/argo_answer/
-        # argo_watch/argo_cite；代码搜索门面 argo_code
-        "argo_extract", "argo_preflight", "argo_answer", "argo_watch", "argo_cite", "argo_code",
+        "argo_screenshot",
+        "argo_preflight", "argo_answer", "argo_watch", "argo_cite", "argo_code",
     ]
 
 

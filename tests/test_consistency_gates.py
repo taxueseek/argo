@@ -578,20 +578,32 @@ class TestMcpSurfaceConsistency(unittest.TestCase):
 
     CLI_COMMAND_TO_TOOL = {
         "search": "argo_search", "research": "argo_research", "fetch": "argo_fetch",
-        "crawl": "argo_crawl", "extract": "argo_extract", "article": "argo_article",
-        "job": "argo_job", "evidence": "argo_evidence", "clarify": "argo_clarify",
+        "crawl": "argo_crawl", "evidence": "argo_evidence", "clarify": "argo_clarify",
         "preflight": "argo_preflight", "answer": "argo_answer", "watch": "argo_watch",
         "cite": "argo_cite",
+    }
+    # 方案乙：三个 CLI 命令的 MCP 入口是规范工具的参数模式而非独立工具——
+    # extract→fetch(mode=extract)、article→fetch(mode=article)、job→search(domain=job)。
+    # 对账改为「规范工具在册且模式参数在册」，防模式被删时静默丢能力。
+    CLI_MODE_ROUTES = {
+        "extract": ("argo_fetch", "mode", "extract"),
+        "article": ("argo_fetch", "mode", "article"),
+        "job": ("argo_search", "domain", "job"),
     }
 
     def test_cli_capabilities_have_tools(self):
         sys.path.insert(0, str(SKILL_DIR / "scripts"))
         from mcp_tools import TOOLS
-        names = {x["name"] for x in TOOLS}
+        by_name = {x["name"]: x for x in TOOLS}
         missing = {cmd: tool for cmd, tool in self.CLI_COMMAND_TO_TOOL.items()
-                   if tool not in names}
+                   if tool not in by_name}
+        for cmd, (tool, param, value) in self.CLI_MODE_ROUTES.items():
+            entry = by_name.get(tool)
+            enum = ((entry or {}).get("inputSchema") or {}).get("properties", {}).get(param, {}).get("enum") or []
+            if value not in enum:
+                missing[cmd] = f"{tool}({param}={value})"
         self.assertEqual(missing, {},
-                         f"CLI 有此能力但 MCP 面缺工具，补 schema 到 mcp_tools.py：{missing}")
+                         f"CLI 有此能力但 MCP 面缺入口，补 schema 到 mcp_tools.py：{missing}")
 
     def test_every_tool_has_handler(self):
         sys.path.insert(0, str(SKILL_DIR / "scripts"))

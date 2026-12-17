@@ -98,14 +98,20 @@ def _int_param(arguments: dict[str, Any], key: str, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         raise _InvalidParam(f"{key} 必须是整数，收到 {value!r}")
+# 退役别名必填回退（方案乙 2026-12-17）：旧名退出 TOOLS 后查不到 schema，
+# 必填校验必须保留原口径，否则缺参会穿透到 handler 炸成 -32000。
+_ALIAS_REQUIRED: dict[str, tuple[str, ...]] = {
+    "argo_social_search": ("query",), "argo_job": ("query",),
+    "argo_pdf": ("url",), "argo_article": ("url",), "argo_extract": ("url",),
+}
 def _required_params(name: str) -> tuple[str, ...]:
     try:
         from mcp_tools import TOOLS as _TOOLS
     except Exception:
-        return ()
+        return _ALIAS_REQUIRED.get(name, ())
     for entry in _TOOLS or ():
         if isinstance(entry, dict) and entry.get("name") == name: req = (entry.get("inputSchema") or {}).get("required"); return tuple(req) if isinstance(req, list) else ()
-    return ()
+    return _ALIAS_REQUIRED.get(name, ())
 def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """执行 MCP 工具，按需导入模块。"""
     pretty = _env_bool("ARGO_MCP_PRETTY", bool(arguments.get("pretty", False)))

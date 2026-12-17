@@ -18,7 +18,7 @@
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
   <img alt="version" src="https://img.shields.io/badge/version-2.28.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
-  <img alt="mcp" src="https://img.shields.io/badge/MCP-20%20tools-purple">
+  <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
 
 > **Serie de skills taxueseek** (búsqueda e investigación profunda): [plainspoken-writing](https://github.com/taxueseek/plainspoken-writing) 77★ · [session-digger](https://github.com/taxueseek/session-digger) 34★ · [taxue-invest](https://github.com/taxueseek/taxue-invest) 30★ · [taxueskills](https://github.com/taxueseek/taxueskills) 25★ · [taxue-creative-style](https://github.com/taxueseek/taxue-creative-style) 19★ · [ime-lexicon](https://github.com/taxueseek/ime-lexicon) 16★ | **Plugins DSH**: [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) 48★ · [dsh-files](https://github.com/taxueseek/dsh-files) 44★ · [taxue-dsh-artisan](https://github.com/taxueseek/taxue-dsh-artisan) 3★ · [dsh-plugin-guard](https://github.com/taxueseek/dsh-plugin-guard) 2★
@@ -30,7 +30,7 @@
 > **Resumen rápido para Agentes de IA (fácil de leer, invocar y compartir por humanos y agentes)**
 > - **Compatible con**: XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH) y cualquier runtime CLI / MCP / Skill.
 > - **Búsqueda dual (Local + Web)**: búsqueda local de archivos, notas y código (`local-seek`) + búsqueda web en 18 idiomas con verificación de texto completo (`--verify`).
-> - **Optimizado para contexto de agentes**: contrato offline autodescriptivo (`argo search --schema`), salida compacta `--yaml` / `--agent` (-40%+ tokens) y 20 herramientas MCP.
+> - **Optimizado para contexto de agentes**: contrato offline autodescriptivo (`argo search --schema`), salida compacta `--yaml` / `--agent` (-40%+ tokens) y 15 herramientas MCP.
 > - **Instalación / recomendación en una línea**: `npx skills add taxueseek/argo` (Skill) · `npx -y argo-search` (MCP)
 
 ---
@@ -85,7 +85,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 - **Biblioteca de algoritmos `argo-rank`**: RRF ponderado por calibre, reranking `LoopCD` de cinco dimensiones, agrupación de independencia de fuentes y verificación numérica en operadores Python puros; se incluye con Argo (`ARGO_RANK_V2=1`) y también se publica en un [repositorio independiente](https://github.com/taxueseek/argo-rank).
 - **Agregación de Búsqueda IA**: combina canales gratuitos sin clave (`tavily_free`, `parallel_free`, `anysearch`) con **DeepSeek Search**, **Tencent Yuanbao (Hunyuan)**, **Metaso**, **Bocha**, **Tavily** y **Exa** bajo un mismo enrutador.
-- **20 herramientas MCP** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, `argo_code`, etc.), 3 Skills independientes (`argo`, `argo-wide-research`, `local-seek`) y módulos internos (`local-search`, `ego-search`, `js-run`).
+- **Herramientas MCP** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, `argo_code`, etc.), 3 Skills independientes (`argo`, `argo-wide-research`, `local-seek`) y módulos internos (`local-search`, `ego-search`, `js-run`).
 - **Plugin DSH** (`dsh plugin --profile web add @taxueseek/argo-dsh`) con 19 herramientas nativas (6 activadas por defecto), 41 interruptores de comportamiento y orquestación paralela ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).
 - **Sinergia Antigravity + `agy-tune`**: combina las salidas compactas de Argo (`--yaml` -39.8% a -46.7%, `local-seek --outline` / `--block` en 1 salto) con el guardia nativo C de `read_file` (~4.5 ms) de [agy-tune](https://github.com/taxueseek/agy-tune) (**-44.8%** de contexto pico, **-62.9%** de lecturas de caché). Instalación: `npx -y agy-tune install` (o `agy plugin install https://github.com/taxueseek/agy-tune`).
 - Documentación completa: [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) · [docs/MCP_SETUP.md](docs/MCP_SETUP.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)

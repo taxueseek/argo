@@ -7,10 +7,13 @@ import { NATIVE_TOOLS } from '../dsh/native-tools.mjs'
 const CANONICAL_DEFAULT_NATIVE_TOOLS = [
   'argo_search', 'argo_fetch', 'argo_code', 'argo_evidence', 'argo_clarify', 'argo_crawl',
 ]
+// 退役别名（2026-12-17 方案乙）：五个纯别名工具已退出模型可见面，不再进规格表；
+// argo_local_search 仍在规格表内但不属于默认六件，保持同列断言。
 const FACADE_ALIASES = [
   'argo_local_search', 'argo_social_search', 'argo_job',
   'argo_extract', 'argo_article', 'argo_pdf',
 ]
+const RETIRED_ALIASES = FACADE_ALIASES.slice(1)
 
 function plain(parsed, key) {
   const value = parsed[key]
@@ -25,6 +28,9 @@ test('Defaults: native tools keep the canonical core six and exclude facade alia
   }
   for (const alias of FACADE_ALIASES) {
     assert.ok(!DEFAULTS.nativeTools.includes(alias), `${alias} 是门面别名，默认应由 argo_search / argo_fetch 覆盖`)
+  }
+  for (const retired of RETIRED_ALIASES) {
+    assert.ok(!Object.hasOwn(NATIVE_TOOLS, retired), `${retired} 已退役，不应再进原生规格表`)
   }
   assert.ok(!DEFAULTS.nativeTools.includes('argo_research'), 'argo_research 不应进入原生默认集')
 })

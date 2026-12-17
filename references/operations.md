@@ -3,13 +3,13 @@
 > 本页承接 SKILL.md 已下沉的低频**操作型**细节：工具清单、MCP/DSH 接入、配额、子技能、本地打通、工程纪律。
 > 只在需要「配置 MCP / 接入 DSH 插件 / 用子技能 / 改引擎」时读，日常搜索/抓取/深度研究不必读。
 
-## MCP 工具清单（CORE 4 个默认注入，全量 20 个）
+## MCP 工具清单（CORE 4 个默认注入，全量 15 个）
 
-`tools/list` 默认只注入 CORE 4 个正交集（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`，约 5KB/轮）。全量 20 个设 `ARGO_MCP_TOOLS=all`（或逗号名单）。`execute_tool` / `--call` 不受此限。URL 在 `results[].url`，默认不生成 `sources`。
+`tools/list` 默认只注入 CORE 4 个正交集（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`，约 5KB/轮）。全量 15 个设 `ARGO_MCP_TOOLS=all`（或逗号名单）。`execute_tool` / `--call` 不受此限。URL 在 `results[].url`，默认不生成 `sources`。
 
-下表为全量 20 个（含默认注入的 4 个与按需开启的 16 个）。
+下表为全量 15 个（含默认注入的 4 个与按需开启的 11 个）。
 
-`argo_search` 的 `domain` 参数把旧工具名收进一个入口（`web` / `social` / `job` / `local`）；旧名 `argo_social_search` / `argo_job` / `argo_article` / `argo_pdf` 仍作为软别名可调用，但不再是默认注入面。
+`argo_search` 的 `domain` 参数把旧工具名收进一个入口（`web` / `social` / `job` / `local`）；`argo_fetch` 的 `mode` 参数收进 `extract` / `article` / `pdf`。旧名 `argo_social_search` / `argo_job` / `argo_article` / `argo_pdf` / `argo_extract` 已退出模型可见工具面，仅在 `execute_tool` 层保留软别名转发（直接调用兼容，经 `tools/list` 不再发现）。
 
 | 工具 | 用途 |
 |------|------|
@@ -21,13 +21,8 @@
 | `argo_evidence` | 来源可信度评估（Selection×Absorption） |
 | `argo_clarify` | 意图消歧 |
 | `argo_crawl` | 站点级爬取（sitemap/BFS） |
-| `argo_fetch` | 智能抓取（mode=extract 结构化提取） |
-| `argo_extract` | 网页结构化提取（表格 / Meta / JSON-LD） |
+| `argo_fetch` | 智能抓取（mode=extract 结构化提取、mode=article 公众号全文、mode=pdf PDF 解析） |
 | `argo_screenshot` | 网页截图 |
-| `argo_pdf` | PDF 结构化提取 |
-| `argo_social_search` | 社交平台搜索（mode=sentiment 舆情聚合） |
-| `argo_article` | 微信公众号文章全文 |
-| `argo_job` | 招聘岗位多平台聚合 |
 | `argo_preflight` | 批量 URL 预检（可用 / 登录墙 / 已失效） |
 | `argo_answer` | 直答（带引用的合成答案） |
 | `argo_watch` | 网页变化监控（add / check / list / remove） |
@@ -70,7 +65,7 @@ CUA（自动电脑操作）协同见 `references/cua.md`：DSH 内置 CUA 在插
 - **研究**：单次查资料用 `argo_search`；多来源对比、连续取证或研究报告用 `wide_research` 或工作台。输出带 `research_hint` 时按提示切换，不要连续多轮重复 `argo_search`。
 - **仅用 CLI 的长尾能力**：`pdf`、`screenshot`、`tweet`、`watch`、`ego-search`、`local-image`、`note`、`--verify`，或宿主未挂载 Argo 插件时，才通过 bash 调 `argo`。
 
-一键安装（19 个原生工具即 MCP 20 个剔除 `argo_research`，默认只开 6 个规范工具：`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`，其余 13 个按需在设置页勾选；同时启用 `web_search` seam 与 `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索与抓取等核心工具优先走插件自持的常驻 MCP 连接池，其余工具在 `ARGO_MCP_TOOLS` 暴露时复用连接池，否则回退 CLI 单发，共用同一引擎与守卫；原生注册不挂载 MCP 工具面，宿主侧上下文开销以实测为准）：
+一键安装（14 个原生工具即 MCP 15 个剔除 `argo_research`，默认只开 6 个规范工具：`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`，其余 8 个按需在设置页勾选；同时启用 `web_search` seam 与 `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索与抓取等核心工具优先走插件自持的常驻 MCP 连接池，其余工具在 `ARGO_MCP_TOOLS` 暴露时复用连接池，否则回退 CLI 单发，共用同一引擎与守卫；原生注册不挂载 MCP 工具面，宿主侧上下文开销以实测为准）：
 
 ```bash
 dsh plugin --profile web add "github:taxueseek/argo#main&path:packages/dsh-plugin"

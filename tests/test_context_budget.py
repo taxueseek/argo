@@ -263,11 +263,11 @@ class TestMcpToolsListBudget(unittest.TestCase):
     BUDGET_CORE_BYTES = 5000
 
     def test_default_is_core_three(self):
-        from mcp_tools import listed_tools, TOOLS
+        from mcp_tools import TOOL_SURFACE_BASELINE, listed_tools, TOOLS
         names = [t["name"] for t in listed_tools("")]
         self.assertEqual(tuple(names), self.CORE)
-        self.assertEqual(len(TOOLS), 20,
-                         "全量 TOOLS 计数（与 CLI 能力面对齐：+extract/preflight/answer/watch/cite/code）")
+        self.assertEqual(len(TOOLS), TOOL_SURFACE_BASELINE,
+                         "全量 TOOLS 计数（方案乙收口后 15：五个纯别名退出模型可见面）")
         names = [x["name"] for x in TOOLS]
         self.assertEqual(len(names), len(set(names)), "工具名必须唯一")
 
@@ -290,8 +290,8 @@ class TestMcpToolsListBudget(unittest.TestCase):
 
     def test_comma_list_and_bare_names(self):
         from mcp_tools import listed_tools
-        names = [t["name"] for t in listed_tools("search,argo_job")]
-        self.assertEqual(names, ["argo_search", "argo_job"])
+        names = [t["name"] for t in listed_tools("search,crawl")]
+        self.assertEqual(names, ["argo_search", "argo_crawl"])
 
     def test_handle_rpc_tools_list_uses_listed_tools(self):
         import os

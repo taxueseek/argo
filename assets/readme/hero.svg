@@ -49,7 +49,7 @@
       <text x="184" y="21" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#38BDF8">322 sources</text>
 
       <rect x="264" width="108" height="32" rx="8" fill="#121A2B" stroke="#1E2A3F"/>
-      <text x="318" y="21" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#A78BFA">20 MCP</text>
+      <text x="318" y="21" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#A78BFA">15 MCP</text>
 
       <rect x="384" width="112" height="32" rx="8" fill="#121A2B" stroke="#1E2A3F"/>
       <text x="440" y="21" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#34D399">18 langs</text>

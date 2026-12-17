@@ -2133,13 +2133,13 @@ test('mcpToolExposed: ARGO_MCP_TOOLS in argoEnv array enables MCP-first for non-
   const run = async () => { throw new Error('should not spawn when ARGO_MCP_TOOLS exposes the tool') }
   const cfg = { argoEnv: ['ARGO_MCP_TOOLS=all', 'ARGO_NO_CACHE=1'], nativeTimeoutMs: 1000 }
   assert.equal(mcpToolExposed(cfg, 'argo_search'), true)
-  assert.equal(mcpToolExposed(cfg, 'argo_pdf'), true)
-  assert.equal(mcpToolExposed({ argoEnv: ['ARGO_MCP_TOOLS=pdf'] }, 'argo_pdf'), true)
-  assert.equal(mcpToolExposed({ argoEnv: ['ARGO_MCP_TOOLS=pdf'] }, 'argo_crawl'), false)
-  assert.equal(mcpToolExposed({ argoEnv: [] }, 'argo_pdf'), false)
-  const tool = makeNativeTool(cfg, 'argo_pdf', { mcpCall, run })
-  await tool.execute({ url: 'https://example.com/a.pdf' })
-  assert.deepEqual(seen, ['argo_pdf'])
+  assert.equal(mcpToolExposed(cfg, 'argo_crawl'), true)
+  assert.equal(mcpToolExposed({ argoEnv: ['ARGO_MCP_TOOLS=crawl'] }, 'argo_crawl'), true)
+  assert.equal(mcpToolExposed({ argoEnv: ['ARGO_MCP_TOOLS=crawl'] }, 'argo_evidence'), false)
+  assert.equal(mcpToolExposed({ argoEnv: [] }, 'argo_crawl'), false)
+  const tool = makeNativeTool(cfg, 'argo_crawl', { mcpCall, run })
+  await tool.execute({ url: 'https://example.com' })
+  assert.deepEqual(seen, ['argo_crawl'])
 })
 
 test('resolveArgoEnv passes ARGO_MCP_TOOLS from argoEnv to the argo subprocess', async () => {

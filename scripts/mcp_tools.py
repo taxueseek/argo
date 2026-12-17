@@ -4,6 +4,13 @@ from __future__ import annotations
 import copy, os
 from typing import Any
 CORE_TOOL_NAMES = ("argo_search", "argo_fetch", "argo_research", "argo_screenshot")
+# 方案乙工具面收口（2026-12-17）：五个纯别名工具不再进 TOOLS 模型可见面。
+# 它们与规范入口完全同构（social_search→search(domain=social)、job→search(domain=job)、
+# pdf→fetch(mode=pdf)、article→fetch(mode=article)、extract→fetch(mode=extract)），
+# 历史名仅在 execute_tool 层保留软别名转发（见 mcp_handlers.py），不再占 schema。
+# 新工具准入棘轮：len(TOOLS) 只减不增，新增须先删一（tests/test_tool_surface_ratchet.py）。
+TOOL_SURFACE_BASELINE = 15
+LEGACY_ALIAS_TOOLS = ("argo_social_search", "argo_job", "argo_pdf", "argo_article", "argo_extract")
 FORBIDDEN_SCHEMA_KEYS = frozenset({"default", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "minLength", "maxLength", "pattern"})
 def sanitize_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """将 JSON Schema 净化为严格兼容 OpenAI / MaaS 网关的标准形式。"""
@@ -126,23 +133,6 @@ TOOLS = [
         },
     },
     {"name": "argo_screenshot", "description": "网页截图（PNG）：分析页面布局、验证渲染结果、存档快照。支持全页与视口截图。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "目标 URL"}, "full_page": {"type": "boolean", "description": "全页截图（默认仅当前视口，默认关）"}, "output_path": {"type": "string", "description": "输出路径（默认写入系统临时目录：<temp>/argo_screenshot_<timestamp>.png）"}}, "required": ["url"]}},
-    {"name": "argo_pdf", "description": "PDF 结构化提取：转为 Markdown（含表格、目录、元数据），支持 URL 下载与本地文件。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "PDF URL 或本地文件路径"}, "pages": {"type": "string", "description": "页码范围，如 \"1-5\" 或 \"1,3,5\"（默认全部）"}, "password": {"type": "string", "description": "加密 PDF 密码"}}, "required": ["url"]}},
-    {
-        "name": "argo_social_search",
-        "description": "社交平台搜索：知乎、Hacker News、B站、V2EX、Twitter/X、Reddit、小红书、微博等 UGC 内容。mode=sentiment 输出舆情聚合。注意：hackernews/v2ex/zhihu/bilibili 零密钥可用；twitter/reddit/weibo/xiaohongshu 依赖登录态或第三方 API，可能返回空。",
-        "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词"}, "mode": {"type": "string", "enum": ["text", "sentiment"], "description": "text=帖子列表, sentiment=舆情聚合分析，默认 text"}, "platforms": {"type": "string", "description": "平台列表，逗号分隔；可选 hackernews,v2ex,zhihu,bilibili,twitter,reddit,xiaohongshu,weibo，默认 hackernews,zhihu,bilibili"}, "max_results": {"type": "integer", "description": "每个平台的结果条数（1-20，默认 5）"}}, "required": ["query"]},
-    },
-    {"name": "argo_article", "description": "微信公众号文章全文抓取：标题/作者/发布时间/正文纯文本/图片列表。仅支持 mp.weixin.qq.com 链接；要读公众号文章全文时用（普通网页走 argo_fetch）。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "mp.weixin.qq.com 文章链接"}, "max_chars": {"type": "integer", "description": "返回正文最大字符数（500-50000，默认 20000）"}}, "required": ["url"]}},
-    {
-        "name": "argo_job",
-        "description": "招聘岗位多平台聚合：BOSS直聘/猎聘/智联/前程无忧/597/今日招聘，职位+地区并发搜索，三级地区命中判定+结构化字段（薪资/学历/经验）+跨平台去重。招聘市场调研时用。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"query": {"type": "string", "description": "职位关键词，如：工艺工程师、会计、电工"}, "city": {"type": "string", "description": "地区：省/市/县或海外城市（成都、昆山、新加坡…），空=不过滤地区"}, "num": {"type": "integer", "description": "每后端条数（1-20，默认 5）"}, "platforms": {"type": "string", "description": "逗号分隔平台: zhipin,liepin,zhaopin,51job,597,jrzp；空=全部"}, "loose": {"type": "boolean", "description": "宽松：异地岗位也保留；默认严格地区过滤（默认关）"}, "fetch_detail": {"type": "integer", "description": "对前 N 条高命中结果抓详情页补全结构化字段（0=仅 snippet 提取，范围 0-10，默认 0）"}},
-            "required": ["query"],
-        },
-    },
-    {"name": "argo_extract", "description": "网页结构化提取：表格、Meta 元数据（og:/description）、JSON-LD 结构化数据。要拿页面的表格数据或结构化字段时用；正文通读走 argo_fetch。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "目标网页链接"}, "mode": {"type": "string", "enum": ["tables", "metadata", "jsonld", "all"], "description": "提取内容：tables=HTML表格, metadata=Meta元数据, jsonld=JSON-LD, all=全部，默认 all"}, "max_chars": {"type": "integer", "description": "抓取页面最大字符数（1000-200000，默认 50000）"}}, "required": ["url"]}},
     {"name": "argo_preflight", "description": "批量 URL 预检：把候选链接分类为可用/登录墙/已失效/需联网确认，probe 开启时实测存活。引用或抓取一批来源前先过一遍，避免把死链和登录墙当信源。", "inputSchema": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}, "description": "待预检的 URL 列表"}, "probe": {"type": "boolean", "description": "联网探测存活（404/410 判死；默认纯本地规则，默认关）"}}, "required": ["urls"]}},
     {"name": "argo_answer", "description": "直答：对事实型问题返回带引用的合成答案与置信口径。要一句话答案而非链接列表时用；开放式调研走 argo_research。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "要回答的问题"}, "scope": {"type": "string", "description": "答案域（如 news）；空=默认"}, "model": {"type": "string", "description": "答案模型；空=默认"}}, "required": ["query"]}},
     {"name": "argo_watch", "description": "网页变化监控：对关注页面做快照并在复查时报告变化。add 登记关注、check 复查变化、list 看清单、remove 取消；适合盯价格/公告/版本发布页。", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["add", "check", "list", "remove"], "description": "add=登记快照, check=复查变化（可指定单个 url）, list=看清单, remove=取消关注"}, "url": {"type": "string", "description": "目标页面（add/remove 必填；check 可选=只查这一条）"}, "note": {"type": "string", "description": "备注（add 可选，默认空）"}}, "required": ["action"]}},

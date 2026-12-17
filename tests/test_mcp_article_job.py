@@ -186,11 +186,14 @@ def test_mcp_argo_job_error_is_actionable():
 
 
 def test_mcp_tool_schemas_registered():
-    from mcp_tools import TOOLS
+    # 方案乙（2026-12-17）：argo_article / argo_job 已退出模型可见工具面，
+    # 规范入口为 argo_fetch(mode=article) 与 argo_search(domain=job)；
+    # 旧名仅经 execute_tool 软别名转发（见 test_mcp_consolidated_tools）。
+    from mcp_tools import LEGACY_ALIAS_TOOLS, TOOLS
     names = {t["name"] for t in TOOLS}
-    assert {"argo_article", "argo_job"} <= names
-    for t in TOOLS:
-        if t["name"] == "argo_job":
-            assert t["inputSchema"]["required"] == ["query"]
-        if t["name"] == "argo_article":
-            assert t["inputSchema"]["required"] == ["url"]
+    assert {"argo_article", "argo_job"} <= set(LEGACY_ALIAS_TOOLS)
+    assert not ({"argo_article", "argo_job"} & names)
+    search = next(t for t in TOOLS if t["name"] == "argo_search")
+    assert "job" in search["inputSchema"]["properties"]["domain"]["enum"]
+    fetch = next(t for t in TOOLS if t["name"] == "argo_fetch")
+    assert "article" in fetch["inputSchema"]["properties"]["mode"]["enum"]
