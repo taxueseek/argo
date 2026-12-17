@@ -31,3 +31,6 @@ search_args:
 - '{query}'
 - -n
 - '{n}'
+canary_query: "python asyncio"
+canary_expect:
+  min_results: 3

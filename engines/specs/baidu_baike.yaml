@@ -14,3 +14,7 @@ coverage:
 - reference
 desc: 百度百科词条（suggest + OpenAPI 卡片，免认证）
 timeout: 8
+canary_query: "人工智能"
+canary_expect:
+  min_results: 1
+  host_any: [baidu.com]

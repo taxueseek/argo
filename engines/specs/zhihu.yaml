@@ -16,3 +16,7 @@ coverage:
 - opinion
 desc: 知乎站内搜索（结构化 AuthorityLevel/赞同数/时间 + 纯问题自动下钻精选回答；需 ZHIHU_ACCESS_SECRET）
 timeout: 10
+canary_query: "人工智能"
+canary_expect:
+  min_results: 3
+  host_any: [zhihu.com]

@@ -7,7 +7,8 @@
 ## 一、总量与口径
 
 - **收录 322 个源**（`engines/specs/*.yaml` 声明总数）
-- **开箱可用 267 个**：不需要你配任何密钥或装额外工具（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）
+- **配置就绪 267 个**：不需要你配任何密钥或装额外工具（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）
+- **最近 24 小时实测通过 187 个**（快照 2026-12-17：共测 237 个，通过 187、失败 36、跳过 14；其余 85 个未测）：配置就绪只说明不需要配密钥或装工具，不等于此刻真能出结果。实测是对每个带探针的源真发一次请求，按 `canary_expect` 验收（最少条数、结果域名命中）。换台机器或密钥失效结果会不同，重跑 `python3 scripts/source_canary.py --all --write-report` 刷新快照
 - **需自备密钥 46 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`byted_global`、`byted_global_image`、`byted_global_visual`、`deepseek_search`、`em_miaoxiang`、`epochal`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
 - **需装后端工具 6 个**：`digup`、`reddit`、`twitter`、`twitter_cli`、`xiaohongshu`、`youtube`（装好并登录后即可用）
 - **已停用 3 个**：`epochal_free`、`epochal_time_portal`、`realtime_index`
@@ -25,7 +26,7 @@ argo search --list-engines --routable-only | wc -l  # 本机此刻真能路由�
 argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ```
 
-本文件的分档是**声明口径**（照引擎自己的声明算，换台机器也一样）；最后一行是**本机口径**——它把已配好密钥、已装好后端工具的源也算进来，再扣掉当前被熔断/封锁的源。两个数字不相等是正常的；想知道本机此刻到底哪些就绪，看 `--detail` 里的 `missing_env`（空 = 已配）。
+「收录 / 配置就绪 / 需自备密钥 / 需装后端工具 / 已停用 / 显式专用」是**声明口径**（照引擎自己的声明算，换台机器也一样）；「最近 24 小时实测通过」来自 `contracts/engine_canary_report.json` 快照，是某台机器某时刻对带探针源真发请求的结果，带日期、会过期；命令行里的 `--routable-only` 是**本机口径**——它把已配好密钥、已装好后端工具的源也算进来，再扣掉当前被熔断/封锁的源。数字不相等是正常的；想知道本机此刻到底哪些就绪，看 `--detail` 里的 `missing_env`（空 = 已配）。
 
 ## 二、费用与密钥：哪些白用、哪些要钱
 

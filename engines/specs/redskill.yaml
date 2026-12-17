@@ -24,3 +24,7 @@ search_args:
 env: {}
 allowed_env:
 - ARGO_REDSKILL_CACHE
+canary_query: "小红书"
+canary_expect:
+  min_results: 3
+  host_any: [xiaohongshu.com]

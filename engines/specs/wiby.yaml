@@ -16,3 +16,6 @@ coverage:
 desc: Wiby 老式手工网页索引（专收非商业化页面，JSON 免认证）
 timeout: 10
 type: wiby
+canary_query: "python"
+canary_expect:
+  min_results: 3

@@ -25,3 +25,6 @@ method: POST
 timeout: 12
 type: bocha_ai
 url: https://api.bochaai.com/v1/ai-search
+canary_query: "人工智能"
+canary_expect:
+  min_results: 1

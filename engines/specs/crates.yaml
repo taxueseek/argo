@@ -28,3 +28,7 @@ output_map:
   url_template: https://crates.io/crates/{name}
 timeout: 10
 url: https://crates.io/api/v1/crates
+canary_query: "serde"
+canary_expect:
+  min_results: 3
+  host_any: [crates.io]

@@ -34,3 +34,6 @@ output_map:
   item_upstream_authority: cited_by_count
 headers:
   User-Agent: argo-search
+canary_query: "transformer"
+canary_expect:
+  min_results: 3

@@ -20,3 +20,6 @@ search_args:
 - --json
 timeout: 10
 env: {}
+canary_query: "python"
+canary_expect:
+  min_results: 3

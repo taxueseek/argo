@@ -13,3 +13,7 @@ coverage:
 desc: 新浪实时行情快照（现价/涨跌/成交量，免认证）
 timeout: 8
 type: sina_quote
+canary_query: "贵州茅台"
+canary_expect:
+  min_results: 1
+  host_any: [sina.com.cn]

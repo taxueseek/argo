@@ -23,3 +23,7 @@ query_param: q
 timeout: 10
 type: github
 url: https://api.github.com/search/repositories
+canary_query: "python"
+canary_expect:
+  min_results: 3
+  host_any: [github.com]

@@ -20,3 +20,6 @@ coverage:
 desc: Marginalia 独立爬虫索引（非大厂代理，专挖长尾非商业页面；old-search 两步 sst 流程）
 timeout: 16
 type: marginalia
+canary_query: "python"
+canary_expect:
+  min_results: 3

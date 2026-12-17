@@ -16,3 +16,7 @@ coverage:
 - league
 desc: TheSportsDB 球员/球队/赛事（公开 test key，免认证）
 timeout: 10
+canary_query: "Arsenal"
+canary_expect:
+  min_results: 1
+  host_any: [thesportsdb.com]

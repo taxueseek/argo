@@ -40,3 +40,6 @@ output_map:
   item_image_license_version: license_version
 timeout: 10
 url: https://api.openverse.org/v1/images
+canary_query: "cat"
+canary_expect:
+  min_results: 3

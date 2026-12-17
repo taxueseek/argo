@@ -29,3 +29,7 @@ timeout: 12
 url: https://archive.org/advancedsearch.php
 headers:
   User-Agent: argo-search
+canary_query: "python tutorial"
+canary_expect:
+  min_results: 3
+  host_any: [archive.org]

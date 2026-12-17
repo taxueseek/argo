@@ -29,3 +29,7 @@ timeout: 10
 url: https://huggingface.co/api/models
 headers:
   User-Agent: argo-search
+canary_query: "bert"
+canary_expect:
+  min_results: 3
+  host_any: [huggingface.co]

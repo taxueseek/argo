@@ -24,3 +24,7 @@ output_map:
   item_published_at: creation_date
 timeout: 10
 url: https://api.stackexchange.com/2.3/search/advanced
+canary_query: "python asyncio"
+canary_expect:
+  min_results: 3
+  host_any: [stackoverflow.com]

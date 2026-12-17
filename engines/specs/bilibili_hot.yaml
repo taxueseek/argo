@@ -27,3 +27,7 @@ desc: B站热搜（search/square 热搜词，免认证）
 # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
 relevance_check: false
 timeout: 10
+canary_query: "热搜"
+canary_expect:
+  min_results: 3
+  host_any: [bilibili.com]

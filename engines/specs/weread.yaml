@@ -12,3 +12,7 @@ coverage:
 - book
 desc: 微信读书图书搜索（中文书目/评分/在读，需 WEREAD_API_KEY）
 timeout: 10
+canary_query: "人工智能"
+canary_expect:
+  min_results: 1
+  host_any: [qq.com]

@@ -85,7 +85,14 @@ def render() -> str:
     L.append("# Argo 搜索源使用文档（自动生成）")
     L.append(""); L.append("> 本文件由 `scripts/gen_engine_catalog.py` 生成，**勿手改**。"); L.append("> 改引擎声明后重新生成：`python3 scripts/gen_engine_catalog.py`；"); L.append("> 过期会被 `tests/test_engine_catalog.py` 拦下。"); L.append("")
     L.append("## 一、总量与口径")
-    L.append(""); L.append(f"- **收录 {len(rows)} 个源**（`engines/specs/*.yaml` 声明总数）"); L.append(f"- **开箱可用 {len(usable)} 个**：不需要你配任何密钥或装额外工具" "（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）")
+    L.append(""); L.append(f"- **收录 {len(rows)} 个源**（`engines/specs/*.yaml` 声明总数）"); L.append(f"- **配置就绪 {len(usable)} 个**：不需要你配任何密钥或装额外工具" "（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）")
+    from source_canary import load_report, measured_summary
+    _ms = measured_summary(load_report())
+    if _ms["probed"]:
+        _untested = max(len(rows) - _ms["probed"], 0)
+        L.append(f"- **最近 24 小时实测通过 {_ms['pass']} 个**（快照 {_ms['date']}：共测 {_ms['probed']} 个，通过 {_ms['pass']}、失败 {_ms['fail']}、跳过 {_ms['skipped']}；其余 {_untested} 个未测）：配置就绪只说明不需要配密钥或装工具，不等于此刻真能出结果。实测是对每个带探针的源真发一次请求，按 `canary_expect` 验收（最少条数、结果域名命中）。换台机器或密钥失效结果会不同，重跑 `python3 scripts/source_canary.py --all --write-report` 刷新快照")
+    else:
+        L.append("- **最近 24 小时实测通过 未知**：尚无实测快照，运行 `python3 scripts/source_canary.py --all --write-report` 生成")
     L.append(f"- **需自备密钥 {len(keyed)} 个**：{_names(keyed)}" "（没配也不影响搜索，路由会跳过）"); L.append(f"- **需装后端工具 {len(needs_dep)} 个**：{_names(needs_dep)}" "（装好并登录后即可用）"); L.append(f"- **已停用 {len(disabled)} 个**：{_names(disabled)}")
     L.append(f"- **显式专用 {len(explicit)} 个**（默认不进自动路由候选池）：{_names(explicit)}")
     L.append(f"  - 仅 `--engine` 显式调用 {len(explicit_explicit)} 个：{_names(explicit_explicit)}")
@@ -97,7 +104,7 @@ def render() -> str:
     L.append("argo search --list-engines --detail | wc -l         # 收录总数（含已停用）")
     L.append("argo search --list-engines --routable-only | wc -l  # 本机此刻真能路由的")
     L.append("argo search --list-engines --detail                 # 逐源状态/密钥/依赖")
-    L.append("```"); L.append(""); L.append("本文件的分档是**声明口径**（照引擎自己的声明算，换台机器也一样）；" "最后一行是**本机口径**——它把已配好密钥、已装好后端工具的源也算进来，" "再扣掉当前被熔断/封锁的源。两个数字不相等是正常的；" "想知道本机此刻到底哪些就绪，看 `--detail` 里的 `missing_env`（空 = 已配）。"); L.append("")
+    L.append("```"); L.append(""); L.append("「收录 / 配置就绪 / 需自备密钥 / 需装后端工具 / 已停用 / 显式专用」是**声明口径**（照引擎自己的声明算，换台机器也一样）；" "「最近 24 小时实测通过」来自 `contracts/engine_canary_report.json` 快照，是某台机器某时刻对带探针源真发请求的结果，带日期、会过期；" "命令行里的 `--routable-only` 是**本机口径**——它把已配好密钥、已装好后端工具的源也算进来，" "再扣掉当前被熔断/封锁的源。数字不相等是正常的；" "想知道本机此刻到底哪些就绪，看 `--detail` 里的 `missing_env`（空 = 已配）。"); L.append("")
     L.append("## 二、费用与密钥：哪些白用、哪些要钱")
     L.append(""); billable = [(r["engine_id"], r["cost_label"], bool(r["dispatch"]), r["required_env"]) for r in rows if r["cost_label"] != "免费"]; free_rows = cost_groups.get("免费") or []
     free_keyed = sorted(r["engine_id"] for r in free_rows if r["required_env"]); L.append(f"- **免费档 {len(free_rows)} 个**（含已停用）：无需密钥，或只需免费注册的密钥" + (f"；其中 {len(free_keyed)} 个要自备密钥（免费额度）：" f"{'、'.join(free_keyed)}" if free_keyed else ""))

@@ -15,3 +15,6 @@ coverage:
 desc: 全日本出版物书目总汇（OpenSearch RSS）
 timeout: 12
 type: ndl
+canary_query: "夏目漱石"
+canary_expect:
+  min_results: 1

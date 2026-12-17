@@ -14,3 +14,7 @@ coverage:
 - community
 desc: 掘金技术文章搜索（免认证）
 timeout: 10
+canary_query: "Python"
+canary_expect:
+  min_results: 3
+  host_any: [juejin.cn]

@@ -14,3 +14,6 @@ coverage:
 - semantic
 desc: Octen AI 高速搜索（需 OCTEN_API_KEY；支持 broad-search）
 timeout: 6
+canary_query: "OpenAI"
+canary_expect:
+  min_results: 1

@@ -16,3 +16,6 @@ method: POST
 timeout: 8
 type: http
 url: https://uapis.cn/api/v1/search/aggregate
+canary_query: "python"
+canary_expect:
+  min_results: 1

@@ -34,3 +34,7 @@ output_map:
   item_summary: type
   url_template: https://www.openstreetmap.org/{osm_type}/{osm_id}
 url: https://nominatim.openstreetmap.org/search
+canary_query: "北京"
+canary_expect:
+  min_results: 1
+  host_any: [openstreetmap.org]

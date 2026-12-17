@@ -25,3 +25,6 @@ allowed_env:
 requires:
 - bin: xhs
   fix: 安装小红书 CLI（`npm i -g xiaohongshu-cli`，或见项目 README），随后执行 `xhs login` 完成登录
+canary_query: "咖啡"
+canary_expect:
+  min_results: 1

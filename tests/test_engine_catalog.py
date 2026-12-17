@@ -43,10 +43,11 @@ def test_doc_not_stale():
 
 
 def test_declared_totals_match_runtime():
-    """文档里的「收录 / 开箱可用」必须等于照声明算出来的数。
+    """文档里的「收录 / 配置就绪」必须等于照声明算出来的数。
 
     只比声明计算方式：文档要能跨机器生成复核，不能把「本机此刻配没配密钥、
     有没有被熔断」写进去——那样换个环境生成就会与磁盘不符，检查随机变红。
+    实测口径另见 test_measured_pass_line_matches_committed_report（读已提交快照）。
     """
     from config import load_config
     cfg = load_config(include_local=False)
@@ -59,8 +60,34 @@ def test_declared_totals_match_runtime():
               if not detail[n]["required_env"] and not detail[n]["requires"]]
     text = DOC.read_text(encoding="utf-8")
     assert f"收录 {len(specs)} 个源" in text, f"文档收录数 ≠ 声明 {len(specs)}"
-    assert f"开箱可用 {len(usable)} 个" in text, \
+    assert f"配置就绪 {len(usable)} 个" in text, \
         f"文档可用数 ≠ 声明口径可用 {len(usable)}（{len(enabled)} 启用 - 需密钥/需工具）"
+    assert "开箱可用" not in text, "「开箱可用」是旧口径（只算声明），已改为「配置就绪 + 实测通过」"
+
+
+def test_measured_pass_line_matches_committed_report():
+    """「最近 24 小时实测通过 M 个」必须等于 contracts/engine_canary_report.json 快照算出来的数。
+
+    声明口径换台机器重算也一样；实测口径是某台机器某时刻的一次真实探活快照，带日期、会过期，
+    单独一行、单独对账，不和声明口径混在一起。
+    """
+    from config import load_config
+    from engine_validate import ENGINE_CANARY_QUERIES
+    from source_canary import load_report, measured_summary
+
+    report = load_report()
+    ms = measured_summary(report)
+    assert ms["probed"] > 0, "contracts/engine_canary_report.json 缺失或无有效条目"
+    text = DOC.read_text(encoding="utf-8")
+    assert f"最近 24 小时实测通过 {ms['pass']} 个" in text
+    assert f"快照 {ms['date']}" in text
+    assert f"通过 {ms['pass']}、失败 {ms['fail']}、跳过 {ms['skipped']}" in text
+    specs = load_config(include_local=False)["engines"]
+    assert set(report["engines"]) <= set(specs), "实测快照含未声明源"
+    for name in report["engines"]:
+        spec = specs[name]
+        assert spec.get("enabled", True) is not False, f"实测快照含已停用源：{name}"
+        assert spec.get("canary_query") or name in ENGINE_CANARY_QUERIES, f"实测快照含无探针源：{name}"
 
 
 def test_explicit_only_split_is_documented():

@@ -32,3 +32,7 @@ output_map:
   # upstream 或后续专用解析器，此处保前 3 位语义。
   item_summary_template: "{authFullName_s.0} · {authFullName_s.1} · {authFullName_s.2} · {producedDate_s} · {abstract_s}"
   item_published_at: producedDate_s
+canary_query: "machine learning"
+canary_expect:
+  min_results: 3
+  host_any: [hal.science]

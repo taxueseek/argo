@@ -30,3 +30,7 @@ timeout: 8
 url: https://developer.mozilla.org/api/v1/search
 headers:
   User-Agent: argo-search
+canary_query: "javascript"
+canary_expect:
+  min_results: 3
+  host_any: [developer.mozilla.org]

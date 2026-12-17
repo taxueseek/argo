@@ -26,3 +26,6 @@ requires:
 - bin: rdt
   optional: true
   fix: 可选增强：安装 rdt CLI 以获得更稳定的 Reddit 检索；未安装时自动回落公开 JSON API
+canary_query: "python"
+canary_expect:
+  min_results: 1

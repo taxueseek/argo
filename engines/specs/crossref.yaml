@@ -29,3 +29,6 @@ output_map:
   item_upstream_authority: is-referenced-by-count
 headers:
   User-Agent: argo-search
+canary_query: "transformer"
+canary_expect:
+  min_results: 3

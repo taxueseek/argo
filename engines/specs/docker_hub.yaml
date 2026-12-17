@@ -28,3 +28,7 @@ timeout: 10
 url: https://hub.docker.com/v2/search/repositories/
 headers:
   User-Agent: argo-search
+canary_query: "nginx"
+canary_expect:
+  min_results: 3
+  host_any: [docker.com]

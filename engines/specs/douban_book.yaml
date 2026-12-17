@@ -12,3 +12,7 @@ coverage:
 - book
 desc: 豆瓣读书搜索（评分/出版社/年份/价格，免认证）
 timeout: 10
+canary_query: "三体"
+canary_expect:
+  min_results: 1
+  host_any: [douban.com]

@@ -14,3 +14,7 @@ coverage:
 - pricing
 desc: models.dev AI 模型目录（全量缓存，免认证）
 timeout: 15
+canary_query: "gpt"
+canary_expect:
+  min_results: 3
+  host_any: [models.dev]

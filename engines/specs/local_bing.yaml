@@ -14,3 +14,6 @@ extra_params:
   setlang: zh-Hans
   mkt: zh-CN
 timeout: 8
+canary_query: "python"
+canary_expect:
+  min_results: 3

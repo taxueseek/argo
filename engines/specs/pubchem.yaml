@@ -13,3 +13,7 @@ coverage:
 desc: 化学/药学化合物检索（分子式/分子量/IUPAC/SMILES，pubchem.ncbi.nlm.nih.gov 免认证）
 timeout: 12
 type: pubchem
+canary_query: "aspirin"
+canary_expect:
+  min_results: 1
+  host_any: [ncbi.nlm.nih.gov]

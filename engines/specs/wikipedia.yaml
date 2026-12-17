@@ -34,3 +34,7 @@ query_param: srsearch
 timeout: 8
 type: http
 url: https://en.wikipedia.org/w/api.php
+canary_query: "Python"
+canary_expect:
+  min_results: 3
+  host_any: [wikipedia.org]

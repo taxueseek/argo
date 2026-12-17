@@ -27,3 +27,6 @@ timeout: 12
 url: https://www.ebi.ac.uk/europepmc/webservices/rest/search
 headers:
   User-Agent: argo-search
+canary_query: "cancer"
+canary_expect:
+  min_results: 1

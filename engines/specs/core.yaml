@@ -33,3 +33,7 @@ quality_queries:
   - query: "CRISPR gene editing"
   - query: "open access repository"
   - query: "machine learning"
+canary_query: "machine learning"
+canary_expect:
+  min_results: 3
+  host_any: [core.ac.uk]

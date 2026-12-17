@@ -24,3 +24,6 @@ method: POST
 timeout: 10
 type: http
 url: https://api.tavily.com/search
+canary_query: "OpenAI"
+canary_expect:
+  min_results: 1

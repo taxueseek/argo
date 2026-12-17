@@ -13,3 +13,7 @@ coverage:
 - library
 desc: Open Library 图书搜索（免认证）
 timeout: 10
+canary_query: "python"
+canary_expect:
+  min_results: 3
+  host_any: [openlibrary.org]

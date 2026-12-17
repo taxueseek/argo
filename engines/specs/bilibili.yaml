@@ -31,3 +31,7 @@ filter_args:
   - --max-duration
   - '{max_duration}'
 env: {}
+canary_query: "Python"
+canary_expect:
+  min_results: 3
+  host_any: [bilibili.com]

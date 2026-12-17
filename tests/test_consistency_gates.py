@@ -144,10 +144,10 @@ def _dispatch_table() -> dict:
 # ── 3. 文档计算方式 == 代码事实 ──────────────────────────────────────────────────
 
 def _catalog_counts() -> tuple[str, str]:
-    """搜索源文档里的「收录 N 个源 / 开箱可用 M 个」——引擎数的唯一来源。"""
+    """搜索源文档里的「收录 N 个源 / 配置就绪 M 个」——引擎数的唯一来源。"""
     doc = (SKILL_DIR / "docs" / "ENGINE_CATALOG.md").read_text(encoding="utf-8")
     m_doc = re.search(r"收录 (\d+) 个源", doc)
-    m_usable = re.search(r"开箱可用 (\d+) 个", doc)
+    m_usable = re.search(r"配置就绪 (\d+) 个", doc)
     assert m_doc and m_usable, "搜索源文档缺口径行"
     return m_doc.group(1), m_usable.group(1)
 

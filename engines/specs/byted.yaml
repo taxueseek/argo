@@ -31,3 +31,6 @@ output_map:
 timeout: 8
 type: http
 url: https://open.feedcoopapi.com/search_api/web_search
+canary_query: "人工智能"
+canary_expect:
+  min_results: 1

@@ -34,3 +34,7 @@ output_map:
   item_summary: Summary
 timeout: 8
 url: https://developer.zhihu.com/api/v1/content/hot_list
+canary_query: "热搜"
+canary_expect:
+  min_results: 3
+  host_any: [zhihu.com]

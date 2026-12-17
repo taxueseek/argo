@@ -16,3 +16,6 @@ coverage:
 family: web_general
 desc: 知乎开放平台全网搜索（SearchDB=all 全网索引 + Filter host== 站点限定；需 ZHIHU_ACCESS_SECRET）
 timeout: 10
+canary_query: "人工智能"
+canary_expect:
+  min_results: 1

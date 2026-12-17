@@ -13,3 +13,7 @@ coverage:
 desc: USGS 地震目录（最近 30 天 M2.5+，earthquake.usgs.gov 免认证）
 timeout: 12
 type: usgs
+canary_query: "地震"
+canary_expect:
+  min_results: 3
+  host_any: [usgs.gov]

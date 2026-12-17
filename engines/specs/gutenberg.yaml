@@ -13,3 +13,7 @@ coverage:
 desc: Project Gutenberg 公版书全文检索（gutendex.com 免认证）
 timeout: 15
 type: gutenberg
+canary_query: "Moby Dick"
+canary_expect:
+  min_results: 1
+  host_any: [gutenberg.org]

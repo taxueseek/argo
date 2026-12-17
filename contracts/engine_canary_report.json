@@ -1,0 +1,1666 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-17T23:40:52+08:00",
+  "window_hours": 24,
+  "engines": {
+    "ai_labs": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 11749.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "aljazeera": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 855.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "animetrace": {
+      "result": "fail",
+      "reason": "HTTP 500 · code 17722 · 图片下载失败",
+      "latency_ms": 12033.1,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "antara": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 1742.9,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "anysearch": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1432.0,
+      "count": 9,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "appstore": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 594.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "archive_org": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1103.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "artic": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1599.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "arxiv": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1639.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "aviation_weather": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 858.5,
+      "count": 2,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "baidu_baike": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 877.1,
+      "count": 5,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "baidu_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 282.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "bangumi": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 738.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "bilibili": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 553.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "bilibili_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 159.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "biorxiv": {
+      "result": "fail",
+      "reason": "结果与查询零词面交集（疑似语料选错）",
+      "latency_ms": 984.5,
+      "count": 2,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "bocha": {
+      "result": "fail",
+      "reason": "HTTP 403: {\"message\":\"You do not have enough money or package quota\",\"code\":\"403\",\"log_id\":\"0e19736740fb814b\"}",
+      "latency_ms": 254.0,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "bocha_ai": {
+      "result": "fail",
+      "reason": "HTTP 403: {\"code\":\"403\",\"message\":\"You do not have enough money or package quota\",\"log_id\":\"41b6bd83074e8d24\"}",
+      "latency_ms": 225.3,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "byted": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 350.4,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "byted_global": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 637.5,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "byted_global_image": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 601.5,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "byted_global_visual": {
+      "result": "fail",
+      "reason": "code 500 · Search service failed. Do not call this tool again during this conversation. Use existing results or another tool.",
+      "latency_ms": 266.0,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "carbon_intensity": {
+      "result": "fail",
+      "reason": "结果与查询零词面交集（疑似语料选错）",
+      "latency_ms": 1727.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "cfets": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 466.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "cisa_alerts": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1750.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "clawhub": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2192.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "cleveland": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 7975.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "clinicaltrials": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1154.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "cls_telegraph": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 295.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "cn_ai_news": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 471.6,
+      "count": 4,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "cnii": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 647.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "coingecko": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 722.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "contextdev": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 6310.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "core": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 760.5,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "crates": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1223.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "crossref": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3799.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "crt_sh": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 2685.1,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ct24": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 7181.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "datacite": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3571.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "datagov_uk": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 14116.6,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "dbpedia": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3401.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ddgs_images": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3750.2,
+      "count": 8,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "deepseek1024": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1258.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "deepseek_search": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 457.5,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "deezer": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1274.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "defillama": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3279.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "deps_dev": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1652.9,
+      "count": 9,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "digup": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 150.7,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "doaj": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1848.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "docker_hub": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 830.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "doi": {
+      "result": "fail",
+      "reason": "结果与查询零词面交集（疑似语料选错）",
+      "latency_ms": 970.7,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "douban_book": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 411.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "douban_movie": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 301.5,
+      "count": 4,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "douyin_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 231.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "dsh_hub": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 872.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "dshopen": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1773.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "dw_news": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 968.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "eastmoney": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 325.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "egov_law": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2909.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "elpais": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2065.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "em_global_news": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 185.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "em_miaoxiang": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2138.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "endoflife": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1084.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "energy_charts": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 12001.5,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "eng_blogs": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 8566.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "epochal": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "europepmc": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 6166.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:40:52+08:00"
+    },
+    "exa": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1290.0,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "explainx": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2567.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "factcheck_org": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2565.0,
+      "count": 9,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "faz": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3122.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "federal_register": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1391.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "feed": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2620.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "finviz": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1286.6,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "firecrawl": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1899.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "flk_law": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 152.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "folha": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 5716.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "france24": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 6211.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "frankfurter": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 814.3,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "full_fact": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2127.6,
+      "count": 2,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "fxtwitter": {
+      "result": "fail",
+      "reason": "FxTwitter HTTP request failed",
+      "latency_ms": 963.0,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gbfs_nyc": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2936.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gdacs": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 2360.5,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gdelt": {
+      "result": "fail",
+      "reason": "结果与查询零词面交集（疑似语料选错）",
+      "latency_ms": 17727.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "github": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1461.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gleif": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2684.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "google_lens": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "google_news": {
+      "result": "fail",
+      "reason": "结果与查询零词面交集（疑似语料选错）",
+      "latency_ms": 1055.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "google_scholar": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 2337.4,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gov_policy": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 394.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gov_regulations": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 448.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "grep_app": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1254.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "grepapp_mcp": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3168.4,
+      "count": 4,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "grok_web": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "grok_x": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "guardian_rss": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1037.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "gutenberg": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1486.1,
+      "count": 5,
+      "checked_at": "2026-12-17T23:40:52+08:00"
+    },
+    "hackernews": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1232.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "hal": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 10719.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "helve": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "hf_datasets": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 977.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "hf_papers": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1188.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "hkex": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 5948.4,
+      "count": 4,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "huggingface": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 891.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "hurriyet": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 5827.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "iplant": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 660.1,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "jin10": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 139.6,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "jolpica": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 962.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "juejin": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 465.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "k10plus": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2646.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "kaggle": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 701.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "keenable": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3257.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "keenable_free": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 909.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "lefigaro": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1084.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "linux_do": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1876.5,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "listenbrainz": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 12931.3,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "lobsters": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 0.2,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "local_bing": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 757.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "local_openstreetmap": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 552.9,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "local_pubmed": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2939.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "local_search": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2726.3,
+      "count": 20,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "local_stackoverflow": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1430.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "marginalia": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 6192.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:40:52+08:00"
+    },
+    "matichon": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1337.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "maven": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1193.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "mdn": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 761.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "met_museum": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 6475.3,
+      "count": 6,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "metaso_doc": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "metaso_image": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "metaso_podcast": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "metaso_scholar": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "metaso_video": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "models_dev": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2460.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "mwmbl": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1592.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "nasa_images": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2080.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ncpssd": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 688.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ndl": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 8957.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:40:52+08:00"
+    },
+    "netease_music": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 278.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "nhk": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 845.8,
+      "count": 7,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "nhtsa_vpic": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2172.8,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "noaa_swpc": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2485.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "npm": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1012.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "nuget": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1195.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "nvd": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 7725.1,
+      "count": 5,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "obis": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1479.2,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "octen": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 775.3,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "open_library": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2025.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "open_meteo": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2831.0,
+      "count": 4,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "open_meteo_aq": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2845.0,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openaire": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 4207.9,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openalex": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1630.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:40:52+08:00"
+    },
+    "opencitations": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 12006.7,
+      "count": 5,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openf1": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2717.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openfoodfacts": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 3200.9,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openligadb": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2711.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openreview": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 788.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openstd": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1704.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "openverse": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 859.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "parallel": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1431.5,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "parallel_free": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1122.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "people_daily": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 369.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "pixiv": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 696.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "pubchem": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1402.5,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "qweather": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "reddit": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 1021.0,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "redskill": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 284.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ror": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1211.7,
+      "count": 9,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "satnogs": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 7428.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "saucenao": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "sciverse": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "sec_companyfacts": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2350.3,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "sec_edgar": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 645.2,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "seeking_alpha": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 650.1,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "seltz": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2044.5,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "semantic_scholar": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 698.7,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "shfe": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 347.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "sina_quote": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 242.2,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "skills_sh": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1642.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "skillsmp": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2003.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "sogou_weixin_browser": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 12006.9,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "sspai": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1130.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "stackexchange": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 630.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "stackoverflow": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 589.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "std_samr": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 303.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tass": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2416.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tavily": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 564.8,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tavily_free": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 642.2,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tencent_quote": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 214.7,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "thesportsdb": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1387.2,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ths_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 121.5,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tle_mirror": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 7921.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "toutiao_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 151.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tracemoe": {
+      "result": "fail",
+      "reason": "结果与查询零词面交集（疑似语料选错）",
+      "latency_ms": 1598.7,
+      "count": 2,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "train": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 860.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "tvmaze": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2098.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "twitter": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 6011.7,
+      "count": 7,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "twitter_cli": {
+      "result": "fail",
+      "reason": "twitter-cli executable unavailable",
+      "latency_ms": 2.0,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "twitter_syndication": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 588.5,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "uapi": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 69.3,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "un_comtrade": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2806.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "unpaywall": {
+      "result": "skipped",
+      "reason": "missing_env",
+      "latency_ms": null,
+      "count": null,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "usgs": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 770.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "v2ex": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 439.0,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "vam": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1768.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "vnpress": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1159.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wallhaven": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2195.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wallstreetcn": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 36.1,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "weather": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 4021.9,
+      "count": 4,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "weather_cn": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 600.4,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wechat_sogou": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 94.0,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "weibo_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 211.7,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "weread": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 787.8,
+      "count": 6,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "who_don": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 712.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "who_gho": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 728.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wiby": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1323.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wikidata": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1012.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wikimedia_commons": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1502.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:40:52+08:00"
+    },
+    "wikipedia": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1033.2,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "wikisource": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1109.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "worms": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3067.8,
+      "count": 7,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "x_nitter": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 12009.3,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "x_trending": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 4217.4,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "xiaohongshu": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 62.7,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "yahoo_finance": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 4061.6,
+      "count": 5,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "yna": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1136.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "ynet": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1963.3,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "you": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1650.7,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "youtube": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 2510.6,
+      "count": 5,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "yuanbao": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 753.7,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zbmath": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 1644.1,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zdic": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 726.3,
+      "count": 1,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zenodo": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 3098.9,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zh_wikipedia": {
+      "result": "fail",
+      "reason": "空结果",
+      "latency_ms": 655.2,
+      "count": 0,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zhihu": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 511.8,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zhihu_global": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 689.0,
+      "count": 3,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zhihu_hot": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 363.6,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    },
+    "zhihu_hot_app": {
+      "result": "pass",
+      "reason": "pass",
+      "latency_ms": 1555.1,
+      "count": 10,
+      "checked_at": "2026-12-17T23:37:41+08:00"
+    }
+  }
+}

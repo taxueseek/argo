@@ -33,3 +33,7 @@ output_map:
   url_template: https://zh.wikipedia.org/wiki/{title}
 timeout: 8
 url: https://zh.wikipedia.org/w/api.php
+canary_query: "人工智能"
+canary_expect:
+  min_results: 1
+  host_any: [wikipedia.org]

@@ -12,3 +12,7 @@ coverage:
 desc: 腾讯实时行情（qt.gtimg.cn 免认证，含换手率/市盈率/五档）
 timeout: 8
 type: tencent_quote
+canary_query: "贵州茅台"
+canary_expect:
+  min_results: 1
+  host_any: [qq.com]
