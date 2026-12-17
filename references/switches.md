@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 182 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 184 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -67,13 +67,14 @@
 | `ARGO_SEEK_CONTENT_RERANK` | local-seek 池内内容重排（按查询词切分后的深行评分） | 默认开；=0 关闭并退回 (路径, 行号) 基准序 |
 | `ARGO_SEEK_GRAPH_PAGERANK` | local-seek 图排序（PageRank）加分 | 默认开；=0 关闭 |
 
-### API 密钥（值放 ~/.config/argo/env）（37）
+### API 密钥（值放 ~/.config/argo/env）（38）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
 | `ARGO_ANYSEARCH_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_BOCHA_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_BRAVE_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
+| `ARGO_CONTEXT_DEV_API_KEY` | Context.dev 云端抓取凭据（裸名 `CONTEXT_DEV_API_KEY` 同样识别） | 可选；缺密钥走免 Key 限流档（不计费），配置后 1000 credits/月 |
 | `ARGO_CRAWL4AI_API_KEY` | Crawl4AI 云渲染凭据（裸名 `CRAWL4AI_API_KEY` 同样识别） | 缺密钥=云渲染层跳过，主链降级本地浏览器 |
 | `ARGO_BYTED_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_EASTMONEY_APIKEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
@@ -204,10 +205,11 @@
 | `ARGO_MCP_TOOLS` | tools/list 注入范围（CORE 4 个正交集/all/逗号名单） | server 层接管；DSH 面板可配（同时决定原生工具是否优先复用 MCP 连接） |
 | `ARGO_PROBE_HEADERS_JSON` | 自定义源探测请求头 JSON（DSH 插件经子进程环境传入，避免密钥进入 argv） | 仅由插件 `custom-sources` 写入；不用手配 |
 
-### 抓取降级链分级开关（13）
+### 抓取降级链分级开关（14）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
+| `ARGO_FETCH_CONTEXTDEV` | Context.dev 云端抓取车道（api.context.dev，免 Key 可用，L1 与 jina 竞速） | 默认开启；=0 关闭 |
 | `ARGO_FETCH_CRAWL4AI` | Crawl4AI 云端渲染车道（api.crawl4ai.com，TinyFish 之后、本地浏览器之前） | 配置 `CRAWL4AI_API_KEY` 后默认开启；=0 关闭 |
 | `ARGO_FETCH_DUAL_TRACK` | 正文双轨交付（content_fit 净化轨，与 content 主轨并行） | 默认开启；=0 关闭 |
 | `ARGO_FETCH_IMPERSONATE` | TLS/浏览器指纹仿冒降级车道（curl_cffi 仿冒 Chrome/Safari） | 默认自动降级开启；=0 关闭 |

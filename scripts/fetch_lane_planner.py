@@ -19,7 +19,7 @@ LANE_MEMORY_TTL_S = 7 * 86400.0
 _MAX_HOSTS = 512
 _FLUSH_INTERVAL_S = 30.0
 _VALID_REMEMBERED_LANES = frozenset({
-    "mobile", "md_variant", "tls_spoof", "jina", "tinyfish", "crawl4ai", "browser",
+    "mobile", "md_variant", "tls_spoof", "jina", "tinyfish", "crawl4ai", "contextdev", "browser",
 })
 
 
@@ -52,6 +52,7 @@ _LANE_DECLS: tuple[tuple[str, int, float, float], ...] = (
     ("mobile", 1, 0.10, 0.0),
     ("tls_spoof", 1, 0.05, 0.0),
     ("jina", 1, 0.15, 0.0),
+    ("contextdev", 1, 0.15, 0.0),
     ("tinyfish", 2, 0.80, 0.0),
     ("crawl4ai", 2, 0.50, 10.0),
     ("browser", 3, 1.00, 0.0),

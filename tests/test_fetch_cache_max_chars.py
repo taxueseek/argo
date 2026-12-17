@@ -38,8 +38,9 @@ def clean_env(monkeypatch):
     """隔离：robots 放行 + 关闭全部可选真实网络级 + 关闭 deadline。"""
     import robots_guard
     monkeypatch.setattr(robots_guard, "robots_blocked", lambda u, timeout=5.0: False)
-    for var in ("ARGO_FETCH_MD_VARIANT", "ARGO_FETCH_JINA", "ARGO_FETCH_PARALLEL",
-                "ARGO_FETCH_IMPERSONATE", "ARGO_FETCH_MOBILE", "ARGO_FETCH_TINYFISH"):
+    for var in ("ARGO_FETCH_MD_VARIANT", "ARGO_FETCH_JINA", "ARGO_FETCH_CONTEXTDEV",
+                "ARGO_FETCH_PARALLEL", "ARGO_FETCH_IMPERSONATE", "ARGO_FETCH_MOBILE",
+                "ARGO_FETCH_TINYFISH"):
         monkeypatch.setenv(var, "0")
     monkeypatch.setenv("ARGO_FETCH_DEADLINE_S", "0")
     monkeypatch.delenv("TINYFISH_API_KEY", raising=False)

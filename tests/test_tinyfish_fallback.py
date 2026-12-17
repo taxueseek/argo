@@ -155,6 +155,7 @@ def chain_env(monkeypatch):
     monkeypatch.setenv("ARGO_FETCH_MD_VARIANT", "0")
     monkeypatch.setenv("ARGO_FETCH_MOBILE", "0")
     monkeypatch.setenv("ARGO_FETCH_IMPERSONATE", "0")
+    monkeypatch.setenv("ARGO_FETCH_CONTEXTDEV", "0")  # 隔离 keyless contextdev 车道
     _set_key(monkeypatch)
 
 

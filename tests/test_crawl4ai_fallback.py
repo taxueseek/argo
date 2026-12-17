@@ -196,6 +196,7 @@ def chain_env(monkeypatch):
     monkeypatch.setenv("ARGO_FETCH_MOBILE", "0")
     monkeypatch.setenv("ARGO_FETCH_IMPERSONATE", "0")
     monkeypatch.setenv("ARGO_FETCH_TINYFISH", "0")  # 本段只测 crawl4ai↔浏览器
+    monkeypatch.setenv("ARGO_FETCH_CONTEXTDEV", "0")  # 隔离 keyless contextdev 车道
     _set_key(monkeypatch)
 
 
