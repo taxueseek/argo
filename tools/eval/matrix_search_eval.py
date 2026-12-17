@@ -11,6 +11,8 @@
   python3 scripts/matrix_search_eval.py --all
   python3 scripts/matrix_search_eval.py --all --report tests/matrix_search_report.json
 
+报告是本地诊断产物（含当前引擎注册顺序），默认路径已加入 .gitignore，不作金标入库。
+
 退出码：有 hard FAIL 则为 1（warn 不计入）。
 """
 

@@ -28,14 +28,16 @@ requirements 里可以各自漂移，而没有任何机制会红。
      （防「清单里有、真源里没有」——装了却不在锁里）；
   3. pyproject 的 fast/full/dev 三段里的依赖名都在 uv.lock 里出现
      （防「真源改了、lock 没重算」——CI 用 `--frozen`，lock 过时会在安装期
-     直接失败，本地却可能照旧跑绿）。
+     直接失败，本地却可能照旧跑绿）；
+  4. uv.lock 里可编辑包 argo-search 的版本与 pyproject 的 version 一致
+     （防发版升版本后只改 pyproject、锁文件滞后导致 `uv lock --check` 失败）。
 
 ## 为什么判据是「名字对账」而不是「全文一致」
 
 requirements 清单里写了版本号（`pytest==9.1.1`）而 pyproject 里也写了
 （`pytest==9.1.1; python_version >= '3.10'`），逐字节比对会被 marker 与注释
 噪声淹没。名字对账回答的是真正会出问题的那一问：「这个依赖在不在真源里」。
-版本漂移由 uv.lock 与 `uv lock --check` 负责（见 test_uv_lock_is_fresh）。
+版本漂移由 uv.lock 与 `uv lock --check` 负责（见 test_uv_lock_editable_version_matches_pyproject）。
 """
 
 from __future__ import annotations
@@ -124,6 +126,21 @@ def test_uv_lock_exists_and_matches_requires_python():
     assert m.group(1) == want, (
         f"uv.lock 的 requires-python（{m.group(1)}）与 pyproject 的 {want} 不一致："
         "lock 过期或 pyproject 改了下限没重算。跑 uv lock"
+    )
+
+
+def test_uv_lock_editable_version_matches_pyproject():
+    """uv.lock 中可编辑包 argo-search 的版本必须等于 pyproject 声明的版本。"""
+    lock = UV_LOCK.read_text(encoding="utf-8")
+    m = re.search(
+        r'\[\[package\]\]\nname\s*=\s*"argo-search"\nversion\s*=\s*"([^"]+)"',
+        lock,
+    )
+    assert m, "uv.lock 里找不到可编辑包 argo-search 的版本块"
+    want = _pyproject()["project"]["version"]
+    assert m.group(1) == want, (
+        f"uv.lock 的 argo-search 版本（{m.group(1)}）与 pyproject 的 {want} 不一致："
+        "跑 uv lock 并提交锁文件"
     )
 
 
