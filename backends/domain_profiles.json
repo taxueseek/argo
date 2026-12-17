@@ -3131,5 +3131,23 @@
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}
+  },
+  "byted_global": {
+    "label": "豆包搜索 Global",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "epochal": {
+    "label": "Epochal",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "epochal_free": {
+    "label": "Epochal (keyless)",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
   }
 }

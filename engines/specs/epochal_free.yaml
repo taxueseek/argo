@@ -1,0 +1,43 @@
+engine_id: epochal_free
+# Epochal 免 key 通道：同一个 /v1/search，把 x-api-key 传成保留值 keyless。
+# 官方口径（docs/get-started/keyless.md）：按 IP 共享限流、每日 00:00 UTC 重置，
+# search 最多 10 条、fetch 最多 100k 字符。与 keenable_free / parallel_free / tavily_free
+# 同列补位，默认不进前排 combo。
+type: http
+# 2026-12-17 实测：官方文档写的「REST 传 x-api-key: keyless」在本机一律 403
+# （Bearer keyless 与两者同时传同样 403），搜索只能靠 recovery 换源兜底。
+# 保留声明等上游确认（keyless 可能只对 /mcp-free 的 MCP 通道开放），
+# 放开后把 enabled 改回 true 即可，无需改代码。
+enabled: false
+disabled_reason: "免 key REST 端点实测 403（Bearer/x-api-key 两种写法均拒），待上游确认 keyless 是否仅限 MCP /mcp-free"
+label: Epochal (keyless)
+cost_tier: free
+tier: daily_support
+family: web_general
+priority: 56
+qps: 1
+period: second
+cost_per_call: 0.0
+cost_unit: free
+recommended: false
+coverage:
+- general
+- english
+desc: Epochal Live Search 免 key 通道（按 IP 限流，最多 10 条）
+timeout: 15
+canary_query: OpenAI
+method: POST
+url: https://api.epochal.com/v1/search
+headers:
+  x-api-key: keyless
+  Content-Type: application/json
+body:
+  query: '{query}'
+  num_results: '{n}'
+output_map:
+  items: results
+  item_title: title
+  item_url: url
+  item_summary: snippet
+  item_published_at: published_at
+  item_source: domain

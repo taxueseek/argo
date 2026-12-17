@@ -63,6 +63,7 @@ export const DEFAULTS = Object.freeze({
     'ARGO_GROK_API_KEY',
     'ARGO_PIXIV_REFRESH_TOKEN',
     'EASTMONEY_APIKEY',
+    'EPOCHAL_API_KEY',
     'FELO_API_KEY',
     'FIRECRAWL_API_KEY',
     'FOURGET_URL',

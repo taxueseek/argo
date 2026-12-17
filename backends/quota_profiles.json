@@ -210,6 +210,16 @@
     "cost_tier": "low",
     "priority": 2
   },
+  "byted_global": {
+    "label": "豆包搜索 Global",
+    "qps": 5,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "low",
+    "priority": 3
+  },
   "carbon_intensity": {
     "label": "carbon_intensity",
     "qps": 2,
@@ -719,6 +729,26 @@
     "cost_unit": "free",
     "cost_tier": "free",
     "priority": 30
+  },
+  "epochal": {
+    "label": "Epochal",
+    "qps": 2,
+    "limit": null,
+    "period": "month",
+    "cost_per_call": 0.005,
+    "cost_unit": "usd",
+    "cost_tier": "api",
+    "priority": 50
+  },
+  "epochal_free": {
+    "label": "Epochal (keyless)",
+    "qps": 1,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 56
   },
   "eu_opendata": {
     "label": "EU Open Data Portal",
