@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.27.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.28.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-20%20tools-purple">
 </p>
@@ -91,6 +91,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 | Versión | Novedades |
 | :--- | :--- |
+| **v2.28.0** | Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, |
 | **v2.27.0** | Major DSH plugin & workbench upgrade (domain packs, hotspot & watch  |
 | **v2.26.0** | Smarter default source routing with cold-start exploration, full-tie |
 | **v2.25.0** | Faster concurrent MCP and daemon paths, deterministic parallel wide- |
@@ -109,9 +110,11 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 | **v2.13.0** | Consolidación documental, máquina de 22 estados SSOT, gracia de despacho |
 
 <details>
-<summary>Resumen de la versión v2.27.0</summary>
+<summary>Resumen de la versión v2.28.0</summary>
 
-### Capacidades actuales (v2.27.0)
+### Capacidades actuales (v2.28.0)
+
+v2.28.0 incluye por defecto el motor de ranking `argo-rank` v2 (`ARGO_RANK_V2=1`) con fusión por intención, reranking de cinco dimensiones y plegado de comunicados; añade búsqueda de código (`argo code qa|doc|snippet`), un registro de capacidades de cinco estados, un catálogo ampliado de fuentes con `nbs_stats` restaurado y `local_bing_news` activado, y compatibilidad con DSH `0.3.0-rc.3` con seis herramientas nativas canónicas activadas por defecto.
 
 v2.27.0 renueva el espacio de trabajo DSH con paquetes de dominio vertical (General, Académico, Industria y Empresas, Tecnología y Desarrollo, Deportes), radar unificado de tendencias y seguimiento continuo, sesiones nativas integradas, renderizado instantáneo de primer fotograma, compatibilidad con DSH `0.3.0-rc.2` y cooperación CUA (`argo mcp inject|undo|status --cua`); acelera el análisis HTML de SERP (16.6x–17.3x) y la detección antibot (22.9x–34.5x) mediante `selectolax` en el perfil `fast`, con respaldo `trafilatura` para páginas malformadas (`ARGO_TRAFILATURA_FALLBACK`); añade encabezados honestos `outcome`/`truncated`, búsqueda nativa explícita de Grok (`grok_x`/`grok_web`), API directa Tier-0 y 11 plataformas web de IA en `ego-search` (`--compact`), configuración en 5 idiomas (`--lang`/`ARGO_UI_LANG`), latencia en caché reducida a 2.95 ms, presupuesto compartido de reloj de pared, ocultación fail-closed y endurecimiento de CI de Windows y stdin en MCP (gracias a @OMSociety y @Claude Code, PR #75–#79/#81).
 
@@ -133,9 +136,13 @@ v2.19.0 añade salida YAML compacta para agentes (`argo search --yaml`, con redu
 
 v2.18.0 unifica la entrada orientada a agentes, el despacho especializado de URL y las mejoras comunitarias de búsqueda social: añade `--agent` y enrutamiento `--intent` (`intent_router.py`), despacho unificado (`fetch_dispatch.py` para WeChat, X, arXiv y PDF), `local-seek` modular (`--outline` con rangos y `--symbol-body`) conectado directamente a Argo Workbench (`local-inspect` y `note-study`), selección incremental de pruebas L2 (`affected_tests.py`) y 4 PRs de `@OMSociety` (#52/#53/#54/#55: lectura exacta de respuestas de Zhihu con `--answer-offset`, búsqueda verificada en X con fallback FxTwitter (313→314), retención de metadatos de imagen en `--fields agent` e inicialización del directorio de bloqueo en DSH) conservando la autoría original.
 
+### v2.28.0: Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, code search
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
 ### v2.27.0: Major DSH plugin & workbench upgrade (domain packs, hotspot & watch radar, nativ
 
-See [docs/RELEASE_NOTES_v2.27.0.md](docs/RELEASE_NOTES_v2.27.0.md) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.26.0: Smarter default source routing with cold-start exploration, full-tier host-aware
 

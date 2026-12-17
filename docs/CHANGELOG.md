@@ -17,6 +17,20 @@
 
 ---
 
+## v2.28.0
+
+**定位**：内置 `argo-rank` v2 排序与核验引擎、代码搜索、能力台账与引擎收口、DSH 插件与原生工具默认集优化，以及发布与版本一致性加固。
+
+**关键变更**：
+- **内置 `argo-rank` v2 算法库**：默认启用新排序链路（`ARGO_RANK_V2=1`），支持意图画像、口径加权融合、五维重排、通稿独立性识别与通稿折叠，减少重复结果与 Token 消耗。`argo-rank` 随仓库、Skill 目录、npm 包与 Python wheel/sdist 分发，用户不需要单独执行 `pip install argo-rank`，默认无需额外配置。
+- **代码搜索与引擎参数透传**：新增 `argo code qa|doc|snippet` 与 MCP `argo_code`，覆盖问题排障、文档查询与真实源码片段，支持仓库、语言、路径、正则过滤，可选全文二跳读取，以及 `--engine-param` 参数透传；新增 17 项离线回归测试。
+- **能力台账与引擎目录**：新增 `argo capabilities` 五态视图，输出可达原因与环境诊断；接入休眠源与确定性模式种子，恢复 `nbs_stats`，启用 `local_bing_news` RSS。引擎目录调整为 315 个源，本地搜索子技能声明 28 个已启用引擎；清理 5 个失效条目（`ecosia`、`qwant`、`local_goodreads`、`jikan`、`soilgrids`）。
+- **DSH 插件与原生工具**：适配 DSH `0.3.0-rc.3`；补齐工作台首帧与证据缓存、划词浮层和侧栏界面开关、Daemon 证据接入与工作台证据映射。原生工具默认收敛为 6 个规范能力（`argo_search`、`argo_fetch`、`argo_code`、`argo_evidence`、`argo_clarify`、`argo_crawl`），其余 13 个原生工具仍可在设置页按需开启；`argo_research` 继续只通过 MCP 与 `wide_research` 使用。
+- **发布与升级一致性**：wheel、sdist 与 npm 包随包携带 `argo-rank` 及 MPL-2.0 `LICENSE`、`NOTICE`，并排除本地 `egg-info`；发版版本校验覆盖子技能、引用文档与 `uv.lock`；安装文档统一说明 Skill、CLI 与 DSH 插件的前置条件。
+- 60 条 MECE 离线评测集与门禁、代码搜索离线回归、能力台账与引擎目录校验、发布与依赖一致性检查全部通过。
+
+---
+
 ## v2.27.0
 
 **定位**：DSH 情报工作台与领域包大升级（适配 DSH 0.3.0-rc.2 与 CUA 协同）、`selectolax` 极速 HTML 解析与 `trafilatura` 畸形页兜底、诚实极简输出契约、显式 Grok 原生搜索（总源数达 320）、`ego-search` Tier-0 直取与 AI 网页并发检索、五语设置页及 Windows 跨平台加固。
