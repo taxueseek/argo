@@ -13,8 +13,8 @@
 
 | 工具 | 用途 |
 |------|------|
-| `argo_search` | 统一网络搜索（多引擎融合、时间/域名过滤） |
-| `argo_local_search` | 本机文件/记录搜索（非联网） |
+| `argo_search` | `domain` 选择网页（`web`，默认）、社交（`social`）、招聘（`job`）或本机文件（`local`）。招聘可用 `platforms` 限定平台；本机检索须用 `path` 指定具体目录 |
+| `argo_local_search` | 离线搜索本机文件。与 `argo_search(domain="local")` 一样，拒绝空路径、用户主目录和根目录 |
 | `argo_local_read` | 白名单本地文本预览（`ARGO_LOCAL_READ_DIRS`；没配置就不放行） |
 | `argo_recompute` | 可复算执行器（受限子进程重算数值；没明确授权就不执行） |
 | `argo_research` | 深度研究取证（含 social-sentiment） |
@@ -31,7 +31,7 @@
 | `argo_preflight` | 批量 URL 预检（可用 / 登录墙 / 已失效） |
 | `argo_answer` | 直答（带引用的合成答案） |
 | `argo_watch` | 网页变化监控（add / check / list / remove） |
-| `argo_cite` | DOI → 引用条目（GB/T 7714 / APA / BibTeX） |
+| `argo_cite` | 根据 DOI 生成 GB/T 7714、APA 或 BibTeX 条目；`style="numeric"` 为生成成功的 GB/T 7714 条目依次编号 |
 | `argo_code` | 代码搜索门面（qa / doc / snippet；repo/lang/path/library/regex 过滤与 `full` 二跳） |
 
 ## MCP 服务
