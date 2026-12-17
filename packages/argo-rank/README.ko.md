@@ -8,6 +8,11 @@
   <a href="README.es.md">Español</a>
 </p>
 
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-informational">
+  <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-blue">
+</p>
+
 의존성이 전혀 없는 순수 Python 표준 라이브러리 정보 검색 알고리즘입니다. [Argo](https://github.com/taxueseek/argo)에서 추출했습니다.
 
 Argo 저장소의 `packages/argo-rank`에서 분리해 독립 라이브러리로 공개했으므로, 정렬·소스 선택·검증 순수 연산자를 Argo 검색 CLI 전체 없이 재사용하고 테스트할 수 있습니다.

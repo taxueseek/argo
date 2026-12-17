@@ -8,6 +8,11 @@
   <a href="README.es.md">Español</a>
 </p>
 
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-informational">
+  <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-blue">
+</p>
+
 零依赖、纯 Python 标准库实现的信息检索算法，从 [Argo](https://github.com/taxueseek/argo) 中抽取。
 
 从 Argo 仓库的 `packages/argo-rank` 目录抽取为独立库发布，使纯粹的排序、选源与核验算子无需完整的 Argo 搜索 CLI 即可复用与测试。

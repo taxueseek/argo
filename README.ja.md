@@ -25,7 +25,7 @@
 >
 > DSH プラグイン（`@taxueseek/argo-dsh`）は [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt) により最新の DeepSeek Harness 互換性と防御的コード品質を継続的に最適化しています。また **Antigravity** 環境では [agy-tune](https://github.com/taxueseek/agy-tune)（約 4.5 ms の `read_file` ガード・コンテキスト膨張防止プラグイン）と連携し、検索からファイル参照まで一貫して低トークン・高速に動作します。
 
-**Argo（アルゴ）** は **AI エージェント検索に特化して設計された**オープンソースの**ローカル検索＋Web 検索**・本文取得・エビデンス検証ツールです。**XiaoDou（小豆）・Grok bot・Claude Code・Codex・Cursor・WorkBuddy・Antigravity・DeepSeek Harness（DSH）** などのエージェント環境ですぐに動作し、**有料 API キー不要**でローカルファイル／コード検索（`local-seek`）と 18 言語の Web 一次ソース検索を単一インターフェースで提供します。
+**Argo（アルゴ）** は **AI エージェント検索に特化して設計された**オープンソースの**ローカル検索＋Web 検索**・本文取得・エビデンス検証ツールです。**XiaoDou（小豆）・Grok bot・Claude Code・Codex・Cursor・WorkBuddy・Antigravity・DeepSeek Harness（DSH）** などのエージェント環境ですぐに動作し、**有料 API キー不要**でローカルファイル／コード検索（`local-seek`）と 18 言語の Web 一次ソース検索を単一インターフェースで提供します。ランキングとエビデンス検証は、同梱の依存ゼロ・アルゴリズムライブラリ [`argo-rank`](https://github.com/taxueseek/argo-rank) が担い、独立パッケージとしても再利用できます。
 
 > **AI エージェント向けクイック概要（人にも Agent にも読みやすく共有しやすい設計）**
 > - **対応環境**：XiaoDou（小豆）、Grok bot、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）ほか CLI / MCP / Skill 対応ホスト。
@@ -83,6 +83,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 ## 主な機能・ドキュメント
 
+- **アルゴリズムライブラリ `argo-rank`**：口径加重 RRF、`LoopCD` 五次元リランキング、情報源独立性クラスタリング、数値グラウンディングを純 Python で実装し、Argo に同梱（`ARGO_RANK_V2=1`）されつつ [独立リポジトリ](https://github.com/taxueseek/argo-rank) でも利用できます。
 - **AI 検索統合**：キー不要チャネル（`tavily_free`、`parallel_free`、`anysearch`）に加え、**DeepSeek Search**・**Tencent Yuanbao (混元)**・**Metaso**・**Bocha**・**Tavily**・**Exa** などの主要 AI 検索を単一インターフェースで統合ルーティング。
 - **20 個の MCP ツール**（`argo_search`、`argo_fetch`、`argo_research`、`argo_evidence`、`argo_local_search` など）、3 つの独立 Skill（`argo`、`argo-wide-research`、`local-seek`）および内部パイプライン（`local-search`、`ego-search`、`js-run`）を搭載。
 - **DSH プラグイン**（`dsh plugin --profile web add @taxueseek/argo-dsh`）は 19 個のネイティブツール（既定 6 個）・41 個の挙動スイッチ・並列リサーチを提供（詳細は [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)）。

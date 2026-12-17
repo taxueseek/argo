@@ -8,6 +8,11 @@
   <strong>Español</strong>
 </p>
 
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-informational">
+  <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-blue">
+</p>
+
 Algoritmos de recuperación de información con cero dependencias, implementados solo con la biblioteca estándar de Python, extraídos de [Argo](https://github.com/taxueseek/argo).
 
 Extraído de `packages/argo-rank` del repositorio de Argo y publicado como librería independiente para que los operadores puros de clasificación, selección de fuentes y verificación puedan reutilizarse y probarse sin el CLI completo de búsqueda de Argo.

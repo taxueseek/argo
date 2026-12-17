@@ -25,7 +25,7 @@
 >
 > El plugin DSH (`@taxueseek/argo-dsh`) se adapta y optimiza continuamente para las últimas versiones de DeepSeek Harness mediante [plugin-fast-adapt](https://github.com/taxueseek/plugin-fast-adapt). En **Antigravity**, Argo se complementa además con [agy-tune](https://github.com/taxueseek/agy-tune) (reglas anti-inflación de contexto y guardia nativo de `read_file` en ~4.5 ms) para mantener flujos de búsqueda y lectura con mínimo consumo de tokens.
 
-**Argo** es un motor de código abierto de **búsqueda local + web**, extracción de páginas y verificación de evidencia **diseñado específicamente para agentes de IA**. Funciona listo para usar en **XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH)** y cualquier entorno CLI / MCP / Skill, combinando búsqueda local de archivos y código (`local-seek`) con enrutamiento web en **18 idiomas** sin necesidad de claves API de pago.
+**Argo** es un motor de código abierto de **búsqueda local + web**, extracción de páginas y verificación de evidencia **diseñado específicamente para agentes de IA**. Funciona listo para usar en **XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH)** y cualquier entorno CLI / MCP / Skill, combinando búsqueda local de archivos y código (`local-seek`) con enrutamiento web en **18 idiomas** sin necesidad de claves API de pago. El ranking y la verificación de evidencia los impulsa la biblioteca de algoritmos sin dependencias [`argo-rank`](https://github.com/taxueseek/argo-rank), también disponible como paquete independiente.
 
 > **Resumen rápido para Agentes de IA (fácil de leer, invocar y compartir por humanos y agentes)**
 > - **Compatible con**: XiaoDou (小豆), Grok bot, Claude Code, Codex, Cursor, WorkBuddy, Antigravity, DeepSeek Harness (DSH) y cualquier runtime CLI / MCP / Skill.
@@ -83,6 +83,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 ## Capacidades y Documentación
 
+- **Biblioteca de algoritmos `argo-rank`**: RRF ponderado por calibre, reranking `LoopCD` de cinco dimensiones, agrupación de independencia de fuentes y verificación numérica en operadores Python puros; se incluye con Argo (`ARGO_RANK_V2=1`) y también se publica en un [repositorio independiente](https://github.com/taxueseek/argo-rank).
 - **Agregación de Búsqueda IA**: combina canales gratuitos sin clave (`tavily_free`, `parallel_free`, `anysearch`) con **DeepSeek Search**, **Tencent Yuanbao (Hunyuan)**, **Metaso**, **Bocha**, **Tavily** y **Exa** bajo un mismo enrutador.
 - **20 herramientas MCP** (`argo_search`, `argo_fetch`, `argo_research`, `argo_evidence`, `argo_local_search`, `argo_code`, etc.), 3 Skills independientes (`argo`, `argo-wide-research`, `local-seek`) y módulos internos (`local-search`, `ego-search`, `js-run`).
 - **Plugin DSH** (`dsh plugin --profile web add @taxueseek/argo-dsh`) con 19 herramientas nativas (6 activadas por defecto), 41 interruptores de comportamiento y orquestación paralela ([packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)).

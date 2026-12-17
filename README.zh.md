@@ -37,7 +37,7 @@
 >
 > **Antigravity 生态插件**：[agy-tune](https://github.com/taxueseek/agy-tune)（上下文防膨胀与约 4.5 ms 切片守卫，与 Argo 紧凑输出端到端协同）。
 
-**Argo（阿尔戈）** 是**专为 AI Agent 搜索打造**的开源工具，同时具备**本地搜索与联网搜索**双能力。开箱即运行于 **小豆（XiaoDou）、Grok bot、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）** 及任意支持 CLI / MCP / Skill 的 Agent 环境，把「**本地代码与文档检索（`local-seek`）、免费免 Key 兜底、主流 AI 搜索聚合、公众号/知乎/小红书直达检索，以及原文抓取与可信度核验**」融进同一套接口，覆盖 18 种语言与近百个常见领域。
+**Argo（阿尔戈）** 是**专为 AI Agent 搜索打造**的开源工具，同时具备**本地搜索与联网搜索**双能力。开箱即运行于 **小豆（XiaoDou）、Grok bot、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）** 及任意支持 CLI / MCP / Skill 的 Agent 环境，把「**本地代码与文档检索（`local-seek`）、免费免 Key 兜底、主流 AI 搜索聚合、公众号/知乎/小红书直达检索，以及原文抓取与可信度核验**」融进同一套接口，覆盖 18 种语言与近百个常见领域。排序与证据核验由内置的零依赖算法库 [`argo-rank`](https://github.com/taxueseek/argo-rank) 驱动。
 
 > **给 AI Agent 与开发者的速览（对人与 Agent 阅读、调用、传播友好）**
 > - **多环境即装即用**：原生适配 **小豆（XiaoDou）**、**Grok bot**、Claude Code、Codex、Cursor、WorkBuddy、Antigravity、DeepSeek Harness（DSH）等 Agent 运行时。
@@ -130,6 +130,8 @@ Argo 会在派发前识别查询的**域与语种**，直击一手垂直源并�
 <p align="center">
   <img src="assets/readme/workflow.svg" width="100%" alt="Argo 检索、RRF 融合、抓取降级链与证据评分流水线">
 </p>
+
+排序与证据核验由内置的零依赖算法库 [`argo-rank`](https://github.com/taxueseek/argo-rank) 驱动：口径加权 RRF、`LoopCD` 五维重排、来源独立性聚类与数值落地校验都沉淀为可独立复用的纯 Python 算子；它随 Argo 一起分发并默认启用（`ARGO_RANK_V2=1`），也可单独安装使用。
 
 ### 证据评分（选拔 × 吸收两维）
 

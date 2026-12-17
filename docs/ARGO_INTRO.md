@@ -1,6 +1,6 @@
 # Argo 阿尔戈 — 统一搜索与证据核验
 
-> 一个开源的「搜索 + 证据核验」工具，给 AI Agent 和终端使用。把数百个搜索源（清单见 [ENGINE_CATALOG.md](ENGINE_CATALOG.md)）、多语言路由、深度研究与证据判定整合在一个命令行 / MCP 里，让「搜」和「核」变成一件事。
+> 一个开源的「搜索 + 证据核验」工具，给 AI Agent 和终端使用。把数百个搜索源（清单见 [ENGINE_CATALOG.md](ENGINE_CATALOG.md)）、多语言路由、深度研究与证据判定整合在一个命令行 / MCP 里，让「搜」和「核」变成一件事。排序与证据核验由内置的零依赖算法库 [argo-rank](https://github.com/taxueseek/argo-rank) 驱动，核心算子可独立复用。
 
 ---
 

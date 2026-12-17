@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argo-rank"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zero-dependency multi-source information retrieval, ranking, source selection, and evidence verification algorithms from Argo."
 readme = "README.md"
 requires-python = ">=3.9"

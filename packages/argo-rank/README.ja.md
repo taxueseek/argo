@@ -8,6 +8,11 @@
   <a href="README.es.md">Español</a>
 </p>
 
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-informational">
+  <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-blue">
+</p>
+
 依存関係ゼロ、純 Python 標準ライブラリのみで実装された情報検索アルゴリズムです。[Argo](https://github.com/taxueseek/argo) から抽出しました。
 
 Argo リポジトリの `packages/argo-rank` から切り出して独立したライブラリとして公開しています。これにより、ランキング・情報源選択・検証の純粋な演算子を、Argo 検索 CLI 全体を導入せずに再利用・テストできます。

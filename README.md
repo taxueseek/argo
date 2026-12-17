@@ -135,6 +135,8 @@ Argo classifies each query by **domain and language** before dispatching, hittin
   <img src="assets/readme/workflow.svg" width="100%" alt="Argo retrieval, RRF fusion, fetch degradation chain, and evidence scoring pipeline">
 </p>
 
+Ranking and evidence verification are powered by the bundled zero-dependency [`argo-rank`](https://github.com/taxueseek/argo-rank) library: caliber-weighted RRF, `LoopCD` five-dimensional reranking, source-independence clustering, and numeric grounding live as reusable pure-Python operators. It ships with Argo and is enabled by default (`ARGO_RANK_V2=1`), and can also be used standalone.
+
 ### Evidence Scoring (Selection × Absorption)
 
 Search engines optimize for clicks; agents need **verifiable facts**. Argo scores every candidate along two orthogonal axes:

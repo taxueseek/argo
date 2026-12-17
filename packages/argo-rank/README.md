@@ -8,6 +8,11 @@
   <a href="README.es.md">Español</a>
 </p>
 
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-informational">
+  <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-blue">
+</p>
+
 Zero-dependency, pure Python standard-library information retrieval algorithms extracted from [Argo](https://github.com/taxueseek/argo).
 
 Extracted from `packages/argo-rank` in the Argo repository and published as a standalone library so the pure ranking, selection, and verification operators can be reused and tested without the full Argo search CLI.
