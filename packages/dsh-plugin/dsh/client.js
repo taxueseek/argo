@@ -1,8 +1,7 @@
 window.__ModuleLoader__.load({
   id: '@taxueseek/argo-dsh',
   factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports; const react = require('react'); const h = react.createElement; const useState = react.useState;
+    var module = { exports: {} }; var exports = module.exports; const react = require('react'); const h = react.createElement; const useState = react.useState;
     const useEffect = react.useEffect; const useRef = react.useRef; const NS = 'wide-research'; const SECTION_ID = 'argo'; const PACKAGE_NAME = '@taxueseek/argo-dsh'
     const ownSubject = (s) => s !== null && typeof s === 'object' && (s.kind === 'bundle' || s.kind === 'row') && s.pkg !== null && typeof s.pkg === 'object' && s.pkg.name === PACKAGE_NAME;
     const I18N = {
@@ -180,6 +179,7 @@ window.__ModuleLoader__.load({
       { ref: "ARGO_GROK_API_KEY", common: false, label: "Grok (自定义地址)", en: "Grok (custom endpoint)", engines: ["grok_web", "grok_x"] },
       { ref: "ARGO_PIXIV_REFRESH_TOKEN", common: false, label: "Pixiv 公开作品", en: "Pixiv App OAuth", engines: ["pixiv"] },
       { ref: "EASTMONEY_APIKEY", common: false, label: "东财妙想", en: "Eastmoney Miaoxiang", engines: ["em_miaoxiang"] },
+      { ref: "EPOCHAL_API_KEY", common: false, label: "Epochal", en: "Epochal", engines: ["epochal"] },
       { ref: "FELO_API_KEY", common: false, label: "Felo AI搜索", en: "Felo AI Search", engines: ["felo"] },
       { ref: "FIRECRAWL_API_KEY", common: false, label: "Firecrawl", en: "Firecrawl", engines: ["firecrawl"] },
       { ref: "FOURGET_URL", common: false, label: "4get 极简元搜索", en: "4get", engines: ["fourget"] },
@@ -199,7 +199,7 @@ window.__ModuleLoader__.load({
       { ref: "SERPAPI_API_KEY", common: false, label: "Google Lens 反搜图", en: "Google Lens (SerpAPI)", engines: ["google_lens"] },
       { ref: "TYPESAFE_API_KEY", common: false, label: "语义证据·JEV（TypeSafe）", en: "Semantic Evidence · JEV (TypeSafe)", engines: [] },
       { ref: "UNPAYWALL_EMAIL", common: false, label: "Unpaywall 开放获取定位", en: "Unpaywall Open Access", engines: ["unpaywall"] },
-      { ref: "WEB_SEARCH_API_KEY", common: false, label: "字节搜索", en: "ByteDance Search", engines: ["byted"] },
+      { ref: "WEB_SEARCH_API_KEY", common: false, label: "字节搜索", en: "ByteDance Search", engines: ["byted", "byted_global"] },
       { ref: "WEREAD_API_KEY", common: false, label: "微信读书", en: "WeRead", engines: ["weread"] },
       { ref: "WOLFRAM_APPID", common: false, label: "WolframAlpha", en: "WolframAlpha", engines: ["wolframalpha"] },
       { ref: "XAI_API_KEY", common: false, label: "Grok (api.x.ai)", en: "Grok (api.x.ai)", engines: ["grok_web", "grok_x"] },

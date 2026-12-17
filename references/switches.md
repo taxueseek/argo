@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 180 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 182 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -67,7 +67,7 @@
 | `ARGO_SEEK_CONTENT_RERANK` | local-seek 池内内容重排（按查询词切分后的深行评分） | 默认开；=0 关闭并退回 (路径, 行号) 基准序 |
 | `ARGO_SEEK_GRAPH_PAGERANK` | local-seek 图排序（PageRank）加分 | 默认开；=0 关闭 |
 
-### API 密钥（值放 ~/.config/argo/env）（36）
+### API 密钥（值放 ~/.config/argo/env）（37）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -78,6 +78,7 @@
 | `ARGO_BYTED_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_EASTMONEY_APIKEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_EXA_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
+| `ARGO_EPOCHAL_API_KEY` | Epochal Live Search 凭据（裸名 `EPOCHAL_API_KEY` 同样识别） | 缺密钥=该源跳过；显式专用，付费按次 |
 | `ARGO_FELO_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_FIRECRAWL_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_GEMINI_API_KEY` | Google Gemini Decision 1 key（语义证据层优先通道；官方名 `GEMINI_API_KEY` 同样识别） | 缺密钥=降级至 JEV 或本地启发式 |
@@ -108,7 +109,7 @@
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 | `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
-### 行为调参（57）
+### 行为调参（58）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -118,6 +119,7 @@
 | `ARGO_PAID_HEDGE_DEFER` | english_tech/general_search 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=预算充足时第二位；DeepSeek 剩余预算 <25% 自动降位；=1 强制降位，=0 禁止自动降位。新闻域始终第二位 |
 | `ARGO_BUDGET_DEEPSEEK_SEARCH` | DeepSeek 月度预算（元） | 默认 5（≈1000 次成功调用）；0=关闭自动使用。也可用 `argo budget set deepseek_search 5` 写共享文件 |
 | `ARGO_GROK_BASE_URL` | Grok Responses API 基础地址 | 默认 `https://api.x.ai/v1`，使用 `XAI_API_KEY`；只接受 HTTPS，自动追加 `/responses` |
+| `ARGO_GROK_AUTH_FILE` | Grok OAuth 登录态文件路径 | 默认与 argo env 同目录的 `grok-auth.json`；`argo grok login` 写入，缺 `XAI_API_KEY` 时引擎自动回落到它 |
 | `ARGO_GROK_API_KEY` | 自定义地址专用密钥 | 只与下列绑定地址配套使用，不能代替官方密钥 |
 | `ARGO_GROK_KEY_BASE_URL` | 保存专用密钥时的基础地址 | 忽略末尾 `/` 后必须与当前自定义地址相同；DSH 保存专用密钥时自动绑定 |
 | `ARGO_GROK_MODEL` | 支持服务端搜索工具的模型 | 默认 `grok-4.7` |

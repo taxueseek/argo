@@ -26,12 +26,20 @@ def _endpoint():
         raise ValueError("Grok requires an HTTPS base URL without credentials, query or fragment")
     if base == GROK_OFFICIAL:
         key = get_env(["XAI_API_KEY"])
+        if not key.strip():
+            # 没有按次计费的 API key 时，回落到 `argo grok login` 保存的会员登录态
+            try:
+                from grok_auth import access_token as _oauth_access_token
+
+                key = _oauth_access_token() or ""
+            except Exception:
+                key = ""
     else:
         if base != get_env(["ARGO_GROK_KEY_BASE_URL"]).strip().rstrip("/"):
             raise ValueError("Save a separate Grok credential for this base URL")
         key = get_env(["ARGO_GROK_API_KEY"])
     if not key.strip():
-        raise ValueError("Missing Grok credential for this base URL")
+        raise ValueError("Missing Grok credential: set XAI_API_KEY or run `argo grok login`")
     return base + "/responses", key.strip()
 
 
@@ -94,7 +102,12 @@ def build_grok_engine(spec):
 
     def search(query, n=5, timeout=None, *, since=None, until=None, include_domains=None,
                exclude_domains=None, grok_explicit=False, **kwargs):
-        if not grok_explicit or engine not in GROK_ENGINES:
+        if engine not in GROK_ENGINES:
+            return error("Select a single Grok engine explicitly", st.PLUGIN_UNAVAILABLE)
+        # explicit_only 才是「只许点名」的开关：Grok 按次计费，默认如此。
+        # 把它改成 false（config.local.yaml 覆盖层或自建 spec）时允许自动路由选中，
+        # 此时一次请求也只会命中一个 Grok 引擎，不会叠加两份计费。
+        if not grok_explicit and spec.get("explicit_only", True):
             return error("Select a single Grok engine explicitly", st.PLUGIN_UNAVAILABLE)
         if not (spec.get("enabled", True) and is_engine_allowed_by_env(engine) and env_flag("ARGO_PAID_SEARCH")):
             return error("Grok or paid search disabled", st.PLUGIN_UNAVAILABLE)

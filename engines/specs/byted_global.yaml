@@ -1,0 +1,46 @@
+engine_id: byted_global
+# 豆包搜索 Global 版：同一端点用 SearchType 区分「文搜文 / 文搜图 / 图搜图」。
+# 本档只声明 SearchType=web（文搜文），与既有 byted（/search_api/web_search）并列：
+# 旧端点是早期接口，global_search 参数更全（DocCount ≤20、MaxSnippetLength ≤3000、
+# MaxImageCountPerDoc ≤10、Filter.IcpHostOnly）。image / visual 两档需要
+# 图片输入与 Snippet 数组里的 image 取值，留给专门的 builder。
+# 文档：https://docs.volcengine.com/docs/zh/networked-search/doubao-search-global-edition.md
+type: http
+enabled: true
+# 新源先按显式专用接入：不改变任何现有域的实际路由，作者可按实测再决定进哪个 combo。
+explicit_only: true
+family: web_general
+label: 豆包搜索 Global
+cost_tier: low
+qps: 5
+period: second
+priority: 3
+cost_per_call: 0.0
+cost_unit: free
+coverage:
+- general
+- news
+- chinese
+desc: 豆包搜索 Global 版（global_search，SearchType=web，支持 site/filetype/recency 语法）
+timeout: 10
+canary_query: OpenAI
+method: POST
+url: https://open.feedcoopapi.com/search_api/global_search
+required_env:
+- [ARGO_BYTED_API_KEY, ARGO_WEB_SEARCH_API_KEY, WEB_SEARCH_API_KEY]
+headers:
+  Authorization: Bearer {WEB_SEARCH_API_KEY}
+  Content-Type: application/json
+body:
+  Query: '{query}'
+  SearchType: web
+  DocCount: '{n}'
+  MaxSnippetLength: 1000
+  MaxImageCountPerDoc: 3
+output_map:
+  items: Result.Documents
+  item_title: Title
+  item_url: Url
+  item_summary: Snippet.0.Text
+  item_published_at: DocumentInfo.PublishTime
+  item_source: HostInfo.Hostname

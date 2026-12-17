@@ -266,6 +266,19 @@ engines:
   recommended: true
   explicit_only: false
   desc: 字节搜索 API，中文通用/news
+- name: byted_global
+  tier: T1
+  type: http
+  coverage:
+  - general
+  - news
+  - chinese
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: 豆包搜索 Global 版（global_search，SearchType=web，支持 site/filetype/recency 语法）
 - name: carbon_intensity
   tier: T1
   type: http
@@ -906,6 +919,34 @@ engines:
   recommended: false
   explicit_only: false
   desc: 全球顶尖工程团队博客聚合（Cloudflare/Netflix/GitHub/Fly.io/AWS/Dropbox 架构与系统实践一手源，免 key）
+- name: epochal
+  tier: T1
+  type: http
+  coverage:
+  - general
+  - english
+  - news
+  - academic
+  - finance
+  - legal
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: Epochal Live Search（自建索引，返回正文摘要 + published_at；垂类参数未启用）
+- name: epochal_free
+  tier: T1
+  type: http
+  coverage:
+  - general
+  - english
+  latency_ms: 2000
+  cost: free
+  status: disabled
+  recommended: false
+  explicit_only: false
+  desc: Epochal Live Search 免 key 通道（按 IP 限流，最多 10 条）
 - name: eu_opendata
   tier: T1
   type: http

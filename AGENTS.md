@@ -23,10 +23,10 @@
 | 写跨平台测试 | [临时目录](tests/test_fulltext_store.py) · [配置隔离](tests/test_hot_state.py) · [真实子进程](tests/test_cli_stdin_and_positional.py) | 单跑再合跑，结果一致，现场还原 |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` + `scripts/capability_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose`；`argo capabilities --json` |
-| 提交前自检 | — | `bash scripts/pre-commit`（131 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（132 个 pytest 文件 4 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-05 实测 ~18.5s；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `python3 -m pytest tests/ -q`（2026-12-04 实测约 7 分钟，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
-| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——131 条 4 片并行实测 ~18.5s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
+| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——132 条 4 片并行实测 ~18.5s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
 
 ## 不可回退的决定
 
@@ -58,7 +58,7 @@
   排序契约恒定确定性（`seek_fts` 仅供多跳复用常量与 helper）
 - `ARGO_SAUCENAO_API_KEY` / `ARGO_SERPAPI_API_KEY`：反搜图引擎，仅显式反搜时需要
 
-**已停用的引擎**：`docs/ENGINE_CATALOG.md` 的「已停用」清单（当前 1 个）。
+**已停用的引擎**：`docs/ENGINE_CATALOG.md` 的「已停用」清单（当前 2 个）。
 重新启用需走 `docs/ADDING_NEW_ENGINE.md` 的准入流程，不是把 `enabled` 改回 true。
 
 **出口纪律**：SSRF 防护（`content_security` / `url_safety`）与 recompute

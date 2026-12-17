@@ -1,0 +1,43 @@
+engine_id: epochal
+# Epochal Live Search：自建索引（官方称 200B+ 页、日增 1B+、发布到可检索约 1 分钟）。
+# 文档：https://docs.epochal.com/docs/search.md ；垂类过滤见 categories 字段
+# （news / finance / legal / publications / companies / people / maps），本档只用通用检索，
+# 垂类留给后续按域开 spec，避免把 domain 语义塞进通用 body。
+type: http
+enabled: true
+# 付费源 + 尚未实测（本机没有 key）：先显式专用，避免进自动路由后按次扣费。
+explicit_only: true
+family: web_general
+label: Epochal
+cost_tier: api
+qps: 2
+period: month
+cost_per_call: 0.005
+cost_unit: usd
+coverage:
+- general
+- english
+- news
+- academic
+- finance
+- legal
+desc: Epochal Live Search（自建索引，返回正文摘要 + published_at；垂类参数未启用）
+timeout: 15
+canary_query: OpenAI
+method: POST
+url: https://api.epochal.com/v1/search
+required_env:
+- EPOCHAL_API_KEY
+headers:
+  x-api-key: '{EPOCHAL_API_KEY}'
+  Content-Type: application/json
+body:
+  query: '{query}'
+  num_results: '{n}'
+output_map:
+  items: results
+  item_title: title
+  item_url: url
+  item_summary: snippet
+  item_published_at: published_at
+  item_source: domain

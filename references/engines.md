@@ -125,7 +125,9 @@ python3 scripts/redskill/redskill_engine.py rank use -n 10      # use|new|today|
 
 ### Grok 搜索
 
-在 `argo_search` 中单独指定 `engine=grok_x` 或 `engine=grok_web`。两者都不参与自动选路，不合并本地结果；`ARGO_PAID_SEARCH=off` 时不调用。默认使用 `XAI_API_KEY`，地址、模型和独立凭据见[开关总表](switches.md#行为调参56)。DSH 可在「引擎 → Grok 搜索」保存设置，再在「密钥」页保存对应凭据。
+在 `argo_search` 中单独指定 `engine=grok_x` 或 `engine=grok_web`。两者都不参与自动选路，不合并本地结果；`ARGO_PAID_SEARCH=off` 时不调用。默认使用 `XAI_API_KEY`，地址、模型和独立凭据见[开关总表](switches.md#行为调参58)。DSH 可在「引擎 → Grok 搜索」保存设置，再在「密钥」页保存对应凭据。
+
+有 Grok（grok.com）会员时，可以不动 API key，直接复用会员登录态：`argo grok login` 跑一次 OAuth 授权，令牌落在 argo 配置目录的 `grok-auth.json`（0600），`grok_web` / `grok_x` 在缺 `XAI_API_KEY` 时自动回落到它，并在过期前 120 秒刷新。`argo grok status`（只读，不联网）、`argo grok logout`（删除本地令牌）。令牌文件位置可用 `ARGO_GROK_AUTH_FILE` 覆盖。走登录态时不再按 `$5/1k` 美元计费，消耗的是会员搜索额度；`ARGO_PAID_SEARCH=off` 同样生效。
 
 - `grok_x` 也支持 `domain=social`。指定作者或时间窗时，无法从帖子链接核对约束的结果会被过滤。
 - `grok_web` 可指定最多 5 个允许或排除的域名，二者不能同时传；不支持 `since` / `until`。

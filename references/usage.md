@@ -3,7 +3,7 @@
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。
 
-## 命令总览（39 个，唯一事实=bin/argo 分发表）
+## 命令总览（40 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
@@ -27,6 +27,7 @@
 | `argo answer` | 直答（Seltz 带引用合成答案） |
 | `argo watch` | 网页变化监控（add/check/list/remove） |
 | `argo auth` | 浏览器登录态（login/status/logout；登录墙站点抓取自动带会话） |
+| `argo grok` | Grok 会员 OAuth 登录态（login/status/logout；缺 `XAI_API_KEY` 时自动复用） |
 | `argo job` | 招聘多平台聚合 |
 | `argo preflight` | 批量 URL 预检（`--probe` 联网探测） |
 | `argo engine` | 新引擎一键接入（spec→探测→派生→语料→验证→准入→同步；`add --from-yaml/--from-url`，协议探测与 HAR 合成见「新源发现」节） |
