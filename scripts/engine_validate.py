@@ -63,6 +63,18 @@ def _relevance_check(spec: dict[str, Any], results: list[dict[str, Any]], query:
     except Exception as e:
         return {"applicable": False, "ok": True, "hit_rate": None, "relevance_msg": f"not_applicable: check_unavailable({type(e).__name__})"}
     return {"applicable": True, "ok": hit_rate > 0.0, "hit_rate": hit_rate, "relevance_msg": "" if hit_rate > 0.0 else "结果与查询零词面交集（疑似语料选错）"}
+def _canary_expect_check(spec: dict[str, Any], results: list[dict[str, Any]]) -> tuple[bool, str]:
+    """canary_expect 客观验收：min_results 最少条数；host_any 结果域名至少命中其一。"""
+    expect = spec.get("canary_expect")
+    if not isinstance(expect, dict) or not expect: return True, ""
+    need = expect.get("min_results", 1)
+    if len(results) < need: return False, f"探针期望至少 {need} 条，实得 {len(results)} 条"
+    hosts = expect.get("host_any") or []
+    if hosts:
+        from urllib.parse import urlparse
+        got = {(urlparse(str(r.get("url") or "")).hostname or "").lower() for r in results if isinstance(r, dict)}
+        if not any(g == h.lower() or g.endswith("." + h.lower()) for g in got for h in hosts): return False, f"探针期望域名命中 {hosts}，实得 {sorted(g for g in got if g)[:5]}"
+    return True, ""
 def run_health(engine_id: str, *, query: str | None = None, n: int = 3, timeout: float = 10.0) -> dict[str, Any]:
     """连通性 + schema 健康检查。"""
     from engines import search as engine_search, get_registry
@@ -95,6 +107,8 @@ def run_health(engine_id: str, *, query: str | None = None, n: int = 3, timeout:
         schema_ok, schema_msg, field_rate = _schema_ok(patched)
     ok = schema_ok and latency <= timeout * 1000 * 1.2; rel = _relevance_check(spec, results, query)
     if not rel["ok"]: ok = False
+    exp_ok, exp_msg = _canary_expect_check(spec, results)
+    if not exp_ok: ok = False
     return {
         "ok": ok,
         "status": (engine_states.VALIDATION_STATUS_PASS if ok else engine_states.VALIDATION_STATUS_FAIL),
@@ -110,7 +124,7 @@ def run_health(engine_id: str, *, query: str | None = None, n: int = 3, timeout:
         "relevance_applicable": rel["applicable"],
         "relevance_hit_rate": rel["hit_rate"],
         "relevance_msg": rel["relevance_msg"],
-        "error": None if ok else (schema_msg if not schema_ok else (rel["relevance_msg"] or "relevance_failed") if not rel["ok"] else "timeout_or_fail"),
+        "error": None if ok else (schema_msg if not schema_ok else (rel["relevance_msg"] or "relevance_failed") if not rel["ok"] else exp_msg if not exp_ok else "timeout_or_fail"),
     }
 def run_quality(engine_id: str, *, queries: list[dict[str, str]] | None = None, n: int = 3, timeout: float = 10.0, max_queries: int = 5, profile: str = "default") -> dict[str, Any]:
     """质量基准：多 query 空结果率、平均延迟、字段完整率。"""

@@ -17,6 +17,13 @@ tests/test_spec_contracts.py 调用。
       出（含 "json" 的旗标）或声明 output_format。output_map 是结构化输出
       的字段映射，人读文本流上它整体是死代码——spec 必须表态。
   C2  结构完整性：type: cli 必须带 cmd；engine_id 必填且不得为空。
+  C3  验收探针棘轮：启用的规格必须有可用 canary_query（spec 自带或
+      engine_validate.ENGINE_CANARY_QUERIES 兜底），否则必须登记在
+      contracts/engine_canary_debt.json。债务表只减不增：新引擎无探针即红灯，
+      已补探针的引擎仍留在表里也红灯。
+  C4  canary_expect 形状：可选字段，声明「探针通过的客观特征」
+      （min_results 最少条数、host_any 结果域名至少命中其一），须搭配
+      canary_query；由 engine_validate.run_health 在线执行。
 """
 
 from __future__ import annotations
@@ -34,6 +41,76 @@ if str(SKILL_DIR / "scripts") not in sys.path:
 # 且无 --json 类旗标可传时，在此登记并注明依据。当前为空——出现新豁免
 # 必须在行内写清实测依据，否则优先改 spec。
 JSON_FLAG_EXEMPT: set[str] = set()
+
+
+DEBT_FILE = SKILL_DIR / "contracts" / "engine_canary_debt.json"
+CANARY_EXPECT_KEYS = {"min_results", "host_any"}
+
+
+def fallback_canary_ids() -> set[str]:
+    """engine_validate.ENGINE_CANARY_QUERIES 的键集（AST 读取，不导入运行时）。"""
+    import ast
+
+    src = (SKILL_DIR / "scripts" / "engine_validate.py").read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(src)):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and getattr(node.target, "id", "") == "ENGINE_CANARY_QUERIES"
+            and isinstance(node.value, ast.Dict)
+        ):
+            return {k.value for k in node.value.keys if isinstance(k, ast.Constant)}
+    return set()
+
+
+def load_debt() -> set[str]:
+    import json
+
+    if not DEBT_FILE.exists():
+        return set()
+    return set(json.loads(DEBT_FILE.read_text(encoding="utf-8")).get("engines") or [])
+
+
+def canary_violations(
+    specs: list[tuple[str, str, dict[str, Any]]], debt: set[str], fallback: set[str]
+) -> list[str]:
+    """C3 / C4。纯函数，便于单测注入。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    for origin, engine_id, spec in specs:
+        if not origin.startswith("specs/") or spec.get("_load_error") or not engine_id:
+            continue
+        seen.add(engine_id)
+        has = bool(spec.get("canary_query")) or engine_id in fallback
+        expect = spec.get("canary_expect")
+        if expect is not None:
+            ok_shape = (
+                isinstance(expect, dict)
+                and expect
+                and set(expect) <= CANARY_EXPECT_KEYS
+                and type(expect.get("min_results", 1)) is int
+                and expect.get("min_results", 1) >= 1
+                and (
+                    "host_any" not in expect
+                    or (
+                        isinstance(expect["host_any"], list)
+                        and expect["host_any"]
+                        and all(isinstance(h, str) and h for h in expect["host_any"])
+                    )
+                )
+            )
+            if not ok_shape:
+                out.append(f"C4 {origin}:{engine_id}: canary_expect 形状非法（仅允许 {sorted(CANARY_EXPECT_KEYS)}）")
+            if not has:
+                out.append(f"C4 {origin}:{engine_id}: canary_expect 需搭配 canary_query")
+        if spec.get("enabled", True) is False:
+            continue
+        if not has and engine_id not in debt:
+            out.append(f"C3 {origin}:{engine_id}: 启用引擎缺 canary_query（补探针；禁止新增债务）")
+        if has and engine_id in debt:
+            out.append(f"C3 {origin}:{engine_id}: 已有探针，须从 contracts/engine_canary_debt.json 移除（债务只减不增）")
+    for stale in sorted(debt - seen):
+        out.append(f"C3 debt:{stale}: 债务表条目无对应规格，须移除")
+    return out
 
 
 def load_specs() -> list[tuple[str, str, dict[str, Any]]]:
@@ -92,8 +169,14 @@ def lint_specs(specs: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
     return violations
 
 
+def lint_repo() -> list[str]:
+    """全仓口径：C1/C2 + C3/C4（C3 依赖债务表与兜底表，故不并入纯函数 lint_specs）。"""
+    specs = load_specs()
+    return lint_specs(specs) + canary_violations(specs, load_debt(), fallback_canary_ids())
+
+
 def main(argv: list[str] | None = None) -> int:
-    violations = lint_specs(load_specs())
+    violations = lint_repo()
     if violations:
         for v in violations:
             print(f"❌ {v}", file=sys.stderr)
