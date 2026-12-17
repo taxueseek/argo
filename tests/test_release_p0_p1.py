@@ -163,6 +163,21 @@ def test_external_credits_gate_skips_already_released_version(tmp_path, monkeypa
     assert len(missing) == 1 and "@Cursor" in missing[0]
 
 
+def _incomplete_history_reason(root: Path, base_tag: str) -> str | None:
+    """返回历史不完整的原因；历史完整返回 None。
+
+    仅靠 `git log tag..HEAD` 的退出码不够：浅检出里该命令可能成功但范围被截断，
+    从而把「本地历史不完整」误报成「缺少外部贡献者」。
+    """
+    shallow = release_audit._git(root, "rev-parse", "--is-shallow-repository")
+    if shallow.returncode == 0 and shallow.stdout.strip() == "true":
+        return "浅检出（is-shallow-repository=true）"
+    ancestor = release_audit._git(root, "merge-base", "--is-ancestor", base_tag, "HEAD")
+    if ancestor.returncode != 0:
+        return f"{base_tag} 不在 HEAD 祖先链上（浅检出或历史不完整）"
+    return None
+
+
 def test_real_repo_collect_external_credits_finds_pr59_coauthor():
     """真实仓库 v2.19.0..HEAD 应自动识别出 PR #59 的 Co-authored-by 贡献者。
 
@@ -170,14 +185,46 @@ def test_real_repo_collect_external_credits_finds_pr59_coauthor():
     断言会随发版状态假红。浅检出（CI 默认 fetch-depth=1，无 tag）取不到跨 tag
     历史时跳过；正式发版工作流已在 checkout 打开 fetch-depth: 0，门禁在 CI 真跑。
     """
+    reason = _incomplete_history_reason(release.ROOT, "v2.19.0")
+    if reason:
+        pytest.skip(f"git 跨 tag 历史不可达：{reason}")
     probe = release_audit._git(
         release.ROOT, "log", "v2.19.0..HEAD", "--oneline", "-1"
     )
     if probe.returncode != 0:
-        pytest.skip("git 跨 tag 历史不可达（浅检出）：v2.19.0..HEAD")
+        pytest.skip("git 跨 tag 历史不可达：v2.19.0..HEAD")
     credits = release_audit.collect_external_credits(release.ROOT, base_tag="v2.19.0")
     assert "antonio-amore-akiki" in credits["contributors"]
     assert "PR #59" in credits["refs"]
+
+
+def test_incomplete_history_detects_shallow_clone(tmp_path):
+    """浅检出即使 `git log tag..HEAD` 成功，也必须被识别为历史不完整。"""
+    import subprocess
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+
+    def git(cwd, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=cwd, capture_output=True, text=True, check=True,
+        )
+
+    git(origin, "init", "-q")
+    (origin / "a.txt").write_text("a\n", encoding="utf-8")
+    git(origin, "add", "a.txt")
+    git(origin, "commit", "-qm", "one")
+    git(origin, "tag", "v2.19.0")
+    (origin / "a.txt").write_text("b\n", encoding="utf-8")
+    git(origin, "commit", "-qam", "two")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth=1", origin.as_uri(), str(shallow)],
+        capture_output=True, text=True, check=True,
+    )
+    assert _incomplete_history_reason(shallow, "v2.19.0") is not None
+    assert _incomplete_history_reason(origin, "v2.19.0") is None
 
 
 def test_notes_template_conformance_blocks_old_structure():

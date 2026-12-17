@@ -169,6 +169,11 @@ def test_render_escapes_hostile_values(monkeypatch):
 
 
 def test_main_writes_page_and_prints_uri(monkeypatch, tmp_path, capsys):
+    import locale
+    for k in ("ARGO_UI_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(locale, "getlocale", lambda *a, **k: (None, None))
     out = tmp_path / "settings.html"
     monkeypatch.setattr(sys, "argv",
                         ["settings_page.py", "--out", str(out), "--no-open"])

@@ -172,6 +172,20 @@ class TestEnvFileConventions:
         assert engine_env._envfile_load()["ARGO_B"] == "2", \
             "第二份候选变更未触发重读（签名没覆盖全部候选）"
 
+    def test_cache_invalidated_by_content_when_mtime_and_size_unchanged(self, monkeypatch, tmp_path):
+        """同 mtime、同尺寸的原地改写也必须重读：元数据签名无法覆盖外部编辑器改写。"""
+        p = tmp_path / "env"
+        p.write_text("ARGO_B=1\n", encoding="utf-8")
+        monkeypatch.setattr(engine_env, "_envfile_paths", lambda: [p])
+        assert engine_env._envfile_load()["ARGO_B"] == "1"
+        st = p.stat()
+        p.write_text("ARGO_B=2\n", encoding="utf-8")
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        assert p.stat().st_size == st.st_size
+        assert p.stat().st_mtime_ns == st.st_mtime_ns
+        assert engine_env._envfile_load()["ARGO_B"] == "2", \
+            "同 mtime、同尺寸改写未触发重读（缓存签名应基于内容）"
+
     def test_missing_files_are_tolerated(self, monkeypatch, tmp_path):
         monkeypatch.setattr(engine_env, "_envfile_paths",
                             lambda: [tmp_path / "nope", tmp_path / "also-nope"])

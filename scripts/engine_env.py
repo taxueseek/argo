@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """engine_env.py — 引擎密钥与启用策略（环境变量优先）"""
 from __future__ import annotations
-import os, re, json, shlex, sys, threading
+import os, re, json, shlex, sys, threading, hashlib
 from pathlib import Path
 from typing import Any
 _envfile_lock = threading.Lock()
@@ -58,21 +58,18 @@ def _parse_envfile(text: str) -> dict[str, str]:
 def _envfile_load() -> dict[str, str]:
     global _envfile_cache, _envfile_sig
     paths = _envfile_paths()
-    stats: list[tuple[str, int, int]] = []
+    blobs: list[tuple[Path, bytes]] = []
     for p in paths:
         try:
-            st = p.stat(); stats.append((str(p), st.st_mtime_ns, st.st_size))
+            blobs.append((p, p.read_bytes()))
         except OSError:
             continue
-    sig = tuple(stats)
+    sig = tuple((str(p), hashlib.blake2b(raw, digest_size=16).hexdigest()) for p, raw in blobs)
     with _envfile_lock:
         if sig == _envfile_sig: return _envfile_cache
         data: dict[str, str] = {}
-        for p in paths:
-            try:
-                text = p.read_text(encoding="utf-8-sig", errors="replace")
-            except OSError:
-                continue
+        for _p, raw in blobs:
+            text = raw.decode("utf-8-sig", errors="replace")
             for k, v in _parse_envfile(text).items(): data.setdefault(k, v)
         _envfile_cache = data; _envfile_sig = sig; return data
 def reset_envfile_cache() -> None:

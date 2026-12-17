@@ -95,11 +95,16 @@ def test_subskill_versions_match_repo():
         )
 
 
-def test_settings_ui_lang_resolution_and_render():
+def test_settings_ui_lang_resolution_and_render(monkeypatch, tmp_path):
     """设置页语言：优先级 env > 文件 > 系统 > zh，五语渲染无中文泄漏（2026-12-13）。"""
+    import locale
     import os
 
     import settings_page as sp
+
+    # 隔离宿主 locale 与状态目录中的 ui-lang.txt，测试结果只取决于被测优先级。
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(locale, "getlocale", lambda *a, **k: (None, None))
 
     # 归一化
     assert sp._normalize_lang("en_US.UTF-8") == "en"
