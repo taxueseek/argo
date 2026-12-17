@@ -133,6 +133,7 @@ argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，
 
 | argo-dsh | DSH Harness | 说明 |
 |----------|-------------|------|
+| 2.28.0（补登） | 0.3.0-rc.4 | 适配 DSH 0.3.0-rc.4：网页版实测 Argo 面板实时热点、快速搜索与会话内 `argo_search` 调用均正常；`package.json` 补登 `0.3.0-rc.4` 兼容准入（`engines.dsh` / `dsh.compatibility.dsh` / `dshReleases`） |
 | 2.28.0 | 0.3.0-rc.3 | 原生工具默认收敛为 6 个规范能力（`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`），其余 13 个按需勾选；设置页新增「推荐默认」预设；`argo-rank` 随根包分发，无需单独安装 |
 | 2.27.0 | 0.3.0-rc.3 | 适配 DSH 0.3.0-rc.3：宿主类型差分 0 破坏性变更、冒烟通过；`package.json` 补登 `0.3.0-rc.3` 兼容准入（`engines.dsh` / `dsh.compatibility.dsh` / `dshReleases`） |
 | 2.26.0 | 0.3.0-rc.2 | 对齐 DSH 0.3.0-rc.2：原生工具与 `wide_research` 声明 `host: 'independent'`（远程执行主机 / PTC 下可用）与 `isConcurrencySafe`；`ARGO_MCP_TOOLS` 进面板白名单并修复 `argoEnv` 数组读取；新增 CUA 协同接入（`argo mcp --cua` + `references/cua.md`） |

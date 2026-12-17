@@ -132,7 +132,8 @@ def test_dsh_compat_metadata_covers_listed_releases():
     releases = compat["dshReleases"]
     assert pkg["engines"].get("dsh") == range_str, "engines.dsh 必须与 dsh.compatibility.dsh 一致（DSH 0.3 运行时只认 engines.dsh/peer）"
     assert releases.get("0.3.0-rc.2") == "compatible", "已验证版本 0.3.0-rc.2 未登记"
-    assert releases.get("0.3.0-rc.3") == "compatible", "最新验证版本 0.3.0-rc.3 未登记"
+    assert releases.get("0.3.0-rc.3") == "compatible", "已验证版本 0.3.0-rc.3 未登记"
+    assert releases.get("0.3.0-rc.4") == "compatible", "最新验证版本 0.3.0-rc.4 未登记"
     tokens = [tok.strip() for tok in range_str.split("||") if tok.strip()]
     for rel in releases:
         base = rel.split("-")[0]
@@ -143,6 +144,7 @@ def test_dsh_compat_metadata_covers_listed_releases():
     readme = (ROOT / "packages" / "dsh-plugin" / "README.md").read_text(encoding="utf-8")
     assert "0.3.0-rc.2" in readme, "插件 README 兼容对照表未登记 0.3.0-rc.2"
     assert "0.3.0-rc.3" in readme, "插件 README 兼容对照表未登记 0.3.0-rc.3"
+    assert "0.3.0-rc.4" in readme, "插件 README 兼容对照表未登记 0.3.0-rc.4"
 
 
 def test_allowlist_exposes_mcp_tools_and_host_contract():
