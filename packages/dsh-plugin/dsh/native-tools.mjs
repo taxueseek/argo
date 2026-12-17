@@ -12,7 +12,7 @@
 //
 export const NATIVE_TOOLS = {
   "argo_search": {
-    "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合、支持时间过滤与域名过滤。默认网络搜索；按 domain 可切换社交 UGC、岗位招聘或本机文件。查资料、找答案、找人找帖的首选工具。",
+    "description": "搜索网页、帖子、职位或指定目录中的本机文件。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -28,11 +28,15 @@ export const NATIVE_TOOLS = {
             "job",
             "local"
           ],
-          "description": "领域：web 网络（默认）、social 社交、job 招聘、local 本机文件"
+          "description": "web=网络（默认），social=社交，job=招聘，local=本机"
+        },
+        "path": {
+          "type": "string",
+          "description": "仅 local 必填：具体搜索目录，不可用主目录或根目录"
         },
         "platforms": {
           "type": "string",
-          "description": "domain=social 的平台名，逗号分隔。twitter 表示 X 关键词自动选路；固定通道用 engine=fxtwitter/twitter_cli/twitter/x_nitter/grok_x。"
+          "description": "英文逗号分隔。social 用 twitter 搜 X，指定 X 引擎只搜 X；job 可选 zhipin,liepin,zhaopin,51job,597,jrzp，省略不限"
         },
         "engine": {
           "type": "string",
@@ -83,7 +87,7 @@ export const NATIVE_TOOLS = {
         },
         "as_of": {
           "type": "string",
-          "description": "时间点检索（Time Portal）：以该过去时刻的世界状态检索，如 2026-03-01T00:00:00Z；仅当显式指定支持 as_of 的引擎（epochal_time_portal）时可用"
+          "description": "仅 web 且 engine=epochal_time_portal：按过去时点检索，如 2026-03-01T00:00:00Z"
         },
         "sort": {
           "type": "string",
@@ -125,6 +129,7 @@ export const NATIVE_TOOLS = {
     "allowed": [
       "query",
       "domain",
+      "path",
       "platforms",
       "engine",
       "max_results",
@@ -142,7 +147,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_local_search": {
-    "description": "本机文件/笔记/代码搜索（非联网）：返回文件路径与行号。搜本地资料时用，与网络搜索互补。",
+    "description": "搜索本机文件，返回路径、匹配片段和可用的行号。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -152,7 +157,7 @@ export const NATIVE_TOOLS = {
         },
         "path": {
           "type": "string",
-          "description": "搜索目录；缩小范围更快更准（默认 \"~\"）"
+          "description": "请指定具体搜索目录；省略、主目录或根目录均会被拒绝"
         },
         "max_results": {
           "type": "integer",
@@ -734,7 +739,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_cite": {
-    "description": "DOI → 引用条目：GB/T 7714 / 顺序编码 / APA / BibTeX 四格式，Crossref+OpenAlex 免 key。论文引用、参考文献列表生成时用。",
+    "description": "根据 DOI 生成参考文献，逐条返回引用或错误。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -753,7 +758,7 @@ export const NATIVE_TOOLS = {
             "apa",
             "bibtex"
           ],
-          "description": "引用格式，默认 gbt7714"
+          "description": "gbt7714=GB/T 7714（默认），numeric=对成功条目顺序编号，apa=APA，bibtex=BibTeX"
         }
       },
       "required": [

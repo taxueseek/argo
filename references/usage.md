@@ -172,6 +172,13 @@ argo daemon stop      # 停止并清场（等在途请求收尾，上限 20s）
 
 ## search 完整参数
 
+MCP 和 DSH 原生工具用 `argo_search` 的 `domain` 选择检索范围，默认搜索网页。
+
+- **本机文件**：`argo_search(domain="local", query="读书笔记", path="~/notes")` 只搜索指定目录，不联网。请将 `~/notes` 换成实际目录。省略 `path`、传空字符串或指定用户主目录、根目录都会被拒绝。
+- **招聘岗位**：`argo_search(domain="job", query="工艺工程师", platforms="zhipin,liepin")` 只返回 BOSS 直聘和猎聘的岗位。多个平台用英文逗号分隔，可选 `zhipin`、`liepin`、`zhaopin`、`51job`、`597`、`jrzp`；省略 `platforms` 不限平台。
+
+命令行参数如下：
+
 ```bash
 python3 scripts/search.py "查询词" \
   [--engine ENGINE]           # 强制引擎（可多个）\
@@ -816,7 +823,7 @@ argo preflight --probe "url1" ...    # 追加联网探测（404/410 判死）
 argo cite "10.1038/xxx" "10.1000/yyy"          # 默认 GB/T 7714
 argo cite "10.1038/xxx" --style apa            # apa | bibtex | numeric | gbt7714
 ```
-Crossref+OpenAlex 免 key。MCP 工具 `argo_cite`（dois 数组 + style）。
+Crossref+OpenAlex 免 key。MCP 工具 `argo_cite` 接受 DOI 数组 `dois` 和可选的 `style`。例如 `argo_cite(dois=["10.1038/nature12373", "10.1038/nature14539"], style="numeric")` 按输入顺序为成功生成的 GB/T 7714 条目加上 `[1]`、`[2]` 等编号。失败项返回错误，不占编号。
 
 ### argo job / paths
 

@@ -17,7 +17,7 @@
 | 改排序或融合 | `references/architecture.md` 的量化公式节 | `tools/eval/replay_eval.py --check` → `pytest tests/test_ranking_*.py` |
 | 改状态词表（25+ 台状态机） | `scripts/engine_states.py` 文件头 | `pytest tests/test_engine_states.py tests/test_state_registry.py tests/test_state_literal_drift.py` |
 | 改 SKILL.md / 常驻文档 | `references/operations.md` 工程纪律节 | `pytest tests/test_context_budget.py tests/test_usage_doc_gates.py` |
-| 改 MCP 工具面 | `scripts/mcp_tools.py`（单一真源）+ `references/operations.md` | `pytest tests/test_mcp_*.py` |
+| 改 MCP 工具面 | `scripts/mcp_tools.py`（单一真源）+ `scripts/mcp_handlers.py` 和对应处理模块 + `references/operations.md` | `python3 scripts/gen_native_tools.py && python3 scripts/gen_native_tools.py --check` → `pytest tests/test_mcp_*.py tests/test_native_tools_sync.py tests/test_context_budget.py` |
 | 改抓取链 | `references/usage.md` 的降级链节 | `pytest tests/test_fetch_*.py` |
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |
 | 写跨平台测试 | [临时目录](tests/test_fulltext_store.py) · [配置隔离](tests/test_hot_state.py) · [真实子进程](tests/test_cli_stdin_and_positional.py) | 单跑再合跑，结果一致，现场还原 |
