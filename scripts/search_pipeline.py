@@ -57,6 +57,7 @@ class _SearchRequest:
     engine_domain: str | None = None
     engine_sub_domain: str | None = None
     engine_params: dict[str, Any] | None = None
+    as_of: str | None = None
 @dataclass(frozen=True)
 class _SearchRun:
     """运行侧状态：被阶段逐步改写（`replace` 返回新实例）。"""
@@ -142,7 +143,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except Exception as _e:  # 噪声门是质量增强，失败不得拖垮主流程
         import logging as _lg
         _lg.getLogger("unified_search.search").debug(f"噪声门跳过: {_e}")
-    if not clean_lists and _noise_dropped:
+    if not clean_lists and _noise_dropped and not getattr(req, "as_of", None):
         try:
             _fb = _fallback_candidates(already=set(raw_results.keys()), available=set(available_engines()), breaker=breaker, mode=mode)
             if len(_fb) > 1:
@@ -224,7 +225,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except OPT_IMPORT + SHAPE_BENIGN:
         _echo_triggered = False
     _url_extract_only = bool(engines) and set(engines) <= URL_INPUT_ENGINES
-    if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only:
+    if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only and not getattr(req, "as_of", None):
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
         if getattr(req, "engine_params", None): _dk["engine_params"] = req.engine_params
@@ -416,6 +417,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
         "excluded_count": excluded_count,
         "time_filtered": time_filtered,
         "time_filter_warning": time_filter_warning,
+        **({"as_of": req.as_of} if req.as_of else {}),
         "cache_write_skip": cache_write_skip,
         "mode": mode, "depth": depth,
         "login_hint": decision.get("login_hint"),

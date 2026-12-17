@@ -68,6 +68,7 @@ def variant_recall_wave(req: Any, engine_search: Any, ok_engines: Any = None) ->
     if _d: dom_kwargs["domain"] = _d
     if _sd: dom_kwargs["sub_domain"] = _sd
     if getattr(req, "engine_params", None): dom_kwargs["engine_params"] = req.engine_params
+    if getattr(req, "as_of", None): dom_kwargs["as_of"] = req.as_of
     extra: list[list[dict[str, Any]]] = []
     for v in variants[:_VARIANT_MAX_QUERIES]:
         for eng in engines:

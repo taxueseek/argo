@@ -10,6 +10,7 @@ from config import load_config, get_cost_tiers  # noqa: E402
 from engine_env import env_status_for, is_engine_allowed_by_env  # noqa: E402
 from engine_requires import requires_status  # noqa: E402
 from engine_admission import load_admission, is_blocked, is_admitted  # noqa: E402
+from engine_capabilities import capability_fields as _capability_fields  # noqa: E402
 from cli_io import dumps
 import engine_states
 import time as _time
@@ -104,6 +105,7 @@ def engine_detail(engine_id: str, spec: dict[str, Any] | None = None, tiers: dic
         "cost_tier": _cost_tier_of(engine_id, tiers),
         "status": status,
         "explicit_only": bool(spec.get("explicit_only")),
+        **_capability_fields(spec),
         "env_ready": env_ok,
         "required_env": env["required_env"],
         "missing_env": env["missing_env"],
@@ -129,6 +131,9 @@ def compact_engine_row(row: dict[str, Any]) -> dict[str, Any]:
     slim: dict[str, Any] = {"engine_id": row.get("engine_id"), "enabled": row.get("enabled"), "type": row.get("type"), "cost_tier": row.get("cost_tier"), "status": row.get("status"), "explicit_only": row.get("explicit_only"), "env_ready": row.get("env_ready"), "routable": row.get("routable"), "quota_exhausted": row.get("quota_exhausted"), "quarantined": row.get("quarantined", False), "dep_ready": row.get("dep_ready")}
     for key in ("missing_env", "missing_deps", "disabled_reason"):
         if row.get(key): slim[key] = row[key]
+    if row.get("input_kinds") and row.get("input_kinds") != ["text"]: slim["input_kinds"] = row["input_kinds"]
+    if row.get("supports_as_of"): slim["supports_as_of"] = True
+    if row.get("requires_as_of"): slim["requires_as_of"] = True
     if row.get("quota_exhausted") and row.get("quota_exhausted_reason"): slim["quota_exhausted_reason"] = row["quota_exhausted_reason"]
     failure = (row.get("runtime") or {}).get("failure") or {}
     if failure: slim["failure"] = {"category": failure.get("category"), "evidence": failure.get("evidence")}

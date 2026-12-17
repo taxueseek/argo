@@ -167,7 +167,7 @@ from stage_timing import (  # noqa: E402
     tick as _tick,
     tock as _tock,
 )
-def execute_search(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: SearchCache, skip_cache: bool, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None) -> dict[str, Any]:
+def execute_search(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: SearchCache, skip_cache: bool, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, as_of: str | None = None) -> dict[str, Any]:
     hooks = _SearchHooks(
         engine_search=engine_search, available_engines=available_engines,
         get_cost_factor=get_cost_factor,
@@ -183,7 +183,7 @@ def execute_search(query: str, decision: dict[str, Any], max_results: int, timeo
         straggler_grace_s=_straggler_grace(),
         serial_stagger_s=_serial_stagger(),
     )
-    prepared = prepare(query, decision, max_results, timeout, depth, cache, skip_cache, mode=mode, since=since, until=until, sort=sort, on_progress=on_progress, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, hooks=hooks)
+    prepared = prepare(query, decision, max_results, timeout, depth, cache, skip_cache, mode=mode, since=since, until=until, sort=sort, on_progress=on_progress, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, hooks=hooks)
     if prepared.cached is not None: return prepared.cached
     run = dispatch(prepared.req, prepared.run, hooks); run = postprocess(prepared.req, run, hooks); return finalize(prepared.req, run, hooks)
 from local_seek import resolve_include_local as _resolve_include_local
@@ -223,6 +223,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
                  engines_boost: list[str] | None = None,
                  since: str | None = None,
                  until: str | None = None,
+                 as_of: str | None = None,
                  sort: str = "relevance",
                  video_only: bool = False,
                  min_duration: int | None = None,
@@ -241,8 +242,17 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     error = grok_route_error(engine)
     if grok and (local_first or video_only):
         error = f"{engine} 不支持 --local-first 或 --video"
+    if not error and as_of:
+        from time_utils import normalize_as_of
+        try:
+            as_of = normalize_as_of(as_of)
+        except ValueError as e:
+            error = str(e)
+    if not error:
+        from engine_capabilities import validate_request as _validate_cap_request
+        error = _validate_cap_request(engine, as_of, local_first=local_first, video_only=video_only)
     if error:
-        return {"query": query, "engine": engine, "engines_used": [], "results": [], "count": 0, "errors": [error]}
+        return {"query": query, "engine": engine, "engines_used": [], "results": [], "count": 0, "errors": [error], "status": "error"}
     if timeout is None:
         timeout = GROK_TIMEOUT_CAP if grok else 10
     elif grok:
@@ -339,7 +349,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     _local_seek_intent_skipped = (_include_local_requested and not include_local)
     from x_keyword_route import is_x_request, search_x_keywords
     x_route = not local_first and not video_only and is_x_request(engine, query, decision)
-    if x_route or grok:
+    if x_route or grok or as_of:
         include_local = _local_seek_intent_skipped = False
     _local_seek_future = None
     if include_local: _local_seek_future = _get_local_seek_executor().submit(_run_local_seek, query, n, warn=_local_seek_explicit, echo=not quiet)
@@ -351,7 +361,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         from time_utils import sort_results_by_time
         result['results'] = sort_results_by_time(result['results'], sort); result.update(mode=mode, depth=depth)
     else:
-        result = execute_search(query=search_query, decision=decision, max_results=n, timeout=timeout, depth=depth, cache=cache, skip_cache=skip_cache, mode=mode, on_progress=on_progress, since=since, until=until, sort=sort, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params)
+        result = execute_search(query=search_query, decision=decision, max_results=n, timeout=timeout, depth=depth, cache=cache, skip_cache=skip_cache, mode=mode, on_progress=on_progress, since=since, until=until, sort=sort, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of)
     _local_wait_cached = isinstance(result, dict) and bool(result.get("cached")); _local_deadline = time.monotonic() + (_local_seek_grace_s() if _local_wait_cached else _LOCAL_SEEK_TIMEOUT_S)
     _local_seek_results: list | None = None
     if _local_seek_future is not None:
@@ -362,6 +372,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     result["query"] = original_query
     if since: result["since"] = since
     if until: result["until"] = until
+    if as_of: result["as_of"] = as_of
     if sort and sort != "relevance": result["sort"] = sort
     if rewrite_result and rewrite_result.get("rewritten"): result["rewritten_query"] = {"original": rewrite_result["original"], "rewritten": rewrite_result["rewritten"], "confidence": rewrite_result["confidence"], "reason": rewrite_result["reason"]}
     result["input_kind"] = kind; result["status"] = "completed"; result["execution_tier"] = tier

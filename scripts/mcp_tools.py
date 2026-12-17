@@ -41,6 +41,7 @@ TOOLS = [
                 "mode": {"type": "string", "enum": ["fast", "auto", "deep", "budget", "sentiment"], "description": "预算模式：fast=免费优先, auto=成本感知, deep=质量优先, budget=配额控制，默认 auto；仅 domain=social 时可写 sentiment（舆情聚合），其余 domain 不认"},
                 "since": {"type": "string", "description": "发布时间下限，如 7d / 2026-08-01"},
                 "until": {"type": "string", "description": "发布时间上限，如 7d / 2026-08-01"},
+                "as_of": {"type": "string", "description": "时间点检索（Time Portal）：以该过去时刻的世界状态检索，如 2026-03-01T00:00:00Z；仅当显式指定支持 as_of 的引擎（epochal_time_portal）时可用"},
                 "sort": {"type": "string", "enum": ["relevance", "oldest", "newest"], "description": "排序：relevance=相关度, oldest=最早在前, newest=最新在前，默认 relevance"},
                 "include_domains": {"type": "array", "items": {"type": "string"}, "description": "仅保留这些域名（含子域），如 [\"github.com\"]"},
                 "exclude_domains": {"type": "array", "items": {"type": "string"}, "description": "排除这些域名（含子域），如 [\"pinterest.com\"]"},

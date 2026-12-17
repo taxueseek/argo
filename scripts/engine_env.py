@@ -114,6 +114,8 @@ KNOWN_ENV_ALIASES: dict[str, list[str]] = {
     "brave": ["ARGO_BRAVE_API_KEY", "BRAVE_API_KEY"],
     "byted": ["ARGO_BYTED_API_KEY", "ARGO_WEB_SEARCH_API_KEY", "WEB_SEARCH_API_KEY"],
     "byted_global": ["ARGO_BYTED_API_KEY", "ARGO_WEB_SEARCH_API_KEY", "WEB_SEARCH_API_KEY"],
+    "byted_global_image": ["ARGO_BYTED_API_KEY", "ARGO_WEB_SEARCH_API_KEY", "WEB_SEARCH_API_KEY"],
+    "byted_global_visual": ["ARGO_BYTED_API_KEY", "ARGO_WEB_SEARCH_API_KEY", "WEB_SEARCH_API_KEY"],
     "exa": ["ARGO_EXA_API_KEY", "EXA_API_KEY"],
     "octen": ["ARGO_OCTEN_API_KEY", "OCTEN_API_KEY"],
     "felo": ["ARGO_FELO_API_KEY", "FELO_API_KEY"],

@@ -44,7 +44,7 @@ def _emit_cache_hit(query: str, payload: dict[str, Any]) -> None:
     record: dict[str, Any] = {"query": q, "elapsed_ms": payload.get("elapsed_ms"), "count": payload.get("count"), "engines_used": list(used)[:8] if isinstance(used, list) else [], "domain": payload.get("domain"), "mode": payload.get("mode"), "depth": payload.get("depth"), "cache_level": payload.get("cache_level"), "cached": True}
     if payload.get("semantic_hit"): record["semantic_hit"] = True
     _emit_usage("cache_hit", record)
-def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: Any, skip_cache: bool, *, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, hooks: _SearchHooks) -> _Prepared:
+def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: Any, skip_cache: bool, *, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, as_of: str | None = None, hooks: _SearchHooks) -> _Prepared:
     """请求侧整理 + 缓存查询；命中时 `cached` 非空（调用方直接返回它）。"""
     domain = decision.get("domain") or "general"; engine_label = decision.get("engine", "auto"); engines_combo = decision.get("engines_combo", decision.get("engines", [engine_label]))
     engines = [e for e in engines_combo if e] or ["anysearch"]; parallel = decision.get("parallel", False) and len(engines) > 1
@@ -63,6 +63,7 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
     time_aware = (bool(since_iso or until_iso) and any(_is_time_capable(e) for e in engines))
     if since_iso and time_aware: cache_engine_key += f"|since={since_iso}"
     if until_iso and time_aware: cache_engine_key += f"|until={until_iso}"
+    if as_of: cache_engine_key += f"|as_of={as_of}"
     if (decision or {}).get("video_only"): cache_engine_key += "|video=1"
     _min_d = (decision or {}).get("min_duration"); _max_d = (decision or {}).get("max_duration")
     if _min_d is not None or _max_d is not None: cache_engine_key += f"|dur={_min_d or 0}-{_max_d or 0}"
@@ -93,6 +94,7 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
                 "errors": [],
                 "time_filtered": 0,
             }
+            if as_of: _hit["as_of"] = as_of
             if hit.get("_semantic_hit"): _hit["semantic_hit"] = True; _hit["semantic_query"] = hit.get("_semantic_query"); _hit["semantic_similarity"] = hit.get("_semantic_similarity")
             if hit.get("funnel") is not None: _hit["funnel"] = hit["funnel"]
             if timing is not None: _hit["timing"] = timing.summary()
@@ -139,7 +141,7 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
         engine_label=engine_label, cache_engine_key=cache_engine_key,
         emit_usage_log=_emit_usage, breaker=breaker,
         engine_domain=engine_domain, engine_sub_domain=engine_sub_domain,
-        engine_params=engine_params,
+        engine_params=engine_params, as_of=as_of,
     ), run=_SearchRun(raw_results={}, engine_outcomes=[], merged=[]))
 def dispatch(req: _SearchRequest, run: _SearchRun, hooks: _SearchHooks) -> _SearchRun:
     """引擎编排：打网络、记账、返回填好 dispatch 字段的运行状态。"""
@@ -174,6 +176,7 @@ def dispatch(req: _SearchRequest, run: _SearchRun, hooks: _SearchHooks) -> _Sear
         engine_domain=req.engine_domain,
         engine_sub_domain=req.engine_sub_domain,
         engine_params=req.engine_params,
+        as_of=req.as_of,
     )
     raw_results = _dispatch.raw_results; engine_outcomes = _dispatch.engine_outcomes; engine_latency = _dispatch.engine_latency; wasted_ms = _dispatch.wasted_ms; useful_ms = _dispatch.useful_ms
     dispatch_tail = {"first_sufficient_ms": _dispatch.first_sufficient_ms, "tail_wait_ms": _dispatch.tail_wait_ms, "abandoned_engine_ms": _dispatch.abandoned_engine_ms}

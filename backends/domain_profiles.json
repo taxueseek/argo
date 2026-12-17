@@ -3125,5 +3125,23 @@
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}
+  },
+  "byted_global_image": {
+    "label": "豆包搜索 Global（文搜图）",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "byted_global_visual": {
+    "label": "豆包搜索 Global（图搜图）",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "epochal_time_portal": {
+    "label": "Epochal Time Portal",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
   }
 }

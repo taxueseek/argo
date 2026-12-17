@@ -2,14 +2,14 @@
 
 ## English
 
-- Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, code search, capability ledger, 318-source catalog, and DSH plugin/native-tool hardening.
+- Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, code search, capability ledger, 321-source catalog, and DSH plugin/native-tool hardening.
 
 - **What's New**:
   - **Bundled `argo-rank` v2 ranking engine**: `argo-rank` v2 is now the default ranking path (`ARGO_RANK_V2=1`) with intent-based profiles, caliber-weighted fusion, five-dimension reranking, syndication-independence detection, and syndication folding to reduce duplicate results and token usage. It ships with the repository, Skill directory, npm package, and Python wheel/sdist, so users never need a separate `pip install argo-rank`; the default works without extra configuration.
   - **Code search and engine parameters**: Added `argo code qa|doc|snippet` and MCP `argo_code` for issue troubleshooting, documentation lookup, and real source snippets, with repo/language/path/regex filters, optional full-content second-hop reads, and `--engine-param` passthrough. Added 17 offline regression tests.
-  - **Capability ledger and engine catalog**: Added `argo capabilities` with five-state visibility and reached/reason diagnostics, wired dormant sources and deterministic pattern seeds, restored `nbs_stats`, and enabled `local_bing_news` RSS. The catalog now contains 318 sources and the local-search sub-skill declares 28 enabled engines. Five dead entries (`ecosia`, `qwant`, `local_goodreads`, `jikan`, `soilgrids`) were removed.
+  - **Capability ledger and engine catalog**: Added `argo capabilities` with five-state visibility and reached/reason diagnostics, wired dormant sources and deterministic pattern seeds, restored `nbs_stats`, and enabled `local_bing_news` RSS. The catalog now contains 321 sources and the local-search sub-skill declares 28 enabled engines. Five dead entries (`ecosia`, `qwant`, `local_goodreads`, `jikan`, `soilgrids`) were removed.
   - **DSH plugin and native tools**: Adapted to DSH `0.3.0-rc.3`; verified workbench first-frame/evidence caching and UI switch behavior; added evidence to the daemon and fixed workbench evidence mapping. Native tools now default to six canonical capabilities (`argo_search`, `argo_fetch`, `argo_code`, `argo_evidence`, `argo_clarify`, `argo_crawl`); the remaining 13 of the 19 native tools stay available as opt-in settings, and `argo_research` remains MCP/`wide_research` only.
-  - **External feedback integration**: Added Grok membership OAuth reuse (`argo grok login|status|logout`), Epochal Live Search (`epochal`, explicit-only), and Doubao Global search (`byted_global`, web mode). Epochal keyless is registered but disabled because the service currently returns 403 outside the United States.
+  - **External feedback integration**: Added Grok membership OAuth reuse (`argo grok login|status|logout`), Epochal Live Search (`epochal`, explicit-only), Epochal Time Portal (`epochal_time_portal` with `--as-of`, explicit-only and isolated cache), and Doubao Global web/image/visual modes (`byted_global`, `byted_global_image`, `byted_global_visual`). Unsupported `--as-of` combinations fail loudly; engine input kinds, time-point support, and disabled reasons are generated into `docs/ENGINE_CAPABILITIES.md`. Epochal keyless is registered but disabled because the service currently returns 403 outside the United States.
   - **Release and upgrade consistency**: Wheel/sdist and npm now bundle `argo-rank` with MPL-2.0 `LICENSE`/`NOTICE` and exclude local `egg-info`; release version checks cover sub-skill headers, reference titles, and `uv.lock`; installation docs consistently explain Skill versus CLI versus DSH plugin prerequisites.
 - **Key Improvements**:
   - **Search and daemon performance**: Evidence evaluation fan-out runs concurrently (about 360 ms to 129 ms, -64.1%); daemon concurrent slots cut a four-call wall-clock from 411 ms to 110.7 ms (3.71x); incremental MMR caching and shared fusion paths reduce duplicate work. Full regression suite: 6,406 passed, 48 skipped, 165 subtests passed.
@@ -30,9 +30,9 @@
 
 - **内置 `argo-rank` v2 算法库**：默认启用新排序链路（`ARGO_RANK_V2=1`），支持意图画像、口径加权融合、五维重排、通稿独立性识别与通稿折叠，减少重复结果与 Token 消耗。`argo-rank` 随仓库、Skill 目录、npm 包与 Python wheel/sdist 分发，用户不需要单独执行 `pip install argo-rank`，默认无需额外配置。
 - **代码搜索与引擎参数透传**：新增 `argo code qa|doc|snippet` 与 MCP `argo_code`，覆盖问题排障、文档查询与真实源码片段，支持仓库、语言、路径、正则过滤，可选全文二跳读取，以及 `--engine-param` 参数透传；新增 17 项离线回归测试。
-- **能力台账与引擎目录**：新增 `argo capabilities` 五态视图，输出可达原因与环境诊断；接入休眠源与确定性模式种子，恢复 `nbs_stats`，启用 `local_bing_news` RSS。引擎目录调整为 318 个源，本地搜索子技能声明 28 个已启用引擎；清理 5 个失效条目（`ecosia`、`qwant`、`local_goodreads`、`jikan`、`soilgrids`）。
+- **能力台账与引擎目录**：新增 `argo capabilities` 五态视图，输出可达原因与环境诊断；接入休眠源与确定性模式种子，恢复 `nbs_stats`，启用 `local_bing_news` RSS。引擎目录调整为 321 个源，本地搜索子技能声明 28 个已启用引擎；清理 5 个失效条目（`ecosia`、`qwant`、`local_goodreads`、`jikan`、`soilgrids`）。
 - **DSH 插件与原生工具**：适配 DSH `0.3.0-rc.3`；补齐工作台首帧与证据缓存、划词浮层和侧栏界面开关、Daemon 证据接入与工作台证据映射。原生工具默认收敛为 6 个规范能力（`argo_search`、`argo_fetch`、`argo_code`、`argo_evidence`、`argo_clarify`、`argo_crawl`），其余 13 个原生工具仍可在设置页按需开启；`argo_research` 继续只通过 MCP 与 `wide_research` 使用。
-- **外部反馈合入**：新增 Grok 会员 OAuth 登录态复用（`argo grok login|status|logout`）、Epochal Live Search（`epochal`，显式专用）与豆包搜索 Global（`byted_global`，文搜文）；Epochal 免 key 通道已登记但默认停用（美国以外实测 403）。
+- **外部反馈合入**：新增 Grok 会员 OAuth 登录态复用（`argo grok login|status|logout`）、Epochal Live Search（`epochal`，显式专用）、Epochal Time Portal（`epochal_time_portal` + `--as-of`，显式专用且缓存隔离）与豆包搜索 Global 三档（`byted_global` 文搜文、`byted_global_image` 文搜图、`byted_global_visual` 图搜图）；不支持 `--as-of` 的引擎或 `auto` 直接报错，输入类型、时间点能力与停用原因由声明生成到 `docs/ENGINE_CAPABILITIES.md`；Epochal 免 key 通道已登记但默认停用（美国以外实测 403）。
 - **发布与升级一致性**：wheel、sdist 与 npm 包随包携带 `argo-rank` 及 MPL-2.0 `LICENSE`、`NOTICE`，并排除本地 `egg-info`；发版版本校验覆盖子技能、引用文档与 `uv.lock`；安装文档统一说明 Skill、CLI 与 DSH 插件的前置条件。
 
 ### 验证

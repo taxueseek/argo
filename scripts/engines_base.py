@@ -197,6 +197,12 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, depth: str = "fast", **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout
+        from engine_capabilities import supports_as_of, requires_as_of
+        _as_of = kwargs.get("as_of") or ""
+        if requires_as_of(spec) and not _as_of:
+            return make_error_outcome(eng, "缺少 as_of：该引擎需要 --as-of（RFC 3339 / ISO 8601 过去时间点）", source=eng)
+        if _as_of and not supports_as_of(spec):
+            return make_error_outcome(eng, f"引擎 {eng} 未声明 supports_as_of，不接受 --as-of", source=eng)
         import urllib.parse as up
         if is_get:
             resolved_url = _resolve(url_template, query, n, allowed_env=_allowed, **kwargs)

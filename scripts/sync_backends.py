@@ -419,6 +419,13 @@ def collect_issues(engines: dict[str, dict[str, Any]],
         issues.extend(capability_ledger.check_dormant_ledger())
     except Exception as exc:
         issues.append(f"dormant_ledger 对账异常: {exc}")
+    try:
+        import gen_capability_matrix
+        cap_path = gen_capability_matrix.DOC_PATH
+        if not cap_path.exists() or cap_path.read_text(encoding="utf-8") != gen_capability_matrix.render():
+            issues.append("docs/ENGINE_CAPABILITIES.md 与引擎能力声明不一致")
+    except Exception as exc:
+        issues.append(f"能力支持矩阵校验异常: {exc}")
     return issues
 
 def write_quota(quota: dict[str, Any]) -> None:
@@ -500,6 +507,12 @@ def main() -> int:
         print("  ENGINE_CATALOG.md / counts.json 已同步")
     except Exception as exc:
         print(f"  ⚠️  gen_engine_catalog 同步跳过: {exc}", file=sys.stderr)
+    try:
+        import gen_capability_matrix
+        atomic_write_text(gen_capability_matrix.DOC_PATH, gen_capability_matrix.render(), mode=0o644)
+        print("  ENGINE_CAPABILITIES.md 已同步")
+    except Exception as exc:
+        print(f"  ⚠️  gen_capability_matrix 同步跳过: {exc}", file=sys.stderr)
     if issues:
         print(f"  已修复 {len(issues)} 处此前与真源不一致的项：", file=sys.stderr)
         for issue in issues:

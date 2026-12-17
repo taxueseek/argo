@@ -7,7 +7,7 @@ from typing import Any
 from engines_base import _http_get_raw, http_open, rank_score, safe_search
 from engine_env import get_env
 _IMAGE_URL_RE = re.compile(r"(?i)^https?://[^\s]+$")
-_LOCAL_REF_RE = re.compile(r"(?i)^(file:|[a-z]:[\\/]|\\\\)")
+_LOCAL_REF_RE = re.compile(r"(?i)^(file:|[a-z]:[\\/]|\\\\|/|~[\\/])")
 _MAX_LOCAL_BYTES = 20 * 1024 * 1024
 _IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif"), (b"RIFF", "image/webp"), (b"BM", "image/bmp"))
 def _clamp_for_budget(timeout: float, engine: str = "reverse_image") -> float:
@@ -27,6 +27,8 @@ def _local_image_path(query: str) -> str | None:
             return None
         if re.match(r"^/[A-Za-z]:", path): path = path[1:]
         return path
+    if q.startswith("~"):
+        q = os.path.expanduser(q)
     return q
 def _local_roots() -> list[str]: raw = os.environ.get("ARGO_IMAGE_LOCAL_ROOTS", ""); return [os.path.realpath(p) for p in raw.split(os.pathsep) if p.strip()]
 def _sniff_mime(data: bytes) -> str:

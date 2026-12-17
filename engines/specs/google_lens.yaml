@@ -30,6 +30,7 @@ engine_id: google_lens
 type: google_lens
 enabled: true
 explicit_only: true
+input_kinds: [image_url, image_local]
 cost_tier: paid
 cost_per_call: 0.11
 cost_unit: cny

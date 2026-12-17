@@ -111,6 +111,19 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             error = grok_route_error(engine, domain)
             if error:
                 return _err_is(error)
+            _as_of = None
+            if arguments.get("as_of") is not None:
+                if domain != "web":
+                    return _err_is("--as-of 仅用于 domain=web，且需显式指定支持时间点检索的引擎")
+                from time_utils import normalize_as_of
+                from engine_capabilities import validate_request as _validate_cap
+                try:
+                    _as_of = normalize_as_of(arguments.get("as_of"))
+                except ValueError as e:
+                    return _err_is(str(e))
+                _cap_err = _validate_cap(engine, _as_of)
+                if _cap_err:
+                    return _err_is(_cap_err)
             if domain == "social":
                 platforms_str = arguments.get("platforms", "hackernews,zhihu,bilibili"); platforms = [p.strip() for p in platforms_str.split(",") if p.strip()]; query = arguments["query"]
                 n = _clamp_int(arguments.get("max_results", arguments.get("num", 5)), 5, 1, 20)
@@ -148,6 +161,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 mode=arguments.get("mode", "auto"),
                 since=arguments.get("since"),
                 until=arguments.get("until"),
+                as_of=_as_of,
                 sort=arguments.get("sort", "relevance"),
                 include_local=bool(arguments.get("include_local", True)),
                 include_domains=arguments.get("include_domains") or None,

@@ -28,8 +28,10 @@ tests/test_boundary_contracts.py
 tests/test_breaker_and_attribution_arch.py
 tests/test_breaker_half_open_empty_closes.py
 tests/test_breaker_reenable_reach.py
+tests/test_byted_global_builders.py
 tests/test_caliber_registry_sync.py
 tests/test_capability_ledger.py
+tests/test_capability_matrix.py
 tests/test_check_commit_report.py
 tests/test_child_env_gate.py
 tests/test_ci_drift_gate.py
@@ -58,6 +60,7 @@ tests/test_env_alias_consistency.py
 tests/test_env_binding_gate.py
 tests/test_env_declaration_consistency.py
 tests/test_envsync_anysearch_0907.py
+tests/test_epochal_time_portal.py
 tests/test_explicit_only_gate.py
 tests/test_extract_schema.py
 tests/test_feed_engine.py

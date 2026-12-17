@@ -1,0 +1,47 @@
+engine_id: epochal_time_portal
+# Epochal Time Portal Search：以 Accept-Datetime 指定的过去时刻检索当时可见的网页。
+# 文档：https://docs.epochal.com/docs/time-portal/search.md
+# 计费：$10/1k 次（与 Live Search 分开计价），故独立引擎、explicit_only。
+# 必须显式带 --as-of（归一为 RFC 3339 UTC，写入 Accept-Datetime 请求头）。
+type: http
+enabled: true
+explicit_only: true
+supports_as_of: true
+requires_as_of: true
+input_kinds: [text]
+family: web_general
+label: Epochal Time Portal
+cost_tier: api
+qps: 2
+period: second
+cost_per_call: 0.01
+cost_unit: usd
+coverage:
+- general
+- english
+- news
+- academic
+- finance
+- legal
+desc: Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY）
+timeout: 15
+canary_query: OpenAI
+canary_as_of: "2026-03-01T00:00:00Z"
+method: POST
+url: https://api.epochal.com/v1/time-portal/search
+required_env:
+- EPOCHAL_API_KEY
+headers:
+  x-api-key: '{EPOCHAL_API_KEY}'
+  Accept-Datetime: '{as_of}'
+  Content-Type: application/json
+body:
+  query: '{query}'
+  num_results: '{n}'
+output_map:
+  items: results
+  item_title: title
+  item_url: url
+  item_summary: snippet
+  item_published_at: published_at
+  item_source: domain

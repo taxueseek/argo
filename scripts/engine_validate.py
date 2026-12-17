@@ -75,7 +75,8 @@ def run_health(engine_id: str, *, query: str | None = None, n: int = 3, timeout:
     if not query: query = (spec.get("canary_query") or ENGINE_CANARY_QUERIES.get(engine_id) or "Python")
     t0 = time.time()
     try:
-        results = engine_search(query, engine_id, n=n, timeout=timeout)
+        _as_of = spec.get("canary_as_of")
+        results = engine_search(query, engine_id, n=n, timeout=timeout, **({"as_of": _as_of} if _as_of else {}))
     except Exception as e:
         return {"ok": False, "status": engine_states.VALIDATION_STATUS_ERROR, "engine": engine_id, "error": f"{type(e).__name__}: {e}", "latency_ms": round((time.time() - t0) * 1000, 1)}
     latency = round((time.time() - t0) * 1000, 1)

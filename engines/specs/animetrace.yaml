@@ -21,6 +21,7 @@ engine_id: animetrace
 type: animetrace
 enabled: true
 explicit_only: true
+input_kinds: [image_url, image_local]
 cost_tier: free
 timeout: 20
 # model 留空 = 用服务端默认模型（上游模型清单会变，别在声明里钉死名字）

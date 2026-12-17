@@ -1,0 +1,24 @@
+engine_id: byted_global_visual
+# 豆包搜索 Global · 图搜图（SearchType=visual）。
+# 文档：https://docs.volcengine.com/docs/zh/networked-search/doubao-search-global-edition.md
+# 输入契约与既有反搜图引擎一致：query 为公网图片 URL 或本地图片路径；
+# 本地图读取后转纯 Base64（不带 data URL 前缀），走 ImageQuery.ImageBase64。
+type: byted_global_visual
+enabled: true
+explicit_only: true
+input_kinds: [image_url, image_local]
+family: misc_vertical
+label: 豆包搜索 Global（图搜图）
+cost_tier: low
+qps: 5
+period: second
+cost_per_call: 0.0
+cost_unit: free
+coverage:
+- image
+- reverse_image
+desc: 豆包搜索 Global 图搜图（SearchType=visual；query 为图片 URL 或本地图片路径，返回相似商品/图片页与结果图）
+timeout: 10
+canary_query: "https://www.google.com/images/branding/googlelogo/1x/googlelogo_color_272x92dp.png"
+required_env:
+- [ARGO_BYTED_API_KEY, ARGO_WEB_SEARCH_API_KEY, WEB_SEARCH_API_KEY]

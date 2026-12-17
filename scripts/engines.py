@@ -137,6 +137,8 @@ _BUILDER_SPECS: dict[str, tuple[str, str]] = {
     'twitter_cli': ('engines_twitter_cli', '_build_twitter_cli_engine'),
     'grok_web': ('engines_builders_grok', 'build_grok_engine'),
     'grok_x': ('engines_builders_grok', 'build_grok_engine'),
+    'byted_global_image': ('engines_builders_byted_global', '_build_byted_global_image_engine'),
+    'byted_global_visual': ('engines_builders_byted_global', '_build_byted_global_visual_engine'),
     'deps_dev': ('engines_builders_tech', '_build_deps_dev_engine'),
     'biorxiv': ('engines_builders_science', '_build_biorxiv_engine'),
     'un_comtrade': ('engines_builders_finance', '_build_un_comtrade_engine'),

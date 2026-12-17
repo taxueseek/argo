@@ -1,5 +1,8 @@
 # Argo 路由速查与选源经验
 
+> **跨层能力矩阵（`--as-of`、图片输入、`input_kinds`、停用原因）在 `docs/ENGINE_CAPABILITIES.md`**（由
+> `scripts/gen_capability_matrix.py` 从声明生成，有检查防漂移）。
+>
 > **全量引擎清单、费用、密钥、状态、域组合在 `docs/ENGINE_CATALOG.md`**（由
 > `scripts/gen_engine_catalog.py` 从声明生成，有检查防漂移）——本页不重复清单，
 > 只放「清单生成不出来」的东西：语义分工与选源判断。

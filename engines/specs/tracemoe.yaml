@@ -20,6 +20,7 @@ engine_id: tracemoe
 type: tracemoe
 enabled: true
 explicit_only: true
+input_kinds: [image_url]
 cost_tier: free
 timeout: 20
 min_similarity: 0.7

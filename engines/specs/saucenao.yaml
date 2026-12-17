@@ -22,6 +22,7 @@ engine_id: saucenao
 type: saucenao
 enabled: true
 explicit_only: true
+input_kinds: [image_url, image_local]
 cost_tier: free
 timeout: 20
 num_results: 5

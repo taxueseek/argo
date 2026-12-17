@@ -1,0 +1,25 @@
+engine_id: byted_global_image
+# 豆包搜索 Global · 文搜图（SearchType=image）。
+# 文档：https://docs.volcengine.com/docs/zh/networked-search/doubao-search-global-edition.md
+# 结果图混排在 Snippet 数组中（Type=image），声明式 output_map 无法按类型过滤，
+# 故走专用 builder（scripts/engines_builders_byted_global.py）。
+type: byted_global_image
+enabled: true
+explicit_only: true
+input_kinds: [text]
+family: misc_vertical
+label: 豆包搜索 Global（文搜图）
+cost_tier: low
+qps: 5
+period: second
+cost_per_call: 0.0
+cost_unit: free
+coverage:
+- image
+- chinese
+desc: 豆包搜索 Global 文搜图（SearchType=image，按 Type=image 过滤 Snippet 图片项，最多返回 n 张）
+timeout: 10
+max_image_count_per_doc: 3
+canary_query: 山东大学
+required_env:
+- [ARGO_BYTED_API_KEY, ARGO_WEB_SEARCH_API_KEY, WEB_SEARCH_API_KEY]

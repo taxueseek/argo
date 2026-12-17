@@ -279,6 +279,30 @@ engines:
   recommended: true
   explicit_only: true
   desc: 豆包搜索 Global 版（global_search，SearchType=web，支持 site/filetype/recency 语法）
+- name: byted_global_image
+  tier: T1
+  type: byted_global_image
+  coverage:
+  - image
+  - chinese
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: 豆包搜索 Global 文搜图（SearchType=image，按 Type=image 过滤 Snippet 图片项，最多返回 n 张）
+- name: byted_global_visual
+  tier: T1
+  type: byted_global_visual
+  coverage:
+  - image
+  - reverse_image
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: 豆包搜索 Global 图搜图（SearchType=visual；query 为图片 URL 或本地图片路径，返回相似商品/图片页与结果图）
 - name: carbon_intensity
   tier: T1
   type: http
@@ -947,6 +971,22 @@ engines:
   recommended: false
   explicit_only: false
   desc: Epochal Live Search 免 key 通道（按 IP 限流，最多 10 条）
+- name: epochal_time_portal
+  tier: T1
+  type: http
+  coverage:
+  - general
+  - english
+  - news
+  - academic
+  - finance
+  - legal
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY）
 - name: eu_opendata
   tier: T1
   type: http

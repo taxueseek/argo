@@ -92,7 +92,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                  serial_stagger_s: float = 0.8,
                  engine_domain: str | None = None,
                  engine_sub_domain: str | None = None,
-                 engine_params: dict[str, Any] | None = None) -> DispatchResult:
+                 engine_params: dict[str, Any] | None = None,
+                 as_of: str | None = None) -> DispatchResult:
     """把 engines 跑完并收账：并发/串行调度 → 结局分类 → 熔断与配额记账。"""
     raw_results: dict[str, list[dict[str, Any]]] = {}
     engine_outcomes: list[dict[str, Any]] = []
@@ -129,6 +130,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if engine_domain: out["domain"] = engine_domain
         if engine_sub_domain: out["sub_domain"] = engine_sub_domain
         if engine_params: out["engine_params"] = engine_params
+        if as_of: out["as_of"] = as_of
         for key in ("min_duration", "max_duration"):
             value = (decision or {}).get(key)
             if value is not None: out[key] = value
@@ -174,7 +176,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             neg = breaker.get_negative(query, eng)
             if neg: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_NO_RESULTS_CACHED); outcome["detail"] = neg.get("status", _s.OUTCOME_NO_RESULTS); return eng, [], outcome, lat
         if not skip_cache:
-            eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=eng_since, until=eng_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params)
+            eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=eng_since, until=eng_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of)
             if eng_hit is not None:
                 lat = int((_now() - t_eng) * 1000)
                 for r in eng_hit:
@@ -220,7 +222,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             elif st != _s.OUTCOME_SKIPPED_QUOTA:
                 breaker.record_failure(eng, kind=_BREAKER_FAIL_KIND.get(st, _s.BREAKER_KIND_ERROR), attribution=_attr, query=retrieval_query)
                 if not is_state_failure_outcome(outcome): breaker.set_negative(query, eng, status=st)
-        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=eng_since, until=eng_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params), context=f"dispatch.cache_set_engine({eng})")
+        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=eng_since, until=eng_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of), context=f"dispatch.cache_set_engine({eng})")
         return eng, goods, outcome, lat
     def _ingest(eng: str, res: list, outcome: dict, lat: int) -> None:
         raw_results[eng] = res; engine_outcomes.append(outcome); engine_latency[eng] = lat; engine_done_ms[eng] = (_now() - _budget_base) * 1000.0

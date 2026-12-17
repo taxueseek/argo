@@ -2,6 +2,7 @@
 """time_utils.py — 时间窗归一化与 published_at 解析的纯函数工具箱。"""
 from __future__ import annotations
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 _DATE_RE = re.compile(
@@ -163,6 +164,44 @@ def weather_chronological(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def _key(row: dict[str, Any]) -> tuple[str, int]:
         published = str(row.get("published_at") or ""); current_first = 0 if "当前" in str(row.get("title") or "") else 1; return published, current_first
     return sorted(rows, key=_key)
+
+def normalize_as_of(value: Any, *, now: float | None = None) -> str | None:
+    """解析时间点检索的 as_of，归一为 RFC 3339 UTC 字符串。
+
+    接受 epoch 秒、日期、ISO 8601 / RFC 3339、HTTP-date；无时区按 UTC。
+    无效、早于 1970 或晚于当前时间一律抛出 ValueError（Time Portal 上游口径）。
+    """
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    dt: datetime | None = None
+    if text.isdigit():
+        try:
+            dt = datetime.fromtimestamp(float(text), tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            dt = None
+    else:
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                from email.utils import parsedate_to_datetime
+                dt = parsedate_to_datetime(text)
+            except (TypeError, ValueError, IndexError):
+                dt = None
+        if dt is not None and dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    if dt is None:
+        raise ValueError(f"--as-of 无法解析：{value!r}（支持 2026-03-01、2026-03-01T00:00:00Z、epoch 秒或 HTTP-date）")
+    ts = dt.timestamp()
+    current = time.time() if now is None else float(now)
+    if ts < 0:
+        raise ValueError("--as-of 不能早于 1970-01-01T00:00:00Z")
+    if ts > current:
+        raise ValueError(f"--as-of 必须是过去的时间点（收到 {dt.astimezone(timezone.utc).isoformat(timespec='seconds')}）")
+    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 def normalize_epoch(value: Any, *, precise: bool = False) -> str:
     """epoch 秒/毫秒 → `YYYY-MM-DD`，非 epoch 原样返回。"""

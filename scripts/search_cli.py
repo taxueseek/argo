@@ -41,6 +41,12 @@ def _auto_verify_k(results: Any, requested: int | None, mode: str) -> int | None
 def _window_arg(value: str) -> str:
     if not is_valid_time_window(value): raise argparse.ArgumentTypeError(f"无法解析的时间窗 {value!r}：{WINDOW_FORMATS_HINT}")
     return value
+def _as_of_arg(value: str) -> str:
+    from time_utils import normalize_as_of
+    try:
+        return normalize_as_of(value) or ""
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
 def _max_results_arg(value: str) -> int:
     try:
         n = int(value)
@@ -89,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--all", action="store_true", dest="list_all", help="与 --list-engines --detail 联用：输出全部引擎的" "逐条清单（默认只给分组摘要 + 非可路由项的成因）")
     parser.add_argument("--mode", default="auto", choices=["fast", "auto", "deep", "budget"], help="预算模式: fast=免费优先, auto=成本感知, deep=质量优先, budget=配额控制")
     parser.add_argument("--since", default=None, type=_window_arg, help="发布时间下限（7d / 2026-08-01），下推到支持时间窗的引擎"); parser.add_argument("--until", default=None, type=_window_arg, help="发布时间上限（7d / 2026-08-01），下推到支持时间窗的引擎")
+    parser.add_argument("--as-of", default=None, type=_as_of_arg, help="时间点检索（Time Portal）：以该过去时刻的世界状态检索；仅支持声明 supports_as_of 的引擎（如 --engine epochal_time_portal）")
     parser.add_argument("--sort", default="relevance", choices=["relevance", "oldest", "newest"], help="时间排序：relevance=相关度（默认）, oldest=最早在前（溯源）, newest=最新在前")
     parser.add_argument("--video", action="store_true", help="只搜视频源（B 站 + anysearch），并只保留视频结果；" "不带此开关时视频源只按显式意图路由进入 combo")
     parser.add_argument("--min-duration", type=_non_negative_int, default=None, metavar="SEC", help="视频最短时长（秒）；B 站下推 duration 档位，" "其他源按已返回的时长字段后过滤，时长未知的保留")
@@ -234,6 +241,10 @@ def _main():
         from intent_router import resolve_intent
         intent_res = resolve_intent(args.intent, engine=resolved_engine, domain=engine_domain, depth=depth, mode=args.mode); resolved_engine = intent_res["engine"]
         engine_domain = intent_res["domain"]; depth = intent_res["depth"]; intent_boost = intent_res.get("engines_boost")
+    from engine_capabilities import validate_request as _validate_capability_request
+    _cap_err = _validate_capability_request(resolved_engine, args.as_of, local_first=args.local_first, video_only=args.video)
+    if _cap_err:
+        parser.error(_cap_err)
     results = super_search(
         query=args.query,
         engine=resolved_engine,
@@ -251,6 +262,7 @@ def _main():
         engines_boost=intent_boost,
         since=args.since,
         until=args.until,
+        as_of=args.as_of,
         sort=args.sort,
         video_only=args.video,
         min_duration=args.min_duration,

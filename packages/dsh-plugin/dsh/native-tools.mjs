@@ -70,6 +70,10 @@ export const NATIVE_TOOLS = {
           "type": "string",
           "description": "发布时间上限，如 7d / 2026-08-01"
         },
+        "as_of": {
+          "type": "string",
+          "description": "时间点检索（Time Portal）：以该过去时刻的世界状态检索，如 2026-03-01T00:00:00Z；仅当显式指定支持 as_of 的引擎（epochal_time_portal）时可用"
+        },
         "sort": {
           "type": "string",
           "enum": [
@@ -117,6 +121,7 @@ export const NATIVE_TOOLS = {
       "mode",
       "since",
       "until",
+      "as_of",
       "sort",
       "include_domains",
       "exclude_domains",

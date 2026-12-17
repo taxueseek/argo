@@ -103,7 +103,7 @@ def _slim_verify_with(v: Any) -> dict[str, Any] | None:
     if n: out["result_count"] = n
     return out or None
 def _strip_for_agent(payload: dict[str, Any]) -> dict[str, Any]:
-    keep_top = ("query", "engine", "engines", "engines_used", "domain", "count", "mode", "depth", "status", "outcome", "truncated", "fetch_required", "evidence_loop", "errors", "login_hint", "funnel", "limitations", "recovery", "time_filter_warning", "warnings", "timing", "meta", "failures", "content_trust", "local_results", "web_results", "local_seek_skipped", "local_seek_skip_reason", "facets", "verify", "evidence_reorder", "numverify", "numeric_reorder", "verify_with", "intent_resolution", "next_actions")
+    keep_top = ("query", "engine", "engines", "engines_used", "domain", "count", "mode", "depth", "status", "outcome", "truncated", "fetch_required", "evidence_loop", "errors", "login_hint", "funnel", "limitations", "recovery", "time_filter_warning", "warnings", "timing", "meta", "failures", "content_trust", "local_results", "web_results", "local_seek_skipped", "local_seek_skip_reason", "facets", "verify", "evidence_reorder", "numverify", "numeric_reorder", "verify_with", "intent_resolution", "next_actions", "as_of", "since", "until", "sort")
     out: dict[str, Any] = {k: payload[k] for k in keep_top if payload.get(k) is not None}
     for _key, _slim in (("verify", _slim_verify), ("evidence_reorder", _slim_reorder), ("numverify", _slim_numverify), ("verify_with", _slim_verify_with)):
         if payload.get(_key) is not None:

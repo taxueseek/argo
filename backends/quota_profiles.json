@@ -220,6 +220,26 @@
     "cost_tier": "low",
     "priority": 3
   },
+  "byted_global_image": {
+    "label": "豆包搜索 Global（文搜图）",
+    "qps": 5,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "low",
+    "priority": 50
+  },
+  "byted_global_visual": {
+    "label": "豆包搜索 Global（图搜图）",
+    "qps": 5,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "low",
+    "priority": 50
+  },
   "carbon_intensity": {
     "label": "carbon_intensity",
     "qps": 2,
@@ -739,6 +759,16 @@
     "cost_unit": "free",
     "cost_tier": "free",
     "priority": 56
+  },
+  "epochal_time_portal": {
+    "label": "Epochal Time Portal",
+    "qps": 2,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.01,
+    "cost_unit": "usd",
+    "cost_tier": "api",
+    "priority": 50
   },
   "eu_opendata": {
     "label": "EU Open Data Portal",

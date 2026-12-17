@@ -181,6 +181,7 @@ python3 scripts/search.py "查询词" \
   [--no-cache] [--explain] [--json]\
   [--timeout S]\
   [--since 7d|2026-08-01] [--until 2026-08-01] [--sort relevance|oldest|newest]\
+  [--as-of 2026-03-01T00:00:00Z]  # 时间点检索（仅显式 --engine epochal_time_portal）\
   [--domain DOMAIN] [--sub_domain SUB_DOMAIN]  # 垂直域下推（仅 anysearch 消费）+ 缓存键隔离；不参与选源\
   [--intent news|academic|social|image-reverse|calc]  # 高层意图路由（引擎前置/深度调整；缺 key 或超预算自动降级）\
   [--agent]                    # Agent 消费单开关（等价 --json --fields agent）\
@@ -200,6 +201,8 @@ python3 scripts/search.py "查询词" \
 数组里，没有告警时不出现该键。human 模式行为不变（告警照旧走 stderr）。
 
 **时间窗**：`--since`/`--until` 支持相对值（`7d`）或绝对日期（`2026-08-01`，含当天）；下推到支持时间窗的引擎，任意引擎组合融合后按 `published_at` 保底过滤（`time_filtered: N`）；`--sort newest` 找最新动态、`oldest` 找最早出处。`wayback_cdx` 输出标准 `published_at`（CDX 最早快照）。
+
+**时间点检索**：`--as-of` 以过去某个时刻的世界状态检索（Time Portal），区别于 `--since/--until` 的结果后过滤；仅支持声明 `supports_as_of` 的引擎，例如 `argo search "battery delays" --engine epochal_time_portal --as-of 2026-03-01T00:00:00Z`。`--engine auto` 或任何不支持该能力的引擎会直接报错，不会静默忽略时间点；各引擎输入类型、`as_of` 支持与停用原因见 `docs/ENGINE_CAPABILITIES.md`。
 
 **按场景选引擎**（唯一真源，SKILL.md 只留指针）：时事新闻/实体人物/带时间窗的查询 → `--engine deepseek_search`（默认开、按次计费；结果带 authority 权威分级与发布时间，`--since/--until` 只对它真过滤——另两家无日期字段；多语言与 anysearch 持平，exa 韩语查询会空手）；学术 → `--academic-deep` 或 exa；社交 UGC → anysearch。
 
