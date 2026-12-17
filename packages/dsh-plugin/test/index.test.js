@@ -664,6 +664,30 @@ test('makeNativeTool: render clips to nativeMaxChars and tolerates raw stdout', 
   assert.ok(raw.output.render({}, { stdout: 'plain text!' })[0].text.length <= 5)
 })
 
+test('makeNativeTool: forwards intent through picked args', async () => {
+  const seen = []
+  const mcpCall = async (_config, _kind, argsObj) => {
+    seen.push(argsObj)
+    return JSON.stringify({ content: [{ type: 'text', text: '{"count":1}' }] })
+  }
+  const tool = makeNativeTool({}, 'argo_search', { mcpCall, run: async () => 'unreachable' })
+  await tool.execute({ query: 'self-evidence', intent: 'academic', depth: 'fast' })
+  assert.deepEqual(seen[0], { query: 'self-evidence', intent: 'academic', depth: 'fast' })
+})
+
+test('makeNativeTool: argo_fetch failure is surfaced as error without single-shot replay', async () => {
+  let spawned = 0
+  const body = JSON.stringify({ success: false, error: 'robots.txt 禁止抓取', next_step: '改用其它来源' })
+  const mcpCall = async () => { throw Object.assign(new Error(body), { code: 'ARGO_TOOL_ERROR' }) }
+  const tool = makeNativeTool(
+    { searchCommand: process.execPath, searchArgs: [STUB_SERVER] },
+    'argo_fetch',
+    { mcpCall, run: async () => { spawned++; return '{}' } },
+  )
+  await assert.rejects(() => tool.execute({ url: 'https://www.zhihu.com/x' }), /改用其它来源/)
+  assert.equal(spawned, 0, '工具级抓取失败不应回退单发重放')
+})
+
 test('makeNativeTool: prefers persistent MCP connection and passes picked args object', async () => {
   const seen = []
   // mcpCall 收到的是参数对象（不是 JSON 字符串），与 stdio tools/call 的 arguments 对齐

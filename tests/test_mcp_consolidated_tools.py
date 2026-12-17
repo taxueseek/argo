@@ -83,6 +83,56 @@ def test_argo_search_domain_routing():
         assert json.loads(resp["content"][0]["text"]) == {"local": True}
 
 
+def test_argo_search_intent_routing_and_research_hint():
+    """原生 argo_search 补齐 --intent 路由；deep 检索附带研究升级提示。"""
+    search_tool = next(t for t in TOOLS if t["name"] == "argo_search")
+    assert search_tool["inputSchema"]["properties"]["intent"]["enum"] == ["news", "academic", "social", "image-reverse", "calc"]
+    with patch("mcp_handlers._lazy_cached") as mock_lazy:
+        mock_search = MagicMock()
+        mock_search.super_search.return_value = {"query": "self-evidence", "results": [{"title": "Paper"}], "count": 1}
+        mock_lazy.return_value = mock_search
+        resp = execute_tool("argo_search", {"query": "self-evidence", "intent": "academic", "depth": "fast"})
+        assert not resp.get("isError")
+        kwargs = mock_search.super_search.call_args.kwargs
+        assert kwargs["depth"] == "deep"
+        assert kwargs["engine_domain"] == "academic"
+        assert "arxiv" in (kwargs.get("engines_boost") or [])
+        data = json.loads(resp["content"][0]["text"])
+        assert data["intent_resolution"]["intent"] == "academic"
+        assert "wide_research" in data["research_hint"]
+    with patch("mcp_handlers._lazy_cached") as mock_lazy:
+        resp = execute_tool("argo_search", {"query": "q", "intent": "bogus"})
+        assert resp.get("isError") is True
+        mock_lazy.assert_not_called()
+
+
+def test_argo_fetch_failure_returns_error_and_next_step():
+    """抓取失败返回 isError=True + next_step，而不是仅 success:false。"""
+    with patch("mcp_handlers._lazy_cached") as mock_lazy:
+        fake_fetch = MagicMock()
+        fake_fetch._focus_fetch_chars.side_effect = lambda max_chars, focus: max_chars
+        fake_fetch.fetch_v3.return_value = {
+            "url": "https://www.zhihu.com/question/304579824/answer/625625053",
+            "success": False, "error": "robots.txt 禁止抓取", "content": "", "length": 0,
+        }
+        mock_lazy.return_value = fake_fetch
+        resp = execute_tool("argo_fetch", {"url": "https://www.zhihu.com/question/304579824/answer/625625053"})
+        assert resp.get("isError") is True
+        data = json.loads(resp["content"][0]["text"])
+        assert data["success"] is False
+        assert "robots" in data["next_step"]
+    with patch("mcp_handlers._lazy_cached") as mock_lazy:
+        fake_fetch = MagicMock()
+        fake_fetch._focus_fetch_chars.side_effect = lambda max_chars, focus: max_chars
+        fake_fetch.fetch_v3.return_value = {
+            "url": "https://example.com", "success": True, "content": "hello", "length": 5,
+        }
+        mock_lazy.return_value = fake_fetch
+        resp = execute_tool("argo_fetch", {"url": "https://example.com"})
+        assert not resp.get("isError")
+        assert json.loads(resp["content"][0]["text"])["content"] == "hello"
+
+
 @pytest.mark.parametrize("domain", ["social", "web"])
 def test_grok_x_pinned_constraints_and_usage(domain, monkeypatch):
     monkeypatch.delenv("ARGO_MCP_TIMEOUT", raising=False)

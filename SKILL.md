@@ -34,6 +34,8 @@ triggers:
 
 > Not just found, but verified: every search reports an honest header (`outcome: ok|empty|partial|error`, `truncated: bool`); high-stakes questions mark `fetch_required`, results mark `fetch_suggested`, `--verify` fetches full text and back-fills evidence scores. Source catalog: `docs/ENGINE_CATALOG.md`.
 
+**DSH 原生优先**: 宿主已启用 `argo_search` / `argo_fetch` / `wide_research` 原生工具时，搜索、抓取与研究优先用原生工具（`intent` 等参数已对齐 CLI），不要用 bash 另起 `argo search`；CLI 仅用于无原生工具的长尾（pdf/screenshot/tweet/watch/ego-search/local-image/note/`--verify`）。详见 `references/operations.md`。
+
 ## Quick Start
 
 ```bash
@@ -49,9 +51,7 @@ python3 scripts/research.py "complex question" --json  # Evidence pack (query ex
 
 By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Industry/multi-track work uses `argo-wide-research` (`--preset industry`); single-track work uses `argo research`. Archive conclusions with `argo note study|explore|list`.
 
-**Images**: web images route via `search` (`image_search` domain); local assets via `argo local-image` (auto-enabled on macOS with `swiftc` + `numpy`; `ARGO_LOCAL_IMAGE=0` to disable); reverse image via `argo search "<url>" --engine saucenao|animetrace|google_lens|tracemoe` (off auto-routing).
-
-**Multilingual**: route by topic and primary-source geography, not a default language; reply in the user's language with original titles and URLs preserved (see `references/usage.md`).
+**Images / Multilingual**: see `references/usage.md`.
 
 ## Core Commands
 

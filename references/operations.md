@@ -61,6 +61,15 @@ CUA（自动电脑操作）协同见 `references/cua.md`：DSH 内置 CUA 在插
 
 ## DeepSeek Harness 插件接入
 
+### DSH 原生工具优先（Skill 加载时也适用）
+
+宿主已启用 `@taxueseek/argo-dsh` 并暴露原生工具时，按以下路由执行，避免同一任务走两套链路：
+
+- **搜索**：用原生 `argo_search`，不要用 bash 执行 `argo search`（`intent`、`engine`、`depth`、`mode` 等参数与 CLI 对齐；`intent=academic` 自动 `depth=deep`）。
+- **抓取**：用原生 `argo_fetch`；返回失败状态或 `next_step` 时按建议换来源或改用浏览器，不要对同一 URL 反复重试。
+- **研究**：单次查资料用 `argo_search`；多来源对比、连续取证或研究报告用 `wide_research` 或工作台。输出带 `research_hint` 时按提示切换，不要连续多轮重复 `argo_search`。
+- **仅用 CLI 的长尾能力**：`pdf`、`screenshot`、`tweet`、`watch`、`ego-search`、`local-image`、`note`、`--verify`，或宿主未挂载 Argo 插件时，才通过 bash 调 `argo`。
+
 一键安装（19 个原生工具即 MCP 20 个剔除 `argo_research`，默认只开 6 个规范工具：`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`，其余 13 个按需在设置页勾选；同时启用 `web_search` seam 与 `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索与抓取等核心工具优先走插件自持的常驻 MCP 连接池，其余工具在 `ARGO_MCP_TOOLS` 暴露时复用连接池，否则回退 CLI 单发，共用同一引擎与守卫；原生注册不挂载 MCP 工具面，宿主侧上下文开销以实测为准）：
 
 ```bash

@@ -12,6 +12,7 @@ def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dic
     out: dict[str, Any] = {"query": result.get("query"), "engine": result.get("engine"), "engines_used": result.get("engines_used") or result.get("engines"), "count": result.get("count"), "elapsed_ms": result.get("elapsed_ms"), "cached": result.get("cached"), "mode": result.get("mode"), "depth": result.get("depth"), "execution_tier": result.get("execution_tier"), "input_kind": result.get("input_kind"), "login_hint": result.get("login_hint")}
     for k in ("as_of", "since", "until", "sort"):
         if result.get(k): out[k] = result[k]
+    if result.get("intent_resolution"): out["intent_resolution"] = result["intent_resolution"]
     if result.get("errors"): out["errors"] = result["errors"][:12]
     results = []
     for r in result.get("results") or []:

@@ -50,6 +50,18 @@ def _get_cache():
     return _cache_instance
 def _dumps(obj: Any, pretty: bool = False) -> str: return cli_io.dumps_pretty(obj) if pretty else cli_io.dumps(obj)
 def _err_is(message: str) -> dict[str, Any]: return {"content": [{"type": "text", "text": _dumps({"error": message})}], "isError": True}
+def _fetch_failure_next_step(payload: Any) -> str:
+    """把常见抓取失败映射成模型可直接执行的下一步建议。"""
+    error = str((payload or {}).get("error") or "").lower() if isinstance(payload, dict) else ""
+    if "robots" in error:
+        return "站点 robots.txt 禁止自动抓取：请改用搜索结果中的其它来源，或寻找转载/镜像链接"
+    if "ssrf" in error or "私有" in error or "保留段" in error:
+        return "目标地址属于私有或保留网段并被安全策略拦截：请改用公网 URL"
+    if "empty content" in error or "no readable" in error or "nothing extracted" in error:
+        return "页面未提取到可读正文（可能需要登录或动态渲染）：请换来源，或用浏览器查看"
+    if "timeout" in error or "timed out" in error:
+        return "抓取超时：请稍后重试，或改用更具体的 URL 或镜像"
+    return "抓取失败：请改用其它来源，或确认 URL 是否需要登录或授权"
 def _ok(payload: Any, pretty: bool = False) -> dict[str, Any]:
     try:
         from secret_guard import redact_data
@@ -150,6 +162,17 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     return {"content": [{"type": "text", "text": _dumps({"error": str(e)})}], "isError": True}
                 return _ok(out, pretty=pretty)
             elif domain == "local": return handle_local_search(arguments, pretty=pretty, ok_fn=_ok, clamp_int_fn=_clamp_int, lazy_cached_fn=_lazy_cached)
+            depth = arguments.get("depth", "fast")
+            mode = arguments.get("mode", "auto")
+            intent_res = None
+            if arguments.get("intent"):
+                from intent_router import resolve_intent
+                try:
+                    intent_res = resolve_intent(str(arguments["intent"]).strip().lower(), engine=engine, domain=None, depth=str(depth), mode=str(mode))
+                except ValueError as e:
+                    return _err_is(str(e))
+                engine = intent_res.get("engine") or engine
+                depth = intent_res.get("depth") or depth
             search_mod = _lazy_cached("search")
             result = search_mod.super_search(
                 query=arguments["query"],
@@ -157,8 +180,8 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 n=arguments.get("max_results", 5),
                 skip_cache=_env_bool("ARGO_MCP_SKIP_CACHE", _env_bool("ARGO_NO_CACHE", False) or bool(arguments.get("skip_cache", False))),
                 timeout=_env_int("ARGO_MCP_TIMEOUT", _int_param(arguments, "timeout", GROK_TIMEOUT_CAP if engine in GROK_ENGINES else 10)),
-                depth=arguments.get("depth", "fast"),
-                mode=arguments.get("mode", "auto"),
+                depth=depth,
+                mode=mode,
                 since=arguments.get("since"),
                 until=arguments.get("until"),
                 as_of=_as_of,
@@ -166,14 +189,21 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 include_local=bool(arguments.get("include_local", True)),
                 include_domains=arguments.get("include_domains") or None,
                 exclude_domains=arguments.get("exclude_domains") or None,
+                engines_boost=intent_res.get("engines_boost") if intent_res else None,
+                engine_domain=intent_res.get("domain") if intent_res else None,
                 cache=_get_cache(),
                 envelope=False,
                 context="search",
             )
+            if intent_res is not None:
+                result["intent_resolution"] = {"intent": intent_res["intent"], "engine": intent_res["engine"], "domain": intent_res.get("domain"), "depth": intent_res["depth"], "degraded": intent_res.get("degraded"), "reason": intent_res.get("reason")}
+                if intent_res.get("warnings"): result["intent_resolution"]["warnings"] = intent_res["warnings"]
             summary = arguments.get("summary", True)
             if summary or not pretty: payload = _compact_search_result(result, summary=bool(summary))
             else:
                 payload = result
+            if str(depth).lower() == "deep" and isinstance(payload, dict) and payload.get("count"):
+                payload.setdefault("research_hint", "深度检索已完成；若还需多来源对比、连续取证或形成研究报告，请改用 wide_research（或 argo_research），避免多轮重复 argo_search。")
             return _ok(payload, pretty=pretty)
         elif name == "argo_code":
             code_mod = _lazy_cached("code_search")
@@ -335,7 +365,12 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             if isinstance(result, dict):
                 result.pop("html", None)
                 if not arguments.get("include_links", False): result.pop("links", None)
-            return _ok(_wrap_fetch(result), pretty=pretty)
+            fetched = _wrap_fetch(result)
+            if isinstance(fetched, dict) and (fetched.get("success") is False or (fetched.get("success") is True and not str(fetched.get("content") or "").strip())):
+                if fetched.get("success") is not False: fetched["success"] = False
+                fetched.setdefault("next_step", _fetch_failure_next_step(fetched))
+                res = _ok(fetched, pretty=pretty); res["isError"] = True; return res
+            return _ok(fetched, pretty=pretty)
         elif name == "argo_screenshot":
             import time as _time
             import tempfile
