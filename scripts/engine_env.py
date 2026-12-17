@@ -130,6 +130,7 @@ KNOWN_ENV_ALIASES: dict[str, list[str]] = {
     "zhihu_kb": ["ARGO_ZHIHU_ACCESS_SECRET", "ZHIHU_ACCESS_SECRET"],
     "zhihu_user": ["ARGO_ZHIHU_ACCESS_SECRET", "ZHIHU_ACCESS_SECRET"],
     "anysearch": ["ARGO_ANYSEARCH_API_KEY", "ANYSEARCH_API_KEY"],  # 可选
+    "contextdev": ["ARGO_CONTEXT_DEV_API_KEY", "CONTEXT_DEV_API_KEY"],  # 可选（免 Key 10 条；Key 解锁 highlights）
     "firecrawl": ["ARGO_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY"],  # 可选（keyless 免费层）
     "weread": ["ARGO_WEREAD_API_KEY", "WEREAD_API_KEY"],  # 微信读书 Agent Gateway
     "em_miaoxiang": ["ARGO_EASTMONEY_APIKEY", "EASTMONEY_APIKEY"],  # 东财妙想（可选）
@@ -150,6 +151,7 @@ PLACEHOLDER_ALIASES: dict[str, list[str]] = {
     "WOLFRAM_APPID": ["ARGO_WOLFRAM_APPID", "WOLFRAM_APPID"],
     "ZHIHU_ACCESS_SECRET": ["ARGO_ZHIHU_ACCESS_SECRET", "ZHIHU_ACCESS_SECRET"],
     "ANYSEARCH_API_KEY": ["ARGO_ANYSEARCH_API_KEY", "ANYSEARCH_API_KEY"],
+    "CONTEXT_DEV_API_KEY": ["ARGO_CONTEXT_DEV_API_KEY", "CONTEXT_DEV_API_KEY"],
     "FIRECRAWL_API_KEY": ["ARGO_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY"],
     "WEREAD_API_KEY": ["ARGO_WEREAD_API_KEY", "WEREAD_API_KEY"],
     "UNPAYWALL_EMAIL": ["ARGO_UNPAYWALL_EMAIL", "UNPAYWALL_EMAIL"],
@@ -160,6 +162,7 @@ OPTIONAL_ENV_ENGINES: set[str] = {
     "exa",          # 无 key 走官方 MCP 匿名通道（engines_builders_tech._exa_mcp_keyless）
     "github",       # GITHUB_TOKEN 仅提高限频
     "anysearch",    # ANYSEARCH_API_KEY 可选
+    "contextdev",   # CONTEXT_DEV_API_KEY 可选：免 Key 可搜 web 10 条，配 Key 解锁 highlights
     "firecrawl",    # FIRECRAWL_API_KEY 可选：官方免费层匿名（keyless）即可搜索
     "pixiv",        # ARGO_PIXIV_REFRESH_TOKEN 可选：无 token 走匿名 Web Ajax
 }

@@ -193,6 +193,7 @@ _BUILDER_SPECS: dict[str, tuple[str, str]] = {
     'parallel': ('engines_builders_search', '_build_parallel_engine'),
     'parallel_free': ('engines_builders_search', '_build_parallel_free_engine'),
     'seltz': ('engines_builders_search', '_build_seltz_engine'),
+    'contextdev': ('engines_builders_search', '_build_contextdev_engine'),
     'you': ('engines_builders_search', '_build_you_engine'),
     'bocha_ai': ('engines_builders_cn', '_build_bocha_ai_engine'),
     'imdb': ('engines_builders_media', '_build_imdb_engine'),

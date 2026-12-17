@@ -1,8 +1,7 @@
 window.__ModuleLoader__.load({
   id: '@taxueseek/argo-dsh',
   factory: (require) => {
-    var module = { exports: {} }; var exports = module.exports; const react = require('react'); const h = react.createElement; const useState = react.useState;
-    const useEffect = react.useEffect; const useRef = react.useRef; const NS = 'wide-research'; const SECTION_ID = 'argo'; const PACKAGE_NAME = '@taxueseek/argo-dsh'
+    var module = { exports: {} }; var exports = module.exports; const react = require('react'); const h = react.createElement; const useState = react.useState; const useEffect = react.useEffect; const useRef = react.useRef; const NS = 'wide-research'; const SECTION_ID = 'argo'; const PACKAGE_NAME = '@taxueseek/argo-dsh'
     const ownSubject = (s) => s !== null && typeof s === 'object' && (s.kind === 'bundle' || s.kind === 'row') && s.pkg !== null && typeof s.pkg === 'object' && s.pkg.name === PACKAGE_NAME;
     const I18N = {
       title: ['Argo 搜索配置', 'Argo Search Settings'],
@@ -178,6 +177,7 @@ window.__ModuleLoader__.load({
       { ref: "ANYSEARCH_API_KEY", common: false, label: "AnySearch", en: "AnySearch", engines: ["anysearch"] },
       { ref: "ARGO_GROK_API_KEY", common: false, label: "Grok (自定义地址)", en: "Grok (custom endpoint)", engines: ["grok_web", "grok_x"] },
       { ref: "ARGO_PIXIV_REFRESH_TOKEN", common: false, label: "Pixiv 公开作品", en: "Pixiv App OAuth", engines: ["pixiv"] },
+      { ref: "CONTEXT_DEV_API_KEY", common: false, label: "Context.dev 搜索", en: "Context.dev Search", engines: ["contextdev"] },
       { ref: "EASTMONEY_APIKEY", common: false, label: "东财妙想", en: "Eastmoney Miaoxiang", engines: ["em_miaoxiang"] },
       { ref: "EPOCHAL_API_KEY", common: false, label: "Epochal", en: "Epochal", engines: ["epochal", "epochal_time_portal"] },
       { ref: "FELO_API_KEY", common: false, label: "Felo AI搜索", en: "Felo AI Search", engines: ["felo"] },

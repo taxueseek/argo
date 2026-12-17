@@ -170,6 +170,13 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if country: out["country"] = country
         if langs: out["language"] = langs[0]
         return out
+    if eng == "contextdev":
+        if sites: out["includeDomains"] = sites
+        if excl_sites: out["excludeDomains"] = excl_sites
+        if langs: out["languages"] = langs
+        date = {k: v for k, v in (("from", after), ("to", before)) if v}
+        if date: out["date"] = date
+        return out
     return out
 def format_exa_notices(notices: Any) -> str | None:
     """将 Exa 3.0 响应中的 notices 扁平化为单行模型可读提示（去重、容错）。"""

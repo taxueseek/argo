@@ -1,0 +1,34 @@
+# Context.dev 通用网页搜索（官方云 API）
+# 文档: https://docs.context.dev/search/web
+# 免 Key 可搜 web 最多 10 条；配置 CONTEXT_DEV_API_KEY（或 ARGO_CONTEXT_DEV_API_KEY）
+# 后返回最多 100 条并自动请求 highlights（每结果最多 600 字符相关段落写入 snippet）。
+# 定位: 普通候选源（daily_support，不强制路由），进入 config.yaml 通用兜底池。
+# 验证:
+#   python3 scripts/engine_validate.py --engine contextdev --stage health --admit
+#   argo search "rust async" --engine contextdev --json
+
+engine_id: contextdev
+type: contextdev
+enabled: true
+family: web_general
+cost_tier: free
+tier: daily_support
+label: Context.dev 搜索
+desc: Context.dev 搜索（免 Key 可返回 web 10 条；配 Key 自动用 highlights 相关段落增强 snippet，1000 credits/月）
+canary_query: "rust async"
+canary_expect:
+  min_results: 3
+qps: 1
+period: month
+limit: 1000
+cost_per_call: 0.0
+cost_unit: free
+priority: 48
+timeout: 20
+coverage: [general, english, chinese]
+langs: ["*"]
+highlights_max_chars: 600
+corpus:
+- "general web search current information results links"
+- "web pages search engine query results"
+- "通用网页搜索 网页结果 最新信息 检索"

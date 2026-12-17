@@ -47,6 +47,7 @@ DSH_EN_LABELS: dict[str, str] = {
     "BRAVE_API_KEY": "Brave Search",
     "TINYFISH_API_KEY": "TinyFish Live Search",
     "ANYSEARCH_API_KEY": "AnySearch",
+    "CONTEXT_DEV_API_KEY": "Context.dev Search",
     "ARGO_PIXIV_REFRESH_TOKEN": "Pixiv App OAuth",
     "EASTMONEY_APIKEY": "Eastmoney Miaoxiang",
     "FELO_API_KEY": "Felo AI Search",

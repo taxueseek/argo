@@ -33,4 +33,4 @@
 | `epochal_free` | 本机实测 403 url_not_allowed：Epochal 仅限美国地区访问，待地区限制放开后再启用 |
 | `realtime_index` | 运行时按 realtime-index CLI 是否存在翻转（config._validate_engine_paths）；未安装 CLI 时等效停用，装好后无需改代码自动启用 |
 
-统计：共 321 个引擎声明；支持 as_of 1 个；非纯文本输入 5 个；停用 2 个。
+统计：共 322 个引擎声明；支持 as_of 1 个；非纯文本输入 5 个；停用 2 个。

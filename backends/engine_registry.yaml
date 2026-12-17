@@ -447,6 +447,20 @@ engines:
   recommended: true
   explicit_only: false
   desc: CoinGecko 币种搜索（免认证；上游 429 限流较严，qps 压到 1 避免连发被封）
+- name: contextdev
+  tier: T1
+  type: contextdev
+  coverage:
+  - general
+  - english
+  - chinese
+  latency_ms: 2000
+  cost: free
+  status: ok
+  recommended: true
+  explicit_only: false
+  desc: Context.dev 搜索（免 Key 可返回 web 10 条；配 Key 自动用 highlights 相关段落增强 snippet，1000
+    credits/月）
 - name: core
   tier: T1
   type: core

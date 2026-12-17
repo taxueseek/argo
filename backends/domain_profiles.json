@@ -3143,5 +3143,15 @@
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}
+  },
+  "contextdev": {
+    "label": "Context.dev 搜索",
+    "documents": [
+      "general web search current information results links",
+      "web pages search engine query results",
+      "通用网页搜索 网页结果 最新信息 检索"
+    ],
+    "boost_keywords": {},
+    "boost_combos": {}
   }
 }

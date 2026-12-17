@@ -74,7 +74,7 @@
 | `ARGO_ANYSEARCH_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_BOCHA_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_BRAVE_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
-| `ARGO_CONTEXT_DEV_API_KEY` | Context.dev 云端抓取凭据（裸名 `CONTEXT_DEV_API_KEY` 同样识别） | 可选；缺密钥走免 Key 限流档（不计费），配置后 1000 credits/月 |
+| `ARGO_CONTEXT_DEV_API_KEY` | Context.dev 云端抓取与搜索凭据（裸名 `CONTEXT_DEV_API_KEY` 同样识别） | 可选；缺密钥走免 Key 限流档（抓取可用、搜索 web 10 条无 highlights），配置后 1000 credits/月并解锁搜索 highlights |
 | `ARGO_CRAWL4AI_API_KEY` | Crawl4AI 云渲染凭据（裸名 `CRAWL4AI_API_KEY` 同样识别） | 缺密钥=云渲染层跳过，主链降级本地浏览器 |
 | `ARGO_BYTED_API_KEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |
 | `ARGO_EASTMONEY_APIKEY` | 对应引擎/服务的凭据 | 缺密钥=该源跳过或降级 |

@@ -13,7 +13,7 @@ DEFAULT_RESEARCH_ONLY: frozenset[str] = frozenset({
     "rcsb_pdb",  # protein 以 uniprot 为主
 })
 FORCE_DAILY_CORE: frozenset[str] = frozenset({"sina_quote", "tencent_quote", "em_flow", "eastmoney", "fred", "worldbank", "fx_rate", "nbs_stats", "eurostat", "pubchem", "rfc_editor", "gbif", "clinicaltrials", "finviz", "anysearch", "byted", "octen", "arxiv", "github", "wikipedia", "zhihu", "zhihu_hot"})
-GENERAL_FREE_FALLBACK: tuple[str, ...] = ("octen", "anysearch", "local_bing", "uapi", "firecrawl", "parallel_free", "tavily_free", "keenable_free", "wikipedia")
+GENERAL_FREE_FALLBACK: tuple[str, ...] = ("octen", "anysearch", "local_bing", "uapi", "firecrawl", "contextdev", "parallel_free", "tavily_free", "keenable_free", "wikipedia")
 def is_research_context(*, mode: str = "auto", depth: str = "fast", context: str = "search") -> bool:
     """是否允许 research_only 引擎与全量 combo。"""
     if (context or "search") == "research": return True

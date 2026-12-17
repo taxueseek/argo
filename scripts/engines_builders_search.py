@@ -2,7 +2,7 @@
 """专用构建器：通用搜索 API（parallel.ai / you.com）——按官方文档保持一致"""
 from __future__ import annotations
 from search_outcome import make_error_outcome
-import json, os, re, sys, urllib.request
+import json, os, re, sys, urllib.error, urllib.request
 from typing import Any
 from engines_base import safe_search, http_open, mcp_error_of as _mcp_error_of
 from engine_env import get_env
@@ -168,5 +168,61 @@ def _build_you_engine(spec: dict[str, Any]) -> Any:
                 url = str(item.get("url") or "")
                 if not (title or url): continue
                 results.append({"title": title, "url": url, "snippet": str(item.get("description") or "")[:300], "source": f"you_{kind}", "published_at": str(item.get("page_age") or "")[:10]})
+        return results
+    return _engine
+_CONTEXTDEV_URL = "https://api.context.dev/v1/search"
+def _contextdev_key() -> str: return get_env(["ARGO_CONTEXT_DEV_API_KEY", "CONTEXT_DEV_API_KEY"])
+def _contextdev_error(e: Exception) -> str:
+    code = getattr(e, "code", 0) or 0
+    detail = ""
+    try:
+        raw = e.read().decode("utf-8", errors="replace") if hasattr(e, "read") else ""
+        data = json.loads(raw) if raw.strip() else {}
+        if isinstance(data, dict):
+            ec = str(data.get("error_code") or "").strip(); msg = str(data.get("message") or "").strip()
+            detail = f"{ec}: {msg}" if ec and msg else (msg or ec)
+        elif raw:
+            detail = raw[:200]
+    except Exception:
+        detail = ""
+    if not detail: detail = str(e)[:200]
+    return f"contextdev HTTP {code}: {detail}" if code else f"contextdev: {detail}"
+def _build_contextdev_engine(spec: dict[str, Any]) -> Any:
+    timeout = spec.get("timeout", 20); hl_chars = int(spec.get("highlights_max_chars") or 600)
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, depth: str = "fast", **kwargs) -> list[dict[str, Any]]:
+        to = _timeout or timeout; key = _contextdev_key(); limit = max(1, min(int(n or 5), 100 if key else 10))
+        index: dict[str, Any] = {"id": "web"}
+        try:
+            from query_operators import compile_provider_params
+            hints = compile_provider_params("contextdev", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth)
+        except Exception:
+            hints = {}
+        for k in ("includeDomains", "excludeDomains", "languages", "date"):
+            if hints.get(k): index[k] = hints[k]
+        if key: index["highlights"] = {"maxCharacters": hl_chars}
+        headers = {"Content-Type": "application/json"}
+        if key: headers["Authorization"] = f"Bearer {key}"
+        body = {"query": str(query or "")[:500], "limit": limit, "index": index}
+        req = urllib.request.Request(_CONTEXTDEV_URL, data=json.dumps(body).encode("utf-8"), headers=headers)
+        try:
+            with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err = _contextdev_error(e); logger.warning(f"contextdev 请求失败: {err}")
+            return make_error_outcome("contextdev", err, source="contextdev")
+        except Exception as e:
+            err = _contextdev_error(e); logger.warning(f"contextdev 请求失败: {err}")
+            return make_error_outcome("contextdev", err, source="contextdev")
+        results: list[dict[str, Any]] = []
+        for item in (data.get("results") or [])[:limit]:
+            if not isinstance(item, dict): continue
+            title = str(item.get("title") or "")[:200]; url = str(item.get("url") or "")
+            if not (title or url): continue
+            desc = str(item.get("description") or "").strip()
+            raw_hl = item.get("highlights") or []
+            hl = [str(x).strip() for x in raw_hl if isinstance(x, str) and x.strip()] if isinstance(raw_hl, list) else []
+            snippet = ("\n\n".join(hl) if hl else desc)[:1200]
+            results.append({"title": title, "url": url, "snippet": snippet, "source": "contextdev", "published_at": str(item.get("published_at") or "")[:64]})
         return results
     return _engine

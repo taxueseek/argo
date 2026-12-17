@@ -350,6 +350,16 @@
     "cost_tier": "free",
     "priority": 32
   },
+  "contextdev": {
+    "label": "Context.dev 搜索",
+    "qps": 1,
+    "limit": 1000,
+    "period": "month",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 48
+  },
   "core": {
     "label": "core",
     "qps": 2,
