@@ -276,7 +276,17 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
         # 两组密钥分别对应不同地址，不能互相替代，也不要求同时存在。
         base = get_env(["ARGO_GROK_BASE_URL"], GROK_OFFICIAL).strip().rstrip("/")
         if base == GROK_OFFICIAL:
-            return [] if get_env(["XAI_API_KEY"]) else ["XAI_API_KEY"]
+            if get_env(["XAI_API_KEY"]):
+                return []
+            # 会员登录态（`argo grok login`）与 API key 等价，都算「凭据就绪」
+            try:
+                from grok_auth import has_credentials
+
+                if has_credentials():
+                    return []
+            except Exception:
+                pass
+            return ["XAI_API_KEY"]
         if base != get_env(["ARGO_GROK_KEY_BASE_URL"]).strip().rstrip("/"):
             return ["ARGO_GROK_KEY_BASE_URL"]
         return [] if get_env(["ARGO_GROK_API_KEY"]) else ["ARGO_GROK_API_KEY"]

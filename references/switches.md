@@ -116,6 +116,7 @@
 | `ARGO_PAID_HEDGE_DEFER` | english_tech/general_search 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=预算充足时第二位；DeepSeek 剩余预算 <25% 自动降位；=1 强制降位，=0 禁止自动降位。新闻域始终第二位 |
 | `ARGO_BUDGET_DEEPSEEK_SEARCH` | DeepSeek 月度预算（元） | 默认 5（≈1000 次成功调用）；0=关闭自动使用。也可用 `argo budget set deepseek_search 5` 写共享文件 |
 | `ARGO_GROK_BASE_URL` | Grok Responses API 基础地址 | 默认 `https://api.x.ai/v1`，使用 `XAI_API_KEY`；只接受 HTTPS，自动追加 `/responses` |
+| `ARGO_GROK_AUTH_FILE` | Grok OAuth 登录态文件路径 | 默认与 argo env 同目录的 `grok-auth.json`；`argo grok login` 写入，缺 `XAI_API_KEY` 时引擎自动回落到它 |
 | `ARGO_GROK_API_KEY` | 自定义地址专用密钥 | 只与下列绑定地址配套使用，不能代替官方密钥 |
 | `ARGO_GROK_KEY_BASE_URL` | 保存专用密钥时的基础地址 | 忽略末尾 `/` 后必须与当前自定义地址相同；DSH 保存专用密钥时自动绑定 |
 | `ARGO_GROK_MODEL` | 支持服务端搜索工具的模型 | 默认 `grok-4.7` |

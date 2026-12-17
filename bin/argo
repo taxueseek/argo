@@ -887,7 +887,7 @@ Usage:
 
   # 专有提取与运维（全部顶层子命令均保留，详表见 argo --help --all）
   提取族: crawl / extract / wx / article / pdf / paper / tweet / x-search / screenshot / preflight / answer / template / ego-search
-  运维族: auth / mcp / paths / daemon / stats / budget / quota / engine / doctor / settings
+  运维族: grok / auth / mcp / paths / daemon / stats / budget / quota / engine / doctor / settings
 
 Common flags: --agent --intent <name> --json --mode {{fast|auto|deep|budget}} --max-results N --depth {{fast|balanced|deep}}
 
@@ -1054,6 +1054,10 @@ def main():
         # 抓取链对已登录站点自动带会话；cookie 由 Chrome 自持加密，argo 不读取。
         # 不进 MCP 工具面：登录是用户的一次性交互动作，不是模型该调的工具。
         "auth":      ("browser_auth.py", []),
+        # grok：xAI OAuth 登录态（会员订阅复用）。`argo grok login|status|logout`；
+        # 令牌落在 argo 配置目录的 grok-auth.json，grok_web/grok_x 在缺 XAI_API_KEY
+        # 时自动回落到它，临近过期前 120 秒刷新。不进 MCP 工具面：登录是一次性交互。
+        "grok":      ("grok_auth.py", []),
         "job":       ("job.py",        []),
         "preflight": ("batch_probe.py", []),
         "mcp":       ("mcp_setup.py",  []),

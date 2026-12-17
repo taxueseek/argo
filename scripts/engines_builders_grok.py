@@ -26,12 +26,20 @@ def _endpoint():
         raise ValueError("Grok requires an HTTPS base URL without credentials, query or fragment")
     if base == GROK_OFFICIAL:
         key = get_env(["XAI_API_KEY"])
+        if not key.strip():
+            # 没有按次计费的 API key 时，回落到 `argo grok login` 保存的会员登录态
+            try:
+                from grok_auth import access_token as _oauth_access_token
+
+                key = _oauth_access_token() or ""
+            except Exception:
+                key = ""
     else:
         if base != get_env(["ARGO_GROK_KEY_BASE_URL"]).strip().rstrip("/"):
             raise ValueError("Save a separate Grok credential for this base URL")
         key = get_env(["ARGO_GROK_API_KEY"])
     if not key.strip():
-        raise ValueError("Missing Grok credential for this base URL")
+        raise ValueError("Missing Grok credential: set XAI_API_KEY or run `argo grok login`")
     return base + "/responses", key.strip()
 
 
