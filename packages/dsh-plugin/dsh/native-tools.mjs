@@ -378,21 +378,21 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_fetch": {
-    "description": "读取网页和文档，自动识别微信公众号与 PDF。HTTP 失败时尝试浏览器。长文用 focus 聚焦，表格、元数据或 JSON-LD 用 mode=extract。",
+    "description": "读取网页正文、提取网页数据或解析 PDF。",
     "parameters": {
       "type": "object",
       "properties": {
         "url": {
           "type": "string",
-          "description": "目标 URL 或本地 PDF 路径"
+          "description": "网页或 PDF 的 URL，或本地 PDF 路径"
         },
         "pages": {
           "type": "string",
-          "description": "PDF 页码，如 1-5 或 1,3,5（默认全部）"
+          "description": "仅 PDF：页码范围，如 \"1-5\" 或 \"1,3,5\"（默认全部）"
         },
         "password": {
           "type": "string",
-          "description": "加密 PDF 的打开密码"
+          "description": "仅加密 PDF：打开密码"
         },
         "mode": {
           "type": "string",
@@ -402,7 +402,7 @@ export const NATIVE_TOOLS = {
             "article",
             "pdf"
           ],
-          "description": "默认 text 正文；extract 结构化，article 公众号，pdf 解析 PDF（无扩展名时指定）"
+          "description": "text=网页正文（默认 text），extract=结构化提取，article=公众号文章（可省略），pdf=解析 PDF（无 .pdf 后缀时指定）"
         },
         "extract_mode": {
           "type": "string",
@@ -412,27 +412,27 @@ export const NATIVE_TOOLS = {
             "jsonld",
             "all"
           ],
-          "description": "mode=extract 时的提取子模式，默认 all"
+          "description": "仅 extract：tables=表格，metadata=元数据，jsonld=JSON-LD，all=全部（默认 all）"
         },
         "focus": {
           "type": "string",
-          "description": "仅 text：按 BM25 返回相关段落"
+          "description": "仅 text：查询词，优先返回相关段落"
         },
         "max_chars": {
           "type": "integer",
-          "description": "正文字符上限（500-50000，默认 8000，公众号默认 20000）"
+          "description": "字符上限（500–50000，默认 8000，公众号默认 20000；不适用于 PDF）"
         },
         "answer_offset": {
           "type": "integer",
-          "description": "知乎回答摘要查询偏移：首轮省略；仅在用户明确要求续查时传上次的 next_offset"
+          "description": "仅 text 的知乎回答：首次省略，用户明确要求续查时传上次的 next_offset"
         },
         "use_browser": {
           "type": "boolean",
-          "description": "强制使用浏览器（默认关）"
+          "description": "仅 text：强制用浏览器（默认关）"
         },
         "include_links": {
           "type": "boolean",
-          "description": "附带最多 30 条正文链接（默认只回 links_count）"
+          "description": "仅 text：附带最多 30 条链接（默认关）"
         }
       },
       "required": [
@@ -483,7 +483,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_pdf": {
-    "description": "PDF 转 Markdown，等同 argo_fetch(mode=pdf)。",
+    "description": "将 PDF 正文转为 Markdown，并提取可用的表格、目录和元数据。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -493,11 +493,11 @@ export const NATIVE_TOOLS = {
         },
         "pages": {
           "type": "string",
-          "description": "PDF 页码，如 1-5 或 1,3,5（默认全部）"
+          "description": "仅 PDF：页码范围，如 \"1-5\" 或 \"1,3,5\"（默认全部）"
         },
         "password": {
           "type": "string",
-          "description": "加密 PDF 的打开密码"
+          "description": "仅加密 PDF：打开密码"
         }
       },
       "required": [
@@ -550,7 +550,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_article": {
-    "description": "微信公众号文章全文，等同 argo_fetch(mode=article)。",
+    "description": "读取微信公众号文章正文、标题、作者、发布时间和图片列表。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -560,7 +560,7 @@ export const NATIVE_TOOLS = {
         },
         "max_chars": {
           "type": "integer",
-          "description": "返回正文最大字符数（500-50000，默认 20000）"
+          "description": "正文字符上限（500–50000，默认 20000）"
         }
       },
       "required": [

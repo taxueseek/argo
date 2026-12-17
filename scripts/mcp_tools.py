@@ -26,8 +26,8 @@ def sanitize_tool(tool: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(schema, dict): return tool
     return {**tool, "inputSchema": sanitize_schema(schema)}
 _PDF_OPTIONS = {
-    "pages": {"type": "string", "description": "PDF 页码，如 1-5 或 1,3,5（默认全部）"},
-    "password": {"type": "string", "description": "加密 PDF 的打开密码"},
+    "pages": {"type": "string", "description": "仅 PDF：页码范围，如 \"1-5\" 或 \"1,3,5\"（默认全部）"},
+    "password": {"type": "string", "description": "仅加密 PDF：打开密码"},
 }
 TOOLS = [
     {
@@ -113,31 +113,31 @@ TOOLS = [
     },
     {
         "name": "argo_fetch",
-        "description": "读取网页和文档，自动识别微信公众号与 PDF。HTTP 失败时尝试浏览器。长文用 focus 聚焦，表格、元数据或 JSON-LD 用 mode=extract。",
+        "description": "读取网页正文、提取网页数据或解析 PDF。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "url": {"type": "string", "description": "目标 URL 或本地 PDF 路径"},
+                "url": {"type": "string", "description": "网页或 PDF 的 URL，或本地 PDF 路径"},
                 **_PDF_OPTIONS,
-                "mode": {"type": "string", "enum": ["text", "extract", "article", "pdf"], "description": "默认 text 正文；extract 结构化，article 公众号，pdf 解析 PDF（无扩展名时指定）"},
-                "extract_mode": {"type": "string", "enum": ["tables", "metadata", "jsonld", "all"], "description": "mode=extract 时的提取子模式，默认 all"},
-                "focus": {"type": "string", "description": "仅 text：按 BM25 返回相关段落"},
-                "max_chars": {"type": "integer", "description": "正文字符上限（500-50000，默认 8000，公众号默认 20000）"},
-                "answer_offset": {"type": "integer", "description": "知乎回答摘要查询偏移：首轮省略；仅在用户明确要求续查时传上次的 next_offset"},
-                "use_browser": {"type": "boolean", "description": "强制使用浏览器（默认关）"},
-                "include_links": {"type": "boolean", "description": "附带最多 30 条正文链接（默认只回 links_count）"},
+                "mode": {"type": "string", "enum": ["text", "extract", "article", "pdf"], "description": "text=网页正文（默认 text），extract=结构化提取，article=公众号文章（可省略），pdf=解析 PDF（无 .pdf 后缀时指定）"},
+                "extract_mode": {"type": "string", "enum": ["tables", "metadata", "jsonld", "all"], "description": "仅 extract：tables=表格，metadata=元数据，jsonld=JSON-LD，all=全部（默认 all）"},
+                "focus": {"type": "string", "description": "仅 text：查询词，优先返回相关段落"},
+                "max_chars": {"type": "integer", "description": "字符上限（500–50000，默认 8000，公众号默认 20000；不适用于 PDF）"},
+                "answer_offset": {"type": "integer", "description": "仅 text 的知乎回答：首次省略，用户明确要求续查时传上次的 next_offset"},
+                "use_browser": {"type": "boolean", "description": "仅 text：强制用浏览器（默认关）"},
+                "include_links": {"type": "boolean", "description": "仅 text：附带最多 30 条链接（默认关）"},
             },
             "required": ["url"],
         },
     },
     {"name": "argo_screenshot", "description": "网页截图（PNG）：分析页面布局、验证渲染结果、存档快照。支持全页与视口截图。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "目标 URL"}, "full_page": {"type": "boolean", "description": "全页截图（默认仅当前视口，默认关）"}, "output_path": {"type": "string", "description": "输出路径（默认写入系统临时目录：<temp>/argo_screenshot_<timestamp>.png）"}}, "required": ["url"]}},
-    {"name": "argo_pdf", "description": "PDF 转 Markdown，等同 argo_fetch(mode=pdf)。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "PDF URL 或本地文件路径"}, **_PDF_OPTIONS}, "required": ["url"]}},
+    {"name": "argo_pdf", "description": "将 PDF 正文转为 Markdown，并提取可用的表格、目录和元数据。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "PDF URL 或本地文件路径"}, **_PDF_OPTIONS}, "required": ["url"]}},
     {
         "name": "argo_social_search",
         "description": "社交平台搜索：知乎、Hacker News、B站、V2EX、Twitter/X、Reddit、小红书、微博等 UGC 内容。mode=sentiment 输出舆情聚合。注意：hackernews/v2ex/zhihu/bilibili 零密钥可用；twitter/reddit/weibo/xiaohongshu 依赖登录态或第三方 API，可能返回空。",
         "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词"}, "mode": {"type": "string", "enum": ["text", "sentiment"], "description": "text=帖子列表, sentiment=舆情聚合分析，默认 text"}, "platforms": {"type": "string", "description": "平台列表，逗号分隔；可选 hackernews,v2ex,zhihu,bilibili,twitter,reddit,xiaohongshu,weibo，默认 hackernews,zhihu,bilibili"}, "max_results": {"type": "integer", "description": "每个平台的结果条数（1-20，默认 5）"}}, "required": ["query"]},
     },
-    {"name": "argo_article", "description": "微信公众号文章全文，等同 argo_fetch(mode=article)。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "mp.weixin.qq.com 文章链接"}, "max_chars": {"type": "integer", "description": "返回正文最大字符数（500-50000，默认 20000）"}}, "required": ["url"]}},
+    {"name": "argo_article", "description": "读取微信公众号文章正文、标题、作者、发布时间和图片列表。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "mp.weixin.qq.com 文章链接"}, "max_chars": {"type": "integer", "description": "正文字符上限（500–50000，默认 20000）"}}, "required": ["url"]}},
     {
         "name": "argo_job",
         "description": "招聘岗位多平台聚合：BOSS直聘/猎聘/智联/前程无忧/597/今日招聘，职位+地区并发搜索，三级地区命中判定+结构化字段（薪资/学历/经验）+跨平台去重。招聘市场调研时用。",
