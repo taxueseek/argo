@@ -83,6 +83,36 @@ def test_argo_search_domain_routing():
         assert json.loads(resp["content"][0]["text"]) == {"local": True}
 
 
+def test_local_domain_declares_and_uses_specific_directory(tmp_path):
+    schema = next(t['inputSchema'] for t in listed_tools('core') if t['name'] == 'argo_search')
+    assert schema['properties']['path']['type'] == 'string'
+    assert schema['required'] == ['query']
+    with patch('local_seek.seek_query_payload', return_value={'results': []}) as seek:
+        args = {'domain': 'local', 'query': 'needle', 'path': str(tmp_path)}
+        resp = execute_tool('argo_search', args)
+        assert not json.loads(resp['content'][0]['text'])['errors']
+        assert seek.call_args.args[:2] == ('needle', str(tmp_path))
+
+
+@pytest.mark.parametrize('path', [None, '', '  ', '~'])
+def test_local_domain_rejects_missing_or_broad_directory(path):
+    args = {'domain': 'local', 'query': 'needle'}
+    if path is not None:
+        args['path'] = path
+    with patch('local_seek.seek_query_payload', return_value={'results': []}) as seek:
+        data = json.loads(execute_tool('argo_search', args)['content'][0]['text'])
+        seek.assert_not_called()
+        assert data['errors'] and data['count'] == 0
+
+
+def test_local_domain_stops_if_directory_check_fails(tmp_path):
+    with patch('local_seek._is_broad_local_root', side_effect=OSError), \
+         patch('local_seek.seek_query_payload', return_value={'results': []}) as seek:
+        resp = execute_tool('argo_search', {'domain': 'local', 'query': 'needle', 'path': str(tmp_path)})
+        seek.assert_not_called()
+        assert json.loads(resp['content'][0]['text'])['errors']
+
+
 def test_argo_search_intent_routing_and_research_hint():
     """原生 argo_search 补齐 --intent 路由；deep 检索附带研究升级提示。"""
     search_tool = next(t for t in TOOLS if t["name"] == "argo_search")

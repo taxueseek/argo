@@ -654,6 +654,16 @@ test('makeNativeTool: execute forwards picked args and render unwraps MCP payloa
   assert.equal(blocks[0].text, 'hello argo')
 })
 
+test('makeNativeTool: local search forwards the selected directory', async () => {
+  const seen = []
+  const tool = makeNativeTool({}, 'argo_search', {
+    mcpCall: async (_config, _kind, args) => { seen.push(args); return '{}' },
+  })
+  const args = { domain: 'local', query: 'needle', path: 'my notes' }
+  await tool.execute({ ...args, unrelated: true })
+  assert.deepEqual(seen, [args])
+})
+
 test('makeNativeTool: render clips to nativeMaxChars and tolerates raw stdout', () => {
   const run = async () => JSON.stringify({ content: [{ type: 'text', text: 'x'.repeat(100) }] })
   const tool = makeNativeTool({ nativeMaxChars: 10 }, 'argo_fetch', { run })

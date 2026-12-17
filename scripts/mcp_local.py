@@ -56,12 +56,15 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
     query = str(arguments.get("query", "")).strip()
     def _local_err(msg: str) -> dict: return ok_fn({"query": query, "engine": "local_files", "count": 0, "results": [], "errors": [msg]}, pretty=pretty)
     if not query: return _local_err("query 不能为空")
-    path = str(arguments.get("path", "~")); max_results = clamp_int_fn(arguments.get("max_results", 5), 5, 1, 20); exact = bool(arguments.get("exact", False))
+    path = arguments.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return _local_err("请用 path 指定具体搜索目录；默认主目录范围过宽，已拒绝搜索")
+    max_results = clamp_int_fn(arguments.get("max_results", 5), 5, 1, 20); exact = bool(arguments.get("exact", False))
     seek_mode = _resolve_seek_mode(arguments.get("mode"), query)
     try:
         if lazy_cached_fn("local_seek")._is_broad_local_root(os.path.expanduser(path)): return _local_err("路径过宽（home / 根目录），扫全盘既慢又失准，已拒绝；请传具体目录")
     except Exception as e:
-        sys.stderr.write(f"[argo-mcp] local_search 宽泛根守卫不可用（{type(e).__name__}），fail-open\n")
+        return _local_err(f"无法检查搜索目录（{type(e).__name__}），已拒绝搜索")
     exp_path = os.path.realpath(os.path.expanduser(path))
     no_cache = os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
     m1, m2 = _dir_stamp(exp_path)

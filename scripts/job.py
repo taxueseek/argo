@@ -3,7 +3,7 @@
 import argparse, json, os, re, subprocess, sys, threading, time, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from typing import Optional
 from engine_env import get_env  # 密钥别名唯一真源（漏 import 曾令全部后端 NameError）
 from net_proxy import http_get, open_url  # 出口调度唯一入口（issue #13 同类修复）
@@ -113,9 +113,18 @@ def fingerprint(item: dict) -> str:
     t = re.sub(r"【[^】]*】|「[^」]*」", "", t)  # 去平台标注
     company = item.get("company") or item.get("fields", {}).get("company", "") or ""; return f"{t}|{company}"
 JOBS_DIR = os.path.join(DATA_DIR, "jobs")
-def snapshot_path(query: str, city: str) -> str:
+def _selected_domains(platforms: str) -> Optional[list]:
+    if not platforms: return None
+    wanted = {p.strip() for p in platforms.split(",")}
+    domains = [d for d, _ in PLATFORMS if d.split(".")[0] in wanted]
+    if not domains: raise ValueError("未识别的平台，可用: zhipin,liepin,zhaopin,51job,597,jrzp")
+    return domains
+def snapshot_path(query: str, city: str, platforms: str = "") -> str:
     import hashlib
-    h = hashlib.md5(f"{query}|{city}".encode()).hexdigest()[:12]
+    key = f"{query}|{city}"
+    domains = _selected_domains(platforms)
+    if domains: key += "|" + ",".join(domains)
+    h = hashlib.md5(key.encode()).hexdigest()[:12]
     return os.path.join(JOBS_DIR, f"{h}.json")
 def load_snapshot(path: str) -> Optional[dict]:
     if not os.path.exists(path): return None
@@ -134,8 +143,20 @@ def _post(url: str, body: dict, headers: Optional[dict] = None, timeout: int = 2
 def _get(url: str, timeout: int = 20) -> dict:
     body, _ = http_get(url, {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"}, timeout=timeout)
     return json.loads(body.decode("utf-8"))
-def _norm(item: dict) -> dict:
+def _norm(item: dict, domains: Optional[list] = None) -> Optional[dict]:
     url = item.get("url", "")
+    # 限定平台时按职位链接的主机名判断，直连源也不能跳过筛选。
+    if domains:
+        try:
+            parsed = urlsplit(url or "")
+            host = (parsed.hostname or "").rstrip(".")
+        except ValueError:
+            return None
+        if parsed.scheme not in ("http", "https"): return None
+        for domain in domains:
+            if host == domain or host.endswith("." + domain):
+                return {**item, "platform": ALL_LABELS[domain], "date": extract_date(item)}
+        return None
     if item.get("trusted"): item["platform"] = item.get("_platform") or "直连源"; item["date"] = extract_date(item); return item
     platform = ""
     url_l = url.lower()  # 域名大小写不敏感（remoteOK.com 实测）
@@ -148,15 +169,15 @@ def _norm(item: dict) -> dict:
         return None  # 非白名单 URL：剔除
     if not platform: platform = GOV_LABEL
     item["platform"] = platform; item["date"] = extract_date(item); return item
-def _search_exa(q: str, n: int) -> list:
-    d = _post("https://api.exa.ai/search", {"query": q, "includeDomains": DOMAINS, "numResults": n * 3, "type": "auto"}, {"x-api-key": get_env(["ARGO_EXA_API_KEY", "EXA_API_KEY"])})
+def _search_exa(q: str, n: int, *, domains: Optional[list] = None) -> list:
+    d = _post("https://api.exa.ai/search", {"query": q, "includeDomains": domains or DOMAINS, "numResults": n * 3, "type": "auto"}, {"x-api-key": get_env(["ARGO_EXA_API_KEY", "EXA_API_KEY"])})
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("text") or "")[:200], "date": r.get("publishedDate", "")} for r in d.get("results", [])]
-def _search_tavily(q: str, n: int) -> list:
-    d = _post("https://api.tavily.com/search", {"api_key": get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]), "query": q, "include_domains": DOMAINS, "max_results": n * 3, "search_depth": "basic", "days": 90})
+def _search_tavily(q: str, n: int, *, domains: Optional[list] = None) -> list:
+    d = _post("https://api.tavily.com/search", {"api_key": get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]), "query": q, "include_domains": domains or DOMAINS, "max_results": n * 3, "search_depth": "basic", "days": 90})
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("content") or "")[:200], "date": ""} for r in d.get("results", [])]
-def _search_byted(q: str, n: int) -> list:
+def _search_byted(q: str, n: int, *, domains: Optional[list] = None) -> list:
     out = []; token = get_env(["ARGO_BYTED_API_KEY", "ARGO_WEB_SEARCH_API_KEY", "WEB_SEARCH_API_KEY"])
-    for domain, label in PLATFORMS:
+    for domain in domains or [d for d, _ in PLATFORMS]:
         try:
             d = _post("https://open.feedcoopapi.com/search_api/web_search", {"Query": f"site:{domain} {q}", "Count": n, "SearchType": "web"}, {"Authorization": f"Bearer {token}"})
         except Exception:
@@ -443,13 +464,11 @@ def sort_jobs(items: list[dict]) -> list[dict]:
     return out
 def search(query: str, city: str = "", num: int = 5, engine: str = "all", platforms: str = "", loose: bool = False, fetch_n: int = 0) -> dict:
     """聚合搜索主链（CLI 与 MCP 共用）。"""
-    plat_list = PLATFORMS
-    if platforms: wanted = {p.strip() for p in platforms.split(",")}; plat_list = [(d, l) for d, l in PLATFORMS if d.split(".")[0] in wanted]
-    if not plat_list: raise ValueError("未识别的平台，可用: zhipin,liepin,zhaopin,51job,597,jrzp")
+    domains = _selected_domains(platforms)
     engines = []
     if engine == "all":
         engines = list(DEFAULT_ENGINES)
-        if is_overseas(city):
+        if not domains and is_overseas(city):
             engines += list(FREE_BACKENDS)  # 海外自动启用免 key 源
     elif engine == "free": engines = list(FREE_BACKENDS)
     else:
@@ -460,7 +479,8 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         if _backend_down(name): skipped.append(name); return
         try:
             fn = ALL_BACKENDS[name]
-            for r in fn(full_query, num): r["backend"] = name; results.append(r)
+            kwargs = {"domains": domains} if domains and name in ("exa", "tavily", "byted") else {}
+            for r in fn(full_query, num, **kwargs): r["backend"] = name; results.append(r)
         except Exception as e:
             if _is_quota_exhausted(e): _mark_source_down(name, str(e)); return
             errors.append(f"{name}: {e}")
@@ -469,7 +489,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     for t in threads: t.join(timeout=12)
     kept, dropped_url, dropped_region = [], 0, 0
     for r in results:
-        nr = _norm(r)
+        nr = _norm(r, domains)
         if nr is None:
             dropped_url += 1  # 非白名单 URL 剔除（修复 byted site: 混入）
             continue
@@ -508,7 +528,7 @@ def main():
         sys.exit(str(e))
     query = out["query"]; engines = out["backends"]; unique = out["results"]; strict = out["strict"]; new_jobs, gone_jobs = [], []
     if args.watch:
-        path = snapshot_path(args.query, args.city); old = load_snapshot(path)
+        path = snapshot_path(args.query, args.city, args.platforms); old = load_snapshot(path)
         old_keys = {j["fingerprint"]: j for j in (old or {}).get("jobs", [])}
         new_keys = {j["fingerprint"]: j for j in unique}
         new_jobs = [j for fp, j in new_keys.items() if fp not in old_keys]; gone_jobs = [j for fp, j in old_keys.items() if fp not in new_keys]

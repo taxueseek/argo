@@ -25,6 +25,24 @@ def _payload(result):
 
 
 class TestArgoCite(unittest.TestCase):
+    def test_numeric_numbers_successes_in_input_order(self):
+        import citations
+
+        def metadata(doi):
+            if doi.endswith('/bad'):
+                raise citations.CiteError('missing')
+            return {'doi': doi, 'title': doi, 'authors': [], 'year': '2026'}
+
+        dois = ['10.1000/a', '10.1000/bad', '10.1000/b']
+        with patch.object(citations, 'fetch_metadata', metadata):
+            data = _payload(mcp_handlers.execute_tool('argo_cite', {'dois': dois, 'style': 'numeric'}))
+        self.assertEqual(data['style'], 'numeric')
+        first, failed, second = data['citations']
+        self.assertIn('error', failed)
+        for i, row in enumerate((first, second), 1):
+            expected = citations.format_citation(metadata(row['doi']), 'gbt7714')
+            self.assertEqual(row['citation'], f'[{i}] {expected}')
+
     def test_doi_list_resolves_to_citations(self):
         import citations
 

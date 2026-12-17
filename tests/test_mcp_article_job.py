@@ -131,6 +131,43 @@ def test_job_search_strict_region_filter(patched_job):
     assert "成都" in out["results"][0]["title"]
 
 
+@pytest.mark.parametrize('tool', ['argo_job', 'argo_search'])
+def test_job_platforms_filter_both_entries(tool, patched_job):
+    from mcp_handlers import execute_tool
+    args = {'query': '会计', 'platforms': 'liepin'}
+    if tool == 'argo_search':
+        args['domain'] = 'job'
+    payload = json.loads(execute_tool(tool, args)['content'][0]['text'])
+    assert [r['platform'] for r in payload['results']] == ['猎聘']
+
+
+def test_job_platforms_match_host_before_fetching_details():
+    urls = ['https://Liepin.com/a', 'https://m.zhipin.com/b',
+            'https://www.51job.com/c?from=liepin.com', 'https://www.jobcn.com/d']
+    rows = [{'title': str(i), 'url': url, 'snippet': ''} for i, url in enumerate(urls)]
+    with patch.object(job, 'ALL_BACKENDS', {'mock': lambda q, n: rows}), \
+         patch.object(job, '_fetch_detail', return_value={}) as fetch:
+        out = job.search('会计', engine='mock', platforms='liepin, zhipin', fetch_n=5)
+    assert {r['url'] for r in out['results']} == set(urls[:2])
+    assert {c.args[0] for c in fetch.call_args_list} == set(urls[:2])
+
+
+@pytest.mark.parametrize('engine, key', [('exa', 'includeDomains'), ('tavily', 'include_domains'), ('byted', 'Query')])
+def test_job_selected_domains_reach_backend(engine, key):
+    with patch.object(job, '_backend_down', return_value=False), \
+         patch.object(job, 'get_env', return_value=''), \
+         patch.object(job, '_post', return_value={}) as post:
+        job.search('会计', engine=engine, platforms='liepin')
+    post.assert_called_once()
+    expected = 'site:liepin.com 会计' if engine == 'byted' else ['liepin.com']
+    assert post.call_args.args[1][key] == expected
+
+
+def test_job_watch_separates_platform_selections():
+    assert job.snapshot_path('q', 'city') != job.snapshot_path('q', 'city', 'liepin')
+    assert job.snapshot_path('q', 'city', 'liepin,zhipin') == job.snapshot_path('q', 'city', 'zhipin, liepin')
+
+
 def test_job_search_unknown_platform_raises():
     with pytest.raises(ValueError, match="未识别的平台"):
         job.search("会计", platforms="nope")

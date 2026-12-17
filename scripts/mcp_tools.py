@@ -28,13 +28,14 @@ def sanitize_tool(tool: dict[str, Any]) -> dict[str, Any]:
 TOOLS = [
     {
         "name": "argo_search",
-        "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合、支持时间过滤与域名过滤。默认网络搜索；按 domain 可切换社交 UGC、岗位招聘或本机文件。查资料、找答案、找人找帖的首选工具。",
+        "description": "搜索网页、帖子、职位或指定目录中的本机文件。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "搜索查询词"},
-                "domain": {"type": "string", "enum": ["web", "social", "job", "local"], "description": "领域：web 网络（默认）、social 社交、job 招聘、local 本机文件"},
-                "platforms": {"type": "string", "description": "domain=social 的平台名，逗号分隔。twitter 表示 X 关键词自动选路；固定通道用 engine=fxtwitter/twitter_cli/twitter/x_nitter/grok_x。"},
+                "domain": {"type": "string", "enum": ["web", "social", "job", "local"], "description": "web=网络（默认），social=社交，job=招聘，local=本机"},
+                "path": {"type": "string", "description": "仅 local 必填：具体搜索目录，不可用主目录或根目录"},
+                "platforms": {"type": "string", "description": "英文逗号分隔。social 用 twitter 搜 X，指定 X 引擎只搜 X；job 可选 zhipin,liepin,zhaopin,51job,597,jrzp，省略不限"},
                 "engine": {"type": "string", "description": "指定引擎（默认 auto；可选 anysearch/zhihu/eastmoney/arxiv/bocha/tavily/github/semantic_scholar 等）。deepseek_search 为按次计费官方搜索，新闻时事优先；付费 Grok 仅显式单选 grok_x/grok_web。"},
                 "max_results": {"type": "integer", "description": "返回结果条数（1-20，默认 5）"},
                 "depth": {"type": "string", "enum": ["fast", "balanced", "deep"], "description": "搜索深度：fast 快、deep 全（慢），默认 fast"},
@@ -42,7 +43,7 @@ TOOLS = [
                 "intent": {"type": "string", "enum": ["news", "academic", "social", "image-reverse", "calc"], "description": "意图路由：news、academic(depth=deep)、social、image-reverse、calc"},
                 "since": {"type": "string", "description": "发布时间下限，如 7d / 2026-08-01"},
                 "until": {"type": "string", "description": "发布时间上限，如 7d / 2026-08-01"},
-                "as_of": {"type": "string", "description": "时间点检索（Time Portal）：以该过去时刻的世界状态检索，如 2026-03-01T00:00:00Z；仅当显式指定支持 as_of 的引擎（epochal_time_portal）时可用"},
+                "as_of": {"type": "string", "description": "仅 web 且 engine=epochal_time_portal：按过去时点检索，如 2026-03-01T00:00:00Z"},
                 "sort": {"type": "string", "enum": ["relevance", "oldest", "newest"], "description": "排序：relevance=相关度, oldest=最早在前, newest=最新在前，默认 relevance"},
                 "include_domains": {"type": "array", "items": {"type": "string"}, "description": "仅保留这些域名（含子域），如 [\"github.com\"]"},
                 "exclude_domains": {"type": "array", "items": {"type": "string"}, "description": "排除这些域名（含子域），如 [\"pinterest.com\"]"},
@@ -52,7 +53,7 @@ TOOLS = [
             "required": ["query"],
         },
     },
-    {"name": "argo_local_search", "description": "本机文件/笔记/代码搜索（非联网）：返回文件路径与行号。搜本地资料时用，与网络搜索互补。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词（中文自动扩展召回）"}, "path": {"type": "string", "description": "搜索目录；缩小范围更快更准（默认 \"~\"）"}, "max_results": {"type": "integer", "description": "返回结果条数（1-20，默认 5）"}, "exact": {"type": "boolean", "description": "精确匹配，关闭中文扩展（默认关）"}}, "required": ["query"]}},
+    {"name": "argo_local_search", "description": "搜索本机文件，返回路径、匹配片段和可用的行号。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词（中文自动扩展召回）"}, "path": {"type": "string", "description": "请指定具体搜索目录；省略、主目录或根目录均会被拒绝"}, "max_results": {"type": "integer", "description": "返回结果条数（1-20，默认 5）"}, "exact": {"type": "boolean", "description": "精确匹配，关闭中文扩展（默认关）"}}, "required": ["query"]}},
     {"name": "argo_local_read", "description": "读取白名单内的本地文本文件（预览，非全文）：用于分析本地数据/笔记/研究成果。白名单目录由 ARGO_LOCAL_READ_DIRS 配置（逗号分隔），未配置或路径越权时拒绝（默认拒绝）。", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "文件路径（必须位于白名单目录内）"}, "max_chars": {"type": "integer", "description": "预览字符数上限（200-20000，默认 4000）"}, "line_start": {"type": "integer", "description": "起始行号（1 基，可选）"}, "line_end": {"type": "integer", "description": "结束行号（可选）"}}, "required": ["path"]}},
     {
         "name": "argo_recompute",
@@ -146,7 +147,7 @@ TOOLS = [
     {"name": "argo_preflight", "description": "批量 URL 预检：把候选链接分类为可用/登录墙/已失效/需联网确认，probe 开启时实测存活。引用或抓取一批来源前先过一遍，避免把死链和登录墙当信源。", "inputSchema": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}, "description": "待预检的 URL 列表"}, "probe": {"type": "boolean", "description": "联网探测存活（404/410 判死；默认纯本地规则，默认关）"}}, "required": ["urls"]}},
     {"name": "argo_answer", "description": "直答：对事实型问题返回带引用的合成答案与置信口径。要一句话答案而非链接列表时用；开放式调研走 argo_research。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "要回答的问题"}, "scope": {"type": "string", "description": "答案域（如 news）；空=默认"}, "model": {"type": "string", "description": "答案模型；空=默认"}}, "required": ["query"]}},
     {"name": "argo_watch", "description": "网页变化监控：对关注页面做快照并在复查时报告变化。add 登记关注、check 复查变化、list 看清单、remove 取消；适合盯价格/公告/版本发布页。", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["add", "check", "list", "remove"], "description": "add=登记快照, check=复查变化（可指定单个 url）, list=看清单, remove=取消关注"}, "url": {"type": "string", "description": "目标页面（add/remove 必填；check 可选=只查这一条）"}, "note": {"type": "string", "description": "备注（add 可选，默认空）"}}, "required": ["action"]}},
-    {"name": "argo_cite", "description": "DOI → 引用条目：GB/T 7714 / 顺序编码 / APA / BibTeX 四格式，Crossref+OpenAlex 免 key。论文引用、参考文献列表生成时用。", "inputSchema": {"type": "object", "properties": {"dois": {"type": "array", "items": {"type": "string"}, "description": "DOI 列表，如 [\"10.1038/s41586-024-0001-x\"]"}, "style": {"type": "string", "enum": ["gbt7714", "numeric", "apa", "bibtex"], "description": "引用格式，默认 gbt7714"}}, "required": ["dois"]}},
+    {"name": "argo_cite", "description": "根据 DOI 生成参考文献，逐条返回引用或错误。", "inputSchema": {"type": "object", "properties": {"dois": {"type": "array", "items": {"type": "string"}, "description": "DOI 列表，如 [\"10.1038/s41586-024-0001-x\"]"}, "style": {"type": "string", "enum": ["gbt7714", "numeric", "apa", "bibtex"], "description": "gbt7714=GB/T 7714（默认），numeric=对成功条目顺序编号，apa=APA，bibtex=BibTeX"}}, "required": ["dois"]}},
     {"name": "argo_code", "description": "代码搜索门面：qa 查报错排障（GitHub Issues/Stack Overflow），doc 查官方文档与 README，snippet 查真实源码；支持 repo/lang/path/library/regex 过滤，full=true 时二跳读取全文。", "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["qa", "doc", "snippet"], "description": "qa=问题排障, doc=文档说明, snippet=真实源码"}, "query": {"type": "string", "description": "搜索词；snippet 模式建议传代码片段、符号或正则"}, "repo": {"type": "string", "description": "限定仓库（owner/repo），如 pallets/flask"}, "lang": {"type": "string", "description": "限定编程语言（仅 snippet），如 Python"}, "path": {"type": "string", "description": "限定文件或目录路径（仅 snippet），如 src/components/"}, "library": {"type": "string", "description": "限定库名或 owner/repo（仅 qa/doc；与 repo 二选一）"}, "regex": {"type": "boolean", "description": "snippet 模式按正则匹配（默认字面或自动识别）"}, "full": {"type": "boolean", "description": "二跳读取全文（AnySearch read_id 或 GitHub raw）"}, "max_results": {"type": "integer", "description": "返回条数（1-10，默认 5）"}}, "required": ["mode", "query"]}},
 ]
 def listed_tools(spec: str | None = None) -> list[dict]:
