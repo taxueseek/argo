@@ -43,8 +43,11 @@ def _dispatch_tweet(url: str, max_chars: int, timeout: float) -> dict[str, Any] 
     try:
         import tweet as tweet_mod
         status_id, bundle = tweet_mod.build_bundle(url, mode="status", timeout=max(5, int(timeout)))
-        if not bundle or not bundle.get("main"): return None
-        rendered = tweet_mod._render_text(status_id, "status", bundle); main_post = bundle.get("main") or {}; author = tweet_mod._author_handle(main_post); full_text = rendered or ""
+        if not bundle: return None
+        posts = [p for p in (bundle.get("posts") or []) if isinstance(p, dict)]
+        main_post = bundle.get("root_status") or (posts[0] if posts else None)
+        if not main_post: return None
+        rendered = tweet_mod._render_text(status_id, "status", bundle); author = tweet_mod._author_handle(main_post, bundle.get("author")); full_text = rendered or ""
         if not full_text.strip(): return None
         return finalize_delivery(url, {"url": url, "title": f"X 帖子 @{author} ({status_id})" if author else f"X 帖子 ({status_id})", "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_X_ARTICLE, "author": author, "dispatch_handler": "tweet"}, max_chars)
     except Exception:

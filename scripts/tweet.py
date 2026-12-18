@@ -121,12 +121,15 @@ def build_bundle(target: str, *, mode: str = "status", timeout: float = 15, with
         bundle["raw"] = ({**base, **raw_extra} if isinstance(base, dict) else {"primary": base, **raw_extra})
     bundle["_extra_quotes"] = bundle.get("quotes") or []; bundle["_extra_repost_users"] = bundle.get("repost_users") or []; return status_id, bundle
 def _render_text(status_id: str, mode: str, bundle: dict[str, Any]) -> str:
+    """stdout 紧凑交付：头部一行元数据 + 每帖标题与正文（归档块见 pack/status_to_md_block）。"""
     root = bundle.get("root_status") or {}; handle = _author_handle(root, bundle.get("author"))
-    out = [f"@{handle} · {root.get('created_at') or '?'} · mode={mode}", f"{root.get('url') or 'https://x.com/i/status/' + status_id}", f"互动: likes={root.get('likes')} reposts={root.get('reposts') or root.get('retweets')} " f"replies={root.get('replies')} views={root.get('views')}", ""]
+    out = [f"@{handle} · {root.get('created_at') or '?'} · mode={mode} · likes={root.get('likes')} reposts={root.get('reposts') or root.get('retweets')} replies={root.get('replies')} views={root.get('views')}", f"{root.get('url') or 'https://x.com/i/status/' + status_id}", ""]
     posts = bundle.get("posts") or []
     for i, p in enumerate(posts, 1):
         if len(posts) > 1: out.append(f"--- [{i}/{len(posts)}] ---")
-        out.append(status_to_md_block(p, heading_level=2))
+        phandle = _author_handle(p); pauthor = p.get("author"); pname = pauthor.get("name") if isinstance(pauthor, dict) else ""
+        out.append(f"## @{phandle}" + (f" ({pname})" if pname else "")); out.append("")
+        out.append(strip_boundary_markers(fx.status_text(p)) or "_(无文本)_"); out.append("")
     users = bundle.get("_extra_repost_users") or []
     if users:
         out.append(f"--- 转发用户 {len(users)} ---")
@@ -134,6 +137,12 @@ def _render_text(status_id: str, mode: str, bundle: dict[str, Any]) -> str:
     photos = sum(len(fx.iter_photos(p)) for p in posts); videos = sum(len(fx.iter_videos(p)) for p in posts)
     if photos or videos: out.append(""); out.append(f"[媒体] images={photos} videos={videos}" f"（用 --out DIR --media 下载到本地）")
     return "\n".join(out)
+def _author_brief(author: Any) -> dict[str, Any] | None:
+    """交付轨作者摘要：只保留定位字段，完整资料留在 raw.json。"""
+    if not isinstance(author, dict): return None
+    handle = author.get("screen_name") or author.get("username")
+    brief: dict[str, Any] = {"screen_name": handle, "name": author.get("name"), "url": author.get("url") or (f"https://x.com/{handle}" if handle else None)}
+    return {k: v for k, v in brief.items() if v is not None}
 def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]:
     """结构化输出：全文 + 媒体 URL + 互动 + 串/引用/转发，原样可消费。"""
     def _brief(st: dict[str, Any]) -> dict[str, Any]:
@@ -156,7 +165,7 @@ def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]
         "status_id": status_id,
         "mode": mode,
         "entry_url": root.get("url"),
-        "author": bundle.get("author") if isinstance(bundle.get("author"), dict) else None,
+        "author": _author_brief(bundle.get("author") or root.get("author")),
         "post_count": len(bundle.get("posts") or []),
         "posts": [_brief(p) for p in (bundle.get("posts") or [])],
         "thread": [_brief(t) for t in (bundle.get("thread") or [])],
