@@ -116,7 +116,12 @@ def _engine_names_map() -> dict[str, str]:
         stamp: float | None = config_stamp()
     except Exception:
         stamp = None
-    if _ENGINE_NAMES_CACHE is None or _ENGINE_NAMES_STAMP != stamp: _ENGINE_NAMES_CACHE = _build_engine_names(); _ENGINE_NAMES_STAMP = stamp
+    if _ENGINE_NAMES_CACHE is None or _ENGINE_NAMES_STAMP != stamp:
+        built = _build_engine_names()
+        # 注册表瞬时读不到时 _build_engine_names 返回空表：空表不落缓存，否则它会
+        # 随当前时间戳常驻，引擎显示名一直退化成裸名，直到配置变更才恢复。
+        if not built: return {}
+        _ENGINE_NAMES_CACHE = built; _ENGINE_NAMES_STAMP = stamp
     return _ENGINE_NAMES_CACHE
 def _engine_display(name: str) -> str: return _engine_names_map().get(name, name)
 def __getattr__(name: str):

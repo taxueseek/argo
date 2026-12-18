@@ -202,6 +202,13 @@ def test_route_empty_fallback_does_not_resurrect_quarantined(tmp_path, monkeypat
                             "hackernews": {"enabled": True},
                             "arxiv": {"enabled": True},
                         })
+    # 显示名表 route._ENGINE_NAMES 是按 config_stamp 失效的进程级缓存，构建时读
+    # get_engines()。打桩期间若被重建，会把上面两项桩结果连时间戳一起缓存，撤桩后
+    # 不失效：2026-12-18 全量回归实测，同分片靠后的 test_zhihu_global::
+    # test_engine_names 读到只剩 hackernews/arxiv 两项。登记进 monkeypatch，让缓存在
+    # 本用例内置空、结束后恢复原值。
+    monkeypatch.setattr(route, "_ENGINE_NAMES_CACHE", None)
+    monkeypatch.setattr(route, "_ENGINE_NAMES_STAMP", None)
     # 把谓词层整体短路成「全都可用」：此时唯一还能拦住隔离源的就是 enabled
     # 集合本身。谓词没短路的话这条用例会被谓词兜住，测不出回退路径。
     # 打桩必须打在 route_combo（读取处）：route.py 只是转出名，打在那里无效。

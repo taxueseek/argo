@@ -508,6 +508,21 @@ class TestEngineNamesCacheInvalidation:
         route._engine_names_map()
         assert calls[0] == 1, "stamp 取不到时不应每次调用都重建显示名表"
 
+    def test_failed_build_is_not_cached(self, monkeypatch):
+        """注册表瞬时读不到（构建结果为空）不得落缓存：下一次调用必须能拿到完整表。
+
+        回归背景：空表此前会随当前时间戳一起缓存，撤掉故障后时间戳不变、缓存不失效，
+        引擎显示名一直退化成裸名，直到配置变更才恢复。
+        """
+        real = route._build_engine_names
+        results = iter([{}, real()])
+        monkeypatch.setattr(route, "_build_engine_names", lambda: next(results))
+        monkeypatch.setattr(route, "config_stamp", lambda: 100.0)
+        assert route._engine_names_map() == {}, "构建为空时本次返回空表"
+        full = route._engine_names_map()
+        assert full and "hackernews" in full, "空表被缓存：注册表恢复后仍读到空表"
+        assert route._ENGINE_NAMES_STAMP == 100.0, "只有成功构建才落缓存"
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
