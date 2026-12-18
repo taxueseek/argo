@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -73,18 +74,36 @@ def test_fast_single_engine_no_poll_grid_penalty(monkeypatch):
     """快引擎（毫秒级返回）不得被 0.25s 轮询网格拖慢——完成事件即唤醒。
 
     回归（2026-10-12 审查）：daemon 线程改写后主循环用 sleep(0.25) 收尸，
-    1 引擎/53ms 的场景退化成 ≥250ms。Event 唤醒后应回到接近真实的几十 ms。
+    1 引擎/53ms 的场景退化成 ≥250ms。
+
+    判据取「引擎在途时主线程不得粗粒度 sleep」这个不变量，不取墙钟：全量回归改
+    4 片并行后，同机三个兄弟分片抢 CPU，空载 0.05s 的调用墙钟会到 0.48s——
+    2026-12-18 全量回归六跑里这条红过一次。墙钟只留防挂死的宽上限。
     """
+    class _TimeSpy:
+        """把 search_v3 模块里的 time 换成探针：只记录主线程的 sleep，其余原样转发。"""
+        main_sleeps: list[float] = []
+
+        def __getattr__(self, name): return getattr(time, name)
+
+        def sleep(self, seconds):
+            if threading.current_thread() is threading.main_thread(): self.main_sleeps.append(seconds)
+            time.sleep(seconds)
+
     def fake_search_one(name, query, n=5, timeout=None, since=None, until=None):
         time.sleep(0.03)
         return [{"title": "r", "url": f"https://x.example.com/{name}"}], None
+    spy = _TimeSpy()
+    monkeypatch.setattr(search_v3, "time", spy)
     monkeypatch.setattr(search_v3, "_search_one", fake_search_one)
-    t0 = time.time()
+    t0 = time.monotonic()
     out = search_v3.search_engines("测试", engines=["fast1"], n=5, skip_cache=True,
                                    mode="auto", total_budget=5.0)
-    elapsed = time.time() - t0
+    elapsed = time.monotonic() - t0
     assert out["results"], "快引擎结果必须收到"
-    assert elapsed < 0.2, f"快引擎被轮询网格拖慢：{elapsed:.3f}s（应 <0.2s）"
+    coarse = [s for s in spy.main_sleeps if s >= 0.05]
+    assert not coarse, f"主线程在引擎在途时粗粒度 sleep（轮询网格回归）：{coarse}"
+    assert elapsed < 1.0, f"快引擎调用挂起：{elapsed:.3f}s（应 <1.0s）"
 
 
 def test_early_stop_does_not_wait_slow_engine(monkeypatch):

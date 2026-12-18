@@ -70,10 +70,18 @@ def test_select_affected_tests_stem_fallback_for_dynamic_imports(tmp_path: Path)
 
 
 def test_real_repo_affected_selection_is_fast_and_non_empty():
-    t0 = time.monotonic()
+    """守的是扫描工作量没有膨胀，不是机器忙不忙。
+
+    空载实测墙钟 0.92s、进程 CPU 时间 0.91s（纯 CPU 型）。全量回归改 4 片并行后，
+    同机三个兄弟分片抢 CPU，墙钟会到 3.29s 而 CPU 时间不变——2026-12-18 全量回归
+    六跑里这条红过一次。所以主判据取 process_time（子进程开销不计入，由墙钟兜底），
+    墙钟只留防挂死的宽上限。
+    """
+    w0, c0 = time.monotonic(), time.process_time()
     plan = affected_tests.select_affected_tests(["scripts/fetch_v3.py"], budget_seconds=8.0)
-    elapsed = time.monotonic() - t0
-    assert elapsed < 3.0, f"L2 选测静态扫描过慢: {elapsed:.2f}s"
+    elapsed, cpu = time.monotonic() - w0, time.process_time() - c0
+    assert cpu < 3.0, f"L2 选测静态扫描工作量过大: cpu {cpu:.2f}s（应 <3.0s）"
+    assert elapsed < 15.0, f"L2 选测静态扫描挂起: {elapsed:.2f}s（应 <15.0s）"
     assert plan["selected"] or plan["skipped"], "改动 fetch_v3.py 应至少命中一个未入册测试"
 
 

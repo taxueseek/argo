@@ -176,12 +176,25 @@ def benchmark_dispatch(
 
     original = {name: getattr(search, name) for name in _PATCHED_NAMES}
 
+    # 在途并发峰值：墙钟会随机器负载漂，「N 个引擎是否真的同时在跑」不会。
+    # 并行度是否塌缩由它判定（见返回值的 *_peak_concurrency）。
+    import threading
+    _inflight_lock = threading.Lock()
+    _inflight = {"now": 0, "peak": 0}
+
     def fake_engine_search(
         query: str, engine: str, n: int = 5, timeout: float | None = None,
         depth: str = "fast", mode: str = "auto", **_: Any,
     ) -> list[dict[str, Any]]:
         del query, n, timeout, depth, mode
-        time.sleep(engine_delay)
+        with _inflight_lock:
+            _inflight["now"] += 1
+            _inflight["peak"] = max(_inflight["peak"], _inflight["now"])
+        try:
+            time.sleep(engine_delay)
+        finally:
+            with _inflight_lock:
+                _inflight["now"] -= 1
         title, snippet = _FAKE_DOCS.get(
             engine, (f"distinct document {engine}", f"unique corpus {engine}")
         )
@@ -211,9 +224,11 @@ def benchmark_dispatch(
         dir=str(tmp_root) if tmp_root is not None else None,
     )
 
-    def run_once(parallel: bool, idx: int) -> float:
+    def run_once(parallel: bool, idx: int) -> tuple[float, int]:
         # 唯一查询：隔离进程内熔断/负缓存单例，保证每个样本相互独立。
         unique_query = f"benchmark search {uuid.uuid4().hex}"
+        with _inflight_lock:
+            _inflight.update(now=0, peak=0)
         cache = SearchCache(db_path=str(
             Path(tmp_dir) / f"bench-{int(parallel)}-{idx}-{uuid.uuid4().hex[:6]}.db"
         ))
@@ -253,16 +268,18 @@ def benchmark_dispatch(
                 f"got count={count}, engines_used={used}, outcomes={statuses}. "
                 "通常是假结果被近重复去重合并，或某引擎被准入/熔断拦截。"
             )
-        return elapsed
+        return elapsed, _inflight["peak"]
 
     try:
-        serial = [run_once(False, i) for i in range(max(1, runs))]
-        parallel = [run_once(True, i) for i in range(max(1, runs))]
+        serial_runs = [run_once(False, i) for i in range(max(1, runs))]
+        parallel_runs = [run_once(True, i) for i in range(max(1, runs))]
     finally:
         for name, value in original.items():
             setattr(search, name, value)
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    serial = [wall for wall, _peak in serial_runs]
+    parallel = [wall for wall, _peak in parallel_runs]
     serial_ms = _median_ms(serial)
     parallel_ms = _median_ms(parallel)
     speedup = round(serial_ms / parallel_ms, 3) if parallel_ms else None
@@ -276,6 +293,10 @@ def benchmark_dispatch(
         "serial_min_ms": round(min(serial) * 1000.0, 3),
         "parallel_min_ms": round(min(parallel) * 1000.0, 3),
         "parallel_speedup": speedup,
+        # 并行度取各样本的最小峰值：只要有一个样本没让全部引擎同时在途，就算塌缩。
+        # 串行取最大峰值：只要有一个样本出现并发，串行语义就不成立。
+        "parallel_peak_concurrency": min(peak for _wall, peak in parallel_runs),
+        "serial_peak_concurrency": max(peak for _wall, peak in serial_runs),
         "serial_samples_ms": _all_samples_ms(serial),
         "parallel_samples_ms": _all_samples_ms(parallel),
     }
