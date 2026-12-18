@@ -284,6 +284,23 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout), browse_fn=browse_fn, label="fetch")
 def cmd_act(args: argparse.Namespace) -> None:
     apply_site_space(args)
+    # 深度链模式（方案甲）：多步操作链 + 遇墙自动 handoff；仅 browse 通道有 CUA 原语面
+    if getattr(args, "deep", False):
+        if not getattr(args, "url", None):
+            sys.exit("错误: act --deep 需要 --url 指定起始页")
+        start_url = _require_url(args.url, "act_deep")
+        try:
+            steps = json.loads(getattr(args, "steps", "") or "[]")
+        except json.JSONDecodeError as exc:
+            sys.exit(f"错误: --steps 不是合法 JSON: {exc}")
+        if not isinstance(steps, list) or not steps:
+            sys.exit("错误: --steps 需要非空 JSON 数组，如 '[{\"op\":\"snapshot\"}]'")
+        keep = bool(getattr(args, "keep_space", False))
+        r = ba.run_chain(start_url, steps, session=args.task_space, timeout=args.timeout, keep_tab=keep,
+                         screenshot_path=getattr(args, "screenshot", None),
+                         handoff_timeout=int(getattr(args, "handoff_timeout", 600) or 600))
+        _run_and_emit(args, ego_fn=lambda: r, wb_fn=lambda: r, browse_fn=lambda: r, label="act-deep")
+        return
     if not getattr(args, "n", None): args.n = 5 if (getattr(args, "since", None) or getattr(args, "until", None)) else 1
     def wb_fn():
         sr = wb.search(_normalized_query(args.query), engine=args.engine.split(",")[0], n=1, session=args.task_space, timeout=args.timeout, since=getattr(args, "since", None), until=getattr(args, "until", None))
@@ -348,7 +365,13 @@ def main() -> None:
     p_mg = sub.add_parser("merge"); p_mg.add_argument("--public", required=True); p_mg.add_argument("--login", required=True); p_mg.add_argument("--query", default=None); p_mg.set_defaults(fn=cmd_merge)
     p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--no-direct", action="store_true"); p_s.add_argument("--since", default=None); p_s.add_argument("--until", default=None); p_s.set_defaults(fn=cmd_search)
     p_f = sub.add_parser("fetch"); p_f.add_argument("url"); p_f.add_argument("--focus", default=None); p_f.set_defaults(fn=cmd_fetch)
-    p_a = sub.add_parser("act"); p_a.add_argument("query"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None); p_a.set_defaults(fn=cmd_act)
+    p_a = sub.add_parser("act"); p_a.add_argument("query", nargs="?"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None)
+    p_a.add_argument("--deep", action="store_true", help="深度链模式：多步操作链（snapshot/click/fill/scroll_until_stop/eval/extract/screenshot/handoff），遇墙自动交还用户后继续")
+    p_a.add_argument("--url", default=None, help="深度链起始页 URL（--deep 必填）")
+    p_a.add_argument("--steps", default=None, help="深度链步骤 JSON 数组，如 '[{\"op\":\"snapshot\"},{\"op\":\"scroll_until_stop\"},{\"op\":\"extract\"}]'")
+    p_a.add_argument("--screenshot", default=None, help="截图落盘路径（链尾自动截图自证的缺省路径）")
+    p_a.add_argument("--handoff-timeout", type=int, default=600, help="遇墙 handoff 等待秒数（默认600）")
+    p_a.add_argument("--n", type=int, default=None); p_a.set_defaults(fn=cmd_act)
     p_api = sub.add_parser("api"); p_api.add_argument("api_url", nargs="?", default=None); p_api.add_argument("--origin", default=None); p_api.add_argument("--preset", choices=site_profiles.list_api_presets(), default=None); p_api.add_argument("--query", default=None); p_api.add_argument("--n", type=int, default=10); p_api.set_defaults(fn=cmd_api)
     for p in (p_s, p_f, p_a, p_api):
         p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "browse", "ego", "webbridge"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")

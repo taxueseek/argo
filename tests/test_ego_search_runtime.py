@@ -181,3 +181,39 @@ def test_search_browse_act_detail_only(monkeypatch):
     p = r["payload"]
     assert p.get("detail", {}).get("content") == "BODY"
     assert "details" not in p
+
+
+def test_run_chain_wall_triggers_handoff(monkeypatch):
+    """CUA 深度链回归：snapshot 命中验证墙标记时自动 handoff 一次并继续链（京东式撞墙不再静默空正文）。"""
+    import browse_adapter as ba
+
+    monkeypatch.setattr(ba, "_open_tab", lambda url, **k: {"ok": True, "tab": 42})
+    monkeypatch.setattr(ba, "_close_tab", lambda tab: None)
+    monkeypatch.setattr(ba, "_page_info", lambda tab: {"url": "https://jd.example/", "title": "京东-欢迎登录"})
+    monkeypatch.setattr(ba, "snapshot", lambda tab, **k: {"ok": True, "snapshot": "- heading 京东欢迎登录 [ref=e1]"})
+    monkeypatch.setattr(ba, "_wall_hit", lambda tab, snapshot_text="": "欢迎登录")
+    calls = []
+    monkeypatch.setattr(ba, "handoff", lambda tab, msg, **k: (calls.append(msg), {"ok": True, "result": {"outcome": "timeout"}})[1])
+    monkeypatch.setattr(ba, "_eval", lambda tab, code, timeout=90: {"ok": True, "value": {"title": "T", "content": "正文"}})
+    monkeypatch.setattr(ba.wb, "_deliver_body", lambda u, b: (b, {}))
+    r = ba.run_chain("https://jd.example/", [{"op": "snapshot"}, {"op": "extract"}], timeout=30, handoff_timeout=5)
+    assert r.get("ok") is True
+    assert len(calls) == 1  # 只交还一次，不重复打扰用户
+    assert r["payload"]["trace"][0].get("handoff") == "timeout"
+    assert r["payload"]["trace"][0].get("wall") == "欢迎登录"
+
+
+def test_run_chain_unknown_op_aborts_with_trace(monkeypatch):
+    """CUA 深度链回归：未知 op 提前返回 ok=False 并保留已执行步的 trace（不静默吞错）。"""
+    import browse_adapter as ba
+
+    monkeypatch.setattr(ba, "_open_tab", lambda url, **k: {"ok": True, "tab": 7})
+    monkeypatch.setattr(ba, "_close_tab", lambda tab: None)
+    monkeypatch.setattr(ba, "_page_info", lambda tab: {"url": "https://x.example/", "title": "X"})
+    monkeypatch.setattr(ba, "snapshot", lambda tab, **k: {"ok": True, "snapshot": "- heading X"})
+    monkeypatch.setattr(ba, "_wall_hit", lambda tab, snapshot_text="": "")
+    r = ba.run_chain("https://x.example/", [{"op": "snapshot"}, {"op": "bogus"}], timeout=30)
+    assert r.get("ok") is False
+    assert "未知 op" in (r.get("error") or "")
+    assert len(r.get("trace") or []) == 2
+    assert r["trace"][0].get("ok_step") is True

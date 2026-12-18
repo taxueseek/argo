@@ -31,8 +31,13 @@ def _cli(args: list[str], timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
     try:
         data = json.loads(out) if out.strip() else {}
     except json.JSONDecodeError:
-        data = {"raw": out[:500]}
+        # snapshot 等工具输出纯文本 outline（非 JSON），上限要足够装下整段快照
+        data = {"raw": out[:100000]}
     if proc.returncode != 0:
+        # handoff 等用户超时时 browse 退出码非 0 但 stdout 是合法 {outcome:...}——
+        # 这是结构化超时而非失败，须按成功上抛 outcome，否则墙交接永远记 error
+        if isinstance(data, dict) and "outcome" in data:
+            return {"ok": True, "data": data}
         return {"ok": False, "error": (proc.stderr or out or f"exit_{proc.returncode}").strip()[:500], "data": data}
     return {"ok": True, "data": data}
 
@@ -112,6 +117,277 @@ def _page_info(tab: Any) -> dict[str, Any]:
     if r.get("ok") and isinstance(r.get("value"), dict):
         return {"url": r["value"].get("url") or "", "title": r["value"].get("title") or ""}
     return {"url": "", "title": ""}
+
+
+# ── CUA 五环原语（方案甲）：观察 / 行动 / 滚动增量 / 截图自证 / 遇墙交还 ──
+# 全部走 browse 原生原语驱动真实浏览器；snapshot 返回紧凑 outline（refs 稳定），
+# token 远小于整页 DOM，适合 agent 决策循环。
+WALL_MARKERS = ("验证一下", "人机验证", "滑动验证", "安全验证", "请先登录", "登录后查看", "欢迎登录", "用户登录", "captcha", "verify you are human")
+# 验证码类墙优先 handoff（人过验证后 agent 继续）；登录墙若已登录态多半不会出现。
+
+
+def snapshot(tab: Any, *, within: str | None = None, interactive: bool = False, compact: bool = True,
+             find: str | None = None, max_items: int = 200, timeout: int = 30) -> dict[str, Any]:
+    """页 outline 快照：标题/地标/可交互元素 + ref，供 agent 决定下一步动作。"""
+    args = ["snapshot", "--tab", str(tab)]
+    if within:
+        args += ["--within", within]
+    if interactive:
+        args.append("--interactive")
+    if not compact:
+        args.append("--compact", "false")
+    if find:
+        args += ["--find", find]
+    args += ["--maxItems", str(max(1, min(200, max_items)))]
+    r = _cli(args, timeout=timeout)
+    if not r.get("ok"):
+        return r
+    data = r.get("data")
+    # browse snapshot 走 CLI 时 stdout 是纯文本 outline，经 _cli 兜底为 {"raw": 全文}
+    text = data if isinstance(data, str) else (data.get("snapshot") or data.get("text") or data.get("raw") or "")
+    return {"ok": True, "snapshot": text, "tab": tab}
+
+
+def click(tab: Any, *, ref: str | None = None, selector: str | None = None, force: bool = False, timeout: int = 30) -> dict[str, Any]:
+    """点击元素（优先 snapshot ref，其次 CSS/Playwright selector）。返回 clicked/url/是否遇 dialog 或挑战页。"""
+    args = ["click", "--tab", str(tab)]
+    if ref:
+        args += ["--ref", ref]
+    elif selector:
+        args += ["--selector", selector]
+    else:
+        return {"ok": False, "error": "click 需要 ref 或 selector"}
+    if force:
+        args.append("--force")
+    r = _cli(args, timeout=timeout)
+    if not r.get("ok"):
+        return r
+    return {"ok": True, "result": r.get("data") or {}}
+
+
+def fill(tab: Any, *, ref: str | None = None, selector: str | None = None, value: str = "", timeout: int = 30) -> dict[str, Any]:
+    """填表单字段（文本/日期/开关选择）。已有 interactive 站点搜索在用；链 DSL 的 fill 步同走此原语。"""
+    args = ["fill", "--tab", str(tab)]
+    if ref:
+        args += ["--ref", ref]
+    elif selector:
+        args += ["--selector", selector]
+    else:
+        return {"ok": False, "error": "fill 需要 ref 或 selector"}
+    args += ["--value", value]
+    r = _cli(args, timeout=timeout)
+    if not r.get("ok"):
+        return r
+    return {"ok": True, "result": r.get("data") or {}}
+
+
+def scroll(tab: Any, *, ref: str | None = None, selector: str | None = None, delta_y: int = 1200, to: str | None = None, timeout: int = 30) -> dict[str, Any]:
+    """增量滚动：返 scrollY/scrollHeight/atBottom，循环据此停（懒加载列表滚动到无新增为止）。"""
+    args = ["scroll", "--tab", str(tab)]
+    if ref:
+        args += ["--ref", ref]
+    elif selector:
+        args += ["--selector", selector]
+    if to:
+        args += ["--to", to]
+    else:
+        args += ["--deltaY", str(delta_y)]
+    r = _cli(args, timeout=timeout)
+    if not r.get("ok"):
+        return r
+    return {"ok": True, "result": r.get("data") or {}}
+
+
+def screenshot(tab: Any, *, path: str | None = None, full_page: bool = False, fmt: str = "jpeg", timeout: int = 60) -> dict[str, Any]:
+    """截图自证：落盘返路径（relative 须在 browse 私有根内）；缺省由调用方给绝对路径保证可读。"""
+    args = ["screenshot", "--tab", str(tab), "--format", fmt]
+    if full_page:
+        args.append("--fullPage")
+    if path:
+        args += ["--path", path]
+    r = _cli(args, timeout=timeout)
+    if not r.get("ok"):
+        return r
+    return {"ok": True, "result": r.get("data") or {}}
+
+
+def handoff(tab: Any, message: str, *, timeout_seconds: int = 600) -> dict[str, Any]:
+    """遇墙/登录交还用户：tabs 卡片提示 + 等待用户完成（含点验证/登录）后返回 outcome。"""
+    r = _cli(["handoff", "--tab", str(tab), "--message", message, "--timeoutSeconds", str(timeout_seconds)],
+             timeout=timeout_seconds + 30)
+    if not r.get("ok"):
+        return r
+    return {"ok": True, "result": r.get("data") or {}}
+
+
+def _wall_hit(tab: Any, *, snapshot_text: str = "") -> str:
+    """人机验证/登录墙检测：snapshot outline 不含正文段落，须与页面标题+正文首段合并检测。
+
+    实测京东登录页 outline 只剩控件，正文「请登录」不在其中，故始终补读页面文本再判。
+    """
+    text = snapshot_text
+    r = _eval(tab, "(document.title + ' ' + (document.body?.innerText || '').slice(0, 2000))", timeout=15)
+    if r.get("ok"):
+        text = text + " " + str(r.get("value") or "")
+    low = text.lower()
+    for m in WALL_MARKERS:
+        if m.lower() in low:
+            return m
+    return ""
+
+
+def run_chain(start_url: str, steps: list[dict[str, Any]], *, session: str = "ego-search",
+              timeout: int = DEFAULT_TIMEOUT, keep_tab: bool = False,
+              screenshot_path: str | None = None, handoff_timeout: int = 600) -> dict[str, Any]:
+    """长程操作链（CUA 核心）：开页 → 逐步执行，遇验证/登录墙自动 handoff 一次后继续。
+
+    步骤 DSL（每步一个 dict）：
+      {"op": "snapshot", "find"?: str, "interactive"?: bool, "max_items"?: int}
+      {"op": "click", "ref"?: str, "selector"?: str, "force"?: bool}
+      {"op": "fill", "ref"?: str, "selector"?: str, "value": str}
+      {"op": "scroll_until_stop", "max_rounds"?: int, "delta_y"?: int}   # 懒加载滚到无新增
+      {"op": "wait", "ms"?: int, "selector"?: str}
+      {"op": "eval", "code": str}
+      {"op": "extract"}                                                  # 末态正文提取（复用 fetch JS）
+      {"op": "screenshot", "path"?: str, "full_page"?: bool}
+      {"op": "handoff", "message"?: str}                               # 显式交还（如付款确认）
+    每步留痕进 trace；任一步失败在 trace 标错并提前返回 ok=False（已执行的步数保留），
+    撞墙自动 handoff 后在 snapshot 步重试一次，仍墙则以 wall 字段返回（不静默吞）。
+    """
+    nav = _open_tab(start_url, timeout=timeout)
+    if not nav.get("ok"):
+        return nav
+    tab = nav["tab"]
+    trace: list[dict[str, Any]] = []
+    try:
+        handoff_done = False
+        for i, step in enumerate(steps):
+            op = (step.get("op") or "").strip()
+            t0_op = step
+            entry: dict[str, Any] = {"step": i, "op": op}
+            try:
+                if op == "snapshot":
+                    s = snapshot(tab, within=step.get("within"), interactive=bool(step.get("interactive")),
+                                 find=step.get("find"), max_items=int(step.get("max_items") or 200), timeout=timeout)
+                    entry["snapshot"] = s.get("snapshot") or ""
+                    entry["ok_step"] = bool(s.get("ok"))
+                    if s.get("error"):
+                        entry["error"] = str(s["error"])[:300]
+                    # 墙检：snapshot 文本命中验证/登录墙标记时自动交还用户一次
+                    wall = _wall_hit(tab, snapshot_text=entry["snapshot"])
+                    if wall and not handoff_done:
+                        handoff_done = True
+                        entry["wall"] = wall
+                        h = handoff(tab, f"页面出现「{wall}」需要你处理，完成后点 Continue，agent 将继续。", timeout_seconds=handoff_timeout)
+                        entry["handoff"] = (h.get("result") or {}).get("outcome") or ("error" if not h.get("ok") else "unknown")
+                        if h.get("ok"):
+                            s2 = snapshot(tab, max_items=int(step.get("max_items") or 200), timeout=timeout)
+                            entry["snapshot_after_handoff"] = s2.get("snapshot") or ""
+                elif op == "click":
+                    r = click(tab, ref=step.get("ref"), selector=step.get("selector"), force=bool(step.get("force")), timeout=timeout)
+                    entry["ok_step"] = bool(r.get("ok"))
+                    entry["result"] = r.get("result") or {}
+                    if r.get("error"):
+                        entry["error"] = str(r["error"])[:300]
+                elif op == "fill":
+                    r = fill(tab, ref=step.get("ref"), selector=step.get("selector"), value=str(step.get("value") or ""), timeout=timeout)
+                    entry["ok_step"] = bool(r.get("ok"))
+                    entry["result"] = r.get("result") or {}
+                    if r.get("error"):
+                        entry["error"] = str(r["error"])[:300]
+                elif op == "scroll_until_stop":
+                    max_rounds = int(step.get("max_rounds") or 15)
+                    dy = int(step.get("delta_y") or 1200)
+                    rounds = 0
+                    last_h = -1
+                    stalled = 0
+                    while rounds < max_rounds:
+                        r = scroll(tab, delta_y=dy, timeout=timeout)
+                        if not r.get("ok"):
+                            entry["error"] = str(r.get("error") or "")[:300]
+                            break
+                        res = r.get("result") or {}
+                        h_now = int(res.get("scrollHeight") or 0)
+                        rounds += 1
+                        if res.get("atBottom"):
+                            break
+                        if h_now == last_h:
+                            stalled += 1
+                            if stalled >= 2:
+                                break
+                        else:
+                            stalled = 0
+                        last_h = h_now
+                    entry["rounds"] = rounds
+                    entry["ok_step"] = "error" not in entry
+                elif op == "wait":
+                    ms = int(step.get("ms") or 1000)
+                    sel = step.get("selector") or ""
+                    if sel:
+                        _wait_selector(tab, sel, ms)
+                    else:
+                        _cli(["wait_for", "--tab", str(tab), "--ms", str(ms)], timeout=ms // 1000 + 10)
+                    entry["ok_step"] = True
+                elif op == "eval":
+                    r = _eval(tab, str(step.get("code") or ""), timeout=timeout)
+                    entry["ok_step"] = bool(r.get("ok"))
+                    entry["value"] = r.get("value")
+                    if r.get("error"):
+                        entry["error"] = str(r["error"])[:300]
+                elif op == "extract":
+                    ev = _eval(tab, build_body_js(60_000), timeout=timeout)
+                    if ev.get("ok"):
+                        data = ev.get("value") if isinstance(ev.get("value"), dict) else {}
+                        body, extra = wb._deliver_body(start_url, (data.get("content") or "").strip())
+                        entry["extract"] = {"title": data.get("title") or "", "content": body, **extra}
+                        entry["ok_step"] = True
+                    else:
+                        entry["ok_step"] = False
+                        entry["error"] = str(ev.get("error") or "")[:300]
+                elif op == "screenshot":
+                    pth = step.get("path") or screenshot_path
+                    r = screenshot(tab, path=pth, full_page=bool(step.get("full_page")), timeout=timeout)
+                    entry["ok_step"] = bool(r.get("ok"))
+                    entry["result"] = r.get("result") or {}
+                    if r.get("error"):
+                        entry["error"] = str(r["error"])[:300]
+                elif op == "handoff":
+                    h = handoff(tab, str(step.get("message") or "请确认当前页面操作后点 Continue。"), timeout_seconds=int(step.get("timeout_seconds") or handoff_timeout))
+                    entry["ok_step"] = bool(h.get("ok"))
+                    entry["result"] = h.get("result") or {}
+                    if h.get("error"):
+                        entry["error"] = str(h["error"])[:300]
+                else:
+                    entry["ok_step"] = False
+                    entry["error"] = f"未知 op: {op}"
+            except Exception as exc:  # noqa: BLE001
+                entry["ok_step"] = False
+                entry["error"] = str(exc)[:300]
+            trace.append(entry)
+            if not entry.get("ok_step"):
+                info = _page_info(tab)
+                return {"ok": False, "error": entry.get("error") or f"步骤 {i} ({op}) 失败", "trace": trace,
+                        "url": info.get("url") or start_url, "title": info.get("title") or "", "tab": tab}
+            _ = t0_op
+        info = _page_info(tab)
+        wall = _wall_hit(tab)
+        payload: dict[str, Any] = {"url": info.get("url") or start_url, "title": info.get("title") or "",
+                                   "trace": trace, "steps_done": len(trace), "source": "browse", "runtime": "browse",
+                                   "fetch_method": "browser_chain"}
+        if wall:
+            payload["wall"] = wall
+        # 末步自动补一次 extract（链尾未显式 extract 时），让结果含正文而非只有 trace
+        if steps and (steps[-1].get("op") != "extract"):
+            ev = _eval(tab, build_body_js(60_000), timeout=timeout)
+            if ev.get("ok") and isinstance(ev.get("value"), dict):
+                data = ev["value"]
+                body, extra = wb._deliver_body(start_url, (data.get("content") or "").strip())
+                payload["content"] = body
+                payload.update(extra)
+        return {"ok": True, "payload": payload}
+    finally:
+        if not keep_tab:
+            _close_tab(tab)
 
 
 def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT,
