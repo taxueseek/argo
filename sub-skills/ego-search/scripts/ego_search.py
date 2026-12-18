@@ -288,6 +288,24 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout), browse_fn=browse_fn, label="fetch")
 def cmd_act(args: argparse.Namespace) -> None:
     apply_site_space(args)
+    # 渠道动作形态（方案甲）：act <渠道> <动作> [query|url] —— 统一信封输出，后端有序回退。
+    # 判别：首 positional 命中渠道名 且 第二 positional 是该渠道已有动作名（透传给 dispatch）。
+    if getattr(args, "channel_action", None):
+        import channels as ch_mod  # noqa: PLC0415
+        import dispatch as dp  # noqa: PLC0415
+        ch = ch_mod.get_channel(str(args.query or ""))
+        act_name = str(args.channel_action or "")
+        if ch is not None and ch_mod.get_action(ch, act_name) is not None:
+            act_def = ch_mod.get_action(ch, act_name)
+            params: dict[str, Any] = {}
+            if "query" in act_def.params:
+                params["query"] = str(getattr(args, "target", "") or "")
+            if "url" in act_def.params:
+                params["url"] = str(getattr(args, "target", "") or getattr(args, "url", "") or "")
+            if getattr(args, "n", None): params["n"] = int(args.n)
+            env = dp.run_action(ch, act_name, params, timeout=int(getattr(args, "timeout", 120) or 120))
+            print(json.dumps(env, ensure_ascii=False, indent=2))
+            return
     # 深度链模式（方案甲）：多步操作链 + 遇墙自动 handoff；仅 browse 通道有 CUA 原语面
     if getattr(args, "deep", False):
         if not getattr(args, "url", None):
@@ -361,15 +379,65 @@ def cmd_status(args: argparse.Namespace) -> None:
     print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "tri_runtime_complete", "version": "2.1.0", "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
 def cmd_merge(args: argparse.Namespace) -> None: print(json.dumps(merge_mod.merge_payloads(merge_mod.load_json_file(args.public), merge_mod.load_json_file(args.login), query=args.query), ensure_ascii=False, indent=2))
 def cmd_platforms(_: argparse.Namespace) -> None: print(json.dumps({**list_platforms(), "direct_api": sorted(DIRECT_API_SPECS), "arbitrary_url_template": "https://any-site.com/search?q={q}", "arbitrary_site_interactive": "docs.python.org / https://any-site.com", "multi_platform_parallel": "--engine bing,github,perplexity"}, ensure_ascii=False, indent=2))
+# ── 渠道面三件套（方案甲）：能力表 / 离线状态 / 在线实测；与 platforms/status 并存，互不替代 ──
+def cmd_channels(_: argparse.Namespace) -> None:
+    import channels as ch_mod  # noqa: PLC0415
+    print(json.dumps({"channels": ch_mod.list_channels(), "count": len(ch_mod.list_channels()),
+                      "usage": "ego_search.py act <渠道> <动作> ...（统一信封输出）；或 ego_search.py read <url> 按链接路由",
+                      "levels": {"default": "装好即带", "login_only": "需登录态（撞墙标注 need_login）", "experimental": "可用但易失效"}}, ensure_ascii=False, indent=2))
+def cmd_doctor(_: argparse.Namespace) -> None:
+    """离线状态：运行时可用性、登录探针画像、冷却状态（不发真实请求）。"""
+    import channels as ch_mod  # noqa: PLC0415
+    runtimes = rt.detect_runtimes(try_start_webbridge=False)
+    channels_info = []
+    for ci in ch_mod.list_channels():
+        prof = site_profiles.get_profile(ci["name"]) if ci.get("profile") else None
+        channels_info.append({**ci, "cookie_probe": {"expected": list(prof.cookie_names), "login_url": prof.login_url} if prof else None})
+    print(json.dumps({"runtimes": runtimes, "preferred": runtimes.get("preferred"),
+                      "active_cooldowns": pacing.active_cooldowns(), "channels": channels_info,
+                      "login_search_ready": bool(runtimes.get("login_search_ready")),
+                      "hint": "通道就绪后对任一渠道跑一次 check 做在线实测"}, ensure_ascii=False, indent=2))
+def cmd_check(args: argparse.Namespace) -> None:
+    """在线实测：对指定渠道（缺省全部 default 渠道）跑搜索动作，返回每渠道健康状态。"""
+    import channels as ch_mod  # noqa: PLC0415
+    import dispatch as dp  # noqa: PLC0415
+    targets = [args.channel] if getattr(args, "channel", None) else [c.name for c in ch_mod.CHANNELS if get_channel_obj(c.name) and c.level == "default"]
+    results = {}
+    for name in targets:
+        ch = get_channel_obj(name)
+        if ch is None:
+            results[name] = {"ok": False, "error": {"code": "bad_input", "message": f"未知渠道 {name}"}}
+            continue
+        if not ch_mod.get_action(ch, "search"):
+            results[name] = {"ok": None, "skipped": True, "channel": name,
+                             "note": f"渠道 {name} 无 search 动作（仅保底读），跳过在线实测"}
+            continue
+        act = "search"
+        env = dp.run_action(ch, act, {"query": "test", "n": 1}, timeout=int(getattr(args, "timeout", 60) or 60))
+        results[name] = {"ok": env.get("ok"), "channel": name, "action": act,
+                         "backend": env.get("backend"), "count": env.get("count"),
+                         "error": env.get("error")}
+    print(json.dumps({"schema_version": 1, "checked": results}, ensure_ascii=False, indent=2))
+def get_channel_obj(name: str):
+    import channels as ch_mod  # noqa: PLC0415
+    return ch_mod.get_channel(name)
+def cmd_read(args: argparse.Namespace) -> None:
+    """按链接自动选渠道读：ego_search.py read <url>（路由不到具体渠道时落 web 保底）。"""
+    import dispatch as dp  # noqa: PLC0415
+    env = dp.run_read(str(args.url), timeout=int(getattr(args, "timeout", 120) or 120))
+    print(json.dumps(env, ensure_ascii=False, indent=2))
 def main() -> None:
     ap = argparse.ArgumentParser(prog="ego_search.py", description="argo 通用浏览器与 AI 平台专业搜索（v2.0）")
     sub = ap.add_subparsers(dest="mode", required=True)
     sub.add_parser("enable").set_defaults(fn=cmd_enable); sub.add_parser("disable").set_defaults(fn=cmd_disable); sub.add_parser("platforms").set_defaults(fn=cmd_platforms)
+    sub.add_parser("channels").set_defaults(fn=cmd_channels); sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
+    p_ck = sub.add_parser("check"); p_ck.add_argument("channel", nargs="?"); p_ck.add_argument("--timeout", type=int, default=60); p_ck.set_defaults(fn=cmd_check)
+    p_rd = sub.add_parser("read"); p_rd.add_argument("url"); p_rd.add_argument("--timeout", type=int, default=120); p_rd.set_defaults(fn=cmd_read)
     p_st = sub.add_parser("status"); p_st.add_argument("--fix", action="store_true"); p_st.add_argument("--clear-cooldown", nargs="?", const="__ALL__", default=None); p_st.add_argument("--check-health", default=None); p_st.set_defaults(fn=cmd_status)
     p_mg = sub.add_parser("merge"); p_mg.add_argument("--public", required=True); p_mg.add_argument("--login", required=True); p_mg.add_argument("--query", default=None); p_mg.set_defaults(fn=cmd_merge)
     p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--no-direct", action="store_true"); p_s.add_argument("--since", default=None); p_s.add_argument("--until", default=None); p_s.set_defaults(fn=cmd_search)
     p_f = sub.add_parser("fetch"); p_f.add_argument("url"); p_f.add_argument("--focus", default=None); p_f.set_defaults(fn=cmd_fetch)
-    p_a = sub.add_parser("act"); p_a.add_argument("query", nargs="?"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None)
+    p_a = sub.add_parser("act"); p_a.add_argument("query", nargs="?"); p_a.add_argument("channel_action", nargs="?"); p_a.add_argument("target", nargs="?"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None)
     p_a.add_argument("--deep", action="store_true", help="深度链模式：多步操作链（snapshot/click/fill/scroll_until_stop/eval/extract/screenshot/handoff），遇墙自动交还用户后继续")
     p_a.add_argument("--url", default=None, help="深度链起始页 URL（--deep 必填）")
     p_a.add_argument("--steps", default=None, help="深度链步骤 JSON 数组，如 '[{\"op\":\"snapshot\"},{\"op\":\"scroll_until_stop\"},{\"op\":\"extract\"}]'")
@@ -380,6 +448,6 @@ def main() -> None:
     for p in (p_s, p_f, p_a, p_api):
         p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "browse", "ego", "webbridge"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")
     args = ap.parse_args()
-    if args.mode not in ("merge", "platforms") and (blocked := mode_gate_blocked(args.mode)): sys.exit(blocked)
+    if args.mode not in ("merge", "platforms", "channels", "doctor", "check", "read") and (blocked := mode_gate_blocked(args.mode)): sys.exit(blocked)
     args.fn(args)
 if __name__ == "__main__": main()

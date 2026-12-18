@@ -245,3 +245,54 @@ def test_ready_selectors_and_extract_configs_cover_all_platforms():
     assert not missing_ready, f"缺少 READY_SELECTORS 配置: {missing_ready}"
     missing_cfg = [k for k in SEARCH_URLS if f"{k}: {{" not in build_serp_js(k, 1)]
     assert not missing_cfg, f"提取模板缺少专属配置: {missing_cfg}"
+
+
+def test_channel_registry_complete_and_routed():
+    """方案甲回归：渠道注册表须覆盖细动作渠道且按 URL 正确路由；
+    每渠道动作的后端链非空（分发器无路可走即注册表失效）。"""
+    import channels as ch
+
+    names = {c.name for c in ch.CHANNELS}
+    assert {"bilibili", "youtube", "v2ex", "github", "xueqiu", "xiaohongshu", "zhihu", "web"} <= names
+    assert ch.match_channel("https://www.bilibili.com/video/BV1xx411c7mD").name == "bilibili"
+    assert ch.match_channel("https://www.v2ex.com/t/123").name == "v2ex"
+    assert ch.match_channel("https://example.com/page") is None  # 路由不到落 web 保底，不误归属
+    for c in ch.CHANNELS:
+        assert c.actions, f"渠道 {c.name} 无动作声明"
+        for a in c.actions:
+            assert a.backends, f"{c.name}.{a.name} 无后端链"
+    # 分级自明：需登录渠道须标 level=login_only（能力表据此提示）
+    assert ch.get_channel("xiaohongshu").level == "login_only"
+    assert ch.get_channel("xueqiu").level == "login_only"
+
+
+def test_dispatch_envelope_and_fallback(monkeypatch):
+    """方案甲回归：分发器按后端链有序回退并产出统一信封；
+    首后端失败换次后端成功时 tried_backends 如实留痕，错误码稳定可判读。"""
+    import channels as ch
+    import dispatch as dp
+
+    bili = ch.get_channel("bilibili")
+    calls = []
+    def fail_preset(channel, action, params, ctx):
+        calls.append("preset_api")
+        raise dp.ReachError(dp.NEED_LOGIN, "未登录")
+    def ok_browser(channel, action, params, ctx):
+        calls.append("browser")
+        return [{"title": "t", "url": "https://www.bilibili.com/video/BV1xx411c7mD"}], None
+
+    monkeypatch.setitem(dp.BACKENDS, "preset_api", fail_preset)
+    monkeypatch.setitem(dp.BACKENDS, "browser", ok_browser)
+    env = dp.run_action(bili, "search", {"query": "x"}, timeout=5)
+    assert calls == ["preset_api", "browser"]
+    assert env["ok"] is True and env["backend"] == "browser" and env["count"] == 1
+    assert env["tried_backends"] == ["preset_api", "browser"]
+    assert env["schema_version"] == 1
+
+    def always_fail(channel, action, params, ctx):
+        raise dp.ReachError(dp.UPSTREAM_BROKEN, "坏了")
+    monkeypatch.setitem(dp.BACKENDS, "browser", always_fail)
+    env2 = dp.run_action(bili, "search", {"query": "x"}, timeout=5)
+    assert env2["ok"] is False
+    assert env2["error"]["code"] == dp.UPSTREAM_BROKEN
+    assert env2["error"]["hint"]  # 错误信封必带可执行的下一步提示，不只是散文
