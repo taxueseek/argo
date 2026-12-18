@@ -139,7 +139,7 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 | 排序质量有没有退步 | `python3 -m pytest tests/test_ranking_golden.py -q` | 秒级 |
 | 结果条数与输出体积有没有退步 | `python3 scripts/replay_eval.py --check` | 秒级 |
 | 这次改动到底比上次好还是差 | 先 `--save-baseline 旧.json`，改完再 `--compare 旧.json` | 秒级 |
-| 全面回归 | `python3 -m pytest tests/ -q` | 约 5 分钟（4441 条，本机实测 4:45） |
+| 全面回归 | `bash scripts/test-full`（4 片并行）或 `python3 -m pytest tests/ -q` | 4 片 130~153s；串行约 7.5 分钟（6574 条，2026-12-19 本机实测 443s，桌面负载 5~10） |
 
 ## CI 流水线（与本地门禁同源）
 
@@ -148,7 +148,7 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 | 作业 | 触发 | 跑什么 | 实测（本机） |
 |---|---|---|---|
 | `gates` | push/PR | `bash scripts/pre-commit` 七道门（与本地完全一致） | 12s |
-| `unit` | push/PR | 全量用例按历史耗时切 4 片（`tests/.test_durations`） | 4 片并行 71s（单片 54–70s） |
+| `unit` | push/PR | 全量用例按历史耗时切 4 片（`tests/.test_durations`，取自 CI JUnit 实测） | 重建表前四片 95/131/61/224s；重建后预测约 128/129/136/119s，待下次 CI 运行核实 |
 | `smoke` | push/PR | `node --check`、`npm pack --dry-run`、CLI/MCP 入口、状态目录可写 | 2s（runner 上含 npm 约 15s） |
 | `extras` | push main / 手动 | 装全 `requirements-optional.txt` 全部可选依赖后再跑一遍（与 unit 同样切 4 片，共用 venv 缓存） | 缓存命中后四片各 ≤3min |
 | `nightly:replay` | 每日 | `replay_eval --check`（离线，带下限） | 0s |
@@ -173,20 +173,43 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 python3 -m pytest --splits 4 --group 2 --durations-path tests/.test_durations --timeout=120
 ```
 
-本地跑**全量回归**用 `bash scripts/test-full`：同一份 pytest-split 与耗时文件，
-4 片并行（`ARGO_TEST_SPLITS` 可改），实测约 96s；串行 `pytest tests/ -q` 约 390~450s。
+本地跑**全量回归**用 `bash scripts/test-full`：同一份 pytest-split，耗时表按平台选，
+4 片并行（`ARGO_TEST_SPLITS` 可改），2026-12-19 本机实测 130~153s（桌面负载 5~10）；
+串行 `pytest tests/ -q` 约 443s。
 分片日志在 `$ARGO_TEST_LOG_DIR` 指定的目录（默认系统临时目录），任一分片失败整体非零。
-耗时文件过期会让分片失衡：旧表 4328 条时 4 片墙钟 132s，刷新到 6530 条后 96s，
-所以用例增删较多后按下面一节重新生成一次。
+耗时表不准分片就失衡：按四片同跑的逐条耗时累加，旧表四片 123/152/104/93s，
+本机表 117/117/138/101s；把 CI 的 Linux 表直接用在 macOS 上是 187/152/83/50s。
+所以用例增删较多后按下面一节重新生成。
 
 `requirements-dev.txt` 里除 pytest 插件外还有三件**测试自身要用**的可选依赖
 （`curl_cffi` / `bs4` / `lxml` / `selectolax`）：一批用例用 mock 替换 `curl_cffi.requests`，
 补丁目标必须真实存在；HTML 引擎解析链缺 bs4 会让 keep 数归零、红成「解析坏了」。
 缺这些件的环境里，相关用例会 skip 并写明原因（`tests/_deps.py`），而不是报 import 错误。
 
-分片文件靠历史耗时切，用例增删后重新生成一次（约 5 分钟）：
-`python3 -m pytest tests -q --store-durations --durations-path tests/.test_durations --clean-durations`
-`--clean-durations` 会同时删掉本次没有收集到的条目；不带它，被删测试的条目会一直留在表里。
+分片耗时表按平台分两张，切片依据不可移植——macOS 实测的表放到 Linux 上，路径相关用例的
+相对耗时完全不同（5bd13d8d 记录过 2.1 倍偏斜；2026-12-17 整表在 macOS 上重灌后，CI
+`unit` 四片逐条实测 95/131/61/224s，3.67 倍）：
+
+- **`tests/.test_durations`（CI，Ubuntu）**：只从 CI 自己的逐条实测重建，不要在本机串行重灌。
+  取最近一次 `ci` 运行的四份 JUnit 产物，交给重建工具；它会按节点 ID 回填、剔除已删用例的
+  条目，并打印预测的四片负载：
+
+  ```bash
+  gh run download <run-id> -n junit-1 -n junit-2 -n junit-3 -n junit-4 -D <空目录>
+  python3 tools/lint/durations_from_junit.py --junit-dir <空目录> --dry-run   # 先看预测
+  python3 tools/lint/durations_from_junit.py --junit-dir <空目录>             # 再落盘
+  ```
+
+  那次 CI 之后新增的用例不在表里，pytest-split 按平均耗时估，下次重建补齐。
+- **`tests/.test_durations.darwin`（macOS 本地）**：`scripts/test-full` 与 `scripts/pre-commit`
+  在 macOS 上自动选它，其他平台回落上一张。用例增删较多后在本机串行重灌（约 11 分钟）：
+
+  ```bash
+  python3 -m pytest tests -q -p no:cacheprovider --store-durations --durations-path tests/.test_durations.darwin --clean-durations
+  ```
+
+`--clean-durations` 会同时删掉本次没有收集到的条目；不带它，被删测试的条目会一直留在表里
+（`tests/test_ci_workflows.py` 的 `test_durations_entries_point_to_existing_files` 两张表都查）。
 
 漂移基线（`tests/golden/drift_baseline*.json`）只在**确认变好**时重录，
 不要因为某天红了就覆盖——那等于把回归擦掉：

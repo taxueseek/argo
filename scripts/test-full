@@ -3,8 +3,8 @@
 #
 # 为什么存在：`python3 -m pytest tests/ -q` 串行实测 390~450s，而 AGENTS.md 明说
 # 全量回归「不放进 hook」、只能手动跑——慢到没人跑的门等于没有门。
-# 本脚本用与 CI、pre-commit 同一份 pytest-split + tests/.test_durations 把全量切成
-# 4 片并行，本机实测墙钟 ~130s（见 AGENTS.md「全量回归」行）。
+# 本脚本用与 CI、pre-commit 同一份 pytest-split 把全量切成 4 片并行；耗时表按平台选
+# （见下方 DURATIONS 处注释），本机实测墙钟见 AGENTS.md「全量回归」行。
 #
 # 口径与 pre-commit 保持一致：
 #   - 分片插件与耗时文件同源，本地与 CI 看到同一份切法；
@@ -18,6 +18,16 @@
 #   ARGO_GATE_PYTHON=/path/to/python bash scripts/test-full
 set -u
 cd "$(dirname "$0")/.." || exit 2
+
+# 耗时表按平台选：CI（Ubuntu）用 tests/.test_durations，取自 CI JUnit 实测；macOS 本地
+# 用 tests/.test_durations.darwin，取自本机串行实测。切片依据不可移植：5bd13d8d 记录过
+# macOS 表让 Linux 四片差 2.1 倍；2026-12-17 整表在本机重灌后，CI 四片实测
+# 95/131/61/224s（3.67 倍），本机又是另一组 125/120/75/100s。两张表各管各的平台，
+# 刷新方法见 references/operations.md「分片耗时表」。
+DURATIONS=tests/.test_durations
+if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then
+    DURATIONS=tests/.test_durations.darwin
+fi
 
 PY=""
 if [ -n "${ARGO_GATE_PYTHON:-}" ]; then
@@ -36,13 +46,13 @@ fi
 
 LOG_DIR="${ARGO_TEST_LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/argo-test-full.XXXXXX")}"
 mkdir -p "$LOG_DIR"
-echo "[test-full] 全量回归 ${SPLITS} 片并行，解释器 ${PY}，分片日志 ${LOG_DIR}"
+echo "[test-full] 全量回归 ${SPLITS} 片并行，解释器 ${PY}，耗时表 ${DURATIONS}，分片日志 ${LOG_DIR}"
 
 pids=""
 for g in $(seq 1 "$SPLITS"); do
     ( "$PY" -m pytest -q -p no:cacheprovider -ra \
         --splits "$SPLITS" --group "$g" \
-        --durations-path tests/.test_durations \
+        --durations-path "$DURATIONS" \
         "$@" tests; rc=$?; echo "rc=$rc"; exit "$rc" ) > "$LOG_DIR/shard-$g.log" 2>&1 &
     pids="$pids $!"
 done

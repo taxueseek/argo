@@ -49,6 +49,20 @@ def test_manifest_entries_exist_and_unique():
             f"manifest 条目文件不存在（路径写错或已删除）: {rel}"
 
 
+def test_agents_route_table_counts_match_manifest():
+    """AGENTS.md 路由表里写死的快门禁条数必须等于清单实际条数。
+
+    2026-12-18 实测：同一个文件第 26 行写「142 个 pytest 文件 4 片并行」、第 29 行
+    仍写「138 条 4 片并行」，清单实际 142——两处各自手改，此前没有任何东西对账。
+    """
+    entries, _ = _load_manifest()
+    text = (TESTS_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
+    claimed = {int(n) for n in re.findall(r"(\d+) (?:个 pytest 文件|条) ?4 片并行", text)}
+    assert claimed, "AGENTS.md 不再写明快门禁条数——口径有变时同步改本测试，不要直接删断言"
+    assert claimed == {len(entries)}, (
+        f"AGENTS.md 写的快门禁条数 {sorted(claimed)} 与清单实际 {len(entries)} 条不一致")
+
+
 def test_manifest_sorted():
     entries, _ = _load_manifest()
     assert entries == sorted(entries), \

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import yaml
@@ -78,10 +79,64 @@ def test_durations_entries_point_to_existing_files():
     累积（2026-12-05 实测 125 条陈旧，其中 39 条所在文件已删）。重新生成的
     命令长期不带 --clean-durations，这道门把「删文件」这一半拦在提交前；
     文件还在、节点已删的条目要收集整仓才能判，留给重新生成时清理。
+
+    2026-12-18 起耗时表按平台分两张（见 test_local_runners_pick_platform_durations），两张都查。
     """
-    data = json.loads((ROOT / "tests" / ".test_durations").read_text(encoding="utf-8"))
-    gone = sorted(k for k in data if not (ROOT / k.split("::")[0]).exists())
-    assert not gone, f"耗时表里有 {len(gone)} 条指向已删除的测试文件：{gone[:5]}"
+    for name in (".test_durations", ".test_durations.darwin"):
+        path = ROOT / "tests" / name
+        if not path.exists() and name.endswith(".darwin"):
+            continue  # macOS 表可选：没有时本地脚本回落 Linux 表
+        data = json.loads(path.read_text(encoding="utf-8"))
+        gone = sorted(k for k in data if not (ROOT / k.split("::")[0]).exists())
+        assert not gone, f"{name} 里有 {len(gone)} 条指向已删除的测试文件：{gone[:5]}"
+
+
+def test_local_runners_pick_platform_durations():
+    """本地脚本必须按平台选耗时表，CI 固定用 Linux 表。
+
+    切片依据不可移植：5bd13d8d 记录过 macOS 实测的表让 Linux 四片差 2.1 倍；
+    2026-12-17 整表在 macOS 上重灌后 CI 四片实测 95/131/61/224s（3.67 倍）。
+    `tests/.test_durations` 只许从 CI JUnit 重建（tools/lint/durations_from_junit.py）。
+    """
+    for script in ("scripts/test-full", "scripts/pre-commit"):
+        text = (ROOT / script).read_text(encoding="utf-8")
+        assert 'DURATIONS=tests/.test_durations\n' in text, f"{script} 缺 Linux 表默认值"
+        assert 'if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then' in text, (
+            f"{script} 没有按平台选表"
+        )
+        assert '--durations-path "$DURATIONS"' in text, f"{script} 分片命令没有使用选出的表"
+        assert "--durations-path tests/.test_durations" not in text, f"{script} 仍在硬编码单一耗时表"
+
+
+def test_durations_from_junit_maps_nodeids_and_reports_balance(tmp_path):
+    """重建工具的对映规则：模块级、类级、带参数三种节点 ID 都要落到 JUnit 的
+    `classname.name`；JUnit 没有的用例沿用 fallback，已删用例的条目不保留。"""
+    sys.path.insert(0, str(ROOT / "tools" / "lint"))
+    import durations_from_junit as dfj
+
+    assert dfj.node_key("tests/test_a.py::test_x") == "tests.test_a.test_x"
+    assert dfj.node_key("tests/sub/test_b.py::TestC::test_y[p-1]") == "tests.sub.test_b.TestC.test_y[p-1]"
+
+    junit_dir = tmp_path / "junit"
+    for g, cases in ((1, [("tests.test_a", "test_slow", 3.0), ("tests.test_a", "test_x", 0.5)]),
+                     (2, [("tests.sub.test_b.TestC", "test_y[p-1]", 1.0), ("", "tests.test_skipped", 0.0)])):
+        d = junit_dir / f"junit-{g}"; d.mkdir(parents=True)
+        rows = "".join(f'<testcase classname="{c}" name="{n}" time="{t}"/>' for c, n, t in cases)
+        (d / f"junit-{g}.xml").write_text(f"<testsuites><testsuite>{rows}</testsuite></testsuites>", encoding="utf-8")
+    linux = dfj.load_junit(junit_dir, 2)
+    assert linux == {"tests.test_a.test_slow": 3.0, "tests.test_a.test_x": 0.5, "tests.sub.test_b.TestC.test_y[p-1]": 1.0}
+
+    nodeids = ["tests/test_a.py::test_slow", "tests/test_a.py::test_x",
+               "tests/sub/test_b.py::TestC::test_y[p-1]", "tests/test_new.py::test_added", "tests/test_new.py::test_unknown"]
+    fallback = {"tests/test_new.py::test_added": 0.2, "tests/test_gone.py::test_removed": 9.9}
+    table, stats = dfj.build_table(nodeids, linux, fallback)
+    assert table == {"tests/test_a.py::test_slow": 3.0, "tests/test_a.py::test_x": 0.5,
+                     "tests/sub/test_b.py::TestC::test_y[p-1]": 1.0, "tests/test_new.py::test_added": 0.2}
+    assert stats["junit"] == 3 and stats["fallback"] == 1 and stats["no_data"] == 1
+    assert "tests/test_gone.py::test_removed" not in table, "已删用例的条目不得保留"
+
+    sums = dfj.predict_groups(nodeids, table, 2)
+    assert len(sums) == 2 and abs(sum(sums) - 4.7) < 1e-9, sums
 
 
 def test_pr_does_not_run_live_or_nightly():

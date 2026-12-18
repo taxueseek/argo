@@ -149,8 +149,10 @@ printf "[pre-commit] argo 快门禁（%s 条 4 片并行，实测 ~8s，解释�
 # 两次「本地绿、全量红」漏进库。所以正解不是把门挪走，而是让本地跑得起：
 # 4 片并行墙钟 ~8s（实测两轮 7.88/7.77s，824 用例零丢失、4 片全 rc=0）。
 #
-# 分片插件与 CI 同源（pytest-split + tests/.test_durations），保证本地与
-# CI 看到同一份清单。pytest-split 缺失时回落串行并显式告警——不静默跳过。
+# 分片插件与 CI 同源（pytest-split），保证本地与 CI 看到同一份清单。耗时表按平台选：
+# CI（Ubuntu）用 tests/.test_durations（CI JUnit 实测），macOS 本地用
+# tests/.test_durations.darwin（本机实测）——切片依据不可移植，缘由见 scripts/test-full。
+# pytest-split 缺失时回落串行并显式告警——不静默跳过。
 # local-seek 回归测试按改动触发（2026-12-05 补盲）：176 用例实测 ~3s，无条件进
 # hook 会把墙钟顶过 20s 红线，所以只在 staged 改动触及 sub-skills/local-seek/ 时跑，
 # 并与下面的分片并行同窗启动、分片收齐后再等它，墙钟不随它增加。
@@ -164,6 +166,10 @@ if [ -d sub-skills/local-seek/tests ] \
 fi
 
 GATE_SPLITS=4
+DURATIONS=tests/.test_durations
+if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then
+    DURATIONS=tests/.test_durations.darwin
+fi
 if ! "$PY" -c "import pytest_split" >/dev/null 2>&1; then
     echo "[pre-commit] 警告：缺 pytest-split，快门禁回落串行（本地与 CI 清单仍一致，只是慢）" >&2
     "$PY" -m pytest -q -p no:cacheprovider $(grep -Ev '(^[[:space:]]*#|^[[:space:]]*$)' "$MANIFEST")
@@ -172,7 +178,7 @@ else
     for g in $(seq 1 "$GATE_SPLITS"); do
         "$PY" -m pytest -q -p no:cacheprovider \
             --splits "$GATE_SPLITS" --group "$g" \
-            --durations-path tests/.test_durations \
+            --durations-path "$DURATIONS" \
             $(grep -Ev '(^[[:space:]]*#|^[[:space:]]*$)' "$MANIFEST") &
         pids="$pids $!"
     done
