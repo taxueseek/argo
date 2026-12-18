@@ -10,7 +10,10 @@ if _ARGO_SCRIPTS.is_dir() and str(_ARGO_SCRIPTS) not in sys.path: sys.path.inser
 _LOCALHOST = {"localhost", "localhost.localdomain", "ip6-localhost"}
 _PRIVATE_SUFFIXES = (".local", ".internal", ".lan", ".home.arpa", ".corp", ".intranet")
 def allow_private() -> bool: return os.environ.get("ARGO_ALLOW_PRIVATE_URLS", "").strip().lower() in {"1", "true", "yes"}
-def strict_ssrf() -> bool: return os.environ.get("EGO_SEARCH_STRICT_SSRF", "").strip().lower() in {"1", "true", "yes"}
+def strict_ssrf() -> bool:
+    # 双读：新名 ARGO_SEARCH_STRICT_SSRF 优先，旧名 EGO_SEARCH_STRICT_SSRF 回退
+    from runtime import env_opt  # noqa: PLC0415
+    return env_opt("STRICT_SSRF", "").strip().lower() in {"1", "true", "yes"}
 def _is_literal_private_host(host: str) -> bool:
     h = (host or "").strip().rstrip(".").lower()
     if not h or h in _LOCALHOST or any(h.endswith(s) for s in _PRIVATE_SUFFIXES) or ("." not in h and ":" not in h): return True

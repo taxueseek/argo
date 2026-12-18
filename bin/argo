@@ -889,7 +889,7 @@ Usage:
   argo local-image {{index|search|stats}}  本地图片 Vision 检索（macOS 默认开，ARGO_LOCAL_IMAGE=0 可关）
 
   # 专有提取与运维（全部顶层子命令均保留，详表见 argo --help --all）
-  提取族: crawl / extract / wx / article / pdf / paper / tweet / x-search / screenshot / preflight / answer / template / ego-search
+  提取族: crawl / extract / wx / article / pdf / paper / tweet / x-search / screenshot / preflight / answer / template / argo-search（兼容别名 ego-search）
   运维族: grok / auth / mcp / paths / daemon / stats / budget / quota / engine / doctor / settings
 
 Common flags: --agent --intent <name> --json --mode {{fast|auto|deep|budget}} --max-results N --depth {{fast|balanced|deep}}
@@ -937,7 +937,8 @@ Usage:
   argo code        {{qa|doc|snippet}} "查询词"  代码搜索（--repo/--lang/--path/--library/--regex/--full 二跳）
   argo seek        "查询词" [选项]  本机文件与代码三层检索（--path/--count/--outline/--lines）
   argo table       {{profile|query}} 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB）
-  argo ego-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索（默认关，需先 enable）
+  argo argo-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索（默认关，需先 enable）
+  argo ego-search {{status|enable|disable|search|fetch|merge}}  Argo Search 兼容别名（阶段三删除）
   argo mcp       {{status|inject|undo}}   多客户端 MCP 一键注入/诊断/还原
   argo paths [--check] [--migrate]     路径自省 / 本机自检 / 搬历史状态到惯例目录
   argo runtime [--json]                运行时自省（选中的解释器 / 加速包 / 评分 / 缓存是否仍最优）
@@ -1116,7 +1117,9 @@ def main():
         "seek":      ("../sub-skills/local-seek/scripts/seek.py", []),
         # table：本地结构化报表、日志与 SQLite 只读分析（可选 DuckDB 惰性导入）
         "table":     ("table_query.py", []),
-        # ego-search：登录态专业搜索子技能（默认关，需显式 enable 后使用）。
+        # argo-search：登录态专业搜索子技能（默认关，需显式 enable 后使用）。正式名 Argo Search。
+        "argo-search": ("../sub-skills/ego-search/scripts/ego_search.py", []),
+        # 兼容别名（阶段一保留，阶段三删除）：与 argo-search 同脚本
         "ego-search": ("../sub-skills/ego-search/scripts/ego_search.py", []),
     }
 

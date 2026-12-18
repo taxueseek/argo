@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 185 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 188 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -110,13 +110,14 @@
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 | `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
-### 行为调参（58）
+### 行为调参（59）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
 | `ARGO_ADAPTIVE_GRACE` | 对冲宽限窗按主引擎历史 P75 自适应收窄（只缩不放） | 默认开；=0 关闭（回固定 base 窗，作消融对照）。v2 冻结期 A/B 曾判未证实收益，c52b7d4 起转默认启用 |
 | `ARGO_GENERAL_FALLBACK_LEAD` | 通用兜底链领队覆盖（传引擎名，提到首位） | 默认空=按 `source_selection` 实测先验排序；=anysearch 复现旧顺位。会钉住顺序，用于交错 A/B |
 | `ARGO_PAID_SEARCH` | 付费搜索对冲开关 | 默认 `auto`：在 english_tech / intl_news_flash / global_event 的付费位插入 DeepSeek（预算用完回落 TinyFish）；`off` 关闭。见 `scripts/paid_policy.py` |
+| `ARGO_SEARCH_SITE_INTERVAL` | Argo Search 同站最小请求间隔秒数（节奏锁，旧名 `EGO_SEARCH_SITE_INTERVAL` 回退） | 默认 8；新名优先，双读过渡（阶段一） |
 | `ARGO_PAID_HEDGE_DEFER` | english_tech/general_search 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=预算充足时第二位；DeepSeek 剩余预算 <25% 自动降位；=1 强制降位，=0 禁止自动降位。新闻域始终第二位 |
 | `ARGO_BUDGET_DEEPSEEK_SEARCH` | DeepSeek 月度预算（元） | 默认 5（≈1000 次成功调用）；0=关闭自动使用。也可用 `argo budget set deepseek_search 5` 写共享文件 |
 | `ARGO_GROK_BASE_URL` | Grok Responses API 基础地址 | 默认 `https://api.x.ai/v1`，使用 `XAI_API_KEY`；只接受 HTTPS，自动追加 `/responses` |
@@ -173,7 +174,7 @@
 | `ARGO_UV_BOOTSTRAP_TIMEOUT_MS` | `bin/argo.js` 通过 `uv` 创建虚拟环境与安装 `core` 依赖的超时（毫秒） | 默认 45000；超时后回落兼容环境并写入 24h 冷却 |
 | `ARGO_UV_FAST_TIMEOUT_MS` | `bin/argo.js` 安装 `fast` 加速包（`curl_cffi`/`rapidfuzz`/`selectolax`/`numpy`/`trafilatura`）的超时（毫秒） | 默认 25000；超时或离线自动降级为 `core` 档 |
 
-### 路径与数据位置（15）
+### 路径与数据位置（17）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -189,6 +190,8 @@
 | `ARGO_LOCAL_SEEK_ROOTS` | seek.py 自动发现时的候选搜索根目录（os.pathsep 分隔） | 找不到显式路径时按此候选列表顺次探测 |
 | `ARGO_SEEK_SUBPROCESS` | 强制 `local_seek_adapter` 优先走子进程调用 seek.py | 默认关（优先进程内 `run_query` 降尾延迟）；=1 切回子进程隔离 |
 | `ARGO_STATE_DIR` | Argo 运行时状态主目录 | 默认 ~/.cache/unified-search（或平台缓存目录） |
+| `ARGO_SEARCH_STATE` | Argo Search 专业模式状态文件路径（旧名 `EGO_SEARCH_STATE` 回退） | 默认 `<状态根>/pro-mode.json`，新目录 `argo-search/`（旧 `ego-search/` 双跟随） |
+| `ARGO_SEARCH_STATE_DIR` | Argo Search 状态目录（旧名 `EGO_SEARCH_STATE_DIR` 回退） | 未设时跟随 `ARGO_SEARCH_STATE` 与目录双跟随规则；`ARGO_SEARCH_` 前缀族（`BROWSE_BIN`/`BROWSE_TIMEOUT`/`EGO_BIN`/`WEBBRIDGE_URL`/`WEBBRIDGE_START`/`WEBBRIDGE_TIMEOUT`/`PROBE_TIMEOUT`/`STRICT_SSRF`）统一双读，新名优先 |
 | `ARGO_TEMPLATES_FILE` | 用户查询模板注册表路径覆盖 | 默认 ~/.config/argo/query-templates.yaml（见 query-templates.md） |
 | `ARGO_USAGE_LOG_DIR` | 本地使用日志（JSONL 流）存放目录 | 默认 <状态目录>/usage_log/ |
 | `ARGO_CACHE_DIR` | local-seek 多跳检索的缓存目录 | 默认 `$XDG_CACHE_HOME/argo/local_seek_multihop`，否则 `~/.cache/argo/local_seek_multihop` |

@@ -3,7 +3,7 @@
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。
 
-## 命令总览（40 个，唯一事实=bin/argo 分发表）
+## 命令总览（41 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
@@ -46,7 +46,8 @@
 | `argo local-image` | 本地图片检索（Vision 缩图分流 + FTS5 + 矩阵点积；默认关，见「图片检索」节） |
 | `argo seek` | 本机文件与代码三层检索（rg/fd/mdfind/FTS5，见「local-seek」节） |
 | `argo table` | 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB，见「argo table」节） |
-| `argo ego-search` | 登录态专业搜索（默认关，见「ego-search」节） |
+| `argo argo-search` | 登录态专业搜索 Argo Search（默认关，见「argo-search」节） |
+| `argo ego-search` | Argo Search 兼容别名（阶段三删除） |
 
 **crawl 自适应停机**（`--question`/`--query` 非空时启用）：按批计算新增信息增益（新页数 + 新独特正文块数，原文块跨页哈希去重，不拿聚焦交付文本判停）。达标即停：累积独特块 ≥ 20 → `stopped_reason=covered`；连续 2 批零增益 → `no_gain`；跑满 `--max-pages` → `max_pages`；队列耗尽 → `exhausted`。输出恒带 `stopped_reason`，启用自适应时另带 `covered_blocks`/`covered_goal`。无 `--query` 时不启用增益判定，输出形状与旧版一致（仅统一加 `stopped_reason`）。
 
@@ -626,7 +627,7 @@ URL 就在 `results[].url` 里（`--fields agent` 也保留），零额外成本
 | `local-seek` | 本机文本与代码 | 纯本地无网络，rg/fd/Spotlight L1~L3 逐级定位 | `argo search --include-local`、MCP `argo_local_search`、CLI `seek.py` |
 | `local-image` | 本机图片多模态 | 离线 Vision OCR/分类/768 维特征矩阵（4ms 点积） | `argo local-image index/search`（需 `ARGO_LOCAL_IMAGE=1`） |
 | `local-search` | 公开网页聚合 | 免 Key SERP 直连聚合，30 本地源，健康探针自愈 | `argo search --local-first` 或主流程候选引擎 |
-| `ego-search` | 登录态受限网页 | 独立 Chromium profile/WebBridge，鉴权抓取与隔离缓存 | CLI `ego_search.py`（默认关，显式开启） |
+| `argo-search` | 登录态受限网页 | 独立 Chromium profile/WebBridge，鉴权抓取与隔离缓存 | CLI `ego_search.py`（默认关，显式开启） |
 | `js-run` | 轻量纯计算沙箱 | V8 mini-racer 沙箱跑挑战 JS/解密，零网络 I/O | 无独立命令，fetch 降级链一级 E 自动触发（`ARGO_FETCH_JSRUN`） |
 
 ### local-search（本地零成本聚合）
@@ -737,13 +738,13 @@ argo pdf report.pdf --tables --out ./tables_csv               # PDF 抽表落盘
 - 支持格式：`.csv`、`.tsv`、`.parquet`、`.json`/`.jsonl`/`.ndjson`、`.sqlite`/`.db`、`.xlsx`（经可选 `openpyxl` 离线转临时 CSV）
 - 可复算工作包：`recompute` 支持 `sql` 模式，与 `script` 二选一，沿用默认拒绝授权门禁（`--allow-recompute` / `ARGO_ALLOW_RECOMPUTE=1`）
 
-### ego-search（登录态专业搜索）
+### argo-search（登录态专业搜索）
 
 ```bash
-argo ego-search status
-argo ego-search search "AI 搜索" --runtime auto
-argo ego-search fetch "https://www.zhihu.com/..." --site zhihu.com
-argo ego-search merge --public /tmp/p.json --login /tmp/l.json
+argo argo-search status
+argo argo-search search "AI 搜索" --runtime auto
+argo argo-search fetch "https://www.zhihu.com/..." --site zhihu.com
+argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 ```
 
 - 双运行时：ego lite + Kimi WebBridge，`--runtime auto|ego|webbridge`

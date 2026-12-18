@@ -14,8 +14,9 @@ import safety  # noqa: E402
 import webbridge_adapter as wb  # noqa: E402
 from serp_spec import build_body_js, build_serp_js, resolve_target  # noqa: E402
 
-BROWSE_BIN = os.environ.get("EGO_SEARCH_BROWSE_BIN", "browse")
-DEFAULT_TIMEOUT = int(os.environ.get("EGO_SEARCH_BROWSE_TIMEOUT", "90"))
+from runtime import env_opt  # noqa: E402  双读：ARGO_SEARCH_*（新）> EGO_SEARCH_*（旧回退）
+BROWSE_BIN = env_opt("BROWSE_BIN", "browse")
+DEFAULT_TIMEOUT = int(env_opt("BROWSE_TIMEOUT", "90"))
 GROUP = "ego-search"
 
 

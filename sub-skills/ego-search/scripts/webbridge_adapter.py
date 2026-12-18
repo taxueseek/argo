@@ -11,8 +11,9 @@ for _p in (Path(__file__).resolve().parents[3] / "scripts", Path(__file__).resol
     if str(_p) not in sys.path: sys.path.insert(0, str(_p))
 import safety  # noqa: E402
 from serp_spec import SEARCH_URLS, build_body_js, build_serp_js, resolve_target  # noqa: E402
-WEBBRIDGE_URL = os.environ.get("EGO_SEARCH_WEBBRIDGE_URL", "http://127.0.0.1:10086/command")
-DEFAULT_TIMEOUT = int(os.environ.get("EGO_SEARCH_WEBBRIDGE_TIMEOUT", "90"))
+from runtime import env_opt  # noqa: E402  双读：ARGO_SEARCH_*（新）> EGO_SEARCH_*（旧回退）
+WEBBRIDGE_URL = env_opt("WEBBRIDGE_URL", "http://127.0.0.1:10086/command")
+DEFAULT_TIMEOUT = int(env_opt("WEBBRIDGE_TIMEOUT", "90"))
 def _parse_time(s: str | None) -> str | None:
     if not s: return None
     s = str(s).strip()

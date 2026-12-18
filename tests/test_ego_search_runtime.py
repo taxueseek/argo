@@ -296,3 +296,36 @@ def test_dispatch_envelope_and_fallback(monkeypatch):
     assert env2["ok"] is False
     assert env2["error"]["code"] == dp.UPSTREAM_BROKEN
     assert env2["error"]["hint"]  # 错误信封必带可执行的下一步提示，不只是散文
+
+
+def test_env_double_read_new_name_wins(monkeypatch):
+    """阶段一更名回归：ARGO_SEARCH_* 新名优先于 EGO_SEARCH_* 旧名，
+    旧名单独设置时仍生效（兼容一个大版本），都空时回默认值。"""
+    import runtime as rt
+
+    monkeypatch.setenv("ARGO_SEARCH_BROWSE_BIN", "newbrowse")
+    monkeypatch.setenv("EGO_SEARCH_BROWSE_BIN", "oldbrowse")
+    assert rt.env_opt("BROWSE_BIN", "browse") == "newbrowse"
+    monkeypatch.delenv("ARGO_SEARCH_BROWSE_BIN")
+    assert rt.env_opt("BROWSE_BIN", "browse") == "oldbrowse"
+    monkeypatch.delenv("EGO_SEARCH_BROWSE_BIN")
+    assert rt.env_opt("BROWSE_BIN", "browse") == "browse"
+    # 空字符串视为未设置，不覆盖旧名与默认值
+    monkeypatch.setenv("ARGO_SEARCH_BROWSE_BIN", "  ")
+    monkeypatch.setenv("EGO_SEARCH_BROWSE_BIN", "oldbrowse")
+    assert rt.env_opt("BROWSE_BIN", "browse") == "oldbrowse"
+
+
+def test_state_root_follows_existing_dir(tmp_path, monkeypatch):
+    """阶段一更名回归：状态目录双跟随——只有旧目录 ego-search 有数据时跟随旧目录（不丢用户开关），
+    新目录 argo-search 一旦存在即以新目录为准，都不存在时新建新目录。"""
+    import pacing
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.delenv("ARGO_SEARCH_STATE_DIR", raising=False)
+    monkeypatch.delenv("EGO_SEARCH_STATE_DIR", raising=False)
+    assert pacing.state_root() == tmp_path / "argo-search"  # 都无 -> 新目录
+    (tmp_path / "ego-search").mkdir()
+    assert pacing.state_root() == tmp_path / "ego-search"  # 只有旧目录 -> 跟随旧目录
+    (tmp_path / "argo-search").mkdir()
+    assert pacing.state_root() == tmp_path / "argo-search"  # 新目录出现 -> 以新目录为准

@@ -7,11 +7,16 @@ from pathlib import Path
 from typing import Any, Iterator
 SITE_SLOTS, BROWSER_SLOTS, DEFAULT_QUEUE_WAIT, DEFAULT_SITE_INTERVAL, DEFAULT_COOLDOWN_SECONDS, _POLL_SECONDS = 2, 4, 120.0, 8.0, 3600, 0.15
 def state_root() -> Path:
-    if ov := os.environ.get("EGO_SEARCH_STATE_DIR", "").strip(): return Path(ov).expanduser()
+    # 环境变量双读：ARGO_SEARCH_STATE_DIR（新）> EGO_SEARCH_STATE_DIR（旧回退）；目录名亦双跟随，
+    # 新目录 argo-search 为准，旧目录 ego-search 仅在新目录不存在且旧目录有数据时才用（阶段三统一迁移）
+    _new = os.environ.get("ARGO_SEARCH_STATE_DIR", "").strip() or os.environ.get("EGO_SEARCH_STATE_DIR", "").strip()
+    if _new: return Path(_new).expanduser()
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()
-    return (Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state") / "ego-search"
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
+    new_dir, old_dir = base / "argo-search", base / "ego-search"
+    return new_dir if (new_dir.exists() or not old_dir.exists()) else old_dir
 def default_site_interval() -> float:
-    raw = os.environ.get("EGO_SEARCH_SITE_INTERVAL", "").strip()
+    raw = os.environ.get("ARGO_SEARCH_SITE_INTERVAL", "").strip() or os.environ.get("EGO_SEARCH_SITE_INTERVAL", "").strip()
     try: return max(0.0, float(raw)) if raw else DEFAULT_SITE_INTERVAL
     except ValueError: return DEFAULT_SITE_INTERVAL
 def normalize_site(site: str | None) -> str:

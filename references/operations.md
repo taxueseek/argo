@@ -63,7 +63,7 @@ CUA（自动电脑操作）协同见 `references/cua.md`：DSH 内置 CUA 在插
 - **搜索**：用原生 `argo_search`，不要用 bash 执行 `argo search`（`intent`、`engine`、`depth`、`mode` 等参数与 CLI 对齐；`intent=academic` 自动 `depth=deep`）。
 - **抓取**：用原生 `argo_fetch`；返回失败状态或 `next_step` 时按建议换来源或改用浏览器，不要对同一 URL 反复重试。
 - **研究**：单次查资料用 `argo_search`；多来源对比、连续取证或研究报告用 `wide_research` 或工作台。输出带 `research_hint` 时按提示切换，不要连续多轮重复 `argo_search`。
-- **仅用 CLI 的长尾能力**：`pdf`、`screenshot`、`tweet`、`watch`、`ego-search`、`local-image`、`note`、`--verify`，或宿主未挂载 Argo 插件时，才通过 bash 调 `argo`。
+- **仅用 CLI 的长尾能力**：`pdf`、`screenshot`、`tweet`、`watch`、`argo-search`、`local-image`、`note`、`--verify`，或宿主未挂载 Argo 插件时，才通过 bash 调 `argo`。
 
 一键安装（14 个原生工具即 MCP 15 个剔除 `argo_research`，默认只开 6 个规范工具：`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`，其余 8 个按需在设置页勾选；同时启用 `web_search` seam 与 `wide_research` 调度；MCP 完整工具面默认不挂、按需在 profile patch 中开启——搜索与抓取等核心工具优先走插件自持的常驻 MCP 连接池，其余工具在 `ARGO_MCP_TOOLS` 暴露时复用连接池，否则回退 CLI 单发，共用同一引擎与守卫；原生注册不挂载 MCP 工具面，宿主侧上下文开销以实测为准）：
 
@@ -118,7 +118,7 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 | local-seek（本机文件搜索） | 独立 Skill | `sub-skills/local-seek/` | `argo seek "查询" --path ~/notes --count`（MCP: `argo_local_search`） |
 | argo-wide-research（多轨并行编排） | 独立 Skill | `sub-skills/argo-wide-research/` | 多视角并行取证编排（含来源账本与质量门） |
 | local-search（本地零成本聚合） | 内部模块 | `sub-skills/local-search/` | `argo search "查询" --local-first` |
-| ego-search（登录态专业搜索） | 主 Skill 子通道 | `sub-skills/ego-search/` | `argo ego-search search "AI 搜索" --runtime auto` |
+| argo-search（登录态专业搜索） | 主 Skill 子通道 | `sub-skills/ego-search/` | `argo argo-search search "AI 搜索" --runtime auto` |
 | js-run（V8 算车道） | 内部模块 | `sub-skills/js-run/` | 无独立入口：fetch 降级链第一级 E 自动触发（`fetch_jsrun.py`），开关 `ARGO_FETCH_JSRUN`（默认开，=0 关闭） |
 | local-image（本机图片多模态） | CLI 子命令 | `scripts/local_image.py` | `argo local-image search "查询"`（需 `ARGO_LOCAL_IMAGE=1`） |
 

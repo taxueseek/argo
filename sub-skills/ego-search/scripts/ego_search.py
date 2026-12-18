@@ -16,7 +16,11 @@ except Exception:
     normalize_query = None
 EGO_BIN, RESULT_MARKER, SOURCE, DEFAULT_TIMEOUT, API_DATA_LIMIT = rt.EGO_BIN, "EGO_RESULT|", "ego-browser", 120, 100_000
 _STATE_HOME = os.environ.get("XDG_STATE_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".local", "state")
-STATE_PATH = os.environ.get("EGO_SEARCH_STATE") or os.path.join(_STATE_HOME, "ego-search", "pro-mode.json")
+# 状态路径双读（阶段一更名）：ARGO_SEARCH_STATE（新）> EGO_SEARCH_STATE（旧回退）>
+# ARGO_SEARCH_STATE_DIR/pro-mode.json > pacing.state_root()/pro-mode.json（目录新旧跟随，见 pacing）。
+STATE_PATH = (os.environ.get("ARGO_SEARCH_STATE") or os.environ.get("EGO_SEARCH_STATE")
+              or (os.path.join(os.environ["ARGO_SEARCH_STATE_DIR"], "pro-mode.json") if os.environ.get("ARGO_SEARCH_STATE_DIR") else "")
+              or str(pacing.state_root() / "pro-mode.json"))
 LOGIN_PROVENANCE = {"login_state_used": True, "auth_partition": "login", "cache_eligible": False}
 def _normalized_query(q: str) -> str:
     if normalize_query is None or not isinstance(q, str): return q

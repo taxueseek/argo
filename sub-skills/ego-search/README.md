@@ -1,8 +1,8 @@
-# ego-search（argo 登录态专业搜索子通道）
+# Argo Search（argo 登录态专业搜索子通道）
 
-> 本能力作为 `argo ego-search` 子命令接入（默认关闭 pro-mode，由主 Skill 按需调用），不再作为独立顶层 Skill 触发。
+> 本能力作为 `argo argo-search` 子命令接入（默认关闭 pro-mode，由主 Skill 按需调用），不再作为独立顶层 Skill 触发。旧名 `ego-search` 为兼容别名（阶段三删除）。
 
-ego-search 是 argo 的**登录态专业搜索**通道（v1.6 完全态）：
+Argo Search 是 argo 的**登录态专业搜索**通道（v1.6 完全态）：
 
 - **三运行时分工**：Browse（真实浏览器扩展 + Rust relay，`auto` 默认优先）> ego lite（独立 Chromium + Node API，兜底）> WebBridge（扩展桥 + Go daemon，末级兜底），详见 `references/runtime-compare.md`（含实测数据）
 - **任一可用即可**：`search` / `fetch` / `act` / `api` 在至少一条运行时在线时可用
@@ -15,21 +15,21 @@ ego-search 是 argo 的**登录态专业搜索**通道（v1.6 完全态）：
 
 ```bash
 # 开启（必须由用户明确要求「开启专业搜索模式」后执行）
-argo ego-search enable
+argo argo-search enable
 # 关闭
-argo ego-search disable
+argo argo-search disable
 # 查看状态
-argo ego-search status
+argo argo-search status
 ```
 
 - **纪律**：Agent 不得自行开启——只有用户明确表达开启意图时才运行 `enable`。
 - 未开启时，同样不得用 heredoc 直连浏览器运行时绕开闸门。
-- 状态持久化于 `~/.local/state/ego-search/pro-mode.json`，开启后长期生效，直到手动关闭。
+- 状态持久化于 `~/.local/state/argo-search/pro-mode.json`（旧目录 `ego-search` 双读跟随，阶段三统一迁移），开启后长期生效，直到手动关闭。
 ## 定位与升级决策
 
-主系统 API/HTML 检索覆盖不足时，升级到 **ego-search**：
+主系统 API/HTML 检索覆盖不足时，升级到 **Argo Search**：
 
-| 场景 | 常规检索 | ego-search 补什么 |
+| 场景 | 常规检索 | Argo Search 补什么 |
 |------|----------|-------------------|
 | 登录墙内容（知乎/小红书/微博/X/公众号/会员站） | 拿不到正文 | 任务空间继承登录态，搜并抓取 |
 | JS 渲染 / SPA / 懒加载页面 | 可能空壳 | 真实浏览器执行 JS 后提取 |
@@ -63,35 +63,35 @@ argo ego-search status
 
 ```bash
 # 首次使用：先开启专业搜索模式（需用户确认；开启后长期生效）
-argo ego-search enable
+argo argo-search enable
 
 # 探测运行时与专业模式（--fix 幂等启 WebBridge 桥）
-argo ego-search status [--fix]
+argo argo-search status [--fix]
 
 # 浏览器态搜索（真实 SERP，输出 argo JSON schema）
 #   --runtime auto(默认: browse 优先、失败降级 ego、再降级 webbridge) | browse | ego | webbridge
-argo ego-search search "AI agent 浏览器自动化" --engine bing --n 8
+argo argo-search search "AI agent 浏览器自动化" --engine bing --n 8
 
 # 强制登录态站点搜索（如知乎/小红书，需登录态）
-argo ego-search search "site:zhihu.com AI 搜索" --engine bing
+argo argo-search search "site:zhihu.com AI 搜索" --engine bing
 
 # 浏览器态正文提取（JS 渲染/反爬/登录墙页面）
-argo ego-search fetch "https://example.com/article" --focus 关键词
+argo argo-search fetch "https://example.com/article" --focus 关键词
 
 # 同源 API 数据直取（登录态站点接口）
-argo ego-search api "https://www.zhihu.com/api/v4/search_v3?t=general&q=AI代理&limit=5" --origin "https://www.zhihu.com"
+argo argo-search api "https://www.zhihu.com/api/v4/search_v3?t=general&q=AI代理&limit=5" --origin "https://www.zhihu.com"
 
 # 声明式同源 API 预设（zhihu / xueqiu / bilibili / weibo / xiaohongshu）
-argo ego-search api --preset zhihu --query "AI 搜索" --n 8
+argo argo-search api --preset zhihu --query "AI 搜索" --n 8
 
 # 清除站点冷却期（人工登录恢复后解除 auth_failed / account_restricted 冷却）
-argo ego-search status --clear-cooldown zhihu.com
+argo argo-search status --clear-cooldown zhihu.com
 
 # 主动体检围墙站账号是否被静默限权（L1 探针：healthy / account_restricted / auth_failed）
-argo ego-search status --check-health xiaohongshu
+argo argo-search status --check-health xiaohongshu
 
 # 指定任务空间名（同一目标的多轮操作复用同名空间）
-argo ego-search search "竞品分析" --task-space "竞品调研"
+argo argo-search search "竞品分析" --task-space "竞品调研"
 ```
 
 输出约定：**JSON 到 stdout**（机器可读，可管道给 `evidence.py` / 解析喂 RRF），日志到 stderr。

@@ -6,11 +6,23 @@ from typing import Any, Literal
 try: from net_proxy import open_url as _open_url
 except ImportError: _open_url = urllib.request.urlopen  # type: ignore[assignment]
 RuntimeName = Literal["ego", "browse", "webbridge", "none"]
-EGO_BIN = os.environ.get("EGO_SEARCH_EGO_BIN", "ego-browser")
-BROWSE_BIN = os.environ.get("EGO_SEARCH_BROWSE_BIN", "browse")
-WEBBRIDGE_URL = os.environ.get("EGO_SEARCH_WEBBRIDGE_URL", "http://127.0.0.1:10086/command")
-WEBBRIDGE_START = os.path.expanduser(os.environ.get("EGO_SEARCH_WEBBRIDGE_START", "~/.kimi-webbridge/bin/kimi-webbridge"))
-PROBE_TIMEOUT = float(os.environ.get("EGO_SEARCH_PROBE_TIMEOUT", "3"))
+
+# 环境变量双读（阶段一更名）：新名 ARGO_SEARCH_* 优先，旧名 EGO_SEARCH_* 回退。
+# 旧名保留一个大版本兼容；删除时机见阶段三。空字符串视为未设置（与 pacing 现有口径一致）。
+def env_opt(name: str, default: str = "") -> str:
+    """读 ARGO_SEARCH_<name>（新名）> EGO_SEARCH_<name>（旧名回退）> default。"""
+    for prefix in ("ARGO_SEARCH_", "EGO_SEARCH_"):
+        v = os.environ.get(prefix + name, "")
+        if v.strip():
+            return v
+    return default
+
+
+EGO_BIN = env_opt("EGO_BIN", "ego-browser")
+BROWSE_BIN = env_opt("BROWSE_BIN", "browse")
+WEBBRIDGE_URL = env_opt("WEBBRIDGE_URL", "http://127.0.0.1:10086/command")
+WEBBRIDGE_START = os.path.expanduser(env_opt("WEBBRIDGE_START", "~/.kimi-webbridge/bin/kimi-webbridge"))
+PROBE_TIMEOUT = float(env_opt("PROBE_TIMEOUT", "3"))
 def ego_available(*, version: bool = False) -> dict[str, Any]:
     if not (path := shutil.which(EGO_BIN)): return {"available": False, "bin": EGO_BIN, "path": None, "error": "not_found"}
     if not version: return {"available": True, "bin": EGO_BIN, "path": path, "error": None}
