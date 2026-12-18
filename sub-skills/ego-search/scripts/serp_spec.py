@@ -70,7 +70,8 @@ SERP_EXTRACT_TEMPLATE = r"""(() => {
   const configs = {
     bing: { item: 'li.b_algo', link: 'h2 a', snippet: '.b_caption p, p' },
     baidu: { item: "div#content_left div[class*='c-container'], div#content_left div.result", link: 'h3 a', snippet: ".c-abstract, [class*='content-right']" },
-    google: { item: 'div.g, div[data-sncf]', link: 'a h3', snippet: 'div.VwiC3b, div[data-sncf]' }
+    google: { item: 'div.g, div[data-sncf]', link: 'a h3', snippet: 'div.VwiC3b, div[data-sncf]' },
+    zhihu: { item: '.ContentItem', link: 'a', snippet: '.RichContent, .ContentItem-excerpt, .RichText' }
   };
   const engine = %%ENGINE_JSON%%; const n = %%N%%;
   const decodeUrl = (u) => {
