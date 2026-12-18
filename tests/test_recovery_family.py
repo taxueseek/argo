@@ -55,3 +55,33 @@ def test_recovery_step2_failsafe_without_family_candidates(monkeypatch):
     picks = pick_alternative_engines(["crossref"], engines_fallback=[],
                                      enabled=None, max_n=2)
     assert picks and picks[0] in GENERAL_FREE_FALLBACK, picks  # 不炸，通用源仍在
+
+
+class _BlockAllBreaker:
+    """全部引擎不可调度的熔断替身：模拟健康过滤清空整条计划的边界。"""
+
+    def is_dispatchable(self, _eng):
+        return False
+
+    def status(self, _eng):
+        return {}
+
+
+def test_empty_plan_fallback_when_all_blocked():
+    """甲：健康过滤清空计划时保留一条已试引擎放宽兜底，不再无可用策略放弃。"""
+    from recovery import build_recovery_plan
+
+    plan = build_recovery_plan("python asyncio", ["anysearch"], [],
+                                enabled=None, mode="auto", max_level="L2",
+                                breaker=_BlockAllBreaker())
+    assert plan and plan[0].strategy == "relax" and plan[0].engines == ["anysearch"], plan
+
+
+def test_empty_plan_fallback_respects_explicit_l0():
+    """显式 L0「不生成任何放宽步骤」的 fail-closed 意图不得被兜底绕过。"""
+    from recovery import build_recovery_plan
+
+    plan = build_recovery_plan("python asyncio", ["anysearch"], [],
+                                enabled=None, mode="auto", max_level="L0",
+                                breaker=_BlockAllBreaker())
+    assert plan == [], plan

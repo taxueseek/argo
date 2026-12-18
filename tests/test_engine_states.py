@@ -292,3 +292,17 @@ def test_health_sources_align_to_circuit_breaker(monkeypatch):
 
     # health_check.is_available 必须被熔断单一真源拦截
     assert health_check.is_available("mock_down_engine") is False
+
+
+def test_slow_capped_utility_penalizes_slow_sources_more():
+    """乙：通用池慢源折扣须重于默认 λ，健康快源基本不受影响。"""
+    from engine_state_view import posterior_utility, slow_capped_utility
+
+    # 同质量同先验：p75=6000ms 慢源在封顶版下应明显低于默认版
+    old_v = posterior_utility(0.5, 0.57, 7, p75_ms=6000)
+    new_v = slow_capped_utility(0.5, 0.57, 7, p75_ms=6000)
+    assert new_v < old_v * 0.85, (old_v, new_v)
+    # 健康快源（p75≈600ms）：封顶版与默认版差应在 5% 内，不得误伤
+    old_f = posterior_utility(1.0, 1.0, 81, p75_ms=600)
+    new_f = slow_capped_utility(1.0, 1.0, 81, p75_ms=600)
+    assert new_f >= old_f * 0.95, (old_f, new_f)

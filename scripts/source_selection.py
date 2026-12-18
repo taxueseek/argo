@@ -44,8 +44,9 @@ _LATIN_OR_CN_LANGS = frozenset({"zh", "en", "mixed", "other", ""})
 _INTENT_PRIOR_BOOST: dict[str, dict[str, float]] = {"news": {"anysearch": 0.08, "local_bing": 0.04}, "compare": {"parallel_free": 0.06, "tavily_free": 0.04, "uapi": 0.04}, "definition": {"parallel_free": 0.06, "tavily_free": 0.04, "uapi": 0.04}, "fact": {"parallel_free": 0.06, "tavily_free": 0.04}, "social": {"anysearch": 0.05}}
 _PRIOR_STRENGTH = 3.0
 def _shrunk_weight(prior: float, score: float, samples: int, *, p75_ms: float | None = None) -> float:
-    from engine_state_view import posterior_utility
-    return posterior_utility(prior, score, samples, p75_ms=p75_ms, prior_strength=_PRIOR_STRENGTH)
+    # 乙：通用池用慢源封顶版折扣；自定义 score_fn（离线测）不传 p75，行为不变。
+    from engine_state_view import slow_capped_utility
+    return slow_capped_utility(prior, score, samples, p75_ms=p75_ms, prior_strength=_PRIOR_STRENGTH)
 def _prior_for(engine: str, lang: str, intents: list[str] | tuple[str, ...] | None = None) -> float:
     prior = GENERAL_PRIORS.get(engine, DEFAULT_PRIOR)
     if lang not in _LATIN_OR_CN_LANGS: prior += _NON_LATIN_LANG_BOOST.get(engine, 0.0)

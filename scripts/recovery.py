@@ -317,7 +317,14 @@ def build_recovery_plan(query: str, tried_engines: list[str], engines_fallback: 
             if alive: _step.engines = alive; out_steps.append(_step)
         return out_steps
     for _step, alive in filtered_pairs: _step.engines = alive or list(_step.engines)
-    return steps
+    if steps: return steps
+    # 甲：自动封顶（max_level 为 L1 以上）或健康过滤把计划清空时，给一条已试引擎
+    # 放宽查询的最小兜底，不再以「无可用恢复策略」直接放弃（与全失败 fail-open
+    # 原表同口径）。显式 L0「不生成任何放宽步骤」的 fail-closed 意图（test_p0_v25
+    # 锁定）不得被兜底绕过：仅当封顶 tier ≥ L1（0）时生效。
+    if max_level and (engine_states.recovery_level_tier(max_level) or 0) < 0: return []
+    fb_engines = _retryable_engines(base_engines, breaker=breaker, mode=mode)
+    return [RecoveryStep(level=engine_states.RECOVERY_LEVEL_L1, strategy="relax", query=relaxed or query, engines=fb_engines, reason=f"空计划兜底: 已试引擎放宽查询（{','.join(fb_engines[:3])}）")]
 _REC_SIGNAL_STOP = {"the", "a", "an", "of", "for", "to", "in", "on", "at", "is", "are", "was", "were", "how", "what", "which", "when", "where", "whom", "whose", "why", "who", "and", "or", "with", "from", "that", "this", "year", "years", "founded", "founding", "headquarters", "please", "latest", "about", "请问", "怎么", "如何", "关于", "有关", "年份", "时间", "成立", "创办", "创立", "总部", "职能", "简介", "最新", "详细"}
 def _result_has_query_signal(query: str, item: dict[str, Any]) -> bool:
     if not query or not isinstance(item, dict): return False

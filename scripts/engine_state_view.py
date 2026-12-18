@@ -77,6 +77,14 @@ def latency_p75(engine: str, *, min_samples: int = 5) -> float | None:
         return None
 
 
+# 乙：慢源延迟折扣封顶。通用池排序原 λ=0.04 使 p75=6000ms 仅折扣约两成，
+# 实测 x_trending p50≈4.9s、firecrawl/uapi/exa 均在 1.5s 以上；抬到 0.12 后
+# 6s 折扣约六成、2s 约两成，健康快源（yuanbao p75≈0.6s）几乎不受影响。
+# 仅作用于通用池排序（source_selection）；router_select 与 argo-rank 真源
+# 保持默认 0.04 不动，垂类显式/确定性源不经此路径，天然护栏。
+_LATENCY_LAMBDA_SLOW_CAP = 0.12
+
+
 def posterior_utility(
     prior: float,
     score: float,
@@ -98,6 +106,25 @@ def posterior_utility(
         latency_lambda=latency_lambda,
         explore=explore,
         rng=rng,
+    )
+
+
+def slow_capped_utility(
+    prior: float,
+    score: float,
+    samples: int,
+    *,
+    p75_ms: float | None = None,
+    prior_strength: float = 3.0,
+) -> float:
+    """通用池专用：慢源封顶版后验效用（健康分化 + 更高延迟折扣）。"""
+    return posterior_utility(
+        prior,
+        score,
+        samples,
+        p75_ms=p75_ms,
+        prior_strength=prior_strength,
+        latency_lambda=_LATENCY_LAMBDA_SLOW_CAP,
     )
 
 
