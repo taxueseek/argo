@@ -93,7 +93,8 @@ class TestLoaderIsCentralized:
 class TestLoaderChoice:
     def test_prefers_c_loader_when_available(self):
         import yaml
-        assert hasattr(yaml, "CSafeLoader"), "本环境无 libyaml，这条检查无意义"
+        if not hasattr(yaml, "CSafeLoader"):
+            pytest.skip("本环境无 libyaml，这条检查无意义")
         assert yaml_load.safe_loader() is yaml.CSafeLoader
 
     def test_falls_back_when_c_loader_missing(self, monkeypatch):

@@ -254,6 +254,10 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             l0_early_stopped=run.early_stopped, l0_run_one=_run_one,
             l0_ingest=_ingest, l0_budget_used_ms=run.budget_used_ms,
             l0_stranded={s[0] for s in (run.stranded or ()) if s},
+            deterministic_engines={o.get("engine") for o in engine_outcomes if isinstance(o, dict) and o.get("status") in engine_states.NON_RETRYABLE_OUTCOMES and o.get("engine")},
+            recovery_deadline_s=((run.budget_total_ms - (run.budget_used_ms or 0)) / 1000.0 if getattr(run, "budget_total_ms", None) is not None else None),
+            tried_engines=set(raw_results.keys()) | {o.get("engine") for o in engine_outcomes if isinstance(o, dict) and o.get("engine")},
+            tried_query=req.retrieval_query,
         )
         if _rec_info: recovery_info = _rec_info
     quota_batch.flush(); _tock(timing, "recovery", _tk_recovery); _tk_rerank = _tick(timing); local_rerank_on = env_flag("ARGO_LOCAL_RERANK"); reranker_status = engine_states.RERANK_SKIPPED_SHORT; rank_method = "none"

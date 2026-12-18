@@ -34,6 +34,10 @@ def run_pipeline_recovery(
     l0_ingest: Any = None,
     l0_budget_used_ms: int | None = None,
     l0_stranded: frozenset[str] | set[str] = frozenset(),
+    deterministic_engines: frozenset[str] | set[str] | None = None,
+    recovery_deadline_s: float | None = None,
+    tried_engines: frozenset[str] | set[str] | None = None,
+    tried_query: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """执行恢复链（L0 补跑同域 / L1 放宽 / L2 变体 / L3 换引擎）：有界并发对冲跑候选引擎并复检壳。"""
     recovery_info = None
@@ -68,10 +72,30 @@ def run_pipeline_recovery(
         except Exception:
             enabled_set = None
         dk = engine_domain_extra or {}
+        _det = set(deterministic_engines or ())
+        # 恢复链墙钟闸：主管线已用掉 l0_budget_used_ms，本轮总预算封顶时
+        # 恢复只剩剩余量；无封顶（deep 等）时给 per-call timeout 上限内的量。
+        # 此前恢复每次尝试从零起算 timeout=8，挂起引擎在恢复链再睡满一轮，
+        # 墙钟突破单引擎预算（2026-12-18 修复预算组 4 条）。
+        import time as _rtime
+        _rec_start = _rtime.monotonic()
+        if recovery_deadline_s is not None:
+            _rec_budget_s = float(recovery_deadline_s)
+        else:
+            _rec_budget_s = float(timeout or 0) + 1.0
+        _tried = set(tried_engines or ())
+        _tried_q = query if tried_query is None else tried_query
         def _fire(eng: str, rq: str = query) -> list[dict[str, Any]]:
+            # 已试引擎 + 原查询 = 同一次请求重打（2026-12-18）：恢复链的价值是
+            # 换查询或换引擎， identical 重打只烧调用并突破墙钟预算。
+            # 确定性失败同理：配额/鉴权/反爬已在主调度判过，identical 重打无新信息。
+            if eng in _tried and rq == _tried_q: return []
+            if eng in _det and rq == query: return []
+            _remain_s = _rec_budget_s - (_rtime.monotonic() - _rec_start)
+            if _remain_s < 0.2: return []
             if recovery_engines_set is not None: recovery_engines_set.add(eng)
             try:
-                res = engine_search_fn(rq, eng, n=max_results, timeout=timeout, depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **dk)
+                res = engine_search_fn(rq, eng, n=max_results, timeout=min(float(timeout or 0) or _remain_s, _remain_s), depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **dk)
             except Exception as e:
                 sys.stderr.write(f"[recovery] 恢复链异常（{type(e).__name__}）: {e}\n")
                 res = []
