@@ -12,7 +12,7 @@
 //
 export const NATIVE_TOOLS = {
   "argo_search": {
-    "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合、支持时间过滤与域名过滤。默认网络搜索；按 domain 可切换社交 UGC、岗位招聘或本机文件。查资料、找答案、找人找帖的首选工具。",
+    "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合，支持时间与域名过滤。默认网络；按 domain 切换社交、招聘或本机文件。查资料、找答案、找帖的首选工具。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -30,13 +30,17 @@ export const NATIVE_TOOLS = {
           ],
           "description": "领域：web 网络（默认）、social 社交、job 招聘、local 本机文件"
         },
+        "path": {
+          "type": "string",
+          "description": "domain=local 必填的目录"
+        },
         "platforms": {
           "type": "string",
-          "description": "domain=social 的平台名，逗号分隔。twitter 表示 X 关键词自动选路；固定通道用 engine=fxtwitter/twitter_cli/twitter/x_nitter/grok_x。"
+          "description": "social 平台名，逗号分隔；job 时为招聘平台（liepin,zhipin 等），只返回所选；twitter=X 自动选路，固定通道用 engine=fxtwitter/twitter_cli/twitter/x_nitter/grok_x。"
         },
         "engine": {
           "type": "string",
-          "description": "指定引擎（默认 auto；可选 anysearch/zhihu/eastmoney/arxiv/bocha/tavily/github/semantic_scholar 等）。deepseek_search 为按次计费官方搜索，新闻时事优先；付费 Grok 仅显式单选 grok_x/grok_web。"
+          "description": "指定引擎（默认 auto；如 anysearch/zhihu/arxiv/tavily/github）。deepseek_search 按次计费，新闻时事优先；付费 Grok 仅显式单选 grok_x/grok_web。"
         },
         "max_results": {
           "type": "integer",
@@ -83,7 +87,7 @@ export const NATIVE_TOOLS = {
         },
         "as_of": {
           "type": "string",
-          "description": "时间点检索（Time Portal）：以该过去时刻的世界状态检索，如 2026-03-01T00:00:00Z；仅当显式指定支持 as_of 的引擎（epochal_time_portal）时可用"
+          "description": "时间点检索（Time Portal）：以过去时刻（如 2026-03-01T00:00:00Z）的世界状态检索；仅 engine=epochal_time_portal 可用"
         },
         "sort": {
           "type": "string",
@@ -99,14 +103,14 @@ export const NATIVE_TOOLS = {
           "items": {
             "type": "string"
           },
-          "description": "仅保留这些域名（含子域），如 [\"github.com\"]"
+          "description": "仅保留这些域名（含子域）"
         },
         "exclude_domains": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "排除这些域名（含子域），如 [\"pinterest.com\"]"
+          "description": "排除这些域名（含子域）"
         },
         "include_local": {
           "type": "boolean",
@@ -125,6 +129,7 @@ export const NATIVE_TOOLS = {
     "allowed": [
       "query",
       "domain",
+      "path",
       "platforms",
       "engine",
       "max_results",
@@ -378,7 +383,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_fetch": {
-    "description": "智能页面/长文/PDF抓取：HTTP 优先，遇反爬自动升级反检测浏览器；微信公众号文章（mp.weixin.qq.com）与 PDF 自动感知适配解析；支持 BM25 聚焦提取（focus 省 80%+ token）与结构化提取（mode=extract 抽表格/元数据/JSON-LD）。通读正文与获取文档的首选工具。",
+    "description": "智能页面/长文/PDF抓取：HTTP 优先，遇反爬自动升级反检测浏览器；微信公众号文章与 PDF 自动适配；focus 做 BM25 聚焦提取（省 80%+ token），mode=extract 抽表格/元数据/JSON-LD。通读正文与取文档首选。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -394,7 +399,7 @@ export const NATIVE_TOOLS = {
             "article",
             "pdf"
           ],
-          "description": "抓取模式：text=正文/聚焦文本（默认 text）, extract=结构化提取, article=公众号全文, pdf=PDF解析。微信与PDF链接自动识别"
+          "description": "抓取模式：text=正文/聚焦（默认 text）, extract=结构化, article=公众号全文, pdf=PDF解析；微信与PDF链接自动识别"
         },
         "extract_mode": {
           "type": "string",
@@ -408,23 +413,31 @@ export const NATIVE_TOOLS = {
         },
         "focus": {
           "type": "string",
-          "description": "BM25 聚焦查询词：只返回相关段落，省 token（仅 mode=text）"
+          "description": "BM25 聚焦词：只返回相关段落（仅 mode=text）"
         },
         "max_chars": {
           "type": "integer",
-          "description": "返回正文最大字符数（500-50000，默认 8000）"
+          "description": "正文字符上限（500-50000，默认 8000）"
         },
         "answer_offset": {
           "type": "integer",
-          "description": "知乎回答摘要查询偏移：首轮省略；仅在用户明确要求续查时传上次的 next_offset"
+          "description": "知乎回答续查偏移：首轮省略，仅用户要求续查时传上次 next_offset"
         },
         "use_browser": {
           "type": "boolean",
-          "description": "强制用反检测浏览器（HTTP 失败时已自动升级，默认关）"
+          "description": "强制反检测浏览器（HTTP 失败自动升级，默认关）"
         },
         "include_links": {
           "type": "boolean",
-          "description": "附带正文内链接（最多 30 条；默认只回 links_count，省 token，默认关）"
+          "description": "附带正文链接（≤30 条，默认关）"
+        },
+        "pages": {
+          "type": "string",
+          "description": "PDF 页码，如 2-4 或 1,3,5"
+        },
+        "password": {
+          "type": "string",
+          "description": "PDF 口令（不走命令行）"
         }
       },
       "required": [
@@ -440,11 +453,13 @@ export const NATIVE_TOOLS = {
       "max_chars",
       "answer_offset",
       "use_browser",
-      "include_links"
+      "include_links",
+      "pages",
+      "password"
     ]
   },
   "argo_screenshot": {
-    "description": "网页截图（PNG）：分析页面布局、验证渲染结果、存档快照。支持全页与视口截图。",
+    "description": "网页截图（PNG）：看布局、验证渲染、存档；支持全页与视口。",
     "parameters": {
       "type": "object",
       "properties": {

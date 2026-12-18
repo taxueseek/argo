@@ -688,6 +688,21 @@ test('makeNativeTool: argo_fetch failure is surfaced as error without single-sho
   assert.equal(spawned, 0, '工具级抓取失败不应回退单发重放')
 })
 
+test('makeNativeTool: argo_fetch keeps pages/password and never replays the password via argv', async () => {
+  let spawned = 0; let seen
+  const lost = async (_c, _k, argsObj) => { seen = argsObj; throw new Error('connection lost') }
+  const tool = makeNativeTool(
+    { searchCommand: process.execPath, searchArgs: [STUB_SERVER] },
+    'argo_fetch',
+    { mcpCall: lost, run: async () => { spawned++; return '{}' } },
+  )
+  await assert.rejects(() => tool.execute({ url: 'a.pdf', mode: 'pdf', pages: '2-4', password: 'pw' }), /connection lost/)
+  assert.deepEqual([seen.pages, seen.password], ['2-4', 'pw'], '两个字段不应被白名单过滤')
+  assert.equal(spawned, 0, '带口令请求连接失败后不得回退到命令行')
+  await tool.execute({ url: 'a.pdf', pages: '1' })
+  assert.equal(spawned, 1, '无口令请求保留原回退')
+})
+
 test('makeNativeTool: prefers persistent MCP connection and passes picked args object', async () => {
   const seen = []
   // mcpCall 收到的是参数对象（不是 JSON 字符串），与 stdio tools/call 的 arguments 对齐

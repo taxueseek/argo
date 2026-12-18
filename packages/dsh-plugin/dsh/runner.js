@@ -634,6 +634,8 @@ export function makeNativeTool(config, kind, deps = {}) {
         } catch (err) {
           // 丢失响应并不表示上游未计费，不能再通过单发进程重放。
           if (kind === 'argo_search' && (argsObj.engine === 'grok_x' || argsObj.engine === 'grok_web')) throw err
+          // 口令不得落进子进程命令行（ps 可见），连接失败直接上报。
+          if (kind === 'argo_fetch' && argsObj.password) throw err
           if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err
         }
       }

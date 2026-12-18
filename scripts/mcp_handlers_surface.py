@@ -42,10 +42,13 @@ def handle_surface_tool(name: str, arguments: dict[str, Any], pretty: bool = Fal
         if not dois: return {"content": [{"type": "text", "text": _dumps({"error": "dois 为空"})}], "isError": True}
         citations_out = []
         used_keys: set = set()
+        numeric = style == "numeric"  # 顺序编码：复用 gbt7714，成功条目按输入顺序连续编号
         for doi in dois:
             try:
                 meta = cite_mod.fetch_metadata(doi)
-                citations_out.append({"doi": doi, "citation": cite_mod.format_citation(meta, style, used_keys)})
+                text = cite_mod.format_citation(meta, "gbt7714" if numeric else style, used_keys)
+                if numeric: text = f"[{sum('citation' in c for c in citations_out) + 1}] {text}"
+                citations_out.append({"doi": doi, "citation": text})
             except Exception as e:
                 citations_out.append({"doi": doi, "error": f"{type(e).__name__}: {e}"})
         return _ok({"style": style, "citations": citations_out}, pretty=pretty)

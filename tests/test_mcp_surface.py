@@ -176,5 +176,47 @@ class TestArgoLocalSearchScopeGuard(unittest.TestCase):
         self.assertTrue(os.path.isdir(narrow))
 
 
+class ArgoFetchPdfOptionsTest(unittest.TestCase):
+    def test_schema_declares_pages_and_password(self):
+        from mcp_tools import TOOLS
+        props = next(t for t in TOOLS if t["name"] == "argo_fetch")["inputSchema"]["properties"]
+        self.assertIn("pages", props)
+        self.assertIn("password", props)
+
+    def test_pdf_options_reach_extractor_via_fetch_and_legacy_alias(self):
+        for tool, extra in (("argo_fetch", {"mode": "pdf"}), ("argo_pdf", {})):
+            with patch("pdf_extract.extract_pdf", return_value={"ok": True}) as m:
+                mcp_handlers.execute_tool(tool, {"url": "x.pdf", "pages": "2-4", "password": "pw", **extra})
+            kw = m.call_args.kwargs
+            self.assertEqual((kw["pages"], kw["password"]), ("2-4", "pw"), tool)
+
+
+class FeedbackContractTest(unittest.TestCase):
+    def test_numeric_cite_numbers_successes_in_input_order(self):
+        meta = {"title": "T", "doi": "10.1/x", "type": "journal-article", "authors": [], "year": "2020"}
+        def fetch(doi):
+            if doi == "bad": raise ValueError("nf")
+            return meta
+        with patch("citations.fetch_metadata", side_effect=fetch):
+            out = _payload(mcp_handlers.execute_tool("argo_cite", {"dois": ["a", "bad", "b"], "style": "numeric"}))
+        items = out["citations"]
+        self.assertTrue(items[0]["citation"].startswith("[1] "))
+        self.assertIn("error", items[1])
+        self.assertTrue(items[2]["citation"].startswith("[2] "))
+
+    def test_job_platforms_only_return_selected_platform(self):
+        import job
+        rows = [{"title": "后端", "url": "https://www.liepin.com/job/1", "snippet": "x"},
+                {"title": "前端", "url": "https://www.zhipin.com/job_detail/2", "snippet": "x"}]
+        with patch.dict(job.ALL_BACKENDS, {"fake": lambda q, n: [dict(r) for r in rows]}):
+            out = job.search("后端", engine="fake", platforms="liepin")
+        self.assertEqual({r["platform"] for r in out["results"]}, {"猎聘"})
+
+    def test_search_schema_declares_local_path(self):
+        from mcp_tools import TOOLS
+        props = next(t for t in TOOLS if t["name"] == "argo_search")["inputSchema"]["properties"]
+        self.assertIn("path", props)
+
+
 if __name__ == "__main__":
     unittest.main()

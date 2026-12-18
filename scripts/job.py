@@ -470,6 +470,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     kept, dropped_url, dropped_region = [], 0, 0
     for r in results:
         nr = _norm(r)
+        if nr is not None and platforms and nr.get("platform") not in {l for _, l in plat_list}: nr = None  # 指定平台时只留所选平台
         if nr is None:
             dropped_url += 1  # 非白名单 URL 剔除（修复 byted site: 混入）
             continue
