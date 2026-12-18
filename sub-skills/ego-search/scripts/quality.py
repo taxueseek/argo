@@ -66,7 +66,11 @@ def assess_body(payload: dict[str, Any]) -> dict[str, Any]:
         api_err, preview = out.get("data_type") == "error" or out.get("data") in (None, "", {}, []), str(out.get("data") or "")[:600]
         auth, turl = bool(_AUTH_WALL_RE.search(preview)), str(out.get("api_url") or out.get("page_url") or "")
         q = assess_auth_with_cookies({"content_chars": len(preview), "empty_or_thin": api_err, "auth_wall_suspected": auth, "login_likely_ok": not api_err and not auth, "hint": "api_error_or_empty" if api_err else "api_ok"}, url=turl, present_cookie_names=cookies, strict_cookie_check=strict)
-        if (probe := assess_health_probe(out.get("health_probe") if out.get("health_probe") is not None else out.get("data"), url=turl)).get("auth_state") in EGO_AUTH_COOLDOWN_STATES: q.update(probe)
+        # 主数据本身即风控响应（B站未登录 code=-412/-101、知乎限权码等）时判受限，
+        # 原逻辑只看 health_probe 探针，主数据风控会被误判为 api_ok（实测 B站预设返回风控 JSON 却无 restricted 标注）
+        main_probe = assess_health_probe(out.get("data"), url=turl)
+        if main_probe.get("auth_state") in EGO_AUTH_COOLDOWN_STATES: q.update(main_probe)
+        elif (probe := assess_health_probe(out.get("health_probe") if out.get("health_probe") is not None else out.get("data"), url=turl)).get("auth_state") in EGO_AUTH_COOLDOWN_STATES: q.update(probe)
     else:
         turl = str(out.get("url") or "")
         q = assess_auth_with_cookies(_score_text(out.get("content") if isinstance(out.get("content"), str) else "", str(out.get("title") or "")), url=turl, present_cookie_names=cookies, strict_cookie_check=strict)

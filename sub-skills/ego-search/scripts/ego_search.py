@@ -242,7 +242,8 @@ def _search_browse(args: argparse.Namespace, *, read_n: int = 0) -> dict[str, An
             return {"error": r}
         p = r.get("payload") or {}
         run = {"name": eng, "mode": p.get("mode", "serp"), "url": p.get("url"), "title": p.get("page_title"),
-               "results": p.get("results") or [], **({"answer": p["answer"], "citations": p.get("citations") or []} if p.get("answer") else {})}
+               "results": p.get("results") or [], **({"answer": p["answer"], "citations": p.get("citations") or []} if p.get("answer") else {}),
+               **({"wall": p["wall"]} if p.get("wall") else {})}  # 撞墙信号须透传到上层，勿在这一层丢失
         return {"run": run, "details": list(p.get("details") or [])}
     # 并发：各引擎独立开页（同 group），墙钟取最大值而非求和，与 ego 通道对齐；
     # 结果按 engines 顺序回收，保证 platforms 顺序与串行版一致。
@@ -263,6 +264,9 @@ def _search_browse(args: argparse.Namespace, *, read_n: int = 0) -> dict[str, An
                            "fetch_method": "direct_api" if len(runs) == 1 and first.get("mode") == "direct_api" else "browser",
                            "task_space": args.task_space, "space_kept": bool(getattr(args, "keep_space", False))}
     if first.get("answer"): out["answer"], out["citations"] = first["answer"], first.get("citations") or []
+    walls = {r["name"]: r["wall"] for r in runs if r.get("wall")}
+    if walls: out["walls"] = walls  # 多引擎时逐引擎标注撞墙；单引擎同报 wall 便于上层判读
+    if len(runs) == 1 and walls: out["wall"] = next(iter(walls.values()))
     if len(runs) > 1: out["platforms"] = runs
     if details:
         if read_n == 1: out["detail"] = details[0]  # 与 ego 通道一致：单条详情只输出 detail，不重复 details

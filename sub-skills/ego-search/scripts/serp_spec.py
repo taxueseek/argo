@@ -27,7 +27,18 @@ AI_PLATFORMS: dict[str, tuple[str, bool]] = {
     "yuanbao": ("https://yuanbao.tencent.com/", False), "gemini": ("https://gemini.google.com/app", False), "grok": ("https://grok.com/", False),
 }
 PLATFORM_ALIASES = {"ddg": "duckduckgo", "xhs": "xiaohongshu", "bili": "bilibili", "twitter": "x", "yt": "youtube", "so": "stackoverflow", "hn": "hackernews", "hf": "huggingface", "wiki": "wikipedia", "gpt": "chatgpt", "ds": "deepseek", "pplx": "perplexity"}
-READY_SELECTORS = {"bing": "li.b_algo", "baidu": "#content_left", "google": "div.g", "github": "[data-testid='results-list'], .repo-list", "arxiv": "li.arxiv-result", "wikipedia": ".mw-search-results, #mw-content-text", "hackernews": ".Story_title"}
+# 就绪选择器：每平台一个「结果已渲染」信号，等到即采，避免跑满轮询回路（19 个无等待的站原先等满 17 秒）
+READY_SELECTORS = {
+    "bing": "li.b_algo", "baidu": "#content_left", "google": "div.g", "github": "[data-testid='results-list'], .repo-list",
+    "arxiv": "li.arxiv-result", "wikipedia": ".mw-search-results, #mw-content-text", "hackernews": ".Story_title",
+    "duckduckgo": ".result, .web-result", "kagi": ".result, .search-result", "sogou": ".results div.vrwrap, #results .vr-1",
+    "reddit": "shreddit-post, [data-testid='post-content']", "zhihu": ".ContentItem", "xiaohongshu": ".feeds-page, .note-item, section[data-sr-top]",
+    "bilibili": ".bili-video-card", "weibo": ".card-wrap, [class*='card-wrap']", "x": "article[data-testid='tweet']",
+    "xueqiu": ".status-list, .timeline__item, [class*='quote']", "youtube": "ytd-video-renderer",
+    "stackoverflow": ".s-post-summary", "pypi": ".package-snippet__name, [class*='package-snippet']",
+    "npm": "a[href*='/package/']", "huggingface": "[class*='dataset'] a, a[href*='/models/']",
+    "douban": ".result li, li.subject-item", "juejin": ".entry", "v2ex": ".cell", "wechat": ".txt-info, .news-list li",
+}
 FAST_ASSET_BLOCK_ENGINES = frozenset({"bing", "baidu", "google", "duckduckgo", "sogou", "arxiv", "wikipedia", "pypi", "v2ex", "wechat"})
 BLOCKED_ASSET_URLS = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.ico", "*.woff*", "*.ttf", "*.mp4", "*.webm", "*.css"]
 DIRECT_API_SPECS: dict[str, tuple[str, Any]] = {
@@ -71,7 +82,29 @@ SERP_EXTRACT_TEMPLATE = r"""(() => {
     bing: { item: 'li.b_algo', link: 'h2 a', snippet: '.b_caption p, p' },
     baidu: { item: "div#content_left div[class*='c-container'], div#content_left div.result", link: 'h3 a', snippet: ".c-abstract, [class*='content-right']" },
     google: { item: 'div.g, div[data-sncf]', link: 'a h3', snippet: 'div.VwiC3b, div[data-sncf]' },
-    zhihu: { item: '.ContentItem', link: 'a', snippet: '.RichContent, .ContentItem-excerpt, .RichText' }
+    zhihu: { item: '.ContentItem', link: 'a', snippet: '.RichContent, .ContentItem-excerpt, .RichText' },
+    duckduckgo: { item: '.result, .web-result', link: 'h2 a', snippet: '.result__snippet' },
+    kagi: { item: '.result, .search-result', link: 'a', snippet: '.abstract, .snippet' },
+    sogou: { item: '.results .vrwrap, .vr-1', link: 'h3 a', snippet: '.str_info, .str-text' },
+    github: { item: "[data-testid='results-list'] div, .repo-list li", link: 'a', snippet: 'p' },
+    reddit: { item: 'shreddit-post, [data-testid="post-content"]', link: 'a', snippet: 'p' },
+    xiaohongshu: { item: '.note-item, section[data-sr-top]', link: 'a', snippet: '.title, p' },
+    bilibili: { item: '.bili-video-card', link: 'a', snippet: '.bili-video-card__info--rightTitle, .bili-video-card__info--desc' },
+    weibo: { item: '.card-wrap', link: 'a', snippet: '.txt, p' },
+    x: { item: "article[data-testid='tweet']", link: 'a', snippet: "div[data-testid='tweetText']" },
+    xueqiu: { item: '.status-list li, .timeline__item', link: 'a', snippet: 'p, .status-content' },
+    youtube: { item: 'ytd-video-renderer', link: '#video-title, a#video-title-link', snippet: '#description-text, ytd-video-meta-block' },
+    arxiv: { item: 'li.arxiv-result', link: 'p.title a', snippet: '.abstract-full, .abstract-short' },
+    stackoverflow: { item: '.s-post-summary, .question-summary', link: 'h3 a, .s-link', snippet: '.s-post-summary--content-excerpt, .excerpt' },
+    hackernews: { item: '.Story_title', link: 'a', snippet: '.subtext' },
+    pypi: { item: '.package-snippet', link: 'a', snippet: '.package-snippet__description' },
+    npm: { item: "a[href*='/package/']", link: 'a', snippet: 'p' },
+    huggingface: { item: "a[href*='/models/'], a[href*='/datasets/'], [class*='dataset'] a", link: 'a', snippet: 'p' },
+    douban: { item: '.result li, li.subject-item', link: 'a', snippet: '.content p, p' },
+    wikipedia: { item: '.mw-search-result', link: 'a', snippet: '.searchresult' },
+    juejin: { item: '.entry', link: 'a', snippet: '.content-wrapper, p' },
+    v2ex: { item: '.cell', link: 'a.item_title', snippet: '.topic-content, p' },
+    wechat: { item: '.news-list li, .txt-info', link: 'a', snippet: 'p, .txt-info p' }
   };
   const engine = %%ENGINE_JSON%%; const n = %%N%%;
   const decodeUrl = (u) => {
@@ -101,9 +134,15 @@ SERP_EXTRACT_TEMPLATE = r"""(() => {
     push(a.innerText || anchor.innerText, anchor.href, p ? p.innerText : '', el.innerText || '');
   });
   if (!items.length) {
+    // 通用假结果过滤：导航页签（当前搜索页同 host+path 加 type= 参数，如知乎综合/用户/论文、
+    // 豆瓣「全部」）与当前页同源同路径，SPA 渲染完成前回退会先抓到它们。统一在此剔除，
+    // 免得每加一个平台就再写一份 _looks_real 变体。
+    const curPath = location.pathname, curHost = location.hostname;
     const root = document.querySelector('main, [role="main"], #content, #search, .search-results') || document.body;
     root.querySelectorAll('article a[href], [role="listitem"] a[href], h1 a[href], h2 a[href], h3 a[href], h4 a[href], li a[href]').forEach(a => {
       if (items.length >= n * 2 || a.closest('nav, header, footer, aside')) return;
+      try { const u = new URL(a.getAttribute('href') || '', location.href);
+        if (u.hostname === curHost && u.pathname === curPath) return; } catch {}
       const box = a.closest('article, li, [role="listitem"], section, div');
       push(a.innerText, a.href, box ? (box.innerText || '').replace(a.innerText || '', '') : '', box ? box.innerText : a.innerText);
     });

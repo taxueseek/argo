@@ -122,7 +122,7 @@ def _page_info(tab: Any) -> dict[str, Any]:
 # ── CUA 五环原语（方案甲）：观察 / 行动 / 滚动增量 / 截图自证 / 遇墙交还 ──
 # 全部走 browse 原生原语驱动真实浏览器；snapshot 返回紧凑 outline（refs 稳定），
 # token 远小于整页 DOM，适合 agent 决策循环。
-WALL_MARKERS = ("验证一下", "人机验证", "滑动验证", "安全验证", "请先登录", "登录后查看", "欢迎登录", "用户登录", "captcha", "verify you are human")
+WALL_MARKERS = ("验证一下", "人机验证", "滑动验证", "安全验证", "请先登录", "登录后查看", "登录后即可使用搜索", "欢迎登录", "用户登录", "扫码登录", "captcha", "verify you are human")
 # 验证码类墙优先 handoff（人过验证后 agent 继续）；登录墙若已登录态多半不会出现。
 
 
@@ -448,14 +448,39 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
                 finally:
                     _close_tab(fb["tab"])
         def _looks_real(rs: list) -> bool:
-            # 知乎等 SPA 会先出现导航页签（综合/用户/论文）链接，结果卡随后渲染；
-            # 这种「假结果」须继续等渲染完成再采信。
+            # 通用假结果判据：SPA 先渲染导航页签（当前搜索页同 host+path，加 type= 等参数，
+            # 如知乎综合/用户/论文、豆瓣「全部」），结果卡随后到。原 zhihu 专属的 type=+search
+            # 硬编码只覆盖一家；现按「同 host+path 链接占比过半即假」适用于所有平台，
+            # 与 serp_spec 回退路径的同名过滤（JS 侧）互为镜像。
             if not rs:
                 return False
             real = [x for x in rs if isinstance(x, dict) and x.get("url")]
-            return bool(real) and not all("type=" in str(x.get("url") or "") and "search" in str(x.get("url") or "") for x in real)
-        if not _looks_real(results):
-            for _ in range(10):
+            if not real:
+                return False
+            cur = _page_info(tab)
+            cur_host, cur_path = "", ""
+            try:
+                from urllib.parse import urlparse  # noqa: PLC0415
+                p = urlparse(cur.get("url") or "")
+                cur_host, cur_path = p.netloc, p.path
+            except Exception:
+                pass
+            def _nav_like(u: str) -> bool:
+                if not cur_host or not cur_path:
+                    return False
+                try:
+                    from urllib.parse import urlparse  # noqa: PLC0415
+                    p = urlparse(u)
+                    return p.netloc == cur_host and p.path == cur_path
+                except Exception:
+                    return False
+            nav_n = sum(1 for x in real if _nav_like(str(x.get("url") or "")))
+            return nav_n * 2 < len(real)  # 过半导航链接即假结果，继续等渲染
+        # 撞墙早期失败：页面是验证/登录墙时结果永远等不到，首屏即检墙、轮询再复检，
+        # 不再等满 10 轮（约 17 秒）才报错。墙标记标注到 payload，让上层知道是登录态问题而非「无结果」。
+        wall_seen = _wall_hit(tab) if not results else ""
+        if not _looks_real(results) and not wall_seen:
+            for rnd in range(10):
                 _cli(["wait_for", "--tab", str(tab), "--ms", "1500"], timeout=10)
                 if ready:
                     _wait_selector(tab, ready, 3000)
@@ -467,6 +492,12 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
                     break
                 if cand and not results:
                     results = cand
+                # 墙检须每轮都做：雪球这类慢站首轮正文未渲染、登录文案后至，
+                # 只在首轮检会漏检并继续等满回路。命中即停，不再耗满剩余轮次。
+                if not wall_seen:
+                    wall_seen = _wall_hit(tab)
+                    if wall_seen:
+                        break
         info = _page_info(tab)
         details: list[dict[str, Any]] = []
         if read and read > 0:
@@ -481,6 +512,8 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
         payload: dict[str, Any] = {"query": query, "engine": f"browse_{spec['name']}", "source": "browse", "runtime": "browse",
                                    "url": info.get("url") or url, "page_title": info.get("title") or "",
                                    "results": results, "count": len(results), "fetch_method": "browser", "mode": mode}
+        if wall_seen:
+            payload["wall"] = wall_seen  # 撞验证/登录墙：上层据此走 handoff 或提示登录，而非误判「无结果」
         if details:
             payload["details"] = details
             if read == 1:
@@ -530,6 +563,9 @@ def api(api_url: str, *, origin: str | None = None, session: str = "ego-search",
                 "let data = null, dataType = 'unknown', healthProbe = null;"
                 "try { const g = await get(u); data = g.data; dataType = g.type; }"
                 "catch (e) { dataType = 'error'; data = String(e).slice(0, 300); }"
+                # 雪球等站同源 fetch 会 TypeError(Failed to fetch)（疑似 CSP/网络层拦截），
+                # 放宽到 XHR 重试一次；仍失败才记 error，走原有 health_probe 兜底
+                "if (dataType === 'error') { try { const x = await new Promise((res, rej) => { const xhr = new XMLHttpRequest(); xhr.open('GET', u, true); xhr.withCredentials = true; xhr.onload = () => { try { res(JSON.parse(xhr.responseText)); } catch { res(xhr.responseText); } }; xhr.onerror = () => rej(new Error('xhr_error')); xhr.send(); }); data = x; dataType = (typeof x === 'object' ? 'json' : 'text'); } catch (e2) { data = String(e2).slice(0, 300); } }"
                 "if (probe && (dataType === 'error' || !data || (Array.isArray(data.items) && !data.items.length))) {"
                 " try { healthProbe = (await get(probe)).data; } catch (e) { healthProbe = String(e).slice(0, 200); } }"
                 "return {url: location.href, title: document.title, data, dataType, healthProbe};"

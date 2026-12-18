@@ -217,3 +217,31 @@ def test_run_chain_unknown_op_aborts_with_trace(monkeypatch):
     assert "未知 op" in (r.get("error") or "")
     assert len(r.get("trace") or []) == 2
     assert r["trace"][0].get("ok_step") is True
+
+
+def test_wall_signal_propagates_to_search_payload(monkeypatch):
+    """难查场景回归：ba.search 的 wall（撞登录/验证墙标记）须透传到 _search_browse 输出，
+    不得在组装 run 时丢失（实测雪球曾因透传缺口在端到端层 wall=None）。"""
+    import browse_adapter as ba
+
+    monkeypatch.setattr(ba, "search", lambda q, *, engine, **k: {
+        "ok": True, "payload": {"mode": "serp", "url": "https://xueqiu.example/k", "page_title": "X",
+                                "results": [], "count": 0, "wall": "登录后即可使用搜索"}})
+    monkeypatch.setattr(ego_search, "direct_api_search", lambda *a, **k: None)
+    args = SimpleNamespace(query="茅台", engine="xueqiu", n=3, task_space="t", timeout=30,
+                           runtime="browse", no_direct=False, site=None, keep_space=False)
+    r = ego_search._search_browse(args, read_n=0)
+    assert r.get("ok") is True
+    assert r["payload"].get("wall") == "登录后即可使用搜索"
+    assert r["payload"].get("walls", {}).get("xueqiu") == "登录后即可使用搜索"
+
+
+def test_ready_selectors_and_extract_configs_cover_all_platforms():
+    """难查场景回归：每个 SERP 平台都须有就绪选择器（消灭无等待空轮询回路），
+    且提取模板对每平台都有专属配置（回退猜选择器只作兜底，不得再靠它打天下）。"""
+    from serp_spec import READY_SELECTORS, SEARCH_URLS, build_serp_js
+
+    missing_ready = [k for k in SEARCH_URLS if not READY_SELECTORS.get(k)]
+    assert not missing_ready, f"缺少 READY_SELECTORS 配置: {missing_ready}"
+    missing_cfg = [k for k in SEARCH_URLS if f"{k}: {{" not in build_serp_js(k, 1)]
+    assert not missing_cfg, f"提取模板缺少专属配置: {missing_cfg}"
