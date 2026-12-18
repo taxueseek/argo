@@ -126,7 +126,7 @@ argo argo-search search "竞品分析" --task-space "竞品调研"
 | 控制 | 默认 | 说明 |
 |------|------|------|
 | 专业模式闸门 | 关 | 需用户 `enable` 后才跑登录态检索 |
-| URL 守卫 | 拦 | `fetch`/`api`/`navigate` 仅 http(s)，默认禁本机/字面私有 IP；`EGO_SEARCH_STRICT_SSRF=1` 全量 DNS；`ARGO_ALLOW_PRIVATE_URLS=1` 放行 |
+| URL 守卫 | 拦 | `fetch`/`api`/`navigate` 仅 http(s)，默认禁本机/字面私有 IP；`ARGO_SEARCH_STRICT_SSRF=1` 全量 DNS（旧名 `EGO_SEARCH_STRICT_SSRF` 仍识别）；`ARGO_ALLOW_PRIVATE_URLS=1` 放行 |
 | 任务空间收尾 | 关空间 | ego 路径默认 `completeTaskSpace keep:false`，防标签堆积 |
 | `--keep-space` / `--site` | 见右 | 多轮保温；`--site zhihu.com` → `site:zhihu.com` 并默认 keep |
 | 登录墙质量信号 | 开 | fetch/act 输出 `quality.auth_wall_suspected` / `login_likely_ok` |

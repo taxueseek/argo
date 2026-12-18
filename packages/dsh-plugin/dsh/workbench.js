@@ -94,8 +94,25 @@ async function readJsonBody(req, maxBytes = 256 * 1024) {
   const raw = Buffer.concat(chunks).toString('utf8').trim()
   return raw ? JSON.parse(raw) : {}
 }
+// 专业模式状态文件的解析序必须与 Python 端一致（sub-skills/ego-search/scripts/ego_search.py
+// 的 STATE_PATH）：ARGO_SEARCH_STATE > EGO_SEARCH_STATE > ARGO_SEARCH_STATE_DIR/pro-mode.json >
+// EGO_SEARCH_STATE_DIR/pro-mode.json > <状态根>/argo-search/pro-mode.json（新目录不存在且
+// 旧目录 ego-search 存在时跟随旧目录）。2026-12-18 之前这里只读旧环境名，默认路径还是
+// <状态根>/ego-search.json——Python 写的是 pro-mode.json，默认安装下工作台永远读到「未开启」。
+// 对拍测试：tests/test_ego_search_runtime.py::test_workbench_state_path_matches_python。
+export function resolveProModeStatePath(env = process.env, home = homedir()) {
+  const direct = env.ARGO_SEARCH_STATE || env.EGO_SEARCH_STATE
+  if (direct) return String(direct)
+  if (env.ARGO_SEARCH_STATE_DIR) return join(env.ARGO_SEARCH_STATE_DIR, 'pro-mode.json')
+  const legacyDir = String(env.EGO_SEARCH_STATE_DIR || '').trim()
+  if (legacyDir) return join(legacyDir.replace(/^~(?=$|\/)/, home), 'pro-mode.json')
+  const xdg = String(env.XDG_STATE_HOME || '').trim()
+  const base = xdg ? xdg.replace(/^~(?=$|\/)/, home) : join(home, '.local', 'state')
+  const newDir = join(base, 'argo-search'), oldDir = join(base, 'ego-search')
+  return join(existsSync(newDir) || !existsSync(oldDir) ? newDir : oldDir, 'pro-mode.json')
+}
 function readEgoSearchStatus() {
-  const statePath = process.env.EGO_SEARCH_STATE || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'ego-search.json')
+  const statePath = resolveProModeStatePath()
   try {
     const parsed = JSON.parse(readFileSync(statePath, 'utf8'))
     return { enabled: Boolean(parsed?.enabled), enabledAt: parsed?.enabled_at || null }

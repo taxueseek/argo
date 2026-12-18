@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { buildSearchCliArgs, createWorkbenchHandler } from '../dsh/workbench.js'
 
@@ -59,6 +59,54 @@ test('workbench /argo/api/health exposes local mode, egoSearch and breaker summa
     assert.equal(typeof data.breaker?.total, 'number')
   } finally {
     handler.dispose()
+  }
+})
+
+test('workbench pro-mode status reads the state file the Python sub-skill writes', async () => {
+  // 2026-12-18 之前：只读旧环境名 EGO_SEARCH_STATE，默认路径是 <状态根>/ego-search.json；
+  // Python 写的是 <状态根>/argo-search/pro-mode.json（或跟随旧的 ego-search/）。默认安装下
+  // 专业模式开着，工作台复选框却显示未开启，点开后又弹回去。解析序必须与 Python 一致。
+  const stateRoot = mkdtempSync(join(tmpdir(), 'argo-pro-mode-'))
+  const keys = ['ARGO_SEARCH_STATE', 'EGO_SEARCH_STATE', 'ARGO_SEARCH_STATE_DIR', 'EGO_SEARCH_STATE_DIR', 'XDG_STATE_HOME']
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]))
+  const stamp = '2026-08-11T23:07:59'
+  const write = (file, enabled) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ enabled, enabled_at: stamp })) }
+  const handler = createWorkbenchHandler({}, {}, () => ({}))
+  const readStatus = async () => { const res = mockRes(); await handler(mockReq('GET', '/argo/api/health'), res); return res.json().egoSearch }
+  const newFile = join(stateRoot, 'argo-search', 'pro-mode.json'), oldFile = join(stateRoot, 'ego-search', 'pro-mode.json')
+  try {
+    for (const k of keys) delete process.env[k]
+    process.env.XDG_STATE_HOME = stateRoot
+    // 1) 默认安装：只有新目录
+    write(newFile, true)
+    assert.deepEqual(await readStatus(), { enabled: true, enabledAt: stamp }, '默认安装必须读到 Python 写的新目录状态')
+    // 2) 只有旧目录有数据：跟随旧目录
+    rmSync(join(stateRoot, 'argo-search'), { recursive: true })
+    write(oldFile, false)
+    assert.deepEqual(await readStatus(), { enabled: false, enabledAt: stamp }, '只有旧目录时必须跟随旧目录（读到的是旧文件，不是默认未开启）')
+    // 3) 新旧都在：以新目录为准
+    write(newFile, true)
+    assert.equal((await readStatus()).enabled, true, '新旧目录都在时以新目录为准')
+    // 4) 新环境名直接指定文件，优先于目录
+    const override = join(stateRoot, 'override.json'); write(override, false)
+    process.env.ARGO_SEARCH_STATE = override
+    assert.equal((await readStatus()).enabled, false, 'ARGO_SEARCH_STATE 必须被读取且优先')
+    // 5) 旧环境名回退
+    delete process.env.ARGO_SEARCH_STATE
+    process.env.EGO_SEARCH_STATE = override
+    assert.equal((await readStatus()).enabled, false, 'EGO_SEARCH_STATE 回退必须生效')
+    // 6) 目录覆盖：新名与旧名都指向其下的 pro-mode.json
+    for (const name of ['ARGO_SEARCH_STATE_DIR', 'EGO_SEARCH_STATE_DIR']) {
+      delete process.env.EGO_SEARCH_STATE
+      const dir = join(stateRoot, `dir-${name}`); write(join(dir, 'pro-mode.json'), true)
+      process.env[name] = dir
+      assert.equal((await readStatus()).enabled, true, `${name} 必须被读取`)
+      delete process.env[name]
+    }
+  } finally {
+    handler.dispose()
+    rmSync(stateRoot, { recursive: true, force: true })
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   }
 })
 

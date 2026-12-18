@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "ego-search" / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
@@ -329,3 +331,74 @@ def test_state_root_follows_existing_dir(tmp_path, monkeypatch):
     assert pacing.state_root() == tmp_path / "ego-search"  # 只有旧目录 -> 跟随旧目录
     (tmp_path / "argo-search").mkdir()
     assert pacing.state_root() == tmp_path / "argo-search"  # 新目录出现 -> 以新目录为准
+
+
+def test_workbench_state_path_matches_python(tmp_path):
+    """跨语言对拍：DSH 工作台（workbench.js）与子技能（ego_search.STATE_PATH）对专业模式
+    状态文件的解析必须落到同一个文件。
+
+    2026-12-18 实测：工作台只读旧环境名，默认路径还是 <状态根>/ego-search.json，而
+    Python 写的是 argo-search/pro-mode.json——本机专业模式开着，工作台却读到未开启。
+    改名提交自报「全部环境变量新名优先、旧名回退」，漏了这一处读取点。
+    """
+    import json
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("需要 node（DSH 插件运行时）才能对拍")
+    root = Path(__file__).resolve().parent.parent
+    py_code = (
+        "import sys; sys.path.insert(0, %r); import ego_search; print(ego_search.STATE_PATH)"
+        % str(root / "sub-skills" / "ego-search" / "scripts")
+    )
+    js_code = (
+        "import { resolveProModeStatePath } from %r; "
+        "console.log(resolveProModeStatePath(JSON.parse(process.argv[1]), process.argv[2]))"
+        % (root / "packages" / "dsh-plugin" / "dsh" / "workbench.js").as_uri()
+    )
+    home = tmp_path / "home"
+    xdg = tmp_path / "xdg"
+
+    def state(enabled: bool) -> str:
+        return json.dumps({"enabled": enabled, "enabled_at": "2026-08-11T23:07:59"})
+
+    new_file = xdg / "argo-search" / "pro-mode.json"
+    old_file = xdg / "ego-search" / "pro-mode.json"
+    override_new = tmp_path / "override-new.json"
+    override_old = tmp_path / "override-old.json"
+    dir_new, dir_old = tmp_path / "dir-new", tmp_path / "dir-old"
+    cases = [
+        ("默认：都无目录 -> 新目录", {}),
+        ("只有旧目录 -> 跟随旧目录", {"__only_old": True}),
+        ("新旧都在 -> 以新目录为准", {}),
+        ("XDG_STATE_HOME 指定状态根", {"XDG_STATE_HOME": str(xdg)}),
+        ("新名直接指定文件", {"ARGO_SEARCH_STATE": str(override_new)}),
+        ("旧名回退", {"EGO_SEARCH_STATE": str(override_old)}),
+        ("新旧名都设 -> 新名优先", {"ARGO_SEARCH_STATE": str(override_new), "EGO_SEARCH_STATE": str(override_old)}),
+        ("ARGO_SEARCH_STATE_DIR", {"ARGO_SEARCH_STATE_DIR": str(dir_new)}),
+        ("EGO_SEARCH_STATE_DIR", {"EGO_SEARCH_STATE_DIR": str(dir_old)}),
+        ("目录新旧都设 -> 新目录优先", {"ARGO_SEARCH_STATE_DIR": str(dir_new), "EGO_SEARCH_STATE_DIR": str(dir_old)}),
+    ]
+    for f in (new_file, old_file, override_new, override_old, dir_new / "pro-mode.json", dir_old / "pro-mode.json"):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(state(True), encoding="utf-8")
+    for label, raw in cases:
+        env_over = {k: v for k, v in raw.items() if not k.startswith("__")}
+        if raw.get("__only_old"):
+            shutil.rmtree(new_file.parent)
+        else:
+            new_file.parent.mkdir(parents=True, exist_ok=True)
+            new_file.write_text(state(True), encoding="utf-8")
+        base_env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+        py = subprocess.run([sys.executable, "-c", py_code], env={**base_env, **env_over},
+                            capture_output=True, text=True, check=True).stdout.strip()
+        js = subprocess.run([node, "--input-type=module", "-e", js_code, json.dumps(env_over), str(home)],
+                            env=base_env, capture_output=True, text=True)
+        assert js.returncode == 0, f"{label}: node 执行失败\n{js.stderr}"
+        assert os.path.realpath(js.stdout.strip()) == os.path.realpath(py), (
+            f"{label}: 工作台与 Python 解析到了不同文件\n  js = {js.stdout.strip()}\n  py = {py}"
+        )
