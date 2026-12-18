@@ -805,15 +805,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             result = _assess_quality(result); result["cached"] = False; return _strip_html_unless_needed(result, need_html)
     except ImportError:
         pass
-    if not force_browser:
-        try:
-            from x_article_fetch import is_x_article_url, fetch_x_article
-            if is_x_article_url(url):
-                result = fetch_x_article(url, max_chars=max_chars, timeout=timeout)
-                if result and result.get("success"):
-                    result["cached"] = False; return _strip_html_unless_needed(result, need_html)
-        except ImportError:
-            pass
+    # X Article 已由 dispatch 前置分发（classify=x_article），此处仅保留兜底：正常路径不会到这里。
     if force_browser:
         result = _browser_fetch(url, max_chars, timeout=15.0, actions=actions,
                                 auth_profile=auth_profile)
@@ -1011,8 +1003,7 @@ def _full_view(url: str, args) -> dict:
     })
     if body is not raw:
         out.update(content_quarantined=True, content_ok=False)
-    if "next_offset" in out:
-        out["truncated"] = out["length"] < out["total_length"]
+    out["full_length"] = len(text); out["truncated"] = len(body) < len(text)
     return out
 
 def build_parser():

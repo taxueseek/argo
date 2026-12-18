@@ -6,7 +6,8 @@ from typing import Any
 from urllib.parse import urlparse
 import engine_states
 from fulltext_store import finalize_delivery, slice_text
-_TWEET_URL_RE = re.compile(r"^https?://(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com)/[^/]+/status/\d+", re.IGNORECASE)
+_TWEET_URL_RE = re.compile(r"^https?://(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com|fxtwitter\.com|fixupx\.com)/(?:i/(?:web/)?status|[^/]+/status)/\d+", re.IGNORECASE)
+_X_ARTICLE_URL_RE = re.compile(r"^https?://(?:(?:www|mobile)\.)?x\.com/i/article/\d+", re.IGNORECASE)
 _ARXIV_ABS_RE = re.compile(r"^https?://(?:www\.)?arxiv\.org/(?:abs|html)/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)", re.IGNORECASE)
 _ARXIV_PDF_RE = re.compile(r"^https?://(?:www\.)?arxiv\.org/pdf/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)(?:\.pdf)?", re.IGNORECASE)
 def classify_specialized_url(url: str) -> str | None:
@@ -19,6 +20,7 @@ def classify_specialized_url(url: str) -> str | None:
         return None
     host = (parsed.hostname or "").lower(); path = parsed.path or ""
     if host == "mp.weixin.qq.com" and (path == "/s" or path.startswith("/s/")): return "wechat"
+    if _X_ARTICLE_URL_RE.match(u): return "x_article"
     if _TWEET_URL_RE.match(u): return "tweet"
     if _ARXIV_PDF_RE.match(u) or path.lower().endswith(".pdf"): return "pdf"
     if _ARXIV_ABS_RE.match(u): return "paper"
@@ -39,19 +41,31 @@ def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
     fail: dict[str, Any] = {"url": url, "title": "", "content": "", "html": "", "length": 0, "success": False, "error": (wx or {}).get("error") or "微信公众号文章抓取失败（HTTP/浏览器/搜狗三通道均未取到正文）", "fetch_method": engine_states.FETCH_WECHAT_FAILED, "dispatch_handler": "wechat"}
     if isinstance(wx, dict) and wx.get("attempts"): fail["attempts"] = wx["attempts"]
     return fail
+def _explicit_fail(url: str, handler: str, method: str, error: str) -> dict[str, Any]:
+    """专用通道显式失败：不回落通用 HTML 链冒充成功（与公众号/PDF 同口径）。"""
+    return {"url": url, "title": "", "content": "", "html": "", "length": 0, "full_length": 0, "truncated": False, "success": False, "error": error, "fetch_method": method, "dispatch_handler": handler}
 def _dispatch_tweet(url: str, max_chars: int, timeout: float) -> dict[str, Any] | None:
     try:
         import tweet as tweet_mod
         status_id, bundle = tweet_mod.build_bundle(url, mode="status", timeout=max(5, int(timeout)))
-        if not bundle: return None
+        if not bundle: return _explicit_fail(url, "tweet", engine_states.FETCH_X_ARTICLE, "帖子打包返回空（接口无结果或帖子不可见）")
         posts = [p for p in (bundle.get("posts") or []) if isinstance(p, dict)]
         main_post = bundle.get("root_status") or (posts[0] if posts else None)
-        if not main_post: return None
+        if not main_post: return _explicit_fail(url, "tweet", engine_states.FETCH_X_ARTICLE, "帖子打包无主帖（接口无结果或帖子不可见）")
         rendered = tweet_mod._render_text(status_id, "status", bundle); author = tweet_mod._author_handle(main_post, bundle.get("author")); full_text = rendered or ""
-        if not full_text.strip(): return None
+        if not full_text.strip(): return _explicit_fail(url, "tweet", engine_states.FETCH_X_ARTICLE, "帖子正文为空")
         return finalize_delivery(url, {"url": url, "title": f"X 帖子 @{author} ({status_id})" if author else f"X 帖子 ({status_id})", "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_X_ARTICLE, "author": author, "dispatch_handler": "tweet"}, max_chars)
-    except Exception:
-        return None
+    except Exception as exc:
+        return _explicit_fail(url, "tweet", engine_states.FETCH_X_ARTICLE, f"帖子提取异常: {type(exc).__name__}: {exc}")
+def _dispatch_x_article(url: str, max_chars: int, timeout: float) -> dict[str, Any] | None:
+    try:
+        from x_article_fetch import fetch_x_article
+        res = fetch_x_article(url, max_chars=max_chars, timeout=timeout)
+    except Exception as exc:
+        return _explicit_fail(url, "x_article", engine_states.FETCH_X_ARTICLE, f"X Article 提取异常: {type(exc).__name__}: {exc}")
+    if res and res.get("success"):
+        res["dispatch_handler"] = "x_article"; return res
+    return _explicit_fail(url, "x_article", engine_states.FETCH_X_ARTICLE, "X Article 提取失败（无正文块或接口不可用）")
 def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
     m = _ARXIV_ABS_RE.match(url.strip())
     if not m: return None
@@ -59,7 +73,9 @@ def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
     try:
         import paper as paper_mod
         meta = paper_mod.fetch_meta(paper_mod.normalize_arxiv_id(arxiv_id))
-        if not meta or not meta.get("title"): return None
+        if not meta or not meta.get("title"):
+            detail = str((meta or {}).get("error") or "无标题") if isinstance(meta, dict) else "空响应"
+            return _explicit_fail(url, "paper", engine_states.FETCH_HTTP, f"论文元数据不可用: {detail}")
         authors = ", ".join(meta.get("authors") or []); abstract = str(meta.get("abstract") or meta.get("summary") or "").strip()
         lines = [
             f"# {meta['title']}",
@@ -72,26 +88,27 @@ def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
             lines.extend(["", "## Abstract", abstract])
         full_text = "\n".join(lines)
         return finalize_delivery(url, {"url": url, "title": str(meta["title"]), "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_HTTP, "author": authors, "publish_time": str(meta.get("published") or ""), "dispatch_handler": "paper"}, max_chars)
-    except Exception:
-        return None
+    except Exception as exc:
+        return _explicit_fail(url, "paper", engine_states.FETCH_HTTP, f"论文元数据异常: {type(exc).__name__}: {exc}")
 def _dispatch_pdf(url: str, max_chars: int) -> dict[str, Any] | None:
     try:
         from pdf_extract import extract_pdf
         res = extract_pdf(url)
-        if not res: return None
-        if not res.get("success"):
-            err = str(res.get("error") or "PDF 提取失败")
-            return {"url": url, "title": "", "content": "", "html": "", "length": 0, "success": False, "error": err, "fetch_method": engine_states.FETCH_PDF_FAILED, "dispatch_handler": "pdf"}
+        if not res: return _explicit_fail(url, "pdf", engine_states.FETCH_PDF_FAILED, "PDF 提取返回空")
+        # extract_pdf 真实合同：成功不带 success 键，以 error 缺失且 content_ok（或有正文）判定；页数字段为 page_count。
         full_text = str(res.get("content") or "")
-        if not full_text.strip(): return {"url": url, "title": str(res.get("title") or ""), "content": "", "html": "", "length": 0, "success": False, "error": "PDF 正文为空（可能为扫描图片页，需启用 OCR）", "fetch_method": engine_states.FETCH_PDF_FAILED, "dispatch_handler": "pdf"}
-        return finalize_delivery(url, {"url": url, "title": str(res.get("title") or url.rsplit("/", 1)[-1]), "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_HTTP, "pages": res.get("pages"), "dispatch_handler": "pdf"}, max_chars)
+        if res.get("error") or (res.get("content_ok") is False and not full_text.strip()):
+            return _explicit_fail(url, "pdf", engine_states.FETCH_PDF_FAILED, str(res.get("error") or "PDF 提取失败"))
+        if not full_text.strip(): return _explicit_fail(url, "pdf", engine_states.FETCH_PDF_FAILED, "PDF 正文为空（可能为扫描图片页，需启用 OCR）")
+        return finalize_delivery(url, {"url": url, "title": str(res.get("title") or url.rsplit("/", 1)[-1]), "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_HTTP, "pages": res.get("page_count", res.get("pages")), "dispatch_handler": "pdf"}, max_chars)
     except Exception as exc:
-        return {"url": url, "title": "", "content": "", "html": "", "length": 0, "success": False, "error": f"PDF 提取异常: {type(exc).__name__}: {exc}", "fetch_method": engine_states.FETCH_PDF_FAILED, "dispatch_handler": "pdf"}
+        return _explicit_fail(url, "pdf", engine_states.FETCH_PDF_FAILED, f"PDF 提取异常: {type(exc).__name__}: {exc}")
 def dispatch_specialized_fetch(url: str, *, max_chars: int = 8000, timeout: float = 15.0) -> dict[str, Any] | None:
     """按 URL 特征自动分发至专有提取器；非专用链接或可回落失败时返回 None。"""
     kind = classify_specialized_url(url)
     if kind is None: return None
     if kind == "wechat": return _dispatch_wechat(url, max_chars)
+    if kind == "x_article": return _dispatch_x_article(url, max_chars, timeout)
     if kind == "tweet": return _dispatch_tweet(url, max_chars, timeout)
     if kind == "paper": return _dispatch_paper(url, max_chars)
     if kind == "pdf": return _dispatch_pdf(url, max_chars)

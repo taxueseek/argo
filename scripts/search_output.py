@@ -418,7 +418,7 @@ def derive_honest_header(result: dict[str, Any]) -> tuple[str, bool]:
     - empty: 零结果且无错误
     - error: 零结果且存在错误/失败
     """
-    count = int(result.get("count") if result.get("count") is not None else len(result.get("results") or []))
+    count = len(result.get("results") or []) or int(result.get("count") or 0)
     has_err = bool(result.get("errors") or result.get("failures"))
     st = str(result.get("status") or "")
     if count > 0:
