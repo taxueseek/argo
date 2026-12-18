@@ -479,3 +479,43 @@ def test_five_dim_rerank_exports_reordered_syndication_clusters() -> None:
     assert folded_n == 2
     assert len(folded_items) == 2
     assert folded_items[0]["syndicated_count"] == 3
+
+
+def _wire(url: str, title: str, completeness: float, relevance: float = 1.0) -> dict:
+    return {
+        "url": url,
+        "title": title,
+        "snippet": "国家统计局公布最新月度 CPI 同比上涨 0.6%，核心 CPI 保持温和回升态势。",
+        "relevance": relevance,
+        "completeness": completeness,
+    }
+
+
+def test_fold_keeps_original_not_repost_copy():
+    """Representative of a syndication cluster is the unmarked original, not the best-ranked repost."""
+    from argo_rank.rank import fold_syndicated_results
+
+    ranked = [
+        _wire("https://wire-b.example/2", "转载：国家统计局公布最新月度 CPI 同比上涨 0.6%", 0.72),
+        _wire("https://wire-a.example/1", "国家统计局公布最新月度 CPI 同比上涨 0.6%", 0.74),
+        _wire("https://wire-c.example/3", "综合报道：国家统计局公布最新月度 CPI 同比上涨 0.6%", 0.70),
+    ]
+    kept, folded = fold_syndicated_results(ranked)
+    assert folded == 2
+    assert len(kept) == 1
+    assert kept[0]["url"] == "https://wire-a.example/1"
+    assert kept[0]["syndicated_count"] == 3
+    assert set(kept[0]["also_seen_on"]) == {"wire-b.example", "wire-c.example"}
+
+
+def test_fold_prefers_higher_quality_unmarked_member_only_beyond_margin():
+    from argo_rank.rank import fold_syndicated_results
+
+    near = [
+        _wire("https://a.example/1", "国家统计局公布最新月度 CPI 同比上涨 0.6%", 0.75),
+        _wire("https://b.example/2", "国家统计局公布最新月度 CPI 同比上涨 0.6%", 0.76),
+        _wire("https://c.example/3", "国家统计局公布最新月度 CPI 同比上涨 0.6%", 0.74),
+    ]
+    assert fold_syndicated_results(near)[0][0]["url"] == "https://a.example/1"
+    far = [dict(near[0], completeness=0.60), dict(near[1], completeness=0.90), near[2]]
+    assert fold_syndicated_results(far)[0][0]["url"] == "https://b.example/2"

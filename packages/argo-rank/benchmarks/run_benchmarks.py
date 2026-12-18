@@ -21,6 +21,7 @@ from argo_rank.primitives import tokenize_cjk_latin  # noqa: E402
 from argo_rank.rank import (  # noqa: E402
     PROFILE_GENERAL,
     RankProfile,
+    apply_bm25_relevance,
     bm25_relevance_scores,
     caliber_of,
     cross_domain_homogeneity_penalty,
@@ -143,7 +144,7 @@ def prepare_end_to_end_items(case: Mapping[str, Any]) -> list[dict[str, Any]]:
     query = str(case["query"])
     q_units = set(tokenize_cjk_latin(query))
     docs = [(str(it.get("title", "")), str(it.get("snippet", ""))) for it in items]
-    rel_scores = bm25_relevance_scores(query, docs, query_units=q_units)
+    rel_scores = apply_bm25_relevance(query, docs, query_units=q_units)
     dom_pen = domain_concentration_penalty(items)
     cross_pen = cross_domain_homogeneity_penalty(items)
 

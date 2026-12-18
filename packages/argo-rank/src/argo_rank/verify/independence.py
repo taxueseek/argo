@@ -43,7 +43,7 @@ _WIRE_HEAD_EN_RE = re.compile(
     re.I,
 )
 _REPOST_MARKERS = (
-    "转载", "转自", "摘自", "编译自", "译自", "综合自", "来源：", "来源:", "来源｜", "来源 |",
+    "转载", "综合报道", "转自", "摘自", "编译自", "译自", "综合自", "来源：", "来源:", "来源｜", "来源 |",
     "原文：", "原文:", "援引", "据援引", "reposted from", "via @", "credit:", "courtesy",
     "originally published", "originally appeared", "syndicated from", "republished from",
     "reprinted from", "with files from",

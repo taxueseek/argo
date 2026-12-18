@@ -7,63 +7,63 @@
       "p_at_4_base": 0.75,
       "p_at_4_loopcd": 0.9167,
       "delta_p_at_4": 0.1667,
-      "avg_latency_us": 49.12
+      "avg_latency_us": 47.59
     },
     "caliber_fusion": {
       "cases": 1,
       "exact_pass": 1,
-      "avg_latency_us": 15.41
+      "avg_latency_us": 14.82
     },
     "source_independence": {
       "cases": 2,
       "exact_cluster_match": 2,
       "syndication_compression_ratio": 0.4286,
-      "avg_latency_us": 40.39
+      "avg_latency_us": 39.43
     },
     "select_algebra": {
       "cases": 1,
       "top3_unique_families_plain": 2.0,
       "top3_unique_families_mmr": 3.0,
-      "avg_latency_us": 14.42
+      "avg_latency_us": 13.84
     },
     "multihop_bridge": {
       "cases": 2,
       "bridge_recall_at_3": 0.5,
-      "avg_latency_us": 43.42
+      "avg_latency_us": 37.89
     },
     "end_to_end_ranking": {
       "cases": 300,
       "adversarial_cases": 90,
       "adversarial_share": 0.3,
-      "ndcg_at_5": 0.9419,
-      "mrr": 0.97,
+      "ndcg_at_5": 0.9684,
+      "mrr": 0.995,
       "unique_cluster_at_5": 1.0,
       "profile_routing_acc": 1.0,
-      "p50_latency_us": 202.52,
-      "p95_latency_us": 338.84,
+      "p50_latency_us": 169.65,
+      "p95_latency_us": 266.11,
       "v1_baseline": {
-        "ndcg_at_5": 0.8867,
-        "mrr": 0.9068,
+        "ndcg_at_5": 0.9288,
+        "mrr": 0.9672,
         "unique_cluster_at_5": 0.9253
       },
       "delta_vs_v1": {
-        "ndcg_at_5": 0.0552,
-        "mrr": 0.0632,
+        "ndcg_at_5": 0.0396,
+        "mrr": 0.0278,
         "unique_cluster_at_5": 0.0747
       },
       "delta_ci_vs_v1": {
         "ndcg_at_5": {
-          "delta": 0.0551,
-          "ci_low": 0.0399,
-          "ci_high": 0.0698,
+          "delta": 0.0396,
+          "ci_low": 0.0285,
+          "ci_high": 0.0518,
           "excludes_zero": true,
           "trials": 2000,
           "alpha": 0.05
         },
         "mrr": {
-          "delta": 0.0632,
-          "ci_low": 0.0431,
-          "ci_high": 0.0837,
+          "delta": 0.0278,
+          "ci_low": 0.0144,
+          "ci_high": 0.0433,
           "excludes_zero": true,
           "trials": 2000,
           "alpha": 0.05
@@ -71,7 +71,7 @@
         "unique_cluster_at_5": {
           "delta": 0.0747,
           "ci_low": 0.0533,
-          "ci_high": 0.098,
+          "ci_high": 0.0973,
           "excludes_zero": true,
           "trials": 2000,
           "alpha": 0.05
@@ -80,50 +80,50 @@
       "by_category": {
         "cjk_latin_short": {
           "cases": 50,
-          "ndcg_at_5": 0.9956,
+          "ndcg_at_5": 0.9891,
           "mrr": 1.0,
           "unique_cluster_at_5": 1.0
         },
         "edge_adversarial": {
           "cases": 20,
-          "ndcg_at_5": 0.8373,
-          "mrr": 0.8375,
+          "ndcg_at_5": 0.928,
+          "mrr": 0.95,
           "unique_cluster_at_5": 1.0
         },
         "fact_short": {
           "cases": 10,
-          "ndcg_at_5": 0.9083,
-          "mrr": 0.9,
+          "ndcg_at_5": 0.9883,
+          "mrr": 1.0,
           "unique_cluster_at_5": 1.0
         },
         "fresh_news": {
           "cases": 50,
-          "ndcg_at_5": 0.9358,
-          "mrr": 0.99,
+          "ndcg_at_5": 0.9615,
+          "mrr": 1.0,
           "unique_cluster_at_5": 1.0
         },
         "multihop_longtail": {
           "cases": 50,
-          "ndcg_at_5": 0.9978,
+          "ndcg_at_5": 0.9825,
           "mrr": 1.0,
           "unique_cluster_at_5": 1.0
         },
         "seo_stuffing": {
           "cases": 35,
-          "ndcg_at_5": 0.9159,
-          "mrr": 0.9786,
+          "ndcg_at_5": 1.0,
+          "mrr": 1.0,
           "unique_cluster_at_5": 1.0
         },
         "syndication_flood": {
           "cases": 35,
-          "ndcg_at_5": 0.8914,
-          "mrr": 0.9143,
+          "ndcg_at_5": 0.9501,
+          "mrr": 0.9857,
           "unique_cluster_at_5": 1.0
         },
         "tech_code": {
           "cases": 50,
-          "ndcg_at_5": 0.9404,
-          "mrr": 0.99,
+          "ndcg_at_5": 0.9433,
+          "mrr": 1.0,
           "unique_cluster_at_5": 1.0
         }
       }

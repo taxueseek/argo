@@ -22,6 +22,7 @@ __all__ = [
 
 _SYNDICATION_REPEAT_FACTOR = 0.82
 _SYNDICATION_MIN_SIM = 0.90
+_REP_QUALITY_MARGIN = 0.03  # ignore sub-noise quality gaps when picking the original
 
 
 @lru_cache(maxsize=2048)
@@ -97,7 +98,27 @@ def fold_syndicated_results(
         return list(items), 0
     from .signals import host_of
 
+    from ..verify.independence import _has_repost_marker
+
     counts = Counter(info[0] for info in cl_map.values())
+    # Representative = the original. Prefer: no repost marker,
+    # then clearly higher intrinsic quality
+    # (relevance x completeness, ignoring cluster-wide penalties), else the best-ranked member.
+    def _prefer(new: int, cur: int) -> bool:
+        n_it, c_it = items[new], items[cur]
+        n_mark = _has_repost_marker(str(n_it.get("title") or ""))
+        c_mark = _has_repost_marker(str(c_it.get("title") or ""))
+        if n_mark != c_mark:
+            return c_mark
+        def _q(it: Mapping[str, Any]) -> float:
+            return float(it.get("relevance") or 0.0) * float(it.get("completeness") or 0.0)
+        return _q(n_it) > _q(c_it) + _REP_QUALITY_MARGIN
+
+    best_idx: dict[int, int] = {}
+    for idx in sorted(cl_map):
+        cid = cl_map[idx][0]
+        if cid not in best_idx or _prefer(idx, best_idx[cid]):
+            best_idx[cid] = idx
     kept: list[dict[str, Any]] = []
     rep_by_cid: dict[int, dict[str, Any]] = {}
     hosts_by_cid: dict[int, list[str]] = {}
@@ -109,17 +130,18 @@ def fold_syndicated_results(
             continue
         cid, _csize = info
         if cid not in rep_by_cid:
-            rep = dict(item)
+            rep = dict(items[best_idx[cid]])
             rep_by_cid[cid] = rep
             hosts_by_cid[cid] = []
             kept.append(rep)
-        else:
-            folded += 1
-            host = host_of(str(item.get("url") or ""))
-            rep_host = host_of(str(rep_by_cid[cid].get("url") or ""))
-            seen = hosts_by_cid[cid]
-            if host and host != rep_host and host not in seen and len(seen) < 4:
-                seen.append(host)
+        if idx == best_idx[cid]:
+            continue
+        folded += 1
+        host = host_of(str(item.get("url") or ""))
+        rep_host = host_of(str(rep_by_cid[cid].get("url") or ""))
+        seen = hosts_by_cid[cid]
+        if host and host != rep_host and host not in seen and len(seen) < 4:
+            seen.append(host)
     for cid, rep in rep_by_cid.items():
         extra_hosts = hosts_by_cid[cid]
         extra_n = counts[cid]
