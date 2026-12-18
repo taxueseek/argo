@@ -3,6 +3,38 @@
 > 本文受门禁保护（tests/test_usage_doc_gates.py）：文中命令必须存在于
 > bin/argo 分发表、`ARGO_*` 开关必须代码实存。改命令先改代码，本文随行。
 
+<!-- usage 索引（方案A 2026-12-18）：按节定位读，勿整册灌入上下文；正文保留原位，锚点不变 -->
+## 索引（按节定位）
+
+- [命令总览（41 个，唯一事实=bin/argo 分发表）](#命令总览41-个唯一事实binargo-分发表)
+- [argo doctor — 源健康度审计（2026-11-10）](#argo-doctor-源健康度审计2026-11-10) — 数百个源只进不出会累积维护债：每个源都要维护 spec、派生件、文档、测试，
+- [argo capabilities — 能力台账（五态生命周期）](#argo-capabilities-能力台账五态生命周期) — 回答「这个源现在到底能不能用、为什么不能自动用」。状态全部从引擎声明、域组合、
+- [新源发现 — 协议探测与 HAR 合成（2026-11-21）](#新源发现-协议探测与-har-合成2026-11-21) — 给一个域名，自动探测它的零维护协议族并直接产出可准入的 Spec 草稿，把「新源接入」
+- [argo daemon — 常驻进程与 UDS 快路径（2026-10）](#argo-daemon-常驻进程与-uds-快路径2026-10) — `argo search` 每次冷调用要付「解释器启动 + engines 全家 import」约 85–100ms
+- [search 完整参数](#search-完整参数) — ```bash
+- [argo code — 代码搜索门面（qa / doc / snippet）](#argo-code-代码搜索门面qa-doc-snippet) — 三模式与 AnySearch `code.*` 子域一一对应：`qa` 排障问答（主源 AnySearch `code.qa`，GitHub Issues、St
+- [search 输出字段与体积纪律](#search-输出字段与体积纪律) — `search --json` **默认只给答案**（实测 5 条：5.6 KB ≈ 1.4k token）。加
+- [research 输出字段](#research-输出字段) — 取证包（`kind=dossier`），不是判断稿。协议：`references/research-protocol.md`。
+- [argo note — 研究笔记归档（判断稿一等公民化）](#argo-note-研究笔记归档判断稿一等公民化) — `research` 存证据（dossier），`note` 存结论（判断稿）。两者共用 `<root>` 但索引文件不同，互不写入对方目录。契约见 `refe
+- [evidence 输出字段](#evidence-输出字段) — ```bash
+- [clarify 输出字段](#clarify-输出字段) — ```bash
+- [抓取三工具细节](#抓取三工具细节) — ### argo_fetch
+- [证据流程字段语义（v2.8.0）](#证据流程字段语义v280) — 搜索输出自带可编程判定开关，回答「现在能不能下结论」：
+- [argo answer（直答）与 Seltz 语料](#argo-answer直答与-seltz-语料) — ```bash
+- [引用纪律（讲给用户时）](#引用纪律讲给用户时) — 把搜索结果讲给用户时，凡是来自检索的事实都要带 URL 出处——**日常档也要带，不必等深度研究**。
+- [内容质量信号](#内容质量信号) — 所有抓取结果自动附带：`content_ok`、`page_type`（article/list/forum/qa/docs/js_shell/auth_wal
+- [隐私与本地数据（2026-10-29）](#隐私与本地数据2026-10-29) — - **使用日志默认开、擦个人信息后落盘**：`<状态目录>/usage_log/query.jsonl` 逐条记录查询、引擎、耗时、结果数（`argo stats`
+- [子技能细节](#子技能细节) — 子技能体系按数据源形态与计算边界严格 MECE 划分，各司其职且边界正交：
+- [查询操作符（Google 风格语法，2026-10-17 起）](#查询操作符google-风格语法2026-10-17-起) — 查询词里可带下列指令，解析层（`scripts/query_operators.py`）把它们从路由与检索两侧剥掉、结构化消费——指令不再污染路由（`site:
+- [新增结果字段（2026-10-17）](#新增结果字段2026-10-17) — ## 多语言检索与输出纪律
+- [多语言检索与输出纪律](#多语言检索与输出纪律) — - **选源**：按主题与一手资料的产地语言跨语言检索，不默认单一语言——区域新闻、公司 filings、官方文档与学术一手文献优先用其原生语言，并与全球源并行
+- [功能开关总表（已拆至 `references/switches.md`）](#功能开关总表已拆至-referencesswitchesmd) — 全部 `ARGO_*` 环境变量开关（能力开关、数值参数、密钥与默认关项）已独立至 [`references/switches.md`](switches.md
+- [监控与取证命令（v2.9.0 补齐，MCP 同步有 argo_watch/argo_preflight/argo_cite）](#监控与取证命令v290-补齐mcp-同步有-argo_watchargo_preflightargo_cite) — ### argo watch — 网页变化监控
+- [argo mcp — 多客户端配置与单一真源（2026-11）](#argo-mcp-多客户端配置与单一真源2026-11) — Argo 遵循 **单一真源（Single Source of Truth）** 与 **安全可逆** 设计哲学，为主流 AI 客户端（Claude Code、
+- [argo budget — 月度预算（原生币种）](#argo-budget-月度预算原生币种) — ```bash
+- [argo quota — 知乎开放平台当日额度](#argo-quota-知乎开放平台当日额度) — ```bash
+- [日志与反馈（本地使用日志 + stats 读出口）](#日志与反馈本地使用日志-stats-读出口) — ### 数据在哪、有什么
+
 ## 命令总览（41 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |

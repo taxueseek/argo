@@ -26,6 +26,38 @@ def sanitize_schema(schema: dict[str, Any]) -> dict[str, Any]:
         if "properties" not in out: out["properties"] = {}
         if "required" not in out: out["required"] = []
     return out
+# 常驻参数分级（2026-12-18，方案 A）：CORE 默认面只展开高频参数，低频参数
+# 不进 tools/list 但 handler 仍认全量旧调用（传了就生效，向后兼容）。
+# 取舍标准：每轮都变的、决定「这轮做什么」的参数留下；一次性旋钮与
+# 仅长尾场景（PDF 口令、知乎续查、Time Portal）收起，正文完整版走
+# ARGO_MCP_TOOLS=all。隐藏的参数名在 CORE description 尾注明，避免模型以为不存在。
+EXTRA_PARAMS_HINT = (
+    "低频参数（不进默认 schema、传了仍生效，完整表 ARGO_MCP_TOOLS=all）："
+    "argo_search: as_of/include_local/summary；"
+    "argo_fetch: answer_offset/include_links/password；"
+    "argo_research: auto_topic/num_sub_queries/tracks/write_html/summary/allow_recompute。"
+)
+CORE_HIDDEN_PARAMS: dict[str, frozenset[str]] = {
+    "argo_search": frozenset({"as_of", "include_local", "summary"}),
+    "argo_fetch": frozenset({"answer_offset", "include_links", "password"}),
+    "argo_research": frozenset({"auto_topic", "num_sub_queries", "tracks", "write_html", "summary", "allow_recompute"}),
+}
+def _core_view(tool: dict[str, Any]) -> dict[str, Any]:
+    """CORE 常驻视图：隐藏低频参数并在 description 尾声明，TOOLS 真源不动。"""
+    name = tool.get("name")
+    hide = CORE_HIDDEN_PARAMS.get(name) if isinstance(name, str) else None
+    if not hide: return tool
+    schema = tool.get("inputSchema")
+    if not isinstance(schema, dict): return tool
+    props = schema.get("properties")
+    if not isinstance(props, dict) or not (hide & props.keys()): return tool
+    slim = {k: v for k, v in props.items() if k not in hide}
+    desc = str(tool.get("description") or "")
+    if "低频参数" not in desc:
+        per_tool = "；".join(f"{n.split('_', 1)[1] if '_' in n else n}: {'/'.join(sorted(h))}"
+                             for n, h in CORE_HIDDEN_PARAMS.items() if n == name)
+        desc = (desc.rstrip() + f" 低频参数（不进默认 schema、传了仍生效，完整表 ARGO_MCP_TOOLS=all）：{per_tool}。")
+    return {**tool, "description": desc, "inputSchema": {**schema, "properties": slim}}
 def sanitize_tool(tool: dict[str, Any]) -> dict[str, Any]:
     """单个工具的净化出口：只动 inputSchema，其余键原样。"""
     if not isinstance(tool, dict): return tool
@@ -143,10 +175,10 @@ TOOLS = [
     {"name": "argo_code", "description": "代码搜索门面：qa 查报错排障（GitHub Issues/Stack Overflow），doc 查官方文档与 README，snippet 查真实源码；支持 repo/lang/path/library/regex 过滤，full=true 时二跳读取全文。", "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["qa", "doc", "snippet"], "description": "qa=问题排障, doc=文档说明, snippet=真实源码"}, "query": {"type": "string", "description": "搜索词；snippet 模式建议传代码片段、符号或正则"}, "repo": {"type": "string", "description": "限定仓库（owner/repo），如 pallets/flask"}, "lang": {"type": "string", "description": "限定编程语言（仅 snippet），如 Python"}, "path": {"type": "string", "description": "限定文件或目录路径（仅 snippet），如 src/components/"}, "library": {"type": "string", "description": "限定库名或 owner/repo（仅 qa/doc；与 repo 二选一）"}, "regex": {"type": "boolean", "description": "snippet 模式按正则匹配（默认字面或自动识别）"}, "full": {"type": "boolean", "description": "二跳读取全文（AnySearch read_id 或 GitHub raw）"}, "max_results": {"type": "integer", "description": "返回条数（1-10，默认 5）"}}, "required": ["mode", "query"]}},
 ]
 def listed_tools(spec: str | None = None) -> list[dict]:
-    """tools/list 返回集。默认 CORE 4 个正交集；all 全量；逗号名单按名取。"""
+    """tools/list 返回集。默认 CORE 4 个正交集（低频参数隐藏视图）；all 全量；逗号名单按名取。"""
     raw = spec if spec is not None else os.environ.get("ARGO_MCP_TOOLS", ""); raw = (raw or "").strip().lower()
     by_name = {t["name"]: t for t in TOOLS}
-    if raw in ("", "core", "default"): return [by_name[n] for n in CORE_TOOL_NAMES if n in by_name]
+    if raw in ("", "core", "default"): return [_core_view(by_name[n]) for n in CORE_TOOL_NAMES if n in by_name]
     if raw in ("all", "*"): return list(TOOLS)
     out: list[dict] = []
     seen: set[str] = set()

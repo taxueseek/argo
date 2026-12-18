@@ -38,7 +38,13 @@ def gate_delivery(text: str) -> str:
     if isinstance(cleaned, str) and cleaned: return cleaned
     return GATE_UNAVAILABLE_TEXT
 def save(url: str, text: str, kind: str = "md") -> str | None:
-    """存档完整正文，返回路径；不满足条件或失败时返回 None。"""
+    """存档完整正文，返回路径；不满足条件或失败时返回 None。
+
+    取长保全（2026-12-18）：同一 URL 已存更长归档时，短结果不得覆盖。
+    慢车道（contextdev）的长文会被快车道的截断交付悄悄盖掉——实测
+    47,668 字原文存档只剩 3,039 字。短写入直接返回既有路径并续命 LRU；
+    等长或更长才落盘（页面更新到同等长度仍可刷新）。
+    """
     if not enabled() or not text: return None
     if kind != "html":
         text = gate_delivery(text)
@@ -47,7 +53,11 @@ def save(url: str, text: str, kind: str = "md") -> str | None:
     if size > MAX_FILE_BYTES: return None
     try:
         import argo_paths
-        path = path_for(url, kind); argo_paths.atomic_write_text(path, text); _index(url, kind, path, size); _evict(); return str(path)
+        path = path_for(url, kind)
+        if path.is_file() and path.stat().st_size > size:
+            os.utime(path, None)
+            return str(path)
+        argo_paths.atomic_write_text(path, text); _index(url, kind, path, size); _evict(); return str(path)
     except Exception:
         return None
 def load(url: str, kind: str = "md") -> str | None:

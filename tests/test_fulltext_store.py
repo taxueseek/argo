@@ -72,6 +72,33 @@ class TestFulltextStore(_IsolatedStore):
         huge = "x" * (fs.MAX_FILE_BYTES + 10)
         self.assertIsNone(fs.save("https://x.com/e", huge, "text"))
 
+    def test_short_write_never_clobbers_long_archive(self):
+        """取长保全（2026-12-18）：慢车道长文不得被快车道截断交付盖掉。
+
+        实测：contextdev 返回 47,668 字，普通车道 3,039 字交付回写同一
+        URL 后存档只剩 3,039 字，尾部停在半截单词上。短写入须返回既有路径。
+        """
+        url = "https://example.com/long-then-short"
+        long_body = "完整正文段落。" * 4000
+        path = fs.save(url, long_body, "text")
+        returned = fs.save(url, long_body[:3039], "text")
+        self.assertEqual(returned, path)
+        self.assertEqual(fs.load(url, "text"), long_body)
+
+    def test_longer_write_refreshes_archive(self):
+        """取长保全的另一侧：更长的新版本仍要落盘（页面变了要跟着变）。"""
+        url = "https://example.com/grows"
+        fs.save(url, "短版。" * 100, "text")
+        fs.save(url, "长版更新。" * 5000, "text")
+        self.assertEqual(fs.load(url, "text"), "长版更新。" * 5000)
+
+    def test_finalize_short_result_keeps_long_archive(self):
+        """入口级复现：先全量交付存档，再短车道 finalize 不得缩水归档。"""
+        url = "https://example.com/finalize-clobber"
+        fs.finalize_delivery(url, {"success": True, "content": "A" * 47668}, 8000)
+        fs.finalize_delivery(url, {"success": True, "content": "B" * 3039}, 8000)
+        self.assertEqual(len(fs.load(url, "text") or ""), 47668)
+
     def test_missing_returns_none(self):
         self.assertIsNone(fs.load("https://never-fetched.example/x", "text"))
         self.assertIsNone(fs.load_path("/nonexistent/path.md"))
