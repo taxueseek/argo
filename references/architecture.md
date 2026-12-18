@@ -235,12 +235,11 @@ v2.8 新增证据门控字段：`fetch_required`、`evidence_loop.suggested/veri
 
 | 工具 | 输入要点 |
 |------|---------|
-| argo_search | query + 可选 engine/mode/since/until/sort |
+| argo_search | query + 可选 engine/mode/since/until/sort；`domain=social`（多平台社交搜索）/ `domain=job`（招聘聚合） |
 | argo_local_search | 本机文件搜索（非联网），query + path |
 | argo_research | 取证包（扩词或 work_packages），含 social-sentiment |
 | argo_evidence | query + results_json + max_results |
 | argo_clarify | 歧义查询消歧 |
 | argo_crawl | 站点级爬取（sitemap/BFS） |
-| argo_fetch | URL + focus（BM25）+ mode=extract |
-| argo_screenshot / argo_pdf | URL + 可选参数 |
-| argo_social_search | 跨平台舆情，mode=sentiment |
+| argo_fetch | URL + focus（BM25）+ mode=extract（结构化提取）/ article（公众号全文）/ pdf（PDF 提取） |
+| argo_screenshot | URL + 可选参数 |

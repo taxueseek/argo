@@ -48,6 +48,9 @@ def classify_input_kind(query: str, explicit: str = "auto") -> str:
     if is_pure_url(query): return "known-url"
     discover = re.search(r"(搜索|检索|引用|讨论|关联|提到|关于该|关于此|related|discuss|mention|site:)", query or "", re.I)
     return "url-seed" if discover else "known-url"
+# 交接建议里允许出现的非 MCP 工具名：这些是 CLI 子命令（`argo tweet`），不在
+# tools/list 里。其余建议必须是对模型可见的工具（见 test_tool_surface_ratchet）。
+CLI_HANDOFF_COMMANDS = frozenset({"argo_tweet"})
 def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results: int = 5, engine: str = "auto", input_kind: str = "auto", login_approved: bool = False, context: str = "search", timing: Any = None, decision: dict[str, Any] | None = None) -> dict[str, Any]:
     """离线计划。永不调用搜索后端；永不回调 super_search/research。"""
     kind = classify_input_kind(query, input_kind); urls = extract_urls(query)
@@ -55,7 +58,13 @@ def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results:
     steps: list[dict[str, Any]] = []
     tier = execution_tier(mode, depth, context)
     if kind == "known-url":
-        target = urls[0] if urls else query.strip(); suggested = ["argo_fetch", "argo_pdf"]
+        target = urls[0] if urls else query.strip(); suggested = ["argo_fetch"]
+        # PDF 走 argo_fetch 的 mode=pdf：独立工具 argo_pdf 已于 2026-12-18 退出模型可见面
+        # （tools/list 不再发现），建议列表里再写它，模型只会去调一个看不见的工具。
+        # 用 path 而非整条 URL 判扩展名：`a.pdf?x=1` 与 `a.PDF` 同样命中，且不会把
+        # 「query 里恰好带 .pdf」的网页误判成 PDF。
+        if re.search(r"\.pdf([/?#]|$)", urlparse(target).path or target, re.I):
+            suggested.append("argo_fetch(mode=pdf)")
         extra_limits: list[str] = []
         if _is_single_tweet(target):
             suggested.insert(0, "argo_tweet"); suggested.insert(1, "argo_search(engine=twitter_syndication)")
@@ -71,7 +80,7 @@ def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results:
             "handoff": {"action": "fetch_or_archive", "url": target, "canonical_url": canonicalize_url(target), "suggested_tools": suggested},
             "route": None,
             "steps": [{"action": "handoff_fetch", "url": target, "reason": "known-url is not a multi-engine search query"}],
-            "limitations": ["Known URL reading/download/archive is outside multi-engine search.", "Use argo_fetch / argo_pdf for content; use --input-kind url-seed only to discover related public pages.", *extra_limits],
+            "limitations": ["Known URL reading/download/archive is outside multi-engine search.", "Use argo_fetch (mode=pdf for PDFs) for content; use --input-kind url-seed only to discover related public pages.", *extra_limits],
             "mode": mode,
             "depth": depth,
         }

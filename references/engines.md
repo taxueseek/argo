@@ -41,7 +41,7 @@
 输入是 URL 时，搜索层不会硬搜——`classify_input_kind` 判为 `known-url` 后返回
 `handoff_required`，并给建议工具：
 
-- 普通网页 → `argo_fetch` / `argo_pdf`；
+- 普通网页 → `argo_fetch`（PDF 用它的 `mode=pdf`）；
 - **单条推文 URL → 提示 `argo_search(engine=twitter_syndication)`**（免登录、零密钥）。
 
 想强行当关键词搜（用 URL 找相关讨论），加 `--input-kind url-seed`。

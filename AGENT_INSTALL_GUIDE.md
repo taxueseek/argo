@@ -72,24 +72,22 @@ Skill 安装器把仓库根目录的 Skill 文件复制到 Agent 的 skills 目�
 
 ## 能力速查
 
-### MCP 工具（20 个）
+### MCP 工具（15 个）
 
 | 工具 | 用途 |
 |------|------|
-| `argo_search` | 统一搜索（路由 → 召回 → 融合 → 快评） |
+| `argo_search` | 统一搜索（路由 → 召回 → 融合 → 快评）；`domain=social` 多平台社交搜索、`domain=job` 招聘聚合 |
 | `argo_local_search` | 本地文件搜索（非联网） |
 | `argo_local_read` | 白名单本地文本预览（fail-closed） |
 | `argo_recompute` | 受限子进程可复算（默认拒绝，需授权） |
 | `argo_research` | 深度研究（含 social-sentiment 模式） |
 | `argo_evidence` | 可信度评估 |
 | `argo_clarify` | 意图消歧 |
-| `argo_fetch` | 智能抓取（`mode=extract` 结构化提取） |
+| `argo_fetch` | 智能抓取；`mode=extract` 结构化提取、`mode=article` 公众号全文、`mode=pdf` PDF 提取 |
 | `argo_crawl` | 站点爬取 |
 | `argo_screenshot` | 页面截图 |
-| `argo_pdf` | PDF 提取 |
-| `argo_social_search` | 多平台社交搜索（`mode=sentiment` 舆情聚合） |
 
-完整 20 个工具（默认注入 4 个核心，其余按需开启）还含 `argo_extract`、`argo_preflight`、`argo_answer`、`argo_watch`、`argo_cite`、`argo_code`、`argo_job`、`argo_article` 等，见 `scripts/mcp_tools.py`（`tweet` / `auth` / `stats` 为 CLI 子命令）。
+完整 15 个工具（默认注入 4 个核心，其余按需开启）还含 `argo_preflight`、`argo_answer`、`argo_watch`、`argo_cite`、`argo_code`，见 `scripts/mcp_tools.py`（`tweet` / `auth` / `stats` 为 CLI 子命令）。
 
 ### CLI 命令
 
