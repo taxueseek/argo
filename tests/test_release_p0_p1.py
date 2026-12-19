@@ -145,6 +145,32 @@ def test_external_credits_draft_and_release_notes_gate(tmp_path, monkeypatch):
     assert release_audit.check_external_credits_in_notes(tmp_path, "2.19.0") == []
 
 
+def test_external_credits_gate_catches_remote_only_author(tmp_path, monkeypatch):
+    """远端才有的署名（Issue/PR 作者）也必须被门禁逮到——近两版同根因漏署名。
+
+    本地扫描永远查不到：合入提交的作者是维护者本人，外部作者只存在于
+    GitHub 的 Issue/PR。故门禁除了本地贡献者，还须对提交/草稿里引用的
+    编号经 gh 反查作者；正文只写条目号、不写该登录名时必须拦截。
+    本用例用假远端表驱动同一函数作回退验证：去掉远端层即应放行漏署名。
+    """
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/RELEASE_NOTES_v2.30.0.md").write_text(
+        "# Argo v2.30.0\n\n## English\n- Fixed per Issue #87 and PR #88 / PR #89.\n\n## 中文\n- 已按 Issue #87 与 PR #88、PR #89 落实。\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(release_audit, "collect_external_credits",
+                        lambda _r: {"base_tag": "v2.29.0", "contributors": [], "refs": ["Issue #87"]})
+    monkeypatch.setattr(release_audit, "_latest_tag", lambda _r: "v2.29.0")
+    monkeypatch.setattr(release_audit, "_github_ref_authors",
+                        lambda _r: {87: "OMSociety", 88: "OMSociety", 89: "OMSociety"})
+    missing = release_audit.check_external_credits_in_notes(tmp_path, "2.30.0")
+    assert len(missing) == 1 and "@OMSociety" in missing[0], missing
+    # 正文补齐该登录名后放行
+    p = tmp_path / "docs/RELEASE_NOTES_v2.30.0.md"
+    p.write_text(p.read_text(encoding="utf-8") + "\n- Thanks to @OMSociety.\n", encoding="utf-8")
+    assert release_audit.check_external_credits_in_notes(tmp_path, "2.30.0") == []
+
+
 def test_external_credits_gate_skips_already_released_version(tmp_path, monkeypatch):
     """已发布版本不用发布后的贡献者倒查说明：发版后到下次 bump 之间门禁必须绿。
 

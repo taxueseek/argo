@@ -113,14 +113,59 @@ def check_notes_template_conformance(root: Path, ver: str) -> list[str]:
     for section in _NOTES_REQUIRED_SECTIONS:
         if not re.search(rf"(?m)^{re.escape(section)}\s*$", text): problems.append(f"docs/RELEASE_NOTES_v{ver}.md: 缺「{section}」分区" "（双语新模板，骨架由 release.py bump 自动生成）")
     return problems
+_GITHUB_REF_RE = re.compile(r"\b(?:PR|Issue)\s*#(\d+)\b", re.I)
+_GITHUB_REPO = "taxueseek/argo"
+def _github_ref_authors(root: Path) -> dict[int, str]:
+    """读本地提交里引用的 Issue/PR 编号，经 gh 只读反查作者登录名。
+
+    为什么必须查远端：外部反馈的署名只存在于 Issue/PR 本身，合入主线的
+    提交作者是仓库维护者本人，纯本地扫描必然漏检（v2.28.0 与 v2.29.0
+    两次只写条目号、漏写 @OMSociety 即此根因，见提交 c06aeb67/b6138da3）。
+    gh 不可用或无网络时返回空表——门禁随之跳过本层，不误红存量发版
+    （离线/浅检出环境与既有跨 tag 跳过口径一致）。
+    """
+    import shutil
+    if shutil.which("gh") is None: return {}
+    refs: set[int] = set()
+    r = _git(root, "log", "--all", "--pretty=format:%B%x1e")
+    if r.returncode == 0 and r.stdout.strip():
+        for m in _GITHUB_REF_RE.finditer(r.stdout):
+            refs.add(int(m.group(1)))
+    # 发布说明草稿里的引用同样算依据（致谢对象可能只在草稿出现）
+    for notes in sorted(root.glob("docs/RELEASE_NOTES_v*.md")):
+        for m in _GITHUB_REF_RE.finditer(notes.read_text(encoding="utf-8", errors="ignore")):
+            refs.add(int(m.group(1)))
+    authors: dict[int, str] = {}
+    for num in sorted(refs):
+        for kind in ("issue", "pr"):
+            q = subprocess.run(["gh", kind, "view", str(num), "-R", _GITHUB_REPO, "--json", "author", "--jq", ".author.login"],
+                               cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+            if q.returncode == 0 and q.stdout.strip():
+                authors[num] = q.stdout.strip(); break
+    return authors
 def check_external_credits_in_notes(root: Path, ver: str) -> list[str]:
-    """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。"""
+    """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。
+
+    贡献者来源两路合并对账，缺一不可：
+    1. 本地 git 作者与 Co-authored-by/Reported-by（collect_external_credits）；
+    2. 提交与草稿里引用的 Issue/PR 编号经 gh 反查的远端作者——外部反馈
+       合入后署名只在远端，只扫本地必漏（近两版同根因漏署名）。
+    任一路查得的人，正文（去注释）里缺其 @登录名即拦截发版。
+    """
     if _ver_tuple(ver) <= _CREDITS_LEGACY_MAX_VER: return []
     latest = _latest_tag(root)
     if latest and _ver_tuple(latest.lstrip("v")) >= _ver_tuple(ver): return []
     notes = root / f"docs/RELEASE_NOTES_v{ver}.md"
     if not notes.is_file(): return []
-    credits = collect_external_credits(root); contributors = credits.get("contributors") or []
+    contributors = list((collect_external_credits(root).get("contributors") or []))
+    try:
+        remote_authors = _github_ref_authors(root)
+    except Exception:
+        remote_authors = {}
+    seen = {c.lower() for c in contributors}
+    for login in remote_authors.values():
+        if login.lower() not in seen and login.lower() not in _DEFAULT_MAINTAINERS:
+            contributors.append(login); seen.add(login.lower())
     if not contributors: return []
     raw_text = notes.read_text(encoding="utf-8"); visible = re.sub(r"<!--.*?-->", "", raw_text, flags=re.S).lower(); missing = [c for c in contributors if c.lower() not in visible]
     if not missing: return []
