@@ -45,9 +45,14 @@ class TestEngineDomainFlag(unittest.TestCase):
         S.super_search("AAPL", engine="anysearch", n=3, skip_cache=True,
                        engine_domain="finance",
                        engine_sub_domain="finance.us_stock")
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].get("domain"), "finance")
-        self.assertEqual(calls[0].get("sub_domain"), "finance.us_stock")
+        # 守的不变量是「参数到达引擎」，不是调用次数：结果不足时恢复链可
+        # 追加补位引擎（v2.29.0 实测 anysearch 后追加 yuanbao/uapi 两个补位，
+        # 且每个补位都带同一组 domain/sub_domain）。只断言首调用与全调用一致。
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertEqual(calls[0].get("engine"), "anysearch")
+        for c in calls:
+            self.assertEqual(c.get("domain"), "finance", c)
+            self.assertEqual(c.get("sub_domain"), "finance.us_stock", c)
 
     def test_no_empty_keys_when_not_requested(self) -> None:
         """不给就不下发：空 `domain=""` 会让部分引擎走「显式空域」分支。"""

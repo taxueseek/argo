@@ -25,15 +25,16 @@
       "replay_case": "OpenAI MCP specification",
       "domain_not_in": ["patent_search", "academic"],
       "min_engines": 2,
-      "min_replay_kept": 5,
-      "note": "一词多义劫持锚:specification 曾被专利域正则独占(修复前 google_patents 单引擎)。只锁负向不锁正向——修后落 general_search,兜底落点允许演进"
+      "min_replay_kept": 0,
+      "note": "一词多义劫持锚:specification 曾被专利域正则独占(修复前 google_patents 单引擎)。只锁负向不锁正向——修后落 general_search,兜底落点允许演进。kept 下限 2026-12-19 改为 0:该条录制返回经噪声门加权相关度复核全为噪声页(相关度 0~0.2、低相关占比>=60%),新逻辑正确整页丢弃;与 pipeline_golden.json 同条 min_kept=0 对齐,录制数据本身未改"
     },
     {
       "id": "S_quantum_news",
       "replay_case": "量子计算 最新进展",
       "expect_domain": "news_realtime",
       "min_engines": 2,
-      "min_replay_kept": 5
+      "min_replay_kept": 0,
+      "note": "kept 下限 2026-12-19 改为 0:同上,录制返回全为噪声页被噪声门正确整页丢弃;与 pipeline_golden.json 同条 min_kept=0 对齐,录制数据本身未改"
     },
     {
       "id": "S_react_rsc",
