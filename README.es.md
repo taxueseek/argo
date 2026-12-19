@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.28.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.29.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 | Versión | Novedades |
 | :--- | :--- |
+| **v2.29.0** | Noise-gate relevance weighting and baseline-language coverage, PDF p |
 | **v2.28.0** | Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, |
 | **v2.27.0** | Major DSH plugin & workbench upgrade (domain packs, hotspot & watch  |
 | **v2.26.0** | Smarter default source routing with cold-start exploration, full-tie |
@@ -111,9 +112,11 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 | **v2.13.0** | Consolidación documental, máquina de 22 estados SSOT, gracia de despacho |
 
 <details>
-<summary>Resumen de la versión v2.28.0</summary>
+<summary>Resumen de la versión v2.29.0</summary>
 
-### Capacidades actuales (v2.28.0)
+### Capacidades actuales (v2.29.0)
+
+v2.29.0 endurece la calidad de resultados y los contratos de herramientas: la puerta de ruido pondera los términos discriminantes sobre las coincidencias de solo año y ahora cubre consultas en inglés y chino; `argo_fetch` acepta páginas y contraseña de PDF; las herramientas MCP llevan anotaciones con esquemas estrictos que rechazan parámetros desconocidos; la extracción conserva las tablas completas y vuelve a obtener archivos obsoletos; el ranking de libros ganó un suelo de autoridad (conjunto dorado de 18 casos perfecto), y la puerta rápida del repositorio pasó a 8 fragmentos en paralelo (de unos 36,5 s a 19,8 s medidos).
 
 v2.28.0 incluye por defecto el motor de ranking `argo-rank` v2 (`ARGO_RANK_V2=1`) con fusión por intención, reranking de cinco dimensiones y plegado de comunicados; añade búsqueda de código (`argo code qa|doc|snippet`), un registro de capacidades de cinco estados, un catálogo ampliado de fuentes con `nbs_stats` restaurado y `local_bing_news` activado, y compatibilidad con DSH `0.3.0-rc.3` con seis herramientas nativas canónicas activadas por defecto.
 
@@ -136,6 +139,10 @@ v2.20.0 no añade nuevas fuentes: el foco pasa de la expansión de capacidades a
 v2.19.0 añade salida YAML compacta para agentes (`argo search --yaml`, con reducción del 39.8%–46.7% en tamaño sin pérdida de evidencia) y `--schema` sin conexión; mejora la búsqueda local de código con expansión de identificadores (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1), priorización de definiciones principales, bloques en un paso con `--block` (-47.5% de latencia) y búsqueda estructural sintáctica (`ast-grep` opcional); incorpora analítica SQL de solo lectura `argo table`, indexación local de imágenes (`ARGO_LOCAL_IMAGE=1`), correcciones en tendencias y mejoras continuas del plugin DSH mediante `plugin-fast-adapt`.
 
 v2.18.0 unifica la entrada orientada a agentes, el despacho especializado de URL y las mejoras comunitarias de búsqueda social: añade `--agent` y enrutamiento `--intent` (`intent_router.py`), despacho unificado (`fetch_dispatch.py` para WeChat, X, arXiv y PDF), `local-seek` modular (`--outline` con rangos y `--symbol-body`) conectado directamente a Argo Workbench (`local-inspect` y `note-study`), selección incremental de pruebas L2 (`affected_tests.py`) y 4 PRs de `@OMSociety` (#52/#53/#54/#55: lectura exacta de respuestas de Zhihu con `--answer-offset`, búsqueda verificada en X con fallback FxTwitter (313→314), retención de metadatos de imagen en `--fields agent` e inicialización del directorio de bloqueo en DSH) conservando la autoría original.
+
+### v2.29.0: Noise-gate relevance weighting and baseline-language coverage, PDF page/password
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.28.0: Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, code search
 

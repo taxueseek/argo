@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.28.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.29.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 
 | 버전 | 주요 업데이트 |
 | :--- | :--- |
+| **v2.29.0** | Noise-gate relevance weighting and baseline-language coverage, PDF p |
 | **v2.28.0** | Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, |
 | **v2.27.0** | Major DSH plugin & workbench upgrade (domain packs, hotspot & watch  |
 | **v2.26.0** | Smarter default source routing with cold-start exploration, full-tie |
@@ -111,9 +112,11 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 | **v2.13.0** | 문서 통합, 22개 상태 머신 SSOT, 디스패치 테일 유예 |
 
 <details>
-<summary>v2.28.0 릴리스 요약 및 기능 개요</summary>
+<summary>v2.29.0 릴리스 요약 및 기능 개요</summary>
 
-### 현재 기능 개요 (v2.28.0)
+### 현재 기능 개요 (v2.29.0)
+
+v2.29.0은 결과 품질과 도구 계약을 강화합니다. 노이즈 게이트는 판별 용어를 가중하고 영어와 중국어 질의도 커버합니다. `argo_fetch`는 PDF 페이지 범위와 비밀번호를 지원하고, MCP 도구에는 주석이 붙으며 엄격한 스키마가 알 수 없는 매개변수를 거부합니다. 가져오기는 표를 온전히 보존하고 오래된 아카이브는 다시 가져옵니다. 도서 랭킹에는 권위 하한이 추가되었고(18개 골든 세트 만점), 빠른 게이트는 8개 샤드 병렬이 되었습니다(실측 약 36.5초에서 19.8초로).
 
 v2.28.0은 기본 활성화되는 `argo-rank` v2 랭킹 엔진(`ARGO_RANK_V2=1`)을 내장해 의도 기반 융합, 5차원 리랭킹, 통신사 중복 접기를 제공합니다. 코드 검색(`argo code qa|doc|snippet`), 5상태 기능 원장, 확장된 소스 카탈로그(`nbs_stats` 복구 및 `local_bing_news` 활성화), DSH `0.3.0-rc.3` 대응과 기본 6개 정규 네이티브 도구도 포함합니다.
 
@@ -136,6 +139,10 @@ v2.20.0에서는 새 소스 추가 없이 기능 확장에서 기반 가용성�
 v2.19.0에서는 Agent용 압축 YAML 출력(`argo search --yaml`, 크기 39.8%–46.7% 절감)과 오프라인 `--schema`를 추가하고, 로컬 코드 검색에 식별자 확장(`ARGO_LOCAL_FTS=1`, 0.55ms Top-1 매칭), 핵심 정의 우선 정렬, `--block` 원홉 블록 범위 반환(지연 -47.5%), 구문 기반 구조 검색(`ast-grep` 선택 지원)을 도입했습니다. 또한 `argo table` 읽기 전용 SQL 분석, 로컬 이미지 인덱싱(`ARGO_LOCAL_IMAGE=1`), 핫토픽 검색 수정 및 DSH 플러그인 안정화(`plugin-fast-adapt` 지속 최적화)를 반영했습니다.
 
 v2.18.0에서는 Agent 우선 진입점, 전용 URL 수집 및 커뮤니티 소셜 검색 기능을 통합 강화했습니다. `--agent` 스위치와 `--intent` 라우팅(`intent_router.py`), WeChat·X·arXiv·PDF 통합 분기(`fetch_dispatch.py`), `local-seek`의 `--outline` 범위 및 `--symbol-body` 심볼 원문 직독과 Workbench 직결(`local-inspect`·`note-study`), L2 변경 감지 테스트 선택(`affected_tests.py`)을 도입했습니다. 또한 `@OMSociety`의 커뮤니티 PR 4건(#52/#53/#54/#55: Zhihu 지정 답변 본문 및 페이징 요약 수집, X 키워드 검증 라우팅과 단건 FxTwitter 폴백(313→314), agent 출력 이미지 메타데이터 유지, DSH 상태 락 디렉터리 초기화 수정)을 원작자 서명과 함께 반영했습니다.
+
+### v2.29.0: Noise-gate relevance weighting and baseline-language coverage, PDF page/password
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.28.0: Bundled `argo-rank` v2 ranking engine, 60-case MECE evaluation gate, code search
 
