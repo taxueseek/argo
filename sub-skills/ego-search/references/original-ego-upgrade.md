@@ -6,7 +6,7 @@
 
 | 场景 | 用谁 |
 |------|------|
-| 搜 SERP / 抓正文 / 已知 API / 登录墙取证 | **ego-search**（三运行时 auto：browse 优先，失败降 ego，再降 webbridge；对比见 `runtime-compare.md`） |
+| 搜 SERP / 抓正文 / 已知 API / 登录墙取证 | **ego-search**（四运行时 auto：browse 优先，失败降 kaze，再降 ego，终降 webbridge；对比见 `runtime-compare.md`） |
 | 复杂点选、填表、多步、截图工作流 | **原版 ego-browser** heredoc |
 | 无 ego App、只有用户浏览器 | **ego-search --runtime browse**（次选 `--runtime webbridge`） |
 

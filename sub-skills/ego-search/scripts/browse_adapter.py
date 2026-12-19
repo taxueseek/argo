@@ -123,7 +123,7 @@ def _page_info(tab: Any) -> dict[str, Any]:
 # ── CUA 五环原语（方案甲）：观察 / 行动 / 滚动增量 / 截图自证 / 遇墙交还 ──
 # 全部走 browse 原生原语驱动真实浏览器；snapshot 返回紧凑 outline（refs 稳定），
 # token 远小于整页 DOM，适合 agent 决策循环。
-WALL_MARKERS = ("验证一下", "人机验证", "滑动验证", "安全验证", "请先登录", "登录后查看", "登录后即可使用搜索", "欢迎登录", "用户登录", "扫码登录", "captcha", "verify you are human")
+WALL_MARKERS = ("验证一下", "人机验证", "滑动验证", "安全验证", "请先登录", "登录后查看", "登录后即可使用搜索", "登录/注册", "欢迎登录", "用户登录", "扫码登录", "captcha", "verify you are human")
 # 验证码类墙优先 handoff（人过验证后 agent 继续）；登录墙若已登录态多半不会出现。
 
 

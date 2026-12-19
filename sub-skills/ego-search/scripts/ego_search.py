@@ -209,60 +209,46 @@ def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, br
     try:
         with pacing.browser_slot(site_key) as slot_meta:
             if label in ("search", "act", "api"): pacing.pace_site(site_key)
+            # auto 降级链序（与 runtime.detect_runtimes 的 preferred 一致）：browse → kaze → ego → webbridge。
+            # Kaze 居第二：同题实测 Ego 搜知乎单路 9 秒仍 0 条（独立 profile 未登录 + SPA 等待），排在 Kaze 后；
+            # Kaze 2 秒即出真结果。显式 runtime 只在该路失败/空结果时沿链后续降级，不回跳已试过的路。
+            def _try_next(name: str, fn, avail: bool) -> tuple[dict[str, Any], str] | None:
+                if not avail:
+                    return None
+                log(f"{used} 失败/空结果，降级 {name.capitalize() if name != 'webbridge' else 'WebBridge'} ({label}): {res.get('error') or 'empty_results'}")
+                try:
+                    r2 = fn()
+                except Exception as exc:  # noqa: BLE001  某路桥断开不得冲垮整条降级链（实测 Kaze 主进程退出时 EOF 直穿）
+                    log(f"{name} 异常，继续降级 ({label}): {exc}")
+                    return None
+                if r2.get("ok") and not _is_empty(r2):
+                    return r2, name
+                return None
+            def _try_first(name: str, fn) -> dict[str, Any]:
+                try:
+                    return fn()
+                except Exception as exc:  # noqa: BLE001  首路桥异常不得冲垮整条链
+                    log(f"{name} 首击异常 ({label}): {exc}")
+                    return {"ok": False, "error": str(exc)[:500]}
             if runtime == "webbridge": res, used = wb_fn(), "webbridge"
             elif runtime == "kaze" and kaze_fn is not None:
-                res, used = kaze_fn(), "kaze"
+                res, used = _try_first("kaze", kaze_fn), "kaze"
                 if (not res.get("ok") or _is_empty(res)) and auto:
-                    if browse_fn is not None and rt.browse_available().get("available"):
-                        log(f"kaze 失败/空结果，降级 Browse ({label}): {res.get('error') or 'empty_results'}")
-                        res2 = browse_fn()
-                        if res2.get("ok") and not _is_empty(res2):
-                            res, used = res2, "browse"
-                    if (not res.get("ok") or _is_empty(res)) and rt.ego_available().get("available"):
-                        log(f"kaze/browse 失败，降级 Ego ({label}): {res.get('error') or 'empty_results'}")
-                        res2 = ego_fn()
-                        if res2.get("ok") and not _is_empty(res2):
-                            res, used = res2, "ego"
-                    if (not res.get("ok") or _is_empty(res)) and rt.webbridge_available(try_start=True).get("available"):
-                        log(f"降级 WebBridge ({label}): {res.get('error') or 'empty_results'}")
-                        res2 = wb_fn()
-                        if res2.get("ok") and not _is_empty(res2):
-                            res, used = res2, "webbridge"
+                    for _n, _f, _a in (("ego", ego_fn, rt.ego_available().get("available")), ("webbridge", wb_fn, rt.webbridge_available(try_start=True).get("available"))):
+                        if got := _try_next(_n, _f, bool(_a)):
+                            res, used = got; break
             elif runtime == "browse" and browse_fn is not None:
-                res, used = browse_fn(), "browse"
+                res, used = _try_first("browse", browse_fn), "browse"
                 if (not res.get("ok") or _is_empty(res)) and auto:
-                    if rt.ego_available().get("available"):
-                        log(f"browse 失败/空结果，降级 Ego ({label}): {res.get('error') or 'empty_results'}")
-                        res2 = ego_fn()
-                        if res2.get("ok") and not _is_empty(res2):
-                            res, used = res2, "ego"
-                    if (not res.get("ok") or _is_empty(res)) and kaze_fn is not None and rt.kaze_available().get("available"):
-                        log(f"browse/ego 失败，降级 Kaze ({label}): {res.get('error') or 'empty_results'}")
-                        res2 = kaze_fn()
-                        if res2.get("ok") and not _is_empty(res2):
-                            res, used = res2, "kaze"
-                    if (not res.get("ok") or _is_empty(res)) and rt.webbridge_available(try_start=True).get("available"):
-                        log(f"browse/ego/kaze 失败，降级 WebBridge ({label}): {res.get('error') or 'empty_results'}")
-                        res2 = wb_fn()
-                        if res2.get("ok") and not _is_empty(res2):
-                            res, used = res2, "webbridge"
+                    for _n, _f, _a in (("kaze", kaze_fn, kaze_fn is not None and rt.kaze_available().get("available")), ("ego", ego_fn, rt.ego_available().get("available")), ("webbridge", wb_fn, rt.webbridge_available(try_start=True).get("available"))):
+                        if got := _try_next(_n, _f, bool(_a)):
+                            res, used = got; break
             else:
-                res, used = ego_fn(), "ego"
-                if (not res.get("ok") or _is_empty(res)) and auto and browse_fn is not None and rt.browse_available().get("available"):
-                    log(f"ego 失败/空结果，降级 Browse ({label}): {res.get('error') or 'empty_results'}")
-                    res2 = browse_fn()
-                    if res2.get("ok") and not _is_empty(res2):
-                        res, used = res2, "browse"
-                if (not res.get("ok") or _is_empty(res)) and auto and kaze_fn is not None and rt.kaze_available().get("available"):
-                    log(f"ego/browse 失败，降级 Kaze ({label}): {res.get('error') or 'empty_results'}")
-                    res2 = kaze_fn()
-                    if res2.get("ok") and not _is_empty(res2):
-                        res, used = res2, "kaze"
-                if (not res.get("ok") or _is_empty(res)) and auto and rt.webbridge_available(try_start=True).get("available"):
-                    log(f"{used} 失败，降级 WebBridge ({label}): {res.get('error') or 'empty_results'}")
-                    res2 = wb_fn()
-                    if res2.get("ok") and not _is_empty(res2):
-                        res, used = res2, "webbridge"
+                res, used = _try_first("ego", ego_fn), "ego"
+                if (not res.get("ok") or _is_empty(res)) and auto:
+                    for _n, _f, _a in (("webbridge", wb_fn, rt.webbridge_available(try_start=True).get("available")),):
+                        if got := _try_next(_n, _f, bool(_a)):
+                            res, used = got; break
             if isinstance(res, dict) and isinstance(res.get("payload"), dict): res["payload"].setdefault("slot_wait_ms", slot_meta["wait_ms"])
             return res, used
     except pacing.SlotBusyError as exc:

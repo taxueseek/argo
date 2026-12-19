@@ -6,7 +6,7 @@
   can_handle(url) 路由、细动作表（动作→有序后端列表）、登录画像引用。
 - 新增渠道只需在 CHANNELS 里加一条声明，不动分发器与 CLI。
 - 后端是有序回退链标识：direct_api（Tier-0 直连）→ browser（浏览器 SERP，
-  三运行时 browse→ego→webbridge 已在 run_with_fallback 内有序回退）
+  四运行时 browse→kaze→ego→webbridge 已在 run_with_fallback 内有序回退）
   → preset_api（同源登录态预设）→ web_body（网页正文保底）。
   分发器按声明顺序尝试，失败换下一个；全部失败才回统一错误码。
 - 登录面复用 site_profiles 画像（Cookie 只读探针、受限码、健康探针 URL），

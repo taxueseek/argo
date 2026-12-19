@@ -105,34 +105,63 @@ class _MCP:
     def __init__(self, timeout: int = DEFAULT_TIMEOUT):
         self._timeout = timeout
         self._id = 0
+        self._buf = b""
         env = dict(os.environ)
         if KAZE_APP:
             env.setdefault("KAZE_APP", os.path.expanduser(KAZE_APP))
+        # 二进制管道 + 自管字节缓冲：select 守门需要能自证“已读未消费”的字节，
+        # 不能与 Python 文本缓冲混用（数据进文本缓冲后 select 恒报无数据 -> 假死等满超时，实测踩过）。
         self.p = subprocess.Popen([_node_bin(), _bridge_path()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1, env=env)
+                                  stderr=subprocess.PIPE, bufsize=0, env=env)
         self.request("initialize", {"protocolVersion": _PROTOCOL, "capabilities": {},
                                      "clientInfo": {"name": "argo-ego-search", "version": "2.1.0"}})
         self.notify("notifications/initialized", {})
 
     def _send(self, obj: dict[str, Any]) -> None:
         assert self.p.stdin is not None
-        self.p.stdin.write(json.dumps(obj) + "\n")
+        self.p.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
         self.p.stdin.flush()
 
-    def _recv(self, want_id: int) -> dict[str, Any]:
+    def _readline(self, deadline: float) -> str:
+        """取一行（自管缓冲 + select 守门）：缓冲已有整行直接切分；读到 EOF 返回空串；超时抛错。"""
+        import select as _select  # noqa: PLC0415
+        while b"\n" not in self._buf:
+            if self.p.poll() is not None and not _select.select([self.p.stdout], [], [], 0)[0]:
+                break
+            if time.time() > deadline:
+                try:
+                    self.p.kill()
+                except Exception:
+                    pass
+                raise RuntimeError("kaze bridge timeout")
+            if not _select.select([self.p.stdout], [], [], 2.0)[0]:
+                continue
+            chunk = os.read(self.p.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            self._buf += chunk
+        line, sep, rest = self._buf.partition(b"\n")
+        self._buf = rest if sep else b""
+        return line.decode("utf-8", errors="replace") if (line or sep) else ""
+
+    def _recv(self, want_id: int, timeout_s: float | None = None) -> dict[str, Any]:
         assert self.p.stdout is not None
+        deadline = time.time() + max(8.0, timeout_s if timeout_s is not None else min(25.0, float(self._timeout)))
         while True:
-            line = self.p.stdout.readline()
-            if not line:
+            try:
+                line = self._readline(deadline)
+            except RuntimeError:
+                raise RuntimeError(f"kaze bridge timeout (id={want_id})")
+            if not line.strip():
+                if self._buf:
+                    continue
                 err = ""
                 try:
-                    err = (self.p.stderr.read(2000) or "") if self.p.stderr else ""
+                    err = (self.p.stderr.read(2000) or b"").decode("utf-8", errors="replace") if self.p.stderr else ""
                 except Exception:
                     pass
                 raise RuntimeError(f"kaze bridge EOF (id={want_id}): {err[:500]}")
             s = line.strip()
-            if not s:
-                continue
             try:
                 msg = json.loads(s)
             except Exception:
@@ -140,17 +169,19 @@ class _MCP:
             if msg.get("id") == want_id:
                 return msg
 
-    def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def request(self, method: str, params: dict[str, Any] | None = None, timeout_s: float | None = None) -> dict[str, Any]:
         self._id += 1
         rid = self._id
         self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
-        return self._recv(rid)
+        return self._recv(rid, timeout_s=timeout_s)
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params or {}})
 
     def call(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
-        r = self.request("tools/call", {"name": name, "arguments": args or {}})
+        # open_tab 冷启动需等 Kaze 窗口/会话就绪，给足时间；session_finish 是收尾清理，快速失败即可（不拖降级链）。
+        cap = 25.0 if name == "open_tab" else (8.0 if name in ("session_finish", "close_tab", "doctor") else float(min(30, max(12, self._timeout))))
+        r = self.request("tools/call", {"name": name, "arguments": args or {}}, timeout_s=cap)
         if r.get("error"):
             return {"ok": False, "error": str(r["error"])[:500], "text": ""}
         res = r.get("result") or {}
@@ -257,7 +288,10 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
     if tp := wb.time_url_params(spec["name"], since, until):
         url += ("&" if "?" in url else "?") + "&".join(f"{k}={v}" for k, v in tp.items())
     mode = spec.get("mode", "serp")
-    mcp = _MCP(timeout=timeout)
+    try:
+        mcp = _MCP(timeout=timeout)
+    except Exception as e:  # noqa: BLE001  桥断开/未拉起：结构化失败，降级链继续往下走
+        return {"ok": False, "error": f"kaze_unavailable: {e}"[:500]}
     try:
         nav = _open(mcp, url)
         if not nav.get("ok"):
@@ -275,11 +309,12 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
                                                  "page_title": data.get("title") or "", "answer": data.get("answer") or "",
                                                  "citations": citations, "results": citations, "count": len(citations),
                                                  "fetch_method": "browser", "mode": "ai"}}
-            # SPA 就绪等待：navigate_tab 的 ready 条件或轮询 evaluate（二选一，轮询与 browse 通道同构）
+            # SPA 就绪等待：轮询 evaluate（与 browse 通道同构）。上限对齐 browse 的 10 轮回路（约 17 秒）：
+            # 登录墙首屏即检（见轮询内墙检），真空结果无须等满 45 秒——实测未登录知乎轮询 45 秒纯浪费。
             ready = READY_SELECTORS.get(spec["name"], "") or ""
             results: list = []
             wall_seen = ""
-            t_end = time.time() + max(8, min(timeout, 45))
+            t_end = time.time() + max(8, min(timeout, 20))
             rnd = 0
             while time.time() < t_end:
                 ev = _eval(mcp, tab_id, build_serp_js(spec["name"], n), timeout_ms=20000)
@@ -343,7 +378,10 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
 
 
 def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
-    mcp = _MCP(timeout=timeout)
+    try:
+        mcp = _MCP(timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"kaze_unavailable: {e}"[:500]}
     try:
         nav = _open(mcp, url)
         if not nav.get("ok"):
@@ -379,7 +417,10 @@ def api(api_url: str, *, origin: str | None = None, session: str = "ego-search",
     import urllib.parse  # noqa: PLC0415
     p = urllib.parse.urlparse(api_url)
     origin = p_owner or f"{p.scheme}://{p.netloc}"
-    mcp = _MCP(timeout=timeout)
+    try:
+        mcp = _MCP(timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"kaze_unavailable: {e}"[:500]}
     try:
         nav = _open(mcp, origin)
         if not nav.get("ok"):

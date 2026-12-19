@@ -67,7 +67,9 @@ def webbridge_available(*, try_start: bool = False) -> dict[str, Any]:
 def detect_runtimes(*, try_start_webbridge: bool = False) -> dict[str, Any]:
     ego, wb, br = ego_available(version=True) if ego_available.__module__ == __name__ else ego_available(), webbridge_available(try_start=try_start_webbridge), browse_available()
     kz = kaze_available()
-    preferred: RuntimeName = "browse" if br.get("available") else ("ego" if ego.get("available") else ("kaze" if kz.get("available") else ("webbridge" if wb.get("available") else "none")))
+    # auto 链序：browse → kaze → ego → webbridge（Kaze 实测提速于 Ego：同题知乎 Ego 单路 9 秒 0 条）；
+    # browse 不在时 kaze 次之。与 ego_search.run_with_fallback 的降级序保持一致。
+    preferred: RuntimeName = "browse" if br.get("available") else ("kaze" if kz.get("available") else ("ego" if ego.get("available") else ("webbridge" if wb.get("available") else "none")))
     hints = ([] if br.get("available") else ["安装 Browse 并连接浏览器扩展：`curl -fsSL https://opencode.ai/browse/install | bash`（轻量：7.7 MB 二进制 + 真实浏览器登录态）"]) + ([] if ego.get("available") else ["安装/启用 ego lite 并完成 onboarding，使 ego-browser 在 PATH 上可用（见 sub-skills/ego-search/references/install.md）"]) + ([] if kz.get("available") else ["安装 Kaze 浏览器并保持窗口打开（登录态与 Helium/Ego 不互通，适合多浏览器并行）"]) + ([] if wb.get("available") else [f"安装 WebBridge 扩展并启动本地桥：`{WEBBRIDGE_START} start`（扩展需已连接）"]) + (["任一运行时可用即可做登录态专业搜索；常规 argo 检索与登录态分区隔离，汇总分析阶段再融合"] if preferred != "none" else [])
     return {"ego": ego, "browse": br, "webbridge": wb, "kaze": kz, "preferred": preferred, "login_search_ready": preferred != "none", "install_hints": hints}
 def resolve_runtime(explicit: str | None = None) -> RuntimeName:
@@ -77,4 +79,4 @@ def resolve_runtime(explicit: str | None = None) -> RuntimeName:
     if c in ("kaze", "kite"): return "kaze" if kaze_available().get("available") else "none"
     if c in ("webbridge", "wb"): return "webbridge" if webbridge_available(try_start=True).get("available") else "none"
     if browse_available().get("available"): return "browse"
-    return "ego" if ego_available().get("available") else ("kaze" if kaze_available().get("available") else ("webbridge" if webbridge_available(try_start=True).get("available") else "none"))
+    return "kaze" if kaze_available().get("available") else ("ego" if ego_available().get("available") else ("webbridge" if webbridge_available(try_start=True).get("available") else "none"))

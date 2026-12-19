@@ -88,6 +88,7 @@ def test_search_empty_browse_falls_back_to_kaze(monkeypatch, capsys):
 
 def test_detect_runtimes_structure(monkeypatch):
     monkeypatch.setattr(rt, "ego_available", lambda: {"available": True, "bin": "ego-browser"})
+    monkeypatch.setattr(rt, "kaze_available", lambda: {"available": False})
     monkeypatch.setattr(rt, "browse_available", lambda: {"available": False, "bin": "browse", "error": "not_found"})
     monkeypatch.setattr(
         rt, "webbridge_available",
@@ -113,6 +114,7 @@ def test_resolve_prefers_webbridge_when_no_ego(monkeypatch):
 
 def test_resolve_prefers_browse(monkeypatch):
     monkeypatch.setattr(rt, "browse_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "kaze_available", lambda: {"available": True})
     monkeypatch.setattr(rt, "ego_available", lambda: {"available": True})
     monkeypatch.setattr(rt, "webbridge_available", lambda try_start=False: {"available": True})
     assert rt.resolve_runtime("auto") == "browse"
