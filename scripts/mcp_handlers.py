@@ -112,10 +112,45 @@ def _required_params(name: str) -> tuple[str, ...]:
     for entry in _TOOLS or ():
         if isinstance(entry, dict) and entry.get("name") == name: req = (entry.get("inputSchema") or {}).get("required"); return tuple(req) if isinstance(req, list) else ()
     return _ALIAS_REQUIRED.get(name, ())
+# 历史兼容键（不在 schema 声明内但 handler 仍读，传了就生效）：未知键拒绝前
+# 必须放行本表，否则存量调用（timeout 数值守卫、pretty 输出等）会集体误伤。
+# "*" 为全工具通用；其余按工具仅在本工具分支被读到的键登记。
+_EXTRA_ACCEPTED: dict[str, frozenset[str]] = {
+    "*": frozenset({"pretty", "timeout", "num", "skip_cache"}),
+    "argo_search": frozenset({"city", "fetch_detail", "loose"}),
+    "argo_fetch": frozenset({"summary"}),
+    "argo_research": frozenset({"cite_bind", "cross_lingual_trace", "followup", "pointer_only", "write_report"}),
+    "argo_local_search": frozenset({"mode"}),
+    "argo_crawl": frozenset({"timeout"}),
+}
+_ALIAS_CANONICAL: dict[str, str] = {
+    "argo_social_search": "argo_search", "argo_job": "argo_search",
+    "argo_pdf": "argo_fetch", "argo_article": "argo_fetch", "argo_extract": "argo_fetch",
+}
+def _unknown_params(name: str, arguments: dict[str, Any]) -> list[str]:
+    """返回未登记的参数名（排序后的键名清单）。规范工具查 TOOLS schema，
+    退役别名查其规范入口 schema；兼容键与 CORE 隐藏字段一并放行。"""
+    canonical = _ALIAS_CANONICAL.get(name, name)
+    try:
+        from mcp_tools import TOOLS as _TOOLS, CORE_HIDDEN_PARAMS
+    except Exception:
+        return []
+    allowed: set[str] = set()
+    for entry in _TOOLS or ():
+        if isinstance(entry, dict) and entry.get("name") == canonical:
+            allowed |= set(((entry.get("inputSchema") or {}).get("properties") or {}).keys())
+            break
+    allowed |= set(CORE_HIDDEN_PARAMS.get(canonical, frozenset()))
+    allowed |= set(_EXTRA_ACCEPTED.get("*", frozenset()))
+    allowed |= set(_EXTRA_ACCEPTED.get(name, frozenset()))
+    allowed |= set(_EXTRA_ACCEPTED.get(canonical, frozenset()))
+    return sorted(k for k in arguments if k not in allowed)
 def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """执行 MCP 工具，按需导入模块。"""
     pretty = _env_bool("ARGO_MCP_PRETTY", bool(arguments.get("pretty", False)))
     try:
+        unknown = _unknown_params(name, arguments)
+        if unknown: return {"content": [{"type": "text", "text": _dumps({"error": {"code": -32602, "message": f"未知参数: {', '.join(unknown)}（该工具支持的参数见 tools/list 的 inputSchema）"}})}], "isError": True}
         missing = [p for p in _required_params(name) if p not in arguments or arguments[p] is None]
         if missing: return {"content": [{"type": "text", "text": _dumps({"error": {"code": -32602, "message": f"Missing required parameter(s): {', '.join(missing)}"}})}], "isError": True}
         if name == "argo_social_search": args = dict(arguments); args["domain"] = "social"; return execute_tool("argo_search", args)

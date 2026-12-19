@@ -12,7 +12,7 @@
 //
 export const NATIVE_TOOLS = {
   "argo_search": {
-    "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合，支持时间与域名过滤。默认网络；按 domain 切换社交、招聘或本机文件。查资料、找答案、找帖的首选工具。",
+    "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合，支持时间与域名过滤。默认网络；按 domain 切换社交、招聘或本机文件。查资料、找答案、找帖的首选；已有 URL 要正文别用本工具，用 argo_fetch。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -147,7 +147,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_local_search": {
-    "description": "本机文件/笔记/代码搜索（非联网）：返回文件路径与行号。搜本地资料时用，与网络搜索互补。",
+    "description": "本机文件/笔记/代码搜索（非联网）：返回文件路径与行号。搜本地资料时用；要联网结果别用本工具，用 argo_search(domain=web)。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -181,7 +181,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_local_read": {
-    "description": "读取白名单内的本地文本文件（预览，非全文）：用于分析本地数据/笔记/研究成果。白名单目录由 ARGO_LOCAL_READ_DIRS 配置（逗号分隔），未配置或路径越权时拒绝（默认拒绝）。",
+    "description": "读取白名单内的本地文本文件（预览，非全文）：分析本地数据/笔记时用，目录由 ARGO_LOCAL_READ_DIRS 配置，未配或越权即拒绝；远程 URL 别用本工具，用 argo_fetch。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -215,7 +215,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_recompute": {
-    "description": "可复算执行器（默认拒绝）：在受限子进程中运行计算脚本（只读白名单输入、断网、超时硬杀、内存软限），验证本地数据重算出的数值。用于结论承重要重算数字时；默认拒绝，需显式授权。",
+    "description": "可复算执行器（默认拒绝）：受限子进程中运行计算脚本（只读白名单输入、断网、超时硬杀），结论承重要重算数字时用，需显式授权；一次性心算别用本工具。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -254,7 +254,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_evidence": {
-    "description": "来源可信度评估：对搜索结果做权威性+时效性+交叉验证评分，输出逐条可信度分解。用于事实核查、高后果决策、学术引用。",
+    "description": "来源可信度评估：对搜索结果做权威性+时效性+交叉验证评分。事实核查与高后果决策用；只要链接列表别用本工具，用 argo_search。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -283,7 +283,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_clarify": {
-    "description": "意图消歧：识别查询中的歧义词与多义实体，给出意图分类与推荐搜索策略。查询含歧义词（苹果=公司/水果）或意图不明时用。",
+    "description": "意图消歧：识别歧义词与多义实体，给出意图分类与推荐策略。查询含歧义词（苹果=公司/水果）或意图不明时用；意图明确别用本工具，直接搜索。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -302,7 +302,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_crawl": {
-    "description": "站点级爬取与 URL 地图：按 BFS、sitemap 或 Context.dev 云端抓取整站页面（Markdown），或仅列出站点 URL。auto 有 Key 优先云端并透明回退本地 BFS。适合整站内容审计、站内多页对比、批量阅读。",
+    "description": "站点级爬取与 URL 地图：BFS、sitemap 或 Context.dev 云端整站抓取，或仅列站点 URL；整站审计与多页对比用。单页正文别用本工具，用 argo_fetch。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -383,7 +383,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_fetch": {
-    "description": "智能页面/长文/PDF抓取：HTTP 优先，遇反爬自动升级反检测浏览器；微信公众号文章与 PDF 自动适配；focus 做 BM25 聚焦提取（省 80%+ token），mode=extract 抽表格/元数据/JSON-LD。通读正文与取文档首选。",
+    "description": "页面/长文/PDF 抓取：HTTP 优先、反爬自动升级浏览器；公众号与 PDF 自动适配，focus 聚焦提取省 token，mode=extract 抽表格/元数据。未知 URL 先搜索，别用本工具猜链接。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -459,7 +459,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_screenshot": {
-    "description": "网页截图（PNG）：看布局、验证渲染、存档；支持全页与视口。",
+    "description": "网页截图（PNG）：看布局、验证渲染、存档；支持全页与视口。要正文别用本工具，用 argo_fetch。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -488,7 +488,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_preflight": {
-    "description": "批量 URL 预检：把候选链接分类为可用/登录墙/已失效/需联网确认，probe 开启时实测存活。引用或抓取一批来源前先过一遍，避免把死链和登录墙当信源。",
+    "description": "批量 URL 预检：候选链接分可用/登录墙/已失效，probe 开启实测存活。引用一批来源前先过；单条 URL 通读别用本工具，用 argo_fetch。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -515,7 +515,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_answer": {
-    "description": "直答：对事实型问题返回带引用的合成答案与置信口径。要一句话答案而非链接列表时用；开放式调研走 argo_research。",
+    "description": "直答：对事实型问题返回带引用的合成答案与置信口径。要一句话答案时用；要链接列表或开放调研别用本工具，用 argo_search 或 argo_research。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -544,7 +544,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_watch": {
-    "description": "网页变化监控：对关注页面做快照并在复查时报告变化。add 登记关注、check 复查变化、list 看清单、remove 取消；适合盯价格/公告/版本发布页。",
+    "description": "网页变化监控：快照登记与复查报告。add 登记、check 复查、list 看清单、remove 取消；盯价格/公告/版本页用。一次性抓取别用本工具，用 argo_fetch。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -579,7 +579,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_cite": {
-    "description": "DOI → 引用条目：GB/T 7714 / 顺序编码 / APA / BibTeX 四格式，Crossref+OpenAlex 免 key。论文引用、参考文献列表生成时用。",
+    "description": "DOI → 引用条目：GB/T 7714 / 顺序编码 / APA / BibTeX 四格式，免 key。论文引用与参考文献生成时用；没有 DOI 别用本工具，先用 argo_search 找。",
     "parameters": {
       "type": "object",
       "properties": {
@@ -612,7 +612,7 @@ export const NATIVE_TOOLS = {
     ]
   },
   "argo_code": {
-    "description": "代码搜索门面：qa 查报错排障（GitHub Issues/Stack Overflow），doc 查官方文档与 README，snippet 查真实源码；支持 repo/lang/path/library/regex 过滤，full=true 时二跳读取全文。",
+    "description": "代码搜索：qa 查报错排障、doc 查官方文档、snippet 查真实源码；支持 repo/lang/path 过滤，full=true 二跳全文。一般网页问题别用本工具，用 argo_search。",
     "parameters": {
       "type": "object",
       "properties": {

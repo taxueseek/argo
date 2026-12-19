@@ -5,7 +5,9 @@
 
 ## MCP 工具清单（CORE 4 个默认注入，全量 15 个）
 
-`tools/list` 默认只注入 CORE 4 个正交集（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`，约 5KB/轮）。全量 15 个设 `ARGO_MCP_TOOLS=all`（或逗号名单）。`execute_tool` / `--call` 不受此限。URL 在 `results[].url`，默认不生成 `sources`。
+`tools/list` 默认只注入 CORE 4 个正交集（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`，约 5KB/轮，含标注与严格 Schema 后约 6KB）。全量 15 个设 `ARGO_MCP_TOOLS=all`（或逗号名单）。`execute_tool` / `--call` 不受此限。URL 在 `results[].url`，默认不生成 `sources`。
+
+工具面自明契约（2026-12-19 收口，见 `scripts/mcp_audit.py` 与 `tests/test_mcp_audit_gate.py`）：每个工具声明 `annotations`（`readOnlyHint` 必填，只有 `argo_watch` 带 `destructiveHint=true`）；根 `inputSchema` 无 `anyOf/oneOf` 且 `additionalProperties=false`；描述不超过 250 字符并写「不用时机」分句；未知参数在触达后端前以 `-32602` 拒绝（历史兼容键 `timeout`、`pretty`、`num`、`skip_cache` 与 CORE 隐藏字段仍放行）。改工具面后先跑 `python3 scripts/mcp_audit.py --all`，有问题退出码非零。原生工具面经 `scripts/gen_native_tools.py` 从同一真源派生，描述变更须重新生成。
 
 下表为全量 15 个（含默认注入的 4 个与按需开启的 11 个）。
 

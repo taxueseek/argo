@@ -25,7 +25,47 @@ def sanitize_schema(schema: dict[str, Any]) -> dict[str, Any]:
     if out.get("type") == "object":
         if "properties" not in out: out["properties"] = {}
         if "required" not in out: out["required"] = []
+        # 严格模式（原帖第 4 项）：根只许声明字段，未知键在 schema 面即拒绝；
+        # 历史兼容键（timeout/pretty 等）不在此面声明，靠执行层白名单放行。
+        out["additionalProperties"] = False
     return out
+# 工具标注（原帖第 3 项）：客户端据此区分只读/破坏性，决定能否自动放行。
+# 判据：纯读（含联网搜索/抓取/截图落盘）readOnlyHint=true；执行代码
+# (recompute) 与写状态 (watch add/remove) 为 false；destructiveHint 只给
+# argo_watch（remove 删除关注项、难撤销），其余一律 false 不得凑数。
+ANNOTATIONS: dict[str, dict[str, Any]] = {
+    "argo_search": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_local_search": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "argo_local_read": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "argo_recompute": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    "argo_research": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_evidence": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_clarify": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "argo_crawl": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_fetch": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_screenshot": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_preflight": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_answer": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_watch": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
+    "argo_cite": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+    "argo_code": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+}
+# 执行层参数白名单 = schema 字段 ∪ 历史兼容键 ∪ CORE 隐藏字段（全量视图已含）。
+# 未知键在触达后端前拒绝（-32602）；兼容键清单见 mcp_handlers._EXTRA_ACCEPTED。
+def accepted_params(name: str) -> frozenset[str]:
+    """该工具执行层接受的参数全集（schema ∪ CORE 隐藏 ∪ 历史兼容键）。"""
+    base: set[str] = set()
+    for tool in TOOLS:
+        if tool.get("name") == name:
+            base |= set(((tool.get("inputSchema") or {}).get("properties") or {}).keys())
+            break
+    base |= set(CORE_HIDDEN_PARAMS.get(name, frozenset()))
+    try:
+        from mcp_handlers import _EXTRA_ACCEPTED
+        base |= set(_EXTRA_ACCEPTED.get(name, _EXTRA_ACCEPTED.get("*", frozenset())))
+    except Exception:
+        base |= {"timeout", "num", "pretty", "skip_cache"}
+    return frozenset(base)
 # 常驻参数分级（2026-12-18，方案 A）：CORE 默认面只展开高频参数，低频参数
 # 不进 tools/list 但 handler 仍认全量旧调用（传了就生效，向后兼容）。
 # 取舍标准：每轮都变的、决定「这轮做什么」的参数留下；一次性旋钮与
@@ -59,15 +99,19 @@ def _core_view(tool: dict[str, Any]) -> dict[str, Any]:
         desc = (desc.rstrip() + f" 低频参数（不进默认 schema、传了仍生效，完整表 ARGO_MCP_TOOLS=all）：{per_tool}。")
     return {**tool, "description": desc, "inputSchema": {**schema, "properties": slim}}
 def sanitize_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    """单个工具的净化出口：只动 inputSchema，其余键原样。"""
+    """单个工具的净化出口：只动 inputSchema，其余键原样；缺失 annotations 按名称补齐。"""
     if not isinstance(tool, dict): return tool
     schema = tool.get("inputSchema")
     if not isinstance(schema, dict): return tool
-    return {**tool, "inputSchema": sanitize_schema(schema)}
+    out = {**tool, "inputSchema": sanitize_schema(schema)}
+    if not out.get("annotations"):
+        ann = ANNOTATIONS.get(str(tool.get("name") or ""))
+        if ann: out["annotations"] = dict(ann)
+    return out
 TOOLS = [
     {
-        "name": "argo_search",
-        "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合，支持时间与域名过滤。默认网络；按 domain 切换社交、招聘或本机文件。查资料、找答案、找帖的首选工具。",
+        "name": "argo_search", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+        "description": "统一搜索（网络/社交/招聘/本地）：多引擎融合，支持时间与域名过滤。默认网络；按 domain 切换社交、招聘或本机文件。查资料、找答案、找帖的首选；已有 URL 要正文别用本工具，用 argo_fetch。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -92,16 +136,16 @@ TOOLS = [
             "required": ["query"],
         },
     },
-    {"name": "argo_local_search", "description": "本机文件/笔记/代码搜索（非联网）：返回文件路径与行号。搜本地资料时用，与网络搜索互补。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词（中文自动扩展召回）"}, "path": {"type": "string", "description": "搜索目录；缩小范围更快更准（默认 \"~\"）"}, "max_results": {"type": "integer", "description": "返回结果条数（1-20，默认 5）"}, "exact": {"type": "boolean", "description": "精确匹配，关闭中文扩展（默认关）"}}, "required": ["query"]}},
-    {"name": "argo_local_read", "description": "读取白名单内的本地文本文件（预览，非全文）：用于分析本地数据/笔记/研究成果。白名单目录由 ARGO_LOCAL_READ_DIRS 配置（逗号分隔），未配置或路径越权时拒绝（默认拒绝）。", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "文件路径（必须位于白名单目录内）"}, "max_chars": {"type": "integer", "description": "预览字符数上限（200-20000，默认 4000）"}, "line_start": {"type": "integer", "description": "起始行号（1 基，可选）"}, "line_end": {"type": "integer", "description": "结束行号（可选）"}}, "required": ["path"]}},
+    {"name": "argo_local_search", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}, "description": "本机文件/笔记/代码搜索（非联网）：返回文件路径与行号。搜本地资料时用；要联网结果别用本工具，用 argo_search(domain=web)。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词（中文自动扩展召回）"}, "path": {"type": "string", "description": "搜索目录；缩小范围更快更准（默认 \"~\"）"}, "max_results": {"type": "integer", "description": "返回结果条数（1-20，默认 5）"}, "exact": {"type": "boolean", "description": "精确匹配，关闭中文扩展（默认关）"}}, "required": ["query"]}},
+    {"name": "argo_local_read", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}, "description": "读取白名单内的本地文本文件（预览，非全文）：分析本地数据/笔记时用，目录由 ARGO_LOCAL_READ_DIRS 配置，未配或越权即拒绝；远程 URL 别用本工具，用 argo_fetch。", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "文件路径（必须位于白名单目录内）"}, "max_chars": {"type": "integer", "description": "预览字符数上限（200-20000，默认 4000）"}, "line_start": {"type": "integer", "description": "起始行号（1 基，可选）"}, "line_end": {"type": "integer", "description": "结束行号（可选）"}}, "required": ["path"]}},
     {
-        "name": "argo_recompute",
-        "description": "可复算执行器（默认拒绝）：在受限子进程中运行计算脚本（只读白名单输入、断网、超时硬杀、内存软限），验证本地数据重算出的数值。用于结论承重要重算数字时；默认拒绝，需显式授权。",
+        "name": "argo_recompute", "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+        "description": "可复算执行器（默认拒绝）：受限子进程中运行计算脚本（只读白名单输入、断网、超时硬杀），结论承重要重算数字时用，需显式授权；一次性心算别用本工具。",
         "inputSchema": {"type": "object", "properties": {"script": {"type": "string", "description": "要运行的计算代码（Python）"}, "file_inputs": {"type": "string", "description": "白名单输入文件 JSON 数组：[{\"path\":\"...\",\"role\":\"原始数据\"}]"}, "timeout_s": {"type": "integer", "description": "超时秒数（1-120，默认 30）"}, "max_mem_mb": {"type": "integer", "description": "内存上限 MB（尽力而为，默认 512）"}, "allow_exec": {"type": "boolean", "description": "是否授权运行（不授权就不执行；未授权时返回 skipped_reason，默认关）"}}, "required": ["script"]},
     },
     {
-        "name": "argo_research",
-        "description": "深度/广泛研究：默认多子查询并行取证返 dossier；mode=wide 启动多轨并行广泛研究（MECE 预设/补漏/HTML）。快问用 argo_search。",
+        "name": "argo_research", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+        "description": "深度/广泛研究：默认多子查询并行取证返 dossier；mode=wide 启动多轨并行广泛研究（MECE 预设/补漏/HTML）。快问别用本工具，用 argo_search。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -123,11 +167,11 @@ TOOLS = [
             "required": ["query"],
         },
     },
-    {"name": "argo_evidence", "description": "来源可信度评估：对搜索结果做权威性+时效性+交叉验证评分，输出逐条可信度分解。用于事实核查、高后果决策、学术引用。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词（用于交叉验证）"}, "results_json": {"type": "string", "description": "待评估的搜索结果 JSON（为空时自动搜索）。格式：{\"results\": [{\"title\":\"...\",\"url\":\"...\",\"snippet\":\"...\",\"source\":\"...\",\"score\":0.8}]}"}, "max_results": {"type": "integer", "description": "自动搜索时的结果条数（默认 10）"}}, "required": ["query"]}},
-    {"name": "argo_clarify", "description": "意图消歧：识别查询中的歧义词与多义实体，给出意图分类与推荐搜索策略。查询含歧义词（苹果=公司/水果）或意图不明时用。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "需要消歧的查询"}}, "required": ["query"]}},
+    {"name": "argo_evidence", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True}, "description": "来源可信度评估：对搜索结果做权威性+时效性+交叉验证评分。事实核查与高后果决策用；只要链接列表别用本工具，用 argo_search。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "搜索查询词（用于交叉验证）"}, "results_json": {"type": "string", "description": "待评估的搜索结果 JSON（为空时自动搜索）。格式：{\"results\": [{\"title\":\"...\",\"url\":\"...\",\"snippet\":\"...\",\"source\":\"...\",\"score\":0.8}]}"}, "max_results": {"type": "integer", "description": "自动搜索时的结果条数（默认 10）"}}, "required": ["query"]}},
+    {"name": "argo_clarify", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}, "description": "意图消歧：识别歧义词与多义实体，给出意图分类与推荐策略。查询含歧义词（苹果=公司/水果）或意图不明时用；意图明确别用本工具，直接搜索。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "需要消歧的查询"}}, "required": ["query"]}},
     {
-        "name": "argo_crawl",
-        "description": "站点级爬取与 URL 地图：按 BFS、sitemap 或 Context.dev 云端抓取整站页面（Markdown），或仅列出站点 URL。auto 有 Key 优先云端并透明回退本地 BFS。适合整站内容审计、站内多页对比、批量阅读。",
+        "name": "argo_crawl", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+        "description": "站点级爬取与 URL 地图：BFS、sitemap 或 Context.dev 云端整站抓取，或仅列站点 URL；整站审计与多页对比用。单页正文别用本工具，用 argo_fetch。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -148,8 +192,8 @@ TOOLS = [
         },
     },
     {
-        "name": "argo_fetch",
-        "description": "智能页面/长文/PDF抓取：HTTP 优先，遇反爬自动升级反检测浏览器；微信公众号文章与 PDF 自动适配；focus 做 BM25 聚焦提取（省 80%+ token），mode=extract 抽表格/元数据/JSON-LD。通读正文与取文档首选。",
+        "name": "argo_fetch", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
+        "description": "页面/长文/PDF 抓取：HTTP 优先、反爬自动升级浏览器；公众号与 PDF 自动适配，focus 聚焦提取省 token，mode=extract 抽表格/元数据。未知 URL 先搜索，别用本工具猜链接。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -167,12 +211,12 @@ TOOLS = [
             "required": ["url"],
         },
     },
-    {"name": "argo_screenshot", "description": "网页截图（PNG）：看布局、验证渲染、存档；支持全页与视口。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "目标 URL"}, "full_page": {"type": "boolean", "description": "全页截图（默认仅当前视口，默认关）"}, "output_path": {"type": "string", "description": "输出路径（默认写入系统临时目录：<temp>/argo_screenshot_<timestamp>.png）"}}, "required": ["url"]}},
-    {"name": "argo_preflight", "description": "批量 URL 预检：把候选链接分类为可用/登录墙/已失效/需联网确认，probe 开启时实测存活。引用或抓取一批来源前先过一遍，避免把死链和登录墙当信源。", "inputSchema": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}, "description": "待预检的 URL 列表"}, "probe": {"type": "boolean", "description": "联网探测存活（404/410 判死；默认纯本地规则，默认关）"}}, "required": ["urls"]}},
-    {"name": "argo_answer", "description": "直答：对事实型问题返回带引用的合成答案与置信口径。要一句话答案而非链接列表时用；开放式调研走 argo_research。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "要回答的问题"}, "scope": {"type": "string", "description": "答案域（如 news）；空=默认"}, "model": {"type": "string", "description": "答案模型；空=默认"}}, "required": ["query"]}},
-    {"name": "argo_watch", "description": "网页变化监控：对关注页面做快照并在复查时报告变化。add 登记关注、check 复查变化、list 看清单、remove 取消；适合盯价格/公告/版本发布页。", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["add", "check", "list", "remove"], "description": "add=登记快照, check=复查变化（可指定单个 url）, list=看清单, remove=取消关注"}, "url": {"type": "string", "description": "目标页面（add/remove 必填；check 可选=只查这一条）"}, "note": {"type": "string", "description": "备注（add 可选，默认空）"}}, "required": ["action"]}},
-    {"name": "argo_cite", "description": "DOI → 引用条目：GB/T 7714 / 顺序编码 / APA / BibTeX 四格式，Crossref+OpenAlex 免 key。论文引用、参考文献列表生成时用。", "inputSchema": {"type": "object", "properties": {"dois": {"type": "array", "items": {"type": "string"}, "description": "DOI 列表，如 [\"10.1038/s41586-024-0001-x\"]"}, "style": {"type": "string", "enum": ["gbt7714", "numeric", "apa", "bibtex"], "description": "引用格式，默认 gbt7714"}}, "required": ["dois"]}},
-    {"name": "argo_code", "description": "代码搜索门面：qa 查报错排障（GitHub Issues/Stack Overflow），doc 查官方文档与 README，snippet 查真实源码；支持 repo/lang/path/library/regex 过滤，full=true 时二跳读取全文。", "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["qa", "doc", "snippet"], "description": "qa=问题排障, doc=文档说明, snippet=真实源码"}, "query": {"type": "string", "description": "搜索词；snippet 模式建议传代码片段、符号或正则"}, "repo": {"type": "string", "description": "限定仓库（owner/repo），如 pallets/flask"}, "lang": {"type": "string", "description": "限定编程语言（仅 snippet），如 Python"}, "path": {"type": "string", "description": "限定文件或目录路径（仅 snippet），如 src/components/"}, "library": {"type": "string", "description": "限定库名或 owner/repo（仅 qa/doc；与 repo 二选一）"}, "regex": {"type": "boolean", "description": "snippet 模式按正则匹配（默认字面或自动识别）"}, "full": {"type": "boolean", "description": "二跳读取全文（AnySearch read_id 或 GitHub raw）"}, "max_results": {"type": "integer", "description": "返回条数（1-10，默认 5）"}}, "required": ["mode", "query"]}},
+    {"name": "argo_screenshot", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True}, "description": "网页截图（PNG）：看布局、验证渲染、存档；支持全页与视口。要正文别用本工具，用 argo_fetch。", "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "目标 URL"}, "full_page": {"type": "boolean", "description": "全页截图（默认仅当前视口，默认关）"}, "output_path": {"type": "string", "description": "输出路径（默认写入系统临时目录：<temp>/argo_screenshot_<timestamp>.png）"}}, "required": ["url"]}},
+    {"name": "argo_preflight", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True}, "description": "批量 URL 预检：候选链接分可用/登录墙/已失效，probe 开启实测存活。引用一批来源前先过；单条 URL 通读别用本工具，用 argo_fetch。", "inputSchema": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}, "description": "待预检的 URL 列表"}, "probe": {"type": "boolean", "description": "联网探测存活（404/410 判死；默认纯本地规则，默认关）"}}, "required": ["urls"]}},
+    {"name": "argo_answer", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True}, "description": "直答：对事实型问题返回带引用的合成答案与置信口径。要一句话答案时用；要链接列表或开放调研别用本工具，用 argo_search 或 argo_research。", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "要回答的问题"}, "scope": {"type": "string", "description": "答案域（如 news）；空=默认"}, "model": {"type": "string", "description": "答案模型；空=默认"}}, "required": ["query"]}},
+    {"name": "argo_watch", "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}, "description": "网页变化监控：快照登记与复查报告。add 登记、check 复查、list 看清单、remove 取消；盯价格/公告/版本页用。一次性抓取别用本工具，用 argo_fetch。", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["add", "check", "list", "remove"], "description": "add=登记快照, check=复查变化（可指定单个 url）, list=看清单, remove=取消关注"}, "url": {"type": "string", "description": "目标页面（add/remove 必填；check 可选=只查这一条）"}, "note": {"type": "string", "description": "备注（add 可选，默认空）"}}, "required": ["action"]}},
+    {"name": "argo_cite", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True}, "description": "DOI → 引用条目：GB/T 7714 / 顺序编码 / APA / BibTeX 四格式，免 key。论文引用与参考文献生成时用；没有 DOI 别用本工具，先用 argo_search 找。", "inputSchema": {"type": "object", "properties": {"dois": {"type": "array", "items": {"type": "string"}, "description": "DOI 列表，如 [\"10.1038/s41586-024-0001-x\"]"}, "style": {"type": "string", "enum": ["gbt7714", "numeric", "apa", "bibtex"], "description": "引用格式，默认 gbt7714"}}, "required": ["dois"]}},
+    {"name": "argo_code", "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True}, "description": "代码搜索：qa 查报错排障、doc 查官方文档、snippet 查真实源码；支持 repo/lang/path 过滤，full=true 二跳全文。一般网页问题别用本工具，用 argo_search。", "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["qa", "doc", "snippet"], "description": "qa=问题排障, doc=文档说明, snippet=真实源码"}, "query": {"type": "string", "description": "搜索词；snippet 模式建议传代码片段、符号或正则"}, "repo": {"type": "string", "description": "限定仓库（owner/repo），如 pallets/flask"}, "lang": {"type": "string", "description": "限定编程语言（仅 snippet），如 Python"}, "path": {"type": "string", "description": "限定文件或目录路径（仅 snippet），如 src/components/"}, "library": {"type": "string", "description": "限定库名或 owner/repo（仅 qa/doc；与 repo 二选一）"}, "regex": {"type": "boolean", "description": "snippet 模式按正则匹配（默认字面或自动识别）"}, "full": {"type": "boolean", "description": "二跳读取全文（AnySearch read_id 或 GitHub raw）"}, "max_results": {"type": "integer", "description": "返回条数（1-10，默认 5）"}}, "required": ["mode", "query"]}},
 ]
 def listed_tools(spec: str | None = None) -> list[dict]:
     """tools/list 返回集。默认 CORE 4 个正交集（低频参数隐藏视图）；all 全量；逗号名单按名取。"""
