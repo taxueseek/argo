@@ -26,7 +26,7 @@ def _code_fingerprint(force: bool = False) -> str:
     h = hashlib.sha1()
     targets: list[str] = sorted(glob.glob(os.path.join(SCRIPTS_DIR, "*.py")))
     base = os.path.dirname(SCRIPTS_DIR)
-    for rel in ("sub-skills/local-search", "sub-skills/local-seek", "sub-skills/ego-search"): targets.extend(sorted(glob.glob(os.path.join(base, rel, "**", "*.py"), recursive=True)))
+    for rel in ("sub-skills/local-search", "sub-skills/local-seek", "sub-skills/argo-search"): targets.extend(sorted(glob.glob(os.path.join(base, rel, "**", "*.py"), recursive=True)))
     for p in targets:
         try:
             st = os.stat(p)

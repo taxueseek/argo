@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "ego-search" / "scripts"
+SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "argo-search" / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import merge as merge_mod  # noqa: E402
@@ -35,7 +35,7 @@ def test_merge_dual_sourced():
         ],
     }
     out = merge_mod.merge_payloads(public, login, query="q")
-    assert out["schema"] == "ego_search_merge_v1"
+    assert out["schema"] == "argo_search_merge_v1"
     assert out["public_count"] == 1
     assert out["login_count"] == 1
     assert out["dual_sourced_count"] >= 1

@@ -7,10 +7,22 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "ego-search" / "scripts"
+SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "argo-search" / "scripts"
+
+import importlib.util as _ilu  # noqa: E402
+
+
+def _load_search_module():
+    """以唯一模块名加载子技能主脚本，避免与主仓 scripts/search.py 同名冲突（2026-12-19 改名 search.py 后必须）。"""
+    _spec = _ilu.spec_from_file_location(
+        "argo_search_subskill_main", SCRIPT_DIR / "search.py",
+        submodule_search_locations=None)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod
 sys.path.insert(0, str(SCRIPT_DIR))
 
-import ego_search  # noqa: E402
+ego_search = _load_search_module()  # noqa: E402
 import safety  # noqa: E402
 
 

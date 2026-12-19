@@ -161,7 +161,7 @@ Web retrieval touches untrusted pages and third-party endpoints. Argo enables fi
 - **No plaintext secrets or PII leaks**: API keys live in `~/.config/argo/env` (`0600`), logs and errors automatically scrub secrets and PII, and `--from-curl` / custom HTTP probes convert auth headers into `{ARGO_*_API_KEY}` placeholders instead of storing raw tokens.
 - **SSRF protection**: All HTTP search, fetch, and Streamable HTTP MCP calls block `localhost`, private networks, and cloud metadata endpoints by default.
 - **Prompt-injection isolation**: Search snippets and fetched pages run through fail-closed content-security checks; text outside the delivery window is never archived or exposed to offset reads.
-- **Safe defaults for high-privilege &amp; custom extensions**: Private URL access, recompute execution, and login-session `ego-search` are off by default; custom API/MCP specs live outside the repo in `~/.config/argo/engines/` (`0600`, `explicit_only: true`) so upgrades stay clean and unverified sources never enter automatic routing.
+- **Safe defaults for high-privilege &amp; custom extensions**: Private URL access, recompute execution, and login-session `argo-search` are off by default; custom API/MCP specs live outside the repo in `~/.config/argo/engines/` (`0600`, `explicit_only: true`) so upgrades stay clean and unverified sources never enter automatic routing.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the full security model, controls, and history.
 
@@ -178,7 +178,7 @@ Argo exposes **3 orthogonal Skills** (`argo`, `argo-wide-research`, `local-seek`
 | **argo-wide-research** | Standalone Skill | Multi-track parallel deep research &amp; forensics orchestration with citation ledger and quality gates |
 | **local-seek** | Standalone Skill | Hybrid BM25F rerank + FTS5 + fzf search for local notes, markdown, and code (`argo seek`) |
 | **local-search** | Internal Pipeline | 30 zero-cost local aggregation engines (`--local-first`) |
-| **ego-search** | Subcommand (`argo ego-search`) | Real-browser logged-in search for Zhihu, Xiaohongshu, WeChat Official Accounts (off by default) |
+| **argo-search** | Subcommand (`argo argo-search`; legacy alias `argo ego-search`) | Real-browser logged-in search for Zhihu, Xiaohongshu, WeChat Official Accounts (off by default) |
 | **js-run** | Internal Pipeline | Sub-millisecond headless JS execution for environment probes and pure-compute pages |
 
 ### MCP Tools

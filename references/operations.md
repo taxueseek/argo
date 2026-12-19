@@ -118,7 +118,7 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 | local-seek（本机文件搜索） | 独立 Skill | `sub-skills/local-seek/` | `argo seek "查询" --path ~/notes --count`（MCP: `argo_local_search`） |
 | argo-wide-research（多轨并行编排） | 独立 Skill | `sub-skills/argo-wide-research/` | 多视角并行取证编排（含来源账本与质量门） |
 | local-search（本地零成本聚合） | 内部模块 | `sub-skills/local-search/` | `argo search "查询" --local-first` |
-| argo-search（登录态专业搜索） | 主 Skill 子通道 | `sub-skills/ego-search/` | `argo argo-search search "AI 搜索" --runtime auto` |
+| argo-search（登录态专业搜索） | 主 Skill 子通道 | `sub-skills/argo-search/` | `argo argo-search search "AI 搜索" --runtime auto` |
 | js-run（V8 算车道） | 内部模块 | `sub-skills/js-run/` | 无独立入口：fetch 降级链第一级 E 自动触发（`fetch_jsrun.py`），开关 `ARGO_FETCH_JSRUN`（默认开，=0 关闭） |
 | local-image（本机图片多模态） | CLI 子命令 | `scripts/local_image.py` | `argo local-image search "查询"`（需 `ARGO_LOCAL_IMAGE=1`） |
 

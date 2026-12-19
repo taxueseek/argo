@@ -4,8 +4,20 @@ from __future__ import annotations
 import sys, unittest
 from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+
+import importlib.util as _ilu  # noqa: E402
+
+
+def _load_search_module():
+    """以唯一模块名加载子技能主脚本，避免与主仓 scripts/search.py 同名冲突（2026-12-19 改名 search.py 后必须）。"""
+    _spec = _ilu.spec_from_file_location(
+        "argo_search_subskill_main", SCRIPTS / "search.py",
+        submodule_search_locations=None)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod
 sys.path.insert(0, str(SCRIPTS))
-import ego_search as es  # noqa: E402
+es = _load_search_module()
 class TestQueryNormalize(unittest.TestCase):
     def test_full_width_to_half(self): self.assertEqual(es._normalized_query("“GPT-5”，价格"), '"GPT-5",价格')
     def test_slash_split(self): self.assertEqual(es._normalized_query("LongCat-2.0/1.6 万亿"), "LongCat-2.0 1.6 万亿")

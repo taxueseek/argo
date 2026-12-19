@@ -937,8 +937,8 @@ Usage:
   argo code        {{qa|doc|snippet}} "查询词"  代码搜索（--repo/--lang/--path/--library/--regex/--full 二跳）
   argo seek        "查询词" [选项]  本机文件与代码三层检索（--path/--count/--outline/--lines）
   argo table       {{profile|query}} 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB）
-  argo argo-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索（默认关，需先 enable）
-  argo ego-search {{status|enable|disable|search|fetch|merge}}  Argo Search 兼容别名（阶段三删除）
+  argo argo-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索 argo-search（默认关，需先 enable；今日浏览器通道，未来可接 APP 等）
+  argo ego-search {{status|enable|disable|search|fetch|merge}}  兼容别名（阶段三删除）
   argo mcp       {{status|inject|undo}}   多客户端 MCP 一键注入/诊断/还原
   argo paths [--check] [--migrate]     路径自省 / 本机自检 / 搬历史状态到惯例目录
   argo runtime [--json]                运行时自省（选中的解释器 / 加速包 / 评分 / 缓存是否仍最优）
@@ -1117,10 +1117,10 @@ def main():
         "seek":      ("../sub-skills/local-seek/scripts/seek.py", []),
         # table：本地结构化报表、日志与 SQLite 只读分析（可选 DuckDB 惰性导入）
         "table":     ("table_query.py", []),
-        # argo-search：登录态专业搜索子技能（默认关，需显式 enable 后使用）。正式名 Argo Search。
-        "argo-search": ("../sub-skills/ego-search/scripts/ego_search.py", []),
-        # 兼容别名（阶段一保留，阶段三删除）：与 argo-search 同脚本
-        "ego-search": ("../sub-skills/ego-search/scripts/ego_search.py", []),
+        # argo-search：登录态专业搜索子技能（默认关，需显式 enable 后使用）。名称与包名 argo-search 统一，不绑浏览器一种环境。
+        "argo-search": ("../sub-skills/argo-search/scripts/search.py", []),
+        # 兼容别名（保留一个大版本，阶段三删除）：与 argo-search 同脚本
+        "ego-search": ("../sub-skills/argo-search/scripts/search.py", []),
     }
 
     if sub not in scripts:
@@ -1217,6 +1217,10 @@ def main():
             sys.path.insert(0, script_dir)
         sys.path.insert(0, SCRIPTS)
         import runpy
+        # 子技能脚本与主仓 scripts/search.py 同名时，run_module("search") 会误中主仓模块。
+        # 此时按绝对路径执行，子技能脚本再以包内相对导入拉其余模块。
+        if script_dir != SCRIPTS and os.path.basename(path)[:-3] == "search":
+            runpy.run_path(path, run_name="__main__"); return
         mod_name = os.path.basename(path)[:-3] if script_dir != SCRIPTS else script[:-3]
         runpy.run_module(mod_name, run_name="__main__"); return
     os.execv(py, [py, path] + args)

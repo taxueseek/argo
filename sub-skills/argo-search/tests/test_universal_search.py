@@ -6,9 +6,22 @@ from pathlib import Path
 from types import SimpleNamespace
 
 SCRIPT_DIR = Path(__file__).resolve().parent.parent / "scripts"
+
+import importlib.util as _ilu  # noqa: E402
+
+
+def _load_search_module():
+    """以唯一模块名加载子技能主脚本，避免与主仓 scripts/search.py 同名冲突（2026-12-19 改名 search.py 后必须）。"""
+    _spec = _ilu.spec_from_file_location(
+        "argo_search_subskill_main", SCRIPT_DIR / "search.py",
+        submodule_search_locations=None)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod
 sys.path.insert(0, str(SCRIPT_DIR))
 
-import ego_search, serp_spec  # noqa: E402
+search = _load_search_module()
+import serp_spec  # noqa: E402
 
 
 def test_resolve_target_mece_modes():
@@ -59,10 +72,10 @@ def test_multi_platform_parallel_search_merges_and_dedups(monkeypatch, capsys):
             },
         }
 
-    monkeypatch.setattr(ego_search, "run_ego", fake_run_ego)
-    monkeypatch.setattr(ego_search, "_pick_runtime", lambda args: "ego")
+    monkeypatch.setattr(search, "run_ego", fake_run_ego)
+    monkeypatch.setattr(search, "_pick_runtime", lambda args: "ego")
     args = SimpleNamespace(query="mcp", engine="bing,github,perplexity", n=5, read=0, ai_wait=15, task_space="t", timeout=30, runtime="ego", keep_space=False)
-    ego_search.cmd_search(args)
+    search.cmd_search(args)
     out = json.loads(capsys.readouterr().out)
     assert out["engine"] == "ego_browser_multi"
     assert out["mode"] == "multi"
@@ -74,7 +87,7 @@ def test_multi_platform_parallel_search_merges_and_dedups(monkeypatch, capsys):
 
 
 def test_platforms_command_lists_ai_and_search(capsys):
-    ego_search.cmd_platforms(SimpleNamespace())
+    search.cmd_platforms(SimpleNamespace())
     out = json.loads(capsys.readouterr().out)
     assert "perplexity" in out["ai"] and "deepseek" in out["ai"] and "kimi" in out["ai"]
     assert "bing" in out["search"] and "github" in out["search"] and "arxiv" in out["search"]
@@ -85,14 +98,14 @@ def test_rrf_consensus_boosts_corroborated_url():
         {"name": "bing", "results": [{"title": "OnlyBing", "url": "https://a.example"}, {"title": "Shared", "url": "https://shared.example"}]},
         {"name": "github", "results": [{"title": "OnlyGH", "url": "https://b.example"}, {"title": "Shared", "url": "https://shared.example"}]},
     ]
-    merged = ego_search._rrf_merge(runs, None, None)
+    merged = search._rrf_merge(runs, None, None)
     assert merged[0]["url"] == "https://shared.example"
     assert merged[0]["consensus_count"] == 2
     assert set(merged[0]["platforms"]) == {"bing", "github"}
 
 
 def test_compact_output_is_single_line_and_strips_empty(capsys):
-    ego_search.emit_json({"query": "q", "results": [{"title": "A", "url": "https://a.example"}], "empty_list": [], "none_val": None}, runtime="ego", compact=True)
+    search.emit_json({"query": "q", "results": [{"title": "A", "url": "https://a.example"}], "empty_list": [], "none_val": None}, runtime="ego", compact=True)
     raw = capsys.readouterr().out.strip()
     assert "\n" not in raw
     parsed = json.loads(raw)

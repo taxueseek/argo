@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""ego-search — argo 通用浏览器搜索与 AI 平台检索（双运行时 + 并发多端 + 任意网站）。"""
+"""argo-search — argo 登录态专业搜索与 AI 平台检索（四运行时 browser/kaze/ego/webbridge + 并发多端；统一名 argo-search，不绑浏览器一种环境）。"""
 from __future__ import annotations
 import argparse, concurrent.futures, json, os, subprocess, sys, time, urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 _SCRIPT_DIR, _CORE_SCRIPTS = Path(__file__).resolve().parent, Path(__file__).resolve().parents[3] / "scripts"
+# 本地模块在前、主仓模块在后：本文件与 scripts/search.py 同名，顺序不可颠倒。
+# 独立进程运行时无污染；同进程测试靠唯一模块名加载（见 tests 的 _load_search_module）。
 for _p in (_SCRIPT_DIR, _CORE_SCRIPTS):
     if _p.exists() and str(_p) not in sys.path: sys.path.insert(0, str(_p))
 import browse_adapter as ba, kaze_adapter as ka, merge as merge_mod, pacing, quality, runtime as rt, safety, site_profiles, webbridge_adapter as wb  # noqa: E402
@@ -16,10 +18,10 @@ except Exception:
     normalize_query = None
 EGO_BIN, RESULT_MARKER, SOURCE, DEFAULT_TIMEOUT, API_DATA_LIMIT = rt.EGO_BIN, "EGO_RESULT|", "ego-browser", 120, 100_000
 _STATE_HOME = os.environ.get("XDG_STATE_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".local", "state")
-# 状态路径双读（阶段一更名）：ARGO_SEARCH_STATE（新）> EGO_SEARCH_STATE（旧回退）>
-# ARGO_SEARCH_STATE_DIR/pro-mode.json > pacing.state_root()/pro-mode.json（目录新旧跟随，见 pacing）。
+# 状态路径双读（2026-12-19 更名统一 argo-search）：ARGO_SEARCH_STATE（主名）> EGO_SEARCH_STATE（旧回退，保留一个大版本）>
+# 任一 *_STATE_DIR/pro-mode.json > pacing.state_root()/pro-mode.json（目录双跟随，见 pacing）。
 STATE_PATH = (os.environ.get("ARGO_SEARCH_STATE") or os.environ.get("EGO_SEARCH_STATE")
-              or (os.path.join(os.environ["ARGO_SEARCH_STATE_DIR"], "pro-mode.json") if os.environ.get("ARGO_SEARCH_STATE_DIR") else "")
+              or next((os.path.join(os.environ[e], "pro-mode.json") for e in ("ARGO_SEARCH_STATE_DIR", "EGO_SEARCH_STATE_DIR") if os.environ.get(e)), "")
               or str(pacing.state_root() / "pro-mode.json"))
 LOGIN_PROVENANCE = {"login_state_used": True, "auth_partition": "login", "cache_eligible": False}
 def _normalized_query(q: str) -> str:
@@ -45,7 +47,7 @@ def emit_json(payload: dict[str, Any], *, runtime: str | None = None, compact: b
     print(json.dumps(p, ensure_ascii=False, separators=(",", ":") if compact else None, indent=None if compact else 2))
 def apply_site_space(args: argparse.Namespace) -> None:
     if (site := getattr(args, "site", None)) and (host := site.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]):
-        if getattr(args, "task_space", None) in (None, "ego-search"): args.task_space = f"site:{host}"
+        if getattr(args, "task_space", None) in (None, "argo-search", "ego-search"): args.task_space = f"site:{host}"
         args.keep_space = True
 def _pick_runtime(args: argparse.Namespace) -> str:
     if (name := rt.resolve_runtime(getattr(args, "runtime", None) or "auto")) == "none":
@@ -440,7 +442,7 @@ def _load_state() -> dict[str, Any]:
     except (OSError, json.JSONDecodeError): return {}
 def _save_state(enabled: bool) -> None: pacing._atomic_write_json(Path(STATE_PATH), {"enabled": enabled, **({"enabled_at": datetime.now().isoformat(timespec="seconds")} if enabled else {})})
 def mode_enabled() -> bool: return bool(_load_state().get("enabled", False))
-def mode_gate_blocked(mode: str) -> str | None: return "专业搜索模式未开启（默认关闭，保障登录态安全）。请先运行: python3 sub-skills/ego-search/scripts/ego_search.py enable" if mode in ("search", "fetch", "act", "api") and not mode_enabled() else None
+def mode_gate_blocked(mode: str) -> str | None: return "专业搜索模式未开启（默认关闭，保障登录态安全）。请先运行: argo argo-search enable" if mode in ("search", "fetch", "act", "api") and not mode_enabled() else None
 def cmd_enable(_: argparse.Namespace) -> None:
     if mode_enabled(): print("专业搜索模式已开启。"); return
     _save_state(True); print("专业搜索模式已开启：登录态专业搜索可用（ego lite 与/或 WebBridge，auto 择优），状态已持久化。"); log("提示：仅用于用户已授权的查询目标；登录态结果不进公共缓存。")
@@ -451,7 +453,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     if check_site := getattr(args, "check_health", None):
         prof = site_profiles.get_profile(check_site) or site_profiles.match_site(check_site)
         if prof is None or not prof.health_probe_url: res = {"ok": False, "site": check_site, "error": "该站点暂未声明 health_probe_url"}
-        elif not mode_enabled(): res = {"ok": False, "site": prof.name, "error": "专业搜索模式未开启，请先运行 argo ego-search enable"}
+        elif not mode_enabled(): res = {"ok": False, "site": prof.name, "error": "专业搜索模式未开启，请先运行 argo argo-search enable"}
         else:
             r = _exec_ego({"op": "api", "task_space": f"site:{prof.domains[0]}", "origin": prof.api_origin or _origin_from_url(prof.health_probe_url), "api_url": prof.health_probe_url, "health_probe_url": "", "keep_space": True}, DEFAULT_TIMEOUT)
             res = {"ok": False, "site": prof.name, "error": r.get("error")} if not r.get("ok") else (lambda v: {"ok": v.get("auth_state") == "healthy", "site": prof.name, "probe_url": prof.health_probe_url, **v, **({"handoff": quality.build_handoff(v, url=prof.login_url)} if v.get("handoff_required") else {})})(quality.assess_health_probe(r["payload"].get("data"), site=prof.name))
@@ -460,14 +462,14 @@ def cmd_status(args: argparse.Namespace) -> None:
         return
     clear_target = getattr(args, "clear_cooldown", None)
     cleared = pacing.clear_cooldown(None if clear_target == "__ALL__" else clear_target) if clear_target is not None else []
-    print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "quad_runtime_complete", "version": "2.2.0", "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
+    print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "quad_runtime_complete", "version": "2.3.0", "name": "argo-search", "aliases": ["ego-search"], "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
 def cmd_merge(args: argparse.Namespace) -> None: print(json.dumps(merge_mod.merge_payloads(merge_mod.load_json_file(args.public), merge_mod.load_json_file(args.login), query=args.query), ensure_ascii=False, indent=2))
 def cmd_platforms(_: argparse.Namespace) -> None: print(json.dumps({**list_platforms(), "direct_api": sorted(DIRECT_API_SPECS), "arbitrary_url_template": "https://any-site.com/search?q={q}", "arbitrary_site_interactive": "docs.python.org / https://any-site.com", "multi_platform_parallel": "--engine bing,github,perplexity"}, ensure_ascii=False, indent=2))
 # ── 渠道面三件套（方案甲）：能力表 / 离线状态 / 在线实测；与 platforms/status 并存，互不替代 ──
 def cmd_channels(_: argparse.Namespace) -> None:
     import channels as ch_mod  # noqa: PLC0415
     print(json.dumps({"channels": ch_mod.list_channels(), "count": len(ch_mod.list_channels()),
-                      "usage": "ego_search.py act <渠道> <动作> ...（统一信封输出）；或 ego_search.py read <url> 按链接路由",
+                      "usage": "search.py act <渠道> <动作> ...（统一信封输出）；或 search.py read <url> 按链接路由",
                       "levels": {"default": "装好即带", "login_only": "需登录态（撞墙标注 need_login）", "experimental": "可用但易失效"}}, ensure_ascii=False, indent=2))
 def cmd_doctor(_: argparse.Namespace) -> None:
     """离线状态：运行时可用性、登录探针画像、冷却状态（不发真实请求）。"""
@@ -506,12 +508,12 @@ def get_channel_obj(name: str):
     import channels as ch_mod  # noqa: PLC0415
     return ch_mod.get_channel(name)
 def cmd_read(args: argparse.Namespace) -> None:
-    """按链接自动选渠道读：ego_search.py read <url>（路由不到具体渠道时落 web 保底）。"""
+    """按链接自动选渠道读：search.py read <url>（路由不到具体渠道时落 web 保底）。"""
     import dispatch as dp  # noqa: PLC0415
     env = dp.run_read(str(args.url), timeout=int(getattr(args, "timeout", 120) or 120))
     print(json.dumps(env, ensure_ascii=False, indent=2))
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="ego_search.py", description="argo 通用浏览器与 AI 平台专业搜索（v2.0）")
+    ap = argparse.ArgumentParser(prog="search.py", description="argo 登录态专业搜索 argo-search（v2.3，兼容别名 ego-search）")
     sub = ap.add_subparsers(dest="mode", required=True)
     sub.add_parser("enable").set_defaults(fn=cmd_enable); sub.add_parser("disable").set_defaults(fn=cmd_disable); sub.add_parser("platforms").set_defaults(fn=cmd_platforms)
     sub.add_parser("channels").set_defaults(fn=cmd_channels); sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
@@ -530,7 +532,7 @@ def main() -> None:
     p_a.add_argument("--n", type=int, default=None); p_a.set_defaults(fn=cmd_act)
     p_api = sub.add_parser("api"); p_api.add_argument("api_url", nargs="?", default=None); p_api.add_argument("--origin", default=None); p_api.add_argument("--preset", choices=site_profiles.list_api_presets(), default=None); p_api.add_argument("--query", default=None); p_api.add_argument("--n", type=int, default=10); p_api.set_defaults(fn=cmd_api)
     for p in (p_s, p_f, p_a, p_api):
-        p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "browse", "ego", "webbridge", "kaze"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")
+        p.add_argument("--task-space", default="argo-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "browse", "ego", "webbridge", "kaze"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")
     args = ap.parse_args()
     if args.mode not in ("merge", "platforms", "channels", "doctor", "check", "read") and (blocked := mode_gate_blocked(args.mode)): sys.exit(blocked)
     args.fn(args)

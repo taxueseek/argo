@@ -11,7 +11,7 @@ import pytest
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SCRIPT_DIR = SKILL_DIR / "scripts"
-EGO_SCRIPTS = SKILL_DIR / "sub-skills" / "ego-search" / "scripts"
+EGO_SCRIPTS = SKILL_DIR / "sub-skills" / "argo-search" / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 sys.path.insert(0, str(EGO_SCRIPTS))
 

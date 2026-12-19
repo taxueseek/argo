@@ -61,7 +61,7 @@ class ReachError(Exception):
 
 
 def _http_json(url: str, timeout: float = 15.0) -> Any:
-    req = urllib.request.Request(url, headers={"User-Agent": "ego-search/2.1", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"User-Agent": "argo-search/2.1", "Accept": "application/json"})
     with _open_url(req, timeout=timeout) as resp:  # 走出口调度（认 config.yaml 的 network.proxy），禁直连 urlopen
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 

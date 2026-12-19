@@ -19,10 +19,22 @@ import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
-SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "ego-search" / "scripts"
+SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "argo-search" / "scripts"
+
+import importlib.util as _ilu  # noqa: E402
+
+
+def _load_search_module():
+    """以唯一模块名加载子技能主脚本，避免与主仓 scripts/search.py 同名冲突（2026-12-19 改名 search.py 后必须）。"""
+    _spec = _ilu.spec_from_file_location(
+        "argo_search_subskill_main", SCRIPT_DIR / "search.py",
+        submodule_search_locations=None)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod
 sys.path.insert(0, str(SCRIPT_DIR))
 
-import ego_search  # noqa: E402
+ego_search = _load_search_module()  # noqa: E402
 import pacing  # noqa: E402
 import quality  # noqa: E402
 
@@ -329,7 +341,7 @@ def test_ego_auth_fallback_branch_matches_engine_states(monkeypatch):
 
     # 置 None 触发标准 ModuleNotFoundError(ImportError 子类)，强制走 quality.py 兜底分支
     monkeypatch.setitem(sys.modules, "engine_states", None)
-    quality_path = root / "sub-skills" / "ego-search" / "scripts" / "quality.py"
+    quality_path = root / "sub-skills" / "argo-search" / "scripts" / "quality.py"
     spec = importlib.util.spec_from_file_location("_quality_fallback_probe", quality_path)
     assert spec and spec.loader
     fallback_mod = importlib.util.module_from_spec(spec)

@@ -228,7 +228,7 @@ class TestEgoSearchDeliverBody(unittest.TestCase):
 
     def setUp(self):
         os.environ["ARGO_FULLTEXT_DIR"] = tempfile.mkdtemp(prefix="argo-ego-")
-        ego = str(ROOT / "sub-skills" / "ego-search" / "scripts")
+        ego = str(ROOT / "sub-skills" / "argo-search" / "scripts")
         if ego not in sys.path:
             sys.path.insert(0, ego)
 

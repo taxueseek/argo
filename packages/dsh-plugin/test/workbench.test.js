@@ -44,7 +44,7 @@ function mockRes() {
   }
 }
 
-test('workbench /argo/api/health exposes local mode, egoSearch and breaker summary', async () => {
+test('workbench /argo/api/health exposes local mode, argoSearch (legacy egoSearch) and breaker summary', async () => {
   const handler = createWorkbenchHandler({}, {}, () => ({}))
   try {
     const res = mockRes()
@@ -55,6 +55,7 @@ test('workbench /argo/api/health exposes local mode, egoSearch and breaker summa
     assert.ok(Array.isArray(data.modes))
     assert.ok(data.modes.some(m => m.id === 'local'))
     assert.ok(data.modes.some(m => m.id === 'plugin'))
+    assert.equal(typeof data.argoSearch?.enabled, 'boolean')
     assert.equal(typeof data.egoSearch?.enabled, 'boolean')
     assert.equal(typeof data.breaker?.total, 'number')
   } finally {
@@ -72,7 +73,7 @@ test('workbench pro-mode status reads the state file the Python sub-skill writes
   const stamp = '2026-08-11T23:07:59'
   const write = (file, enabled) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ enabled, enabled_at: stamp })) }
   const handler = createWorkbenchHandler({}, {}, () => ({}))
-  const readStatus = async () => { const res = mockRes(); await handler(mockReq('GET', '/argo/api/health'), res); return res.json().egoSearch }
+  const readStatus = async () => { const res = mockRes(); await handler(mockReq('GET', '/argo/api/health'), res); return res.json().argoSearch }
   const newFile = join(stateRoot, 'argo-search', 'pro-mode.json'), oldFile = join(stateRoot, 'ego-search', 'pro-mode.json')
   try {
     for (const k of keys) delete process.env[k]

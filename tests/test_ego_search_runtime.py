@@ -11,10 +11,23 @@ from unittest.mock import patch
 
 import pytest
 
-SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "ego-search" / "scripts"
+SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "argo-search" / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
-import ego_search  # noqa: E402
+
+import importlib.util as _ilu  # noqa: E402
+
+
+def _load_search_module():
+    """以唯一模块名加载子技能主脚本，避免与主仓 scripts/search.py 同名冲突。"""
+    _spec = _ilu.spec_from_file_location(
+        "argo_search_subskill_main", SCRIPT_DIR / "search.py",
+        submodule_search_locations=None)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    return _mod
+
+ego_search = _load_search_module()
 import kaze_adapter as ka  # noqa: E402
 import runtime as rt  # noqa: E402
 import webbridge_adapter as wb  # noqa: E402
@@ -407,9 +420,10 @@ def test_workbench_state_path_matches_python(tmp_path):
     if not node:
         pytest.skip("需要 node（DSH 插件运行时）才能对拍")
     root = Path(__file__).resolve().parent.parent
+    _scripts = str(root / "sub-skills" / "argo-search" / "scripts")
     py_code = (
-        "import sys; sys.path.insert(0, %r); import ego_search; print(ego_search.STATE_PATH)"
-        % str(root / "sub-skills" / "ego-search" / "scripts")
+        "import sys, importlib.util; sys.path.insert(0, %r); _s = importlib.util.spec_from_file_location('argo_search_subskill_main', %r + '/search.py'); _m = importlib.util.module_from_spec(_s); _s.loader.exec_module(_m); print(_m.STATE_PATH)"
+        % (_scripts, _scripts)
     )
     js_code = (
         "import { resolveProModeStatePath } from %r; "

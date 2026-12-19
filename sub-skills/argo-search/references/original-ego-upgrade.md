@@ -2,13 +2,13 @@
 
 原版 `ego-browser` skill 仍是**通用浏览器自动化**真源；本文件只补「与登录态专业搜索完全态」对齐的用法，不替换原版 SKILL 正文。
 
-## 与 ego-search 分工
+## 与 argo-search 分工
 
 | 场景 | 用谁 |
 |------|------|
-| 搜 SERP / 抓正文 / 已知 API / 登录墙取证 | **ego-search**（四运行时 auto：browse 优先，失败降 kaze，再降 ego，终降 webbridge；对比见 `runtime-compare.md`） |
+| 搜 SERP / 抓正文 / 已知 API / 登录墙取证 | **argo-search**（四运行时 auto：browse 优先，失败降 kaze，再降 ego，终降 webbridge；对比见 `runtime-compare.md`） |
 | 复杂点选、填表、多步、截图工作流 | **原版 ego-browser** heredoc |
-| 无 ego App、只有用户浏览器 | **ego-search --runtime browse**（次选 `--runtime webbridge`） |
+| 无 ego App、只有用户浏览器 | **argo-search --runtime browse**（次选 `--runtime webbridge`） |
 
 ## 建议启用但常被忽略的能力
 
@@ -45,7 +45,7 @@ cliLog(JSON.stringify(ctx))
 ## 探测
 
 ```bash
-python3 sub-skills/ego-search/scripts/ego_search.py status
+python3 sub-skills/argo-search/scripts/search.py status
 ```
 
 `runtimes.preferred` / `login_search_ready` 表示登录态专业搜索是否可跑。

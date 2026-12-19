@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ego-search 浏览器通道并发槽位、同站节奏锁与站点级终态冷却期。"""
+"""argo-search 浏览器通道并发槽位、同站节奏锁与站点级终态冷却期。"""
 from __future__ import annotations
 import hashlib, json, os, sys, threading, time
 from contextlib import ExitStack, contextmanager
@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any, Iterator
 SITE_SLOTS, BROWSER_SLOTS, DEFAULT_QUEUE_WAIT, DEFAULT_SITE_INTERVAL, DEFAULT_COOLDOWN_SECONDS, _POLL_SECONDS = 2, 4, 120.0, 8.0, 3600, 0.15
 def state_root() -> Path:
-    # 环境变量双读：ARGO_SEARCH_STATE_DIR（新）> EGO_SEARCH_STATE_DIR（旧回退）；目录名亦双跟随，
-    # 新目录 argo-search 为准，旧目录 ego-search 仅在新目录不存在且旧目录有数据时才用（阶段三统一迁移）
+    # 环境变量双读：ARGO_SEARCH_STATE_DIR（主名）> EGO_SEARCH_STATE_DIR（旧回退）；
+    # 目录名双跟随：主名 argo-search 优先，旧 ego-search 仅在主名不存在且旧者有数据时才跟随（阶段三统一迁移）
     _new = os.environ.get("ARGO_SEARCH_STATE_DIR", "").strip() or os.environ.get("EGO_SEARCH_STATE_DIR", "").strip()
     if _new: return Path(_new).expanduser()
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()

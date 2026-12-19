@@ -220,11 +220,11 @@ if [ -f tools/lint/lint_spec_contracts.py ] \
     "$PY" tools/lint/lint_spec_contracts.py
 fi
 
-# 子技能快门禁（2026-11-21 方案 B 补盲）：ego-search 回归测试耗时 <1s；
+# 子技能快门禁（2026-11-21 方案 B 补盲）：argo-search 回归测试耗时 <1s；
 # 2026-12-14 改按改动触发（与 local-seek 同口径），未触及子技能目录时不占墙钟。
-if [ -d sub-skills/ego-search/tests ] \
-        && git diff --cached --name-only -- sub-skills/ego-search | grep -q .; then
-    "$PY" -m pytest -q -p no:cacheprovider sub-skills/ego-search/tests
+if [ -d sub-skills/argo-search/tests ] \
+        && git diff --cached --name-only -- sub-skills/argo-search | grep -q .; then
+    "$PY" -m pytest -q -p no:cacheprovider sub-skills/argo-search/tests
 fi
 
 # DSH 插件 Node 测试（2026-11-21 方案 B 补盲）：含 workbench / concurrency /

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sub-skills 测试套件接线（2026-09-29）。
 
-sub-skills/{ego-search,local-seek}/tests 的 33 个用例（本地搜索降级、
+sub-skills/{argo-search,local-seek}/tests 的 33 个用例（本地搜索降级、
 pcre2 探针、拼音排序、噪声档、查询归一化）不在 `pytest tests/` 的收集
 范围——主套件全绿时它们可能已经红透，CI 形态下等于不存在（2026-09-28
 覆盖盘点记录在案）。
@@ -29,9 +29,9 @@ def _run_suite(skill: str) -> subprocess.CompletedProcess:
     )
 
 
-def test_ego_search_suite():
-    r = _run_suite("ego-search")
-    assert r.returncode == 0, f"ego-search 套件失败：\n{r.stdout[-3000:]}"
+def test_argo_search_suite():
+    r = _run_suite("argo-search")
+    assert r.returncode == 0, f"argo-search 套件失败：\n{r.stdout[-3000:]}"
 
 
 def test_local_seek_suite():

@@ -659,7 +659,7 @@ URL 就在 `results[].url` 里（`--fields agent` 也保留），零额外成本
 | `local-seek` | 本机文本与代码 | 纯本地无网络，rg/fd/Spotlight L1~L3 逐级定位 | `argo search --include-local`、MCP `argo_local_search`、CLI `seek.py` |
 | `local-image` | 本机图片多模态 | 离线 Vision OCR/分类/768 维特征矩阵（4ms 点积） | `argo local-image index/search`（需 `ARGO_LOCAL_IMAGE=1`） |
 | `local-search` | 公开网页聚合 | 免 Key SERP 直连聚合，30 本地源，健康探针自愈 | `argo search --local-first` 或主流程候选引擎 |
-| `argo-search` | 登录态受限网页 | 独立 Chromium profile/WebBridge，鉴权抓取与隔离缓存 | CLI `ego_search.py`（默认关，显式开启） |
+| `argo-search` | 登录态受限网页 | 独立 Chromium profile/WebBridge，鉴权抓取与隔离缓存 | CLI `search.py`（默认关，显式开启） |
 | `js-run` | 轻量纯计算沙箱 | V8 mini-racer 沙箱跑挑战 JS/解密，零网络 I/O | 无独立命令，fetch 降级链一级 E 自动触发（`ARGO_FETCH_JSRUN`） |
 
 ### local-search（本地零成本聚合）
@@ -779,7 +779,7 @@ argo argo-search fetch "https://www.zhihu.com/..." --site zhihu.com
 argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 ```
 
-- 双运行时：ego lite + Kimi WebBridge，`--runtime auto|ego|webbridge`
+- 四运行时：browse → kaze → ego → webbridge，`--runtime auto|browse|kaze|ego|webbridge`
 - 与常规检索隔离：`search_partition=login`、`cache_eligible=false`；`--site host` 粘性空间
 - 专业模式默认关：`enable`/`disable`/`status`
 
@@ -789,7 +789,7 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 
 - 入口：无独立命令——fetch 链第一级 E 自动触发；开关 `ARGO_FETCH_JSRUN`（默认开，`=0` 关闭）
 - 三类活：反爬挑战通行证、混淆数据解算、JS 内嵌状态提取
-- v0 边界：不解析 DOM/布局、一个字节的网络都不取（取数归 HTTP 车道）、无登录态可继承（归 ego-search）、不截图（归 ego-browser）
+- v0 边界：不解析 DOM/布局、一个字节的网络都不取（取数归 HTTP 车道）、无登录态可继承（归 argo-search）、不截图（归 ego-browser）
 - 纪律：产物只当线索不当正文——垫片里的「网络响应」没有真源，数据必须 HTTP 侧真取；对第三方站点的挑战绕过默认关闭，启用须单独拍板
 - 金标：`python3 sub-skills/js-run/tests/test_jsrun.py`（7 项，含速度门 <100ms）
 

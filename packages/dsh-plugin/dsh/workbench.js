@@ -94,7 +94,7 @@ async function readJsonBody(req, maxBytes = 256 * 1024) {
   const raw = Buffer.concat(chunks).toString('utf8').trim()
   return raw ? JSON.parse(raw) : {}
 }
-// 专业模式状态文件的解析序必须与 Python 端一致（sub-skills/ego-search/scripts/ego_search.py
+// 专业模式状态文件的解析序必须与 Python 端一致（sub-skills/argo-search/scripts/search.py
 // 的 STATE_PATH）：ARGO_SEARCH_STATE > EGO_SEARCH_STATE > ARGO_SEARCH_STATE_DIR/pro-mode.json >
 // EGO_SEARCH_STATE_DIR/pro-mode.json > <状态根>/argo-search/pro-mode.json（新目录不存在且
 // 旧目录 ego-search 存在时跟随旧目录）。2026-12-18 之前这里只读旧环境名，默认路径还是
@@ -111,7 +111,7 @@ export function resolveProModeStatePath(env = process.env, home = homedir()) {
   const newDir = join(base, 'argo-search'), oldDir = join(base, 'ego-search')
   return join(existsSync(newDir) || !existsSync(oldDir) ? newDir : oldDir, 'pro-mode.json')
 }
-function readEgoSearchStatus() {
+function readArgoSearchStatus() {
   const statePath = resolveProModeStatePath()
   try {
     const parsed = JSON.parse(readFileSync(statePath, 'utf8'))
@@ -468,7 +468,8 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           modes: Object.entries(MODE_LABELS).map(([id, label]) => ({ id, label })),
           hasLlm,
           nativeSession: nativeSessions.capabilities(),
-          egoSearch: readEgoSearchStatus(),
+          egoSearch: readArgoSearchStatus(),
+          argoSearch: readArgoSearchStatus(),
           breaker: readBreakerSummary(),
           hotspotSchedule: { refreshTime: hs.refreshTime, lastRefreshedAt: hs.lastRefreshedAt },
         })
@@ -498,13 +499,15 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
         })
         return
       }
-      if (path === '/argo/api/ego-search' && req.method === 'POST') {
+      if ((path === '/argo/api/argo-search' || path === '/argo/api/ego-search') && req.method === 'POST') {
         const body = await readJsonBody(req); const action = body.enabled ? 'enable' : 'disable'
         try {
-          await runArgoCli(['ego-search', action], { timeoutMs: 8000 })
-          sendJson(res, 200, { ok: true, egoSearch: readEgoSearchStatus() })
+          await runArgoCli(['argo-search', action], { timeoutMs: 8000 })
+          const status = readArgoSearchStatus()
+          sendJson(res, 200, { ok: true, egoSearch: status, argoSearch: status })
         } catch (err) {
-          sendJson(res, 500, {ok: false, error: err instanceof Error ? err.message : String(err), egoSearch: readEgoSearchStatus(),})
+          const status = readArgoSearchStatus()
+          sendJson(res, 500, {ok: false, error: err instanceof Error ? err.message : String(err), egoSearch: status, argoSearch: status,})
         }
         return
       }

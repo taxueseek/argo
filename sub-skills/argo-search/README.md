@@ -1,6 +1,6 @@
 # Argo Search（argo 登录态专业搜索子通道）
 
-> 本能力作为 `argo argo-search` 子命令接入（默认关闭 pro-mode，由主 Skill 按需调用），不再作为独立顶层 Skill 触发。旧名 `ego-search` 为兼容别名（阶段三删除）。
+> 本能力作为 `argo argo-search` 子命令接入（默认关闭 pro-mode，由主 Skill 按需调用），不再作为独立顶层 Skill 触发。统一名 `argo-search`（与包名/状态目录/`ARGO_SEARCH_*` 前缀一致，不绑浏览器一种环境，未来接 APP 等亦适用）；旧名 `ego-search` 为兼容别名（保留一个大版本，阶段三删除）。
 
 Argo Search 是 argo 的**登录态专业搜索**通道（v1.6 完全态）：
 
@@ -45,7 +45,7 @@ argo argo-search status
 ```text
 常规检索（快、省 token）
   → 结果不足 / 正文拿不到 / 需要登录态
-    → ego-search search|fetch|act|api（pro-mode 开启）
+    → argo-search search|fetch|act|api（pro-mode 开启）
       → 更复杂多步 → ego-browser nodejs heredoc
 高后果结论 → 证据核验
 ```
@@ -59,7 +59,7 @@ argo argo-search status
 - 运行时依赖由安装包自管理，本子技能不重复携带安装脚本。
 - 登录态来自运行时 onboarding（可导入 Chrome 数据）；不同站点登录态由用户在运行时中维护。
 
-## 快速开始（ego_search.py CLI）
+## 快速开始（search.py CLI）
 
 ```bash
 # 首次使用：先开启专业搜索模式（需用户确认；开启后长期生效）
@@ -209,20 +209,20 @@ argo argo-search search "竞品分析" --task-space "竞品调研"
 支持 `--engine bing|baidu|google`（与 search 同表，默认 bing）。
 输出含 `query` / `results` / `detail` 与登录态 provenance。
 更复杂的多步交互（登录、表单、翻页、对比多个页面）用 `ego-browser nodejs` heredoc；
-`ego_search.py` 只覆盖高频确定路径。
+`search.py` 只覆盖高频确定路径。
 
 ## 与 argo 主系统配合
 
-1. **证据流水线**：ego-search 的输出与 argo schema 对齐，`results` 可直接喂
+1. **证据流水线**：argo-search 的输出与 argo schema 对齐，`results` 可直接喂
    `python3 scripts/evidence.py "查询词" --stdin --json` 做 Selection×Absorption 评分；
    正文可复用 `content_signals` / `content_security` 检查。
 2. **RRF 融合**：`source=ego-browser` / `engine=ego_browser_<engine>` 可参与多源去重；
    envelope 会标 `login_state_used=true`。**不得**把该路结果写入公共 SearchCache。
 3. **分层查询纪律**：事实类问题保持 argo 的 2–3 条子查询纪律（来源要求 / 对比 / 主体），
-   ego-search 用于其中「登录态/动态内容」这一路，不替代 argo 引擎的全量召回。
+   argo-search 用于其中「登录态/动态内容」这一路，不替代 argo 引擎的全量召回。
 4. **防污染**：内容安全引擎照常；**缓存隔离**靠 `cache_eligible=false` + SearchCache 硬守卫。
 5. **缓存策略**：默认不缓存登录态 body；若未来做短缓存，必须独立库
-   `~/.cache/ego-search/`，键含 `auth_partition`，禁止 soft-hit 公共 combo。
+   `~/.cache/argo-search/`，键含 `auth_partition`，禁止 soft-hit 公共 combo。
 ## 按需读取
 
 复杂交互、heredoc 全 helper 速查、任务空间归属权纪律 → `references/browser-runtime.md`；安装细节 → `references/install.md`；升级到原版运行时 → `references/original-ego-upgrade.md`。

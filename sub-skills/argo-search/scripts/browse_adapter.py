@@ -17,7 +17,7 @@ from serp_spec import build_body_js, build_serp_js, resolve_target  # noqa: E402
 from runtime import env_opt  # noqa: E402  双读：ARGO_SEARCH_*（新）> EGO_SEARCH_*（旧回退）
 BROWSE_BIN = env_opt("BROWSE_BIN", "browse")
 DEFAULT_TIMEOUT = int(env_opt("BROWSE_TIMEOUT", "90"))
-GROUP = "ego-search"
+GROUP = "argo-search"
 
 
 def _cli(args: list[str], timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
@@ -237,7 +237,7 @@ def _wall_hit(tab: Any, *, snapshot_text: str = "") -> str:
     return ""
 
 
-def run_chain(start_url: str, steps: list[dict[str, Any]], *, session: str = "ego-search",
+def run_chain(start_url: str, steps: list[dict[str, Any]], *, session: str = "argo-search",
               timeout: int = DEFAULT_TIMEOUT, keep_tab: bool = False,
               screenshot_path: str | None = None, handoff_timeout: int = 600) -> dict[str, Any]:
     """长程操作链（CUA 核心）：开页 → 逐步执行，遇验证/登录墙自动 handoff 一次后继续。
@@ -391,7 +391,7 @@ def run_chain(start_url: str, steps: list[dict[str, Any]], *, session: str = "eg
             _close_tab(tab)
 
 
-def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT,
+def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT,
            since: str | None = None, until: str | None = None, read: int = 0) -> dict[str, Any]:
     spec = resolve_target(engine, query)
     url = spec["url"]
@@ -524,7 +524,7 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
         _close_tab(tab)
 
 
-def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT, _keep_tab: bool = False) -> dict[str, Any]:
+def fetch(url: str, *, focus: str | None = None, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT, _keep_tab: bool = False) -> dict[str, Any]:
     nav = _open_tab(url, timeout=timeout)
     if not nav.get("ok"):
         return nav
@@ -549,7 +549,7 @@ def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", ti
             _close_tab(tab)
 
 
-def api(api_url: str, *, origin: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT, health_probe_url: str = "") -> dict[str, Any]:
+def api(api_url: str, *, origin: str | None = None, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT, health_probe_url: str = "") -> dict[str, Any]:
     import urllib.parse  # noqa: PLC0415
     p = urllib.parse.urlparse(api_url)
     origin = origin or f"{p.scheme}://{p.netloc}"

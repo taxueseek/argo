@@ -485,16 +485,16 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
         await refreshSuggestions(modeRef.current, lang, false)
       } catch {  } finally { setHotspotBusy(false) }
     }
-    const toggleEgoSearch = async () => {
-      const current = Boolean(healthInfo?.egoSearch?.enabled)
+    const toggleArgoSearch = async () => {
+      const current = Boolean((healthInfo?.argoSearch ?? healthInfo?.egoSearch)?.enabled)
       try {
-        const res = await fetch('/argo/api/ego-search', {
+        const res = await fetch('/argo/api/argo-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled: !current }),
         })
         const data = await res.json()
-        if (data?.ok) setHealthInfo(prev => ({ ...(prev || {}), egoSearch: data.egoSearch }))
+        if (data?.ok) setHealthInfo(prev => ({ ...(prev || {}), egoSearch: data.argoSearch ?? data.egoSearch, argoSearch: data.argoSearch ?? data.egoSearch }))
       } catch {  }
     }
     const toggleSelectionPref = async () => { const next = !pillOn; setPillOn(next); const ok = await writeSwitch(ctx, 'selectionPill', next); if (!ok) setPillOn(readSwitch(ctx, 'selectionPill', true)) }
@@ -713,8 +713,8 @@ export function createWorkbenchApp(ctx, react, externalBridge = null) {
           h('span', null, '对话划词浮层（Argo 分析）'),
           h('input', { type: 'checkbox', checked: Boolean(pillOn), onChange: toggleSelectionPref })),
         h('label', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', marginBottom: '8px' } },
-          h('span', null, '登录态专业搜索（ego-search）'),
-          h('input', { type: 'checkbox', checked: Boolean(healthInfo?.egoSearch?.enabled), onChange: toggleEgoSearch })),
+          h('span', null, '登录态专业搜索（argo-search）'),
+          h('input', { type: 'checkbox', checked: Boolean((healthInfo?.argoSearch ?? healthInfo?.egoSearch)?.enabled), onChange: toggleArgoSearch })),
         h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '8px' } },
           h('span', null, '每日热点更新'),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },

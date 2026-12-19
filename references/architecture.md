@@ -48,7 +48,7 @@ argo/
 ├── sub-skills/
 │   ├── local-search/     # 本地引擎聚合
 │   ├── local-seek/       # 本机文件搜索
-│   └── ego-search/       # 登录态专业搜索
+│   └── argo-search/      # 登录态专业搜索
 ├── docs/                 # 发布说明（RELEASE_NOTES_v*.md 按版留存）+ 指南
 ├── references/           # 本目录：引擎全景 / 详细用法 / 架构
 └── tests/

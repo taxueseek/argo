@@ -50,7 +50,7 @@ def _parse_jsonish(val: Any) -> Any:
         try: return json.loads(s)
         except json.JSONDecodeError: return val
     return val
-def navigate(url: str, session: str, *, new_tab: bool = True, group_title: str = "ego-search") -> dict:
+def navigate(url: str, session: str, *, new_tab: bool = True, group_title: str = "argo-search") -> dict:
     v = safety.validate_browser_url(url, context="webbridge_navigate")
     return _command("navigate", {"url": v["url"], "newTab": new_tab, "group_title": group_title}, session) if v.get("ok") else {"ok": False, "error": v.get("error")}
 def evaluate(code: str, session: str) -> dict:
@@ -71,7 +71,7 @@ def _deliver_body(url: str, full: str, limit: int = _BODY_LIMIT) -> tuple[str, d
         if path := _save_fulltext(url, full, _LOGIN_ARCHIVE_KIND): out["full_text_path"] = path
     except Exception: pass
     return full[:limit], out
-def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT, since: str | None = None, until: str | None = None) -> dict[str, Any]:
+def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT, since: str | None = None, until: str | None = None) -> dict[str, Any]:
     spec = resolve_target(engine, query); url = spec["url"]
     if tp := time_url_params(spec["name"], since, until): url += ("&" if "?" in url else "?") + urllib.parse.urlencode(tp)
     if not (nav := navigate(url, session, group_title=f"search:{query[:40]}")).get("ok"): return nav
@@ -79,7 +79,7 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
     results = r if isinstance(r := _parse_jsonish(ev.get("value")), list) else []
     if since or until: results = filter_window(results, since, until)
     return {"ok": True, "payload": {"query": query, "engine": f"webbridge_{spec['name']}", "source": "webbridge", "runtime": "webbridge", "url": url, "results": results, "count": len(results), "fetch_method": "browser", "since": since, "until": until}}
-def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
+def fetch(url: str, *, focus: str | None = None, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
     if not (nav := navigate(url, session, group_title=f"fetch:{url[:48]}")).get("ok"): return nav
     if not (ev := evaluate(build_body_js(60_000), session)).get("ok"): return ev
     data = d if isinstance(d := _parse_jsonish(ev.get("value")), dict) else {"title": "", "content": str(ev.get("value") or ""), "url": url}
@@ -87,7 +87,7 @@ def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", ti
     if focus and (hit := [p for p in body.split("\n\n") if focus.lower() in p.lower()]): body = "\n\n".join(hit)
     if not focus or len(body) < 200: body, extra = _deliver_body(url, (data.get("content") or "").strip())
     return {"ok": True, "payload": {"url": data.get("url") or url, "title": data.get("title") or "", "content": body, **extra, "word_count": len(body.split()), "fetch_method": "browser", "source": "webbridge", "runtime": "webbridge"}}
-def api(api_url: str, *, origin: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
+def api(api_url: str, *, origin: str | None = None, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
     p = urllib.parse.urlparse(api_url); origin = origin or f"{p.scheme}://{p.netloc}"
     if not (nav := navigate(origin, session, group_title=f"api:{origin[:48]}")).get("ok"): return nav
     code = f"(() => fetch({json.dumps(api_url)}, {{credentials:'include'}}).then(async r => {{const t=await r.text();try{{return JSON.stringify({{ok:true,data:JSON.parse(t),data_type:'json'}})}}catch(e){{return JSON.stringify({{ok:true,data:t.slice(0,100000),data_type:'text'}})}}}}).catch(e => JSON.stringify({{ok:false,error:String(e).slice(0,300)}})))()"

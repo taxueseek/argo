@@ -54,7 +54,7 @@ def direct_api_search(name: str, query: str, n: int = 8, timeout: float = 3.5) -
     if (spec := DIRECT_API_SPECS.get(name)) is None: return None
     url = spec[0].format(q=urllib.parse.quote(query), n=max(1, min(int(n), 20)))
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "argo-ego-search/2.1", "Accept": "application/json"})
+        req = urllib.request.Request(url, headers={"User-Agent": "argo-search/2.1", "Accept": "application/json"})
         with _open_url(req, timeout=timeout) as resp: data = _json.loads(resp.read().decode("utf-8", errors="replace"))
         items = [it for it in spec[1](data, n) if it.get("url") and it.get("title")]
         return {"name": name, "mode": "direct_api", "url": url, "title": f"{name} API", "results": items} if items else None

@@ -7,10 +7,10 @@ try: from net_proxy import open_url as _open_url
 except ImportError: _open_url = urllib.request.urlopen  # type: ignore[assignment]
 RuntimeName = Literal["ego", "browse", "webbridge", "kaze", "none"]
 
-# 环境变量双读（阶段一更名）：新名 ARGO_SEARCH_* 优先，旧名 EGO_SEARCH_* 回退。
-# 旧名保留一个大版本兼容；删除时机见阶段三。空字符串视为未设置（与 pacing 现有口径一致）。
+# 环境变量双读（2026-12-19 更名统一 argo-search）：ARGO_SEARCH_*（主名）> EGO_SEARCH_*（旧回退，保留一个大版本）。
+# 空字符串视为未设置（与 pacing 现有口径一致）。
 def env_opt(name: str, default: str = "") -> str:
-    """读 ARGO_SEARCH_<name>（新名）> EGO_SEARCH_<name>（旧名回退）> default。"""
+    """读 ARGO_SEARCH_<name>（主名）> EGO_SEARCH_<name>（旧名回退）> default。"""
     for prefix in ("ARGO_SEARCH_", "EGO_SEARCH_"):
         v = os.environ.get(prefix + name, "")
         if v.strip():
@@ -58,7 +58,7 @@ def webbridge_available(*, try_start: bool = False) -> dict[str, Any]:
         try: subprocess.run([WEBBRIDGE_START, "start"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         except (OSError, subprocess.TimeoutExpired): pass
     try:
-        req = urllib.request.Request(WEBBRIDGE_URL, data=json.dumps({"action": "list_tabs", "args": {}, "session": "ego-search-probe"}, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        req = urllib.request.Request(WEBBRIDGE_URL, data=json.dumps({"action": "list_tabs", "args": {}, "session": "argo-search-probe"}, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"}, method="POST")
         with _open_url(req, timeout=PROBE_TIMEOUT) as resp: raw = resp.read().decode("utf-8", errors="replace")
         data = json.loads(raw) if raw else {}; inner = data.get("data") if isinstance(data.get("data"), dict) else data
         ok = bool(data.get("ok", True)) and not (isinstance(inner, dict) and inner.get("success") is False)
@@ -68,9 +68,9 @@ def detect_runtimes(*, try_start_webbridge: bool = False) -> dict[str, Any]:
     ego, wb, br = ego_available(version=True) if ego_available.__module__ == __name__ else ego_available(), webbridge_available(try_start=try_start_webbridge), browse_available()
     kz = kaze_available()
     # auto 链序：browse → kaze → ego → webbridge（Kaze 实测提速于 Ego：同题知乎 Ego 单路 9 秒 0 条）；
-    # browse 不在时 kaze 次之。与 ego_search.run_with_fallback 的降级序保持一致。
+    # browse 不在时 kaze 次之。与 search.run_with_fallback 的降级序保持一致。
     preferred: RuntimeName = "browse" if br.get("available") else ("kaze" if kz.get("available") else ("ego" if ego.get("available") else ("webbridge" if wb.get("available") else "none")))
-    hints = ([] if br.get("available") else ["安装 Browse 并连接浏览器扩展：`curl -fsSL https://opencode.ai/browse/install | bash`（轻量：7.7 MB 二进制 + 真实浏览器登录态）"]) + ([] if ego.get("available") else ["安装/启用 ego lite 并完成 onboarding，使 ego-browser 在 PATH 上可用（见 sub-skills/ego-search/references/install.md）"]) + ([] if kz.get("available") else ["安装 Kaze 浏览器并保持窗口打开（登录态与 Helium/Ego 不互通，适合多浏览器并行）"]) + ([] if wb.get("available") else [f"安装 WebBridge 扩展并启动本地桥：`{WEBBRIDGE_START} start`（扩展需已连接）"]) + (["任一运行时可用即可做登录态专业搜索；常规 argo 检索与登录态分区隔离，汇总分析阶段再融合"] if preferred != "none" else [])
+    hints = ([] if br.get("available") else ["安装 Browse 并连接浏览器扩展：`curl -fsSL https://opencode.ai/browse/install | bash`（轻量：7.7 MB 二进制 + 真实浏览器登录态）"]) + ([] if ego.get("available") else ["安装/启用 ego lite 并完成 onboarding，使 ego-browser 在 PATH 上可用（见 sub-skills/argo-search/references/install.md）"]) + ([] if kz.get("available") else ["安装 Kaze 浏览器并保持窗口打开（登录态与 Helium/Ego 不互通，适合多浏览器并行）"]) + ([] if wb.get("available") else [f"安装 WebBridge 扩展并启动本地桥：`{WEBBRIDGE_START} start`（扩展需已连接）"]) + (["任一运行时可用即可做登录态专业搜索；常规 argo 检索与登录态分区隔离，汇总分析阶段再融合"] if preferred != "none" else [])
     return {"ego": ego, "browse": br, "webbridge": wb, "kaze": kz, "preferred": preferred, "login_search_ready": preferred != "none", "install_hints": hints}
 def resolve_runtime(explicit: str | None = None) -> RuntimeName:
     c = (explicit or "auto").lower().strip()

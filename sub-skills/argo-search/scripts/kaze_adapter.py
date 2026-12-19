@@ -114,7 +114,7 @@ class _MCP:
         self.p = subprocess.Popen([_node_bin(), _bridge_path()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, bufsize=0, env=env)
         self.request("initialize", {"protocolVersion": _PROTOCOL, "capabilities": {},
-                                     "clientInfo": {"name": "argo-ego-search", "version": "2.1.0"}})
+                                     "clientInfo": {"name": "argo-search", "version": "2.3.0"}})
         self.notify("notifications/initialized", {})
 
     def _send(self, obj: dict[str, Any]) -> None:
@@ -281,7 +281,7 @@ def _looks_real(results: list, cur_url: str) -> bool:
     return nav_n * 2 < len(real)
 
 
-def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT,
+def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT,
            since: str | None = None, until: str | None = None, read: int = 0) -> dict[str, Any]:
     spec = resolve_target(engine, query)
     url = spec["url"]
@@ -377,7 +377,7 @@ def search(query: str, *, engine: str = "bing", n: int = 8, session: str = "ego-
         mcp.close()
 
 
-def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
+def fetch(url: str, *, focus: str | None = None, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
     try:
         mcp = _MCP(timeout=timeout)
     except Exception as e:  # noqa: BLE001
@@ -412,7 +412,7 @@ def fetch(url: str, *, focus: str | None = None, session: str = "ego-search", ti
         mcp.close()
 
 
-def api(api_url: str, *, origin: str | None = None, session: str = "ego-search", timeout: int = DEFAULT_TIMEOUT, health_probe_url: str = "") -> dict[str, Any]:
+def api(api_url: str, *, origin: str | None = None, session: str = "argo-search", timeout: int = DEFAULT_TIMEOUT, health_probe_url: str = "") -> dict[str, Any]:
     p_owner = origin or ""
     import urllib.parse  # noqa: PLC0415
     p = urllib.parse.urlparse(api_url)

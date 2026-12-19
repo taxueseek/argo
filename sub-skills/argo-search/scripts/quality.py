@@ -52,7 +52,7 @@ def build_handoff(quality_info: dict[str, Any], *, url: str = "") -> dict[str, A
     import site_profiles
     sn = str(quality_info.get("site") or ""); p = site_profiles.get_profile(sn) if sn else site_profiles.match_site(url)
     scopes = list(p.public_web_scopes) if p else []; expr = " OR ".join(f"site:{s}" for s in scopes)
-    return {"handoff_required": True, "auth_state": str(quality_info.get("auth_state") or EGO_AUTH_FAILED), "site": p.name if p else (sn or "unknown"), "login_url": str(quality_info.get("login_url") or (p.login_url if p else "")), "clear_cooldown_cmd": f"argo ego-search status --clear-cooldown {p.domains[0]}" if p and p.domains else "argo ego-search status --clear-cooldown", "public_fallback": {"tier": "L0", "available": bool(scopes), "site_scopes": scopes, "suggested_query_filter": f"({expr})" if expr else ""}, "action_required": "切换活跃小号或在浏览器人工完成登录/验证后，再清除冷却重试；不尝试绕过验证码或风控。"}
+    return {"handoff_required": True, "auth_state": str(quality_info.get("auth_state") or EGO_AUTH_FAILED), "site": p.name if p else (sn or "unknown"), "login_url": str(quality_info.get("login_url") or (p.login_url if p else "")), "clear_cooldown_cmd": f"argo argo-search status --clear-cooldown {p.domains[0]}" if p and p.domains else "argo argo-search status --clear-cooldown", "public_fallback": {"tier": "L0", "available": bool(scopes), "site_scopes": scopes, "suggested_query_filter": f"({expr})" if expr else ""}, "action_required": "切换活跃小号或在浏览器人工完成登录/验证后，再清除冷却重试；不尝试绕过验证码或风控。"}
 def assess_body(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict): return payload
     cookies, strict, out = payload.get("cookie_names"), bool(payload.get("cookie_names_complete", False)), dict(payload)
