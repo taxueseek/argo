@@ -2,11 +2,7 @@
 """x_article_fetch.py — X Article 正文提取（Draft.js 重建）。"""
 from __future__ import annotations
 import engine_states, json, os, re, sys
-from typing import Any
 _X_ARTICLE_URL_RE = re.compile(r"x\.com/i/article/(\d+)", re.I)
-def is_x_article_url(url: str) -> bool:
-    """URL 是否是 X Article 链接。"""
-    return bool(_X_ARTICLE_URL_RE.search(url or ""))
 def reconstruct_draftjs(blocks: list[dict], entity_map: dict) -> str:
     """把 Draft.js blocks 重建为 Markdown 文本。"""
     if not blocks: return ""

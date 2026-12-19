@@ -3,7 +3,7 @@
 from __future__ import annotations
 import argparse, hashlib, os, re, sys, time
 from typing import Any, Literal
-from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+from urllib.parse import urlparse
 from cli_io import dumps
 import engine_states
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))

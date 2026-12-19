@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """clarify.py — 意图消歧工具"""
 from __future__ import annotations
-import argparse, re, sys
+import argparse, re
 from typing import Any
 from cli_io import dumps, ensure_utf8_stdio
 AMBIGUOUS_TERMS = {

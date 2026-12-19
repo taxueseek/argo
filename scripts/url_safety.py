@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """url_safety.py — URL 请求安全校验（SSRF 防护）"""
 from __future__ import annotations
-import ipaddress, os, re, socket, time, urllib.parse
+import ipaddress, re, socket, time, urllib.parse
 from urllib.parse import urlparse
 _PRIVATE_NETWORKS_V4 = [
     "0.0.0.0/8",        # 本网络

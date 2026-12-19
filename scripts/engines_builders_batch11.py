@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """批次十一构建器：图片检索能力的补强源（2026-09-26 起，2026-11-08 增补 vam）。"""
 from __future__ import annotations
-import json, sys, urllib.error, urllib.parse, urllib.request
+import json, urllib.error, urllib.parse, urllib.request
 from typing import Any
 from engines_http import UA
 from engines_base import (finalize_image_fields, rank_score, safe_search, http_open)

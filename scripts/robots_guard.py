@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """robots_guard.py — robots.txt 尊重层（合规抓取检查）"""
 from __future__ import annotations
-import os, threading, time
+import threading, time
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 if TYPE_CHECKING:  # 仅类型检查用；运行时导入会连带 urllib.request → ssl → email

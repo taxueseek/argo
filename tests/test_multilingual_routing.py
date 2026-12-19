@@ -58,21 +58,9 @@ class TestMultilingualLangGate(unittest.TestCase):
         self.assertEqual(hits_s[0]["name"], "stock_query")
 
 
-class TestAnimeVsFilmRoute(unittest.TestCase):
-    """动漫推荐不误捕 film_search（live L_ja_gen），动画电影仍走 film_search。"""
-
-    def test_anime_recommendation_goes_general(self):
-        from route import route_query
-        for q in ("アニメ おすすめ", "애니메이션 추천"):
-            d = route_query(q)
-            self.assertNotEqual(d["domain"], "film_search")
-            self.assertEqual(d["domain"], "general_search")
-
-    def test_animated_movie_still_film_search(self):
-        from route import route_query
-        d = route_query("アニメ映画 おすすめ")
-        self.assertEqual(d["domain"], "film_search")
-        self.assertIn("imdb", d["engines_combo"])
+# TestAnimeVsFilmRoute 已删（prune-tests, 2026-12-19）：两条用例与
+# tests/test_route_research_fixes.py::TestAnimeVsFilmRouting 逐字等价
+# （同查询、同断言、同引擎组合），不增加任何检出能力；保留单一真源。
 
 
 class TestLanguagePreferRerank(unittest.TestCase):

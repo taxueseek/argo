@@ -2,7 +2,7 @@
 """批次十构建器：知乎开放平台引擎簇（zhihu_global / zhihu / zhihu_questions / zhihu_kb）。"""
 from __future__ import annotations
 from search_outcome import make_error_outcome
-import json, re, sys, urllib.error, urllib.parse, urllib.request
+import json, re, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 from typing import Any
 from engine_env import get_env

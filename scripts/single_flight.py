@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """single_flight.py — 进程内单飞合并：并发相同引擎调用只打一次上游。"""
 from __future__ import annotations
-import os, threading, time
+import threading, time
 from typing import Any, Callable, TypeVar
 T = TypeVar("T")
 _DEFAULT_WAIT_TIMEOUT_S = 60.0

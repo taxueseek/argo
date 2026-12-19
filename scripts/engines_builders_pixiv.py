@@ -2,7 +2,7 @@
 """Pixiv 公开作品检索：关键词搜索与画师作品列表，匿名 Web 与 OAuth App API 双通道。"""
 from __future__ import annotations
 from search_outcome import make_error_outcome
-import hashlib, json, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import hashlib, json, re, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any

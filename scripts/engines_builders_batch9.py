@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """批次九构建器：免密钥垂直数据源扩展（2026-09-13）。"""
 from __future__ import annotations
-import json, logging, re, time, urllib.error, urllib.parse, urllib.request
+import json, re, time, urllib.error, urllib.parse, urllib.request
 from typing import Any
 from engines_base import (rank_score, safe_search, http_open)
 from engines_http import (UA, http_json as _shared_http_json, http_text as _shared_http_text, lazy_logger)

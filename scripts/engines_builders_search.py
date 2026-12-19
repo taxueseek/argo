@@ -2,7 +2,7 @@
 """专用构建器：通用搜索 API（parallel.ai / you.com）——按官方文档保持一致"""
 from __future__ import annotations
 from search_outcome import make_error_outcome
-import json, os, re, sys, urllib.error, urllib.request
+import json, urllib.error, urllib.request
 from typing import Any
 from engines_base import safe_search, http_open, mcp_error_of as _mcp_error_of
 from engine_env import get_env

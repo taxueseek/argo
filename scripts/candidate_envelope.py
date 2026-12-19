@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """candidate_envelope.py — 候选交接包（统一候选交接 schema）"""
 from __future__ import annotations
-import hashlib, re
+import hashlib
 from datetime import datetime, timezone, timedelta
 from typing import Any
 from urllib.parse import urlparse

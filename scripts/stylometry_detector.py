@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """stylometry_detector.py — 文体特征检测器"""
 from __future__ import annotations
-import re, math
+import re
 from typing import Any
 _FUNCTION_WORDS = frozenset([
     "the", "be", "to", "of", "and", "a", "in", "that", "have", "i",
