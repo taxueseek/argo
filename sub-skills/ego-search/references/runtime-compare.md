@@ -1,9 +1,10 @@
-# 三运行时实测对比：ego lite vs Browse vs WebBridge（2026-12-18）
+# 四运行时实测对比：ego lite vs Browse vs WebBridge vs Kaze（2026-12-18 / 2026-12-19 增补 Kaze）
 
-> 本文档是 ego-search 三运行时选型（`auto` → browse → ego → webbridge）的实证依据。
+> 本文档是 ego-search 四运行时选型（`auto` → browse → ego → kaze → webbridge）的实证依据。
 > 数据来自本机同题实测：六场景（example / HN / Bing 搜索 / GitHub 仓库 / 知乎搜索 / 小红书搜索），
 > 同一段提取 JS 三路执行；snapshot token 用 cl100k_base 真实计数（WebBridge 为字节/3 估算，已标注）。
 > 版本基线：Ego 0.6.5.32（Chromium 158）、Browse 0.5.1、WebBridge daemon v2.0.43 + Kimi 扩展 v2.0.43。
+> Kaze 增补（2026-12-19）：Kaze 0.46.0（dev.kite.browser，Electron）内置 BrowserMCP（16 工具，`bridge.mjs` stdio ⇄ `mcp.sock`），同题七场景（增 bilibili 搜索）双路对照 Browse 0.5.1+Helium，原始数据见项目 `.dim/bench-kaze/kaze_vs_browse2.json`。
 
 ## 架构与轻量
 
@@ -73,8 +74,24 @@
 2. **兜底 → ego lite**：独立 profile 隔离、任务空间语义完整；磁盘与内存成本最高（831 MB + 约 2.4 GB），仅作 fallback。
 3. **末级兜底 → WebBridge**：daemon 轻（9.3 MB / 约 19 MB），但 snapshot 最贵、SPA 等待须自理、
    版本对齐与遥测外发是额外负担；优势仅在 `find_tab` 接管当前页与 CDP 直通，ego-search 流程用不到这两项。
-4. 三家共用 `serp_spec` 的 JS（纯 DOM 提取），切换成本只在驱动层；
-   当前降级链（browse → ego → webbridge）与本表一致，代码见 `browse_adapter.py` / `ego_search.py:run_with_fallback`。
+4. 四家共用 `serp_spec` 的 JS（纯 DOM 提取），切换成本只在驱动层；
+   当前降级链（browse → ego → kaze → webbridge）与本表一致，代码见 `browse_adapter.py` / `kaze_adapter.py` / `ego_search.py:run_with_fallback`。
+
+## Kaze 增补实测（2026-12-19，双路对照 Browse+Helium）
+
+| 维度 | Kaze（0.46.0 Electron） | Browse+Helium（0.5.1） |
+|---|---|---|
+| 形态 | 独立 Electron 浏览器 + 内置 BrowserMCP（unix socket，bridge.mjs 代理） | 真实浏览器扩展 + Rust relay |
+| 磁盘 | app 422 MB + 数据 735 MB | 二进制 7.7 MB |
+| 常驻内存 | 约 3.0–3.9 GB（32–35 进程） | relay 14–15 MB（浏览器本体另计） |
+| 登录态 | 独立 profile；已验证站点仅 github/zhihu（signins.json），但已从 Chrome/Helium/Ego 导入 Cookie（Helium 859 条） | 用 Helium 现有登录态（当日知乎已退出、小红书未登录） |
+| 同题速度（开页→提取总时） | 1.7–5.2 秒，与 Browse 同量级（无显著优势） | 1.3–4.4 秒 |
+| observe/token | tab_observe 全量 ARIA 树约 9.9 KB/页（≈Ego 量级，Browse 紧凑大纲的约 2–3 倍）；同段提取 JS 结果两边同量级 | snapshot 紧凑大纲 |
+| 独有能力 | 内置站点适配器 7 站 149 命令（bilibili/discord/facebook/gmail/linkedin/reddit/twitter，含写操作）；`tab.read()` 一次取干净正文（官网同构）；`js` REPL 持久绑定跨轮复用；secret-capture preload | handoff 交接、demonstrate、network/console、screenshot_diff |
+
+- **登录态实测胜负（决定性）**：当日 Helium 知乎已退出（Browse 搜知乎 `textLen 830`、正文为「未搜索到相关内容」，Argo 经 Browse 静默返回 0 条且无墙信号）；Kaze 知乎已登录（标题带「1 条消息」，同段 JS 取到 5 条真结果）。小红书：Kaze 已登录但搜索结果卡未渲染进首屏，两边均 0 条（Browse 侧在 Helium 撞登录墙，Kaze 侧无墙信号假阴性——墙检须靠正文头而非仅标记表）。
+- **取信**：Kaze `tab.read()` 返回的正文与 Browse `eval` 取数同源干净（GitHub 页两边 `textLen ≈35630` 一致），无额外取信优势；其站点命令（site_run bilibili search）返回结构化行（标题/作者/播放量/BV 号），在 bilibili 等浅层通知场景省往返，但覆盖面（7 站）远小于 Argo 的 26+11 平台，不作主通道。
+- **接入结论**：Kaze 不替代 Browse 作默认（体积/内存/observe token 均劣势），但作降级链中「空结果」一环显著正收益——各浏览器登录态互不互通，同一站点在 A 掉登录只是常态，B 仍登录即是真结果。已实现 `kaze_adapter.py`（复用 `serp_spec` 提取与墙检）并入 `ego_search.py --runtime kaze`，`auto` 链为 browse → ego → kaze → webbridge，且搜索空结果不再判成功（见 `run_with_fallback._is_empty`）。后续若 Kaze 站点适配器扩展到知乎/小红书等深站，可再评估在 `dispatch` 层增 `site_run` 后端，不预先实现（奥卡姆剃刀）。
 
 ## 已知适配坑（迁移/维护时注意）
 
@@ -85,3 +102,5 @@
 - **ego 的 `goto` 返回时机**：SPA 未渲染完即返回，直接裸取数会得 0 结果；
   ego 通道靠轮询/等待兜底，平移时不可去掉等待点。
 - **WebBridge 共享 JS 域**：evaluate 代码须 IIFE，且 daemon/扩展版本错位时命令行为可能不一致。
+- **Kaze evaluate 须传字符串脚本**：`tab.evaluate(fn)` 在 Node REPL 侧求值会报 `document is not defined`；字符串脚本的结果若本身是 JSON 文本（serp 提取），经 `JSON.stringify` 落盘为引号转义行，须解外层引号再 `_parse_jsonish`（`kaze_adapter._js_value`，已有回归用例）。
+- **空结果不判成功**：`ok=True` 但 `results` 为空且无 `answer` 的搜索信封继续降级（`run_with_fallback._is_empty`）；掉登录静默 0 条是常态，单浏览器 0 条不得作「无结果」结论。

@@ -4,7 +4,7 @@
 
 Argo Search 是 argo 的**登录态专业搜索**通道（v1.6 完全态）：
 
-- **三运行时分工**：Browse（真实浏览器扩展 + Rust relay，`auto` 默认优先）> ego lite（独立 Chromium + Node API，兜底）> WebBridge（扩展桥 + Go daemon，末级兜底），详见 `references/runtime-compare.md`（含实测数据）
+- **四运行时分工**：Browse（真实浏览器扩展 + Rust relay，`auto` 默认优先）> ego lite（独立 Chromium + Node API，兜底）> Kaze（独立 Electron 浏览器 + 内置 BrowserMCP，登录态与 Helium/Ego 不互通，作空结果降级）> WebBridge（扩展桥 + Go daemon，末级兜底），详见 `references/runtime-compare.md`（含实测数据）
 - **任一可用即可**：`search` / `fetch` / `act` / `api` 在至少一条运行时在线时可用
 - **与常规检索隔离**：登录态结果 `cache_eligible=false`，禁止进公共 SearchCache
 - **汇总可融合**：输出带 `merge_with_public_ok=true`，分析层可把 public + login 两路结果一起喂 evidence
@@ -69,7 +69,7 @@ argo argo-search enable
 argo argo-search status [--fix]
 
 # 浏览器态搜索（真实 SERP，输出 argo JSON schema）
-#   --runtime auto(默认: browse 优先、失败降级 ego、再降级 webbridge) | browse | ego | webbridge
+#   --runtime auto(默认: browse 优先、失败/空结果降 ego、再降 kaze、终降 webbridge) | browse | ego | webbridge | kaze
 argo argo-search search "AI agent 浏览器自动化" --engine bing --n 8
 
 # 强制登录态站点搜索（如知乎/小红书，需登录态）
@@ -107,8 +107,8 @@ argo argo-search search "竞品分析" --task-space "竞品调研"
 | `cache_eligible` | `false` | **禁止**写入 argo 公共 `SearchCache` / `set_fetch` |
 | `search_partition` | `login` | 与常规 `public` 检索分区隔离 |
 | `merge_with_public_ok` | `true` | **允许**在汇总分析时与 public 结果一并送入 evidence |
-| `runtime` | `browse` \| `ego` \| `webbridge` | 实际使用的运行时 |
-| `source` | `browse` \| `ego-browser` \| `webbridge` | 与 runtime 对应的来源标识 |
+| `runtime` | `browse` \| `ego` \| `webbridge` \| `kaze` | 实际使用的运行时 |
+| `source` | `browse` \| `ego-browser` \| `webbridge` \| `kaze` | 与 runtime 对应的来源标识 |
 
 公共库路径 `~/.cache/unified-search/cache.db` 在 `set` / `set_engine` / `set_fetch` 入口会硬拒绝
 此类载荷。登录态结果默认不缓存 body。
@@ -133,7 +133,7 @@ argo argo-search search "竞品分析" --task-space "竞品调研"
 | WebBridge session | 不自动 close_session | 避免误关用户标签 |
 | 公共缓存 | 拒写 | `cache_eligible=false` + SearchCache 硬守卫 |
 | 分析融合 | `merge` | 与 public 结果隔离缓存、汇总时用 `merge --public --login` |
-| 降级 | auto | 任一安装即可；browse 优先（轻量且登录态零配置），失败降 ego，再降 webbridge |
+| 降级 | auto | 任一安装即可；browse 优先（轻量且登录态零配置），失败/空结果降 ego，再降 kaze，终降 webbridge |
 
 **登录态稳定建议**：
 

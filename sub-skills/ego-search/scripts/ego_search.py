@@ -8,7 +8,7 @@ from typing import Any
 _SCRIPT_DIR, _CORE_SCRIPTS = Path(__file__).resolve().parent, Path(__file__).resolve().parents[3] / "scripts"
 for _p in (_SCRIPT_DIR, _CORE_SCRIPTS):
     if _p.exists() and str(_p) not in sys.path: sys.path.insert(0, str(_p))
-import browse_adapter as ba, merge as merge_mod, pacing, quality, runtime as rt, safety, site_profiles, webbridge_adapter as wb  # noqa: E402
+import browse_adapter as ba, kaze_adapter as ka, merge as merge_mod, pacing, quality, runtime as rt, safety, site_profiles, webbridge_adapter as wb  # noqa: E402
 from serp_spec import BLOCKED_ASSET_URLS, BODY_EXTRACT_TEMPLATE as BODY_EXTRACT_IIFE, DIRECT_API_SPECS, READY_SELECTORS, SEARCH_URLS, build_body_js as _body_iife, build_serp_js as _serp_iife, decode_redirect_url, direct_api_search, list_platforms, resolve_target  # noqa: E402
 try:
     from query_enhance import normalize_query  # noqa: E402
@@ -30,7 +30,7 @@ def log(msg: str) -> None: sys.stderr.write(msg + "\n"); sys.stderr.flush()
 def stamp_login_provenance(payload: dict[str, Any], *, runtime: str | None = None) -> dict[str, Any]:
     if not isinstance(payload, dict): return payload
     for k, v in LOGIN_PROVENANCE.items(): payload.setdefault(k, v)
-    if runtime: payload.setdefault("runtime", runtime); payload.setdefault("source", "webbridge" if runtime == "webbridge" else ("browse" if runtime == "browse" else SOURCE))
+    if runtime: payload.setdefault("runtime", runtime); payload.setdefault("source", "webbridge" if runtime == "webbridge" else ("browse" if runtime == "browse" else ("kaze" if runtime == "kaze" else SOURCE)))
     else: payload.setdefault("source", payload.get("source") or SOURCE)
     payload.setdefault("search_partition", "login"); payload.setdefault("merge_with_public_ok", True); return payload
 def emit_json(payload: dict[str, Any], *, runtime: str | None = None, compact: bool = False) -> None:
@@ -144,7 +144,49 @@ console.log("EGO_RESULT|"+JSON.stringify({...out,elapsed_ms:Date.now()-t0,task_s
 await Promise.race([task.finish({keep:cfg.keep_space?"all":[]}),sleep(350)]).catch(()=>{});"""
 def _exec_ego(cfg: dict[str, Any], timeout: int) -> dict[str, Any]:
     return run_ego(_JS_RUN.replace("%%CFG_JSON%%", json.dumps(cfg, ensure_ascii=False)), timeout)
-def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, browse_fn=None) -> tuple[dict[str, Any], str]:
+def _search_kaze(args: argparse.Namespace, *, read_n: int = 0) -> dict[str, Any]:
+    """Kaze 通道搜索：与 browse 通道同构（多引擎并发、直连 API 优先、RRF 合并），只换驱动层。"""
+    q = _normalized_query(args.query)
+    since, until, n = getattr(args, "since", None), getattr(args, "until", None), getattr(args, "n", 8) or 8
+    engines = [s.strip() for s in (getattr(args, "engine", "bing") or "bing").split(",") if s.strip()] or ["bing"]
+    direct_specs = [e for e in engines if e in DIRECT_API_SPECS] if not getattr(args, "no_direct", False) and not getattr(args, "site", None) and read_n == 0 else []
+    def _one(eng: str) -> dict[str, Any]:
+        if eng in direct_specs and (dr := direct_api_search(eng, q, n)) is not None:
+            return {"run": dr, "details": []}
+        r = ka.search(q, engine=eng, n=n, session=args.task_space, timeout=args.timeout, since=since, until=until, read=read_n)
+        if not r.get("ok"):
+            return {"error": r}
+        p = r.get("payload") or {}
+        run = {"name": eng, "mode": p.get("mode", "serp"), "url": p.get("url"), "title": p.get("page_title"),
+               "results": p.get("results") or [], **({"answer": p["answer"], "citations": p.get("citations") or []} if p.get("answer") else {}),
+               **({"wall": p["wall"]} if p.get("wall") else {})}
+        return {"run": run, "details": list(p.get("details") or [])}
+    if len(engines) == 1:
+        parts = [_one(engines[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(engines))) as ex:
+            parts = list(ex.map(_one, engines))
+    for part in parts:
+        if part.get("error"):
+            return part["error"]
+    runs: list[dict[str, Any]] = [part["run"] for part in parts]
+    details: list[Any] = [d for part in parts for d in part.get("details") or []]
+    merged = _rrf_merge(runs, since, until); first = runs[0] if runs else {"name": engines[0], "mode": "serp"}
+    out: dict[str, Any] = {"query": args.query, "engine": f"kaze_{first['name']}" if len(runs) == 1 else "kaze_multi",
+                           "mode": first.get("mode", "serp") if len(runs) == 1 else "multi", "source": "kaze", "runtime": "kaze",
+                           "url": first.get("url"), "page_title": first.get("title"), "results": merged, "count": len(merged),
+                           "fetch_method": "direct_api" if len(runs) == 1 and first.get("mode") == "direct_api" else "browser",
+                           "task_space": args.task_space, "space_kept": bool(getattr(args, "keep_space", False))}
+    if first.get("answer"): out["answer"], out["citations"] = first["answer"], first.get("citations") or []
+    walls = {r["name"]: r["wall"] for r in runs if r.get("wall")}
+    if walls: out["walls"] = walls
+    if len(runs) == 1 and walls: out["wall"] = next(iter(walls.values()))
+    if len(runs) > 1: out["platforms"] = runs
+    if details:
+        if read_n == 1: out["detail"] = details[0]
+        else: out["details"] = details
+    return {"ok": True, "payload": out}
+def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, browse_fn=None, kaze_fn=None) -> tuple[dict[str, Any], str]:
     site_key = _target_site_key(args)
     if cd := pacing.check_cooldown(site_key):
         handoff = quality.build_handoff({"site": cd["site"], "auth_state": cd["reason"], "login_url": cd.get("login_url") or ""}, url=cd.get("login_url") or cd["site"])
@@ -152,33 +194,81 @@ def run_with_fallback(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, br
         sys.exit(2)
     runtime = _pick_runtime(args)
     auto = (getattr(args, "runtime", "auto") or "auto") == "auto"
+    def _is_empty(res: dict[str, Any]) -> bool:
+        """搜索类空结果不算成功：ok=True 但 results 为空且无 answer 时继续降级（实测知乎在 Helium 掉登录后静默 0 条）。
+
+        只对 search/act 标签生效，且仅当 payload 是搜索信封（有 results 字段）时判；fetch/api 的空内容
+        由 quality 门处理，不在此误降级。
+        """
+        if label not in ("search", "act") or not isinstance(res, dict) or not res.get("ok"):
+            return False
+        p = res.get("payload") if isinstance(res.get("payload"), dict) else {}
+        if "results" not in p:
+            return False
+        return not p.get("results") and not p.get("answer")
     try:
         with pacing.browser_slot(site_key) as slot_meta:
             if label in ("search", "act", "api"): pacing.pace_site(site_key)
             if runtime == "webbridge": res, used = wb_fn(), "webbridge"
+            elif runtime == "kaze" and kaze_fn is not None:
+                res, used = kaze_fn(), "kaze"
+                if (not res.get("ok") or _is_empty(res)) and auto:
+                    if browse_fn is not None and rt.browse_available().get("available"):
+                        log(f"kaze 失败/空结果，降级 Browse ({label}): {res.get('error') or 'empty_results'}")
+                        res2 = browse_fn()
+                        if res2.get("ok") and not _is_empty(res2):
+                            res, used = res2, "browse"
+                    if (not res.get("ok") or _is_empty(res)) and rt.ego_available().get("available"):
+                        log(f"kaze/browse 失败，降级 Ego ({label}): {res.get('error') or 'empty_results'}")
+                        res2 = ego_fn()
+                        if res2.get("ok") and not _is_empty(res2):
+                            res, used = res2, "ego"
+                    if (not res.get("ok") or _is_empty(res)) and rt.webbridge_available(try_start=True).get("available"):
+                        log(f"降级 WebBridge ({label}): {res.get('error') or 'empty_results'}")
+                        res2 = wb_fn()
+                        if res2.get("ok") and not _is_empty(res2):
+                            res, used = res2, "webbridge"
             elif runtime == "browse" and browse_fn is not None:
                 res, used = browse_fn(), "browse"
-                if not res.get("ok") and auto:
+                if (not res.get("ok") or _is_empty(res)) and auto:
                     if rt.ego_available().get("available"):
-                        log(f"browse 失败，降级 Ego ({label}): {res.get('error')}")
-                        res, used = ego_fn(), "ego"
-                    if not res.get("ok") and rt.webbridge_available(try_start=True).get("available"):
-                        log(f"browse/ego 失败，降级 WebBridge ({label}): {res.get('error')}")
-                        res, used = wb_fn(), "webbridge"
+                        log(f"browse 失败/空结果，降级 Ego ({label}): {res.get('error') or 'empty_results'}")
+                        res2 = ego_fn()
+                        if res2.get("ok") and not _is_empty(res2):
+                            res, used = res2, "ego"
+                    if (not res.get("ok") or _is_empty(res)) and kaze_fn is not None and rt.kaze_available().get("available"):
+                        log(f"browse/ego 失败，降级 Kaze ({label}): {res.get('error') or 'empty_results'}")
+                        res2 = kaze_fn()
+                        if res2.get("ok") and not _is_empty(res2):
+                            res, used = res2, "kaze"
+                    if (not res.get("ok") or _is_empty(res)) and rt.webbridge_available(try_start=True).get("available"):
+                        log(f"browse/ego/kaze 失败，降级 WebBridge ({label}): {res.get('error') or 'empty_results'}")
+                        res2 = wb_fn()
+                        if res2.get("ok") and not _is_empty(res2):
+                            res, used = res2, "webbridge"
             else:
                 res, used = ego_fn(), "ego"
-                if not res.get("ok") and auto and browse_fn is not None and rt.browse_available().get("available"):
-                    log(f"ego 失败，降级 Browse ({label}): {res.get('error')}")
-                    res, used = browse_fn(), "browse"
-                if not res.get("ok") and auto and rt.webbridge_available(try_start=True).get("available"):
-                    log(f"{used} 失败，降级 WebBridge ({label}): {res.get('error')}")
-                    res, used = wb_fn(), "webbridge"
+                if (not res.get("ok") or _is_empty(res)) and auto and browse_fn is not None and rt.browse_available().get("available"):
+                    log(f"ego 失败/空结果，降级 Browse ({label}): {res.get('error') or 'empty_results'}")
+                    res2 = browse_fn()
+                    if res2.get("ok") and not _is_empty(res2):
+                        res, used = res2, "browse"
+                if (not res.get("ok") or _is_empty(res)) and auto and kaze_fn is not None and rt.kaze_available().get("available"):
+                    log(f"ego/browse 失败，降级 Kaze ({label}): {res.get('error') or 'empty_results'}")
+                    res2 = kaze_fn()
+                    if res2.get("ok") and not _is_empty(res2):
+                        res, used = res2, "kaze"
+                if (not res.get("ok") or _is_empty(res)) and auto and rt.webbridge_available(try_start=True).get("available"):
+                    log(f"{used} 失败，降级 WebBridge ({label}): {res.get('error') or 'empty_results'}")
+                    res2 = wb_fn()
+                    if res2.get("ok") and not _is_empty(res2):
+                        res, used = res2, "webbridge"
             if isinstance(res, dict) and isinstance(res.get("payload"), dict): res["payload"].setdefault("slot_wait_ms", slot_meta["wait_ms"])
             return res, used
     except pacing.SlotBusyError as exc:
         return {"ok": False, "error": f"浏览器并发槽位已满: {exc}"}, runtime
-def _run_and_emit(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, post=None, browse_fn=None) -> None:
-    r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label=label, browse_fn=browse_fn)
+def _run_and_emit(args: argparse.Namespace, *, ego_fn, wb_fn, label: str, post=None, browse_fn=None, kaze_fn=None) -> None:
+    r, runtime = run_with_fallback(args, ego_fn=ego_fn, wb_fn=wb_fn, label=label, browse_fn=browse_fn, kaze_fn=kaze_fn)
     if not r.get("ok"): sys.exit(f"错误: {r.get('error')}")
     emit_json(post(r["payload"]) if post else r["payload"], runtime=runtime, compact=bool(getattr(args, "compact", False)))
 def _rrf_merge(runs: list[dict[str, Any]], since: str | None, until: str | None) -> list[dict[str, Any]]:
@@ -278,7 +368,7 @@ def _search_browse(args: argparse.Namespace, *, read_n: int = 0) -> dict[str, An
     return {"ok": True, "payload": out}
 def cmd_search(args: argparse.Namespace) -> None:
     apply_site_space(args)
-    _run_and_emit(args, ego_fn=lambda: _search_ego(args, read_n=int(getattr(args, "read", 0) or 0)), wb_fn=lambda: wb.search(_normalized_query(args.query), engine=args.engine.split(",")[0], n=args.n, session=args.task_space, timeout=args.timeout, since=getattr(args, "since", None), until=getattr(args, "until", None)), browse_fn=lambda: _search_browse(args, read_n=int(getattr(args, "read", 0) or 0)), label="search")
+    _run_and_emit(args, ego_fn=lambda: _search_ego(args, read_n=int(getattr(args, "read", 0) or 0)), wb_fn=lambda: wb.search(_normalized_query(args.query), engine=args.engine.split(",")[0], n=args.n, session=args.task_space, timeout=args.timeout, since=getattr(args, "since", None), until=getattr(args, "until", None)), browse_fn=lambda: _search_browse(args, read_n=int(getattr(args, "read", 0) or 0)), kaze_fn=lambda: _search_kaze(args, read_n=int(getattr(args, "read", 0) or 0)), label="search")
 def cmd_fetch(args: argparse.Namespace) -> None:
     apply_site_space(args); args.url = _require_url(args.url, "fetch"); keep = bool(getattr(args, "keep_space", False))
     def ego_fn():
@@ -289,7 +379,11 @@ def cmd_fetch(args: argparse.Namespace) -> None:
         r = ba.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout)
         if r.get("ok"): r["payload"]["space_kept"] = keep
         return r
-    _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout), browse_fn=browse_fn, label="fetch")
+    def kaze_fn():
+        r = ka.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout)
+        if r.get("ok"): r["payload"]["space_kept"] = keep
+        return r
+    _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.fetch(args.url, focus=args.focus, session=args.task_space, timeout=args.timeout), browse_fn=browse_fn, kaze_fn=kaze_fn, label="fetch")
 def cmd_act(args: argparse.Namespace) -> None:
     apply_site_space(args)
     # 渠道动作形态（方案甲）：act <渠道> <动作> [query|url] —— 统一信封输出，后端有序回退。
@@ -313,7 +407,7 @@ def cmd_act(args: argparse.Namespace) -> None:
     # 深度链模式（方案甲）：多步操作链 + 遇墙自动 handoff；仅 browse 通道有 CUA 原语面
     if getattr(args, "deep", False):
         if not getattr(args, "url", None):
-            sys.exit("错误: act --deep 需要 --url 指定起始页")
+            sys.exit("错误: act --deep 需要 --url 指定起始页（仅 browse 通道）")
         start_url = _require_url(args.url, "act_deep")
         try:
             steps = json.loads(getattr(args, "steps", "") or "[]")
@@ -336,7 +430,7 @@ def cmd_act(args: argparse.Namespace) -> None:
             v = safety.validate_browser_url(first, context="act_result")
             detail = wb.fetch(v["url"], session=args.task_space, timeout=args.timeout).get("payload") if v.get("ok") else {"error": v.get("error"), "url": first}
         return {"ok": True, "payload": {"query": args.query, "engine": f"webbridge_{args.engine}", "results": results, "detail": detail, "runtime": "webbridge", "source": "webbridge"}}
-    _run_and_emit(args, ego_fn=lambda: _search_ego(args, read_n=1), wb_fn=wb_fn, browse_fn=lambda: _search_browse(args, read_n=1), label="act")
+    _run_and_emit(args, ego_fn=lambda: _search_ego(args, read_n=1), wb_fn=wb_fn, browse_fn=lambda: _search_browse(args, read_n=1), kaze_fn=lambda: _search_kaze(args, read_n=1), label="act")
 def cmd_api(args: argparse.Namespace) -> None:
     if preset := getattr(args, "preset", None):
         if not getattr(args, "query", None): sys.exit("错误: 使用 --preset 时必须提供 --query")
@@ -354,7 +448,7 @@ def cmd_api(args: argparse.Namespace) -> None:
         if (data := p.get("data")) is not None and len(s := json.dumps(data, ensure_ascii=False, separators=(",", ":"))) > API_DATA_LIMIT:
             p["data"], p["data_type"], p["truncated"] = s[:API_DATA_LIMIT] + "…[truncated]", p.get("data_type", "json") + "_truncated", True
         return p
-    _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.api(args.api_url, origin=origin, session=args.task_space, timeout=args.timeout), browse_fn=lambda: ba.api(args.api_url, origin=origin, session=args.task_space, timeout=args.timeout, health_probe_url=(site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)).health_probe_url if ((site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)) and getattr((site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)), "health_probe_url", "")) else ""), label="api", post=post)
+    _run_and_emit(args, ego_fn=ego_fn, wb_fn=lambda: wb.api(args.api_url, origin=origin, session=args.task_space, timeout=args.timeout), browse_fn=lambda: ba.api(args.api_url, origin=origin, session=args.task_space, timeout=args.timeout, health_probe_url=(site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)).health_probe_url if ((site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)) and getattr((site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)), "health_probe_url", "")) else ""), kaze_fn=lambda: ka.api(args.api_url, origin=origin, session=args.task_space, timeout=args.timeout, health_probe_url=(site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)).health_probe_url if ((site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)) and getattr((site_profiles.match_site(args.api_url) or site_profiles.match_site(origin)), "health_probe_url", "")) else ""), label="api", post=post)
 def _load_state() -> dict[str, Any]:
     try: return d if isinstance(d := json.loads(Path(STATE_PATH).read_text(encoding="utf-8")), dict) else {}
     except (OSError, json.JSONDecodeError): return {}
@@ -380,7 +474,7 @@ def cmd_status(args: argparse.Namespace) -> None:
         return
     clear_target = getattr(args, "clear_cooldown", None)
     cleared = pacing.clear_cooldown(None if clear_target == "__ALL__" else clear_target) if clear_target is not None else []
-    print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "tri_runtime_complete", "version": "2.1.0", "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
+    print(json.dumps({"pro_mode": mode_enabled(), "state_file": STATE_PATH, "architecture": "quad_runtime_complete", "version": "2.2.0", "runtimes": rt.detect_runtimes(try_start_webbridge=bool(getattr(args, "fix", False))), "active_cooldowns": pacing.active_cooldowns(), **({"cleared_cooldowns": cleared} if clear_target is not None else {}), "api_presets": site_profiles.list_api_presets(), "platforms": list_platforms(), "isolation": {"public_search_cache": "~/.cache/unified-search/cache.db", "login_partition": "cache_eligible=false / SearchCache 硬拒绝", "merge_at_analysis": True, "merge_cli": "merge --public a.json --login b.json"}, "login_stability": {"default_close_space": True, "keep_space_flag": "--keep-space", "site_sticky": "--site example.com → task-space site:example.com + keep", "site_slots": pacing.SITE_SLOTS, "browser_slots": pacing.BROWSER_SLOTS}}, ensure_ascii=False, indent=2))
 def cmd_merge(args: argparse.Namespace) -> None: print(json.dumps(merge_mod.merge_payloads(merge_mod.load_json_file(args.public), merge_mod.load_json_file(args.login), query=args.query), ensure_ascii=False, indent=2))
 def cmd_platforms(_: argparse.Namespace) -> None: print(json.dumps({**list_platforms(), "direct_api": sorted(DIRECT_API_SPECS), "arbitrary_url_template": "https://any-site.com/search?q={q}", "arbitrary_site_interactive": "docs.python.org / https://any-site.com", "multi_platform_parallel": "--engine bing,github,perplexity"}, ensure_ascii=False, indent=2))
 # ── 渠道面三件套（方案甲）：能力表 / 离线状态 / 在线实测；与 platforms/status 并存，互不替代 ──
@@ -450,7 +544,7 @@ def main() -> None:
     p_a.add_argument("--n", type=int, default=None); p_a.set_defaults(fn=cmd_act)
     p_api = sub.add_parser("api"); p_api.add_argument("api_url", nargs="?", default=None); p_api.add_argument("--origin", default=None); p_api.add_argument("--preset", choices=site_profiles.list_api_presets(), default=None); p_api.add_argument("--query", default=None); p_api.add_argument("--n", type=int, default=10); p_api.set_defaults(fn=cmd_api)
     for p in (p_s, p_f, p_a, p_api):
-        p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "browse", "ego", "webbridge"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")
+        p.add_argument("--task-space", default="ego-search"); p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT); p.add_argument("--runtime", choices=["auto", "browse", "ego", "webbridge", "kaze"], default="auto"); p.add_argument("--keep-space", action="store_true"); p.add_argument("--site", default=None); p.add_argument("--compact", action="store_true")
     args = ap.parse_args()
     if args.mode not in ("merge", "platforms", "channels", "doctor", "check", "read") and (blocked := mode_gate_blocked(args.mode)): sys.exit(blocked)
     args.fn(args)

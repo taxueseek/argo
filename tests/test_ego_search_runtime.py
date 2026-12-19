@@ -15,6 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent / "sub-skills" / "ego-search
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import ego_search  # noqa: E402
+import kaze_adapter as ka  # noqa: E402
 import runtime as rt  # noqa: E402
 import webbridge_adapter as wb  # noqa: E402
 
@@ -34,6 +35,57 @@ def test_stamp_webbridge_source():
     assert out["runtime"] == "webbridge"
 
 
+def test_stamp_kaze_source():
+    out = ego_search.stamp_login_provenance({}, runtime="kaze")
+    assert out["source"] == "kaze"
+    assert out["runtime"] == "kaze"
+
+
+def test_resolve_kaze_only_when_requested(monkeypatch):
+    monkeypatch.setattr(rt, "kaze_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "ego_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "browse_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "webbridge_available", lambda try_start=False: {"available": True})
+    assert rt.resolve_runtime("kaze") == "kaze"
+    assert rt.resolve_runtime("auto") == "browse"  # auto 仍优先 browse，Kaze 作降级链一环
+
+
+def test_kaze_js_value_unwraps_stringified_serp():
+    """Kaze js 结果形态回归：serp 提取返回 JSON 文本，被外层 stringify 包成引号转义行，
+    须解外层引号再由上层 _parse_jsonish 解内层（曾漏认致直搜静默 0 条）。"""
+    inner = json.dumps([{"title": "t", "url": "https://a.com/x", "snippet": "s", "published_at": ""}])
+    text = '{"ok":true,"value":null}\n' + json.dumps(inner) + "\n"
+    v = ka._js_value(text)
+    assert isinstance(v, str)
+    assert json.loads(v)[0]["url"] == "https://a.com/x"
+    assert ka._js_value('{"ok":true,"value":null}\n{"title":"T"}\n') == {"title": "T"}
+
+
+def test_search_empty_browse_falls_back_to_kaze(monkeypatch, capsys):
+    """空结果降级回归：browse 返回 ok 但 results 为空（掉登录静默 0 条）时继续降级 Kaze。"""
+    import contextlib
+    import pacing
+
+    monkeypatch.setattr(rt, "resolve_runtime", lambda explicit=None: "browse")
+    monkeypatch.setattr(rt, "browse_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "ego_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "kaze_available", lambda: {"available": True})
+    monkeypatch.setattr(rt, "webbridge_available", lambda try_start=False: {"available": False})
+    monkeypatch.setattr(ego_search, "_search_browse", lambda *a, **k: {"ok": True, "payload": {"results": [], "count": 0}})
+    monkeypatch.setattr(ego_search, "_search_ego", lambda *a, **k: {"ok": True, "payload": {"results": [], "count": 0}})
+    monkeypatch.setattr(ego_search, "_search_kaze", lambda *a, **k: {"ok": True, "payload": {
+        "query": "q", "engine": "kaze_zhihu", "source": "kaze", "runtime": "kaze",
+        "results": [{"title": "t", "url": "https://www.zhihu.com/question/1"}], "count": 1}})
+    monkeypatch.setattr(pacing, "browser_slot", lambda k: contextlib.nullcontext({"wait_ms": 0}))
+    monkeypatch.setattr(pacing, "pace_site", lambda k: None)
+    monkeypatch.setattr(pacing, "check_cooldown", lambda k: None)
+    args = SimpleNamespace(query="q", engine="zhihu", n=3, task_space="t", timeout=30, runtime="auto", keep_space=False)
+    ego_search.cmd_search(args)
+    out = json.loads(capsys.readouterr().out)
+    assert out["runtime"] == "kaze"
+    assert out["count"] == 1
+
+
 def test_detect_runtimes_structure(monkeypatch):
     monkeypatch.setattr(rt, "ego_available", lambda: {"available": True, "bin": "ego-browser"})
     monkeypatch.setattr(rt, "browse_available", lambda: {"available": False, "bin": "browse", "error": "not_found"})
@@ -50,6 +102,7 @@ def test_detect_runtimes_structure(monkeypatch):
 def test_resolve_prefers_webbridge_when_no_ego(monkeypatch):
     monkeypatch.setattr(rt, "ego_available", lambda: {"available": False})
     monkeypatch.setattr(rt, "browse_available", lambda: {"available": False})
+    monkeypatch.setattr(rt, "kaze_available", lambda: {"available": False})
     monkeypatch.setattr(
         rt, "webbridge_available",
         lambda try_start=False: {"available": True},
@@ -98,6 +151,7 @@ def test_search_routes_to_webbridge(monkeypatch, capsys):
 def test_search_ego_fallback_to_webbridge(monkeypatch, capsys):
     monkeypatch.setattr(rt, "resolve_runtime", lambda explicit=None: "ego")
     monkeypatch.setattr(rt, "browse_available", lambda: {"available": False})
+    monkeypatch.setattr(rt, "kaze_available", lambda: {"available": False})
     monkeypatch.setattr(
         ego_search, "run_ego",
         lambda *a, **k: {"ok": False, "error": "ego_down"},
@@ -114,8 +168,8 @@ def test_search_ego_fallback_to_webbridge(monkeypatch, capsys):
                 "query": "q",
                 "engine": "webbridge_bing",
                 "source": "webbridge",
-                "results": [],
-                "count": 0,
+                "results": [{"title": "t", "url": "https://a.com", "snippet": "s"}],
+                "count": 1,
                 "fetch_method": "browser",
             },
         },
@@ -143,7 +197,7 @@ def test_status_includes_architecture(monkeypatch, capsys, tmp_path):
     )
     ego_search.cmd_status(SimpleNamespace(fix=False))
     out = json.loads(capsys.readouterr().out)
-    assert out["architecture"] == "tri_runtime_complete"
+    assert out["architecture"] == "quad_runtime_complete"
     assert out["isolation"]["merge_at_analysis"] is True
     assert out["runtimes"]["preferred"] == "ego"
 
