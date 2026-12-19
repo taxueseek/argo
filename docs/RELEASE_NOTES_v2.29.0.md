@@ -23,7 +23,7 @@
   - No CLI flags, engine names, or environment variables were removed in this release.
 
 - **Acknowledgments**:
-  - Thanks to the reporters of Issue #87 and PR #88 / PR #89 for the PDF options, citation ordering, job-platform filtering, and local-search path contract feedback that landed in this release.
+  - Thanks to @OMSociety for Issue #87 and PR #88 / PR #89 covering the PDF page/password options, citation ordering, job-platform filtering, and local-search path contract that landed in this release.
 
 ---
 
@@ -55,4 +55,4 @@
 
 ### 致谢
 
-- 感谢 Issue #87 与 PR #88、PR #89 的反馈者，推动 PDF 选页与密码、引用顺序、招聘平台筛选与本机目录参数契约在本版落实。
+- 感谢 @OMSociety 提交 Issue #87 与 PR #88、PR #89，推动 PDF 选页与密码、引用顺序、招聘平台筛选与本机目录参数契约在本版落实。
