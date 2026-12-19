@@ -57,7 +57,7 @@ def test_agents_route_table_counts_match_manifest():
     """
     entries, _ = _load_manifest()
     text = (TESTS_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
-    claimed = {int(n) for n in re.findall(r"(\d+) (?:个 pytest 文件|条) ?4 片并行", text)}
+    claimed = {int(n) for n in re.findall(r"(\d+) (?:个 pytest 文件|条) ?8 片并行", text)}
     assert claimed, "AGENTS.md 不再写明快门禁条数——口径有变时同步改本测试，不要直接删断言"
     assert claimed == {len(entries)}, (
         f"AGENTS.md 写的快门禁条数 {sorted(claimed)} 与清单实际 {len(entries)} 条不一致")

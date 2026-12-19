@@ -222,7 +222,7 @@ class TestPrecommitCountIsComputed(unittest.TestCase):
             None,
         )
         self.assertIsNotNone(line, "pre-commit 缺快门禁打印行")
-        self.assertIn("%s 条 4 片并行", line, f"打印条数仍是手写数字：{line}")
+        self.assertIn("%s 条 8 片并行", line, f"打印条数仍是手写数字：{line}")
         self.assertRegex(
             PRECOMMIT,
             r"GATE_COUNT=\$\(grep[^\n]*\$MANIFEST",

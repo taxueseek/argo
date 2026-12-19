@@ -133,7 +133,7 @@ fi
 # 74 涨到 76 时不会变红——AGENTS.md 有 test_agents_md_precommit_file_count_matches
 # 对拍，本行没有。打印值与实际跑的分片内容不一致会误导「跑了多少道门」的判断。
 GATE_COUNT=$(grep -Ev '(^[[:space:]]*#|^[[:space:]]*$)' "$MANIFEST" | wc -l | tr -d ' ')
-printf "[pre-commit] argo 快门禁（%s 条 4 片并行，实测 ~8s，解释器 %s；全量回归请手动跑 tests/）...\n" "$GATE_COUNT" "$PY"
+printf "[pre-commit] argo 快门禁（%s 条 8 片并行，实测 ~20s，解释器 %s；全量回归请手动跑 tests/）...\n" "$GATE_COUNT" "$PY"
 # 新增测试文件当场归类（2026-11-21 审计）：test_gate_manifest.py 的词根
 # 反向断言拦不住命名不带 gate/… 的 <1s 文件（两个漏册实证），本检查把
 # 拦截点前移到 commit 时刻——staged 新增 tests/test_*.py 必须入册；存量
@@ -147,7 +147,10 @@ printf "[pre-commit] argo 快门禁（%s 条 4 片并行，实测 ~8s，解释�
 # 清单当初把 13 道门豁免给 CI 的原因。豁免的代价已实证两次：本地连续 36 笔
 # 未推、CI 零覆盖，test_http_attribution 与 test_subprocess_encoding_gate
 # 两次「本地绿、全量红」漏进库。所以正解不是把门挪走，而是让本地跑得起：
-# 4 片并行墙钟 ~8s（实测两轮 7.88/7.77s，824 用例零丢失、4 片全 rc=0）。
+# 8 片并行（2026-12-19 go-faster 实测：4 片 34~38s / 8 片 20~21s；10 片 36s 反劣）。
+# 另修两处真打网络的假单测：test_code_search 补 _fetch_github_raw 打桩、
+# test_crawl4ai_fallback 的 chain_env 补 ARGO_FETCH_JINA/PARALLEL 隔离，
+# 最慢单条 9.35s → 0.54s。
 #
 # 分片插件与 CI 同源（pytest-split），保证本地与 CI 看到同一份清单。耗时表按平台选：
 # CI（Ubuntu）用 tests/.test_durations（CI JUnit 实测），macOS 本地用
@@ -165,7 +168,7 @@ if [ -d sub-skills/local-seek/tests ] \
     LOCAL_SEEK_PID=$!
 fi
 
-GATE_SPLITS=4
+GATE_SPLITS=8
 DURATIONS=tests/.test_durations
 if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then
     DURATIONS=tests/.test_durations.darwin

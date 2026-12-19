@@ -115,6 +115,7 @@ class TestCodeSearchFlow(unittest.TestCase):
             return []
 
         with patch.object(code_search, "_call_engine", fake), \
+                patch.object(code_search, "_fetch_github_raw", lambda url, timeout: None), \
                 patch.object(code_search, "_github_has_token", lambda: False):
             payload = code_search.search_code("snippet", "print(", repo="a/b", lang="Python", regex=True, full=True, n=3)
         self.assertEqual(payload["outcome"], "ok")

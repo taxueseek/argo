@@ -197,6 +197,8 @@ def chain_env(monkeypatch):
     monkeypatch.setenv("ARGO_FETCH_IMPERSONATE", "0")
     monkeypatch.setenv("ARGO_FETCH_TINYFISH", "0")  # 本段只测 crawl4ai↔浏览器
     monkeypatch.setenv("ARGO_FETCH_CONTEXTDEV", "0")  # 隔离 keyless contextdev 车道
+    monkeypatch.setenv("ARGO_FETCH_JINA", "0")  # 同隔离：本段只测 crawl4ai↔浏览器，不真打 r.jina.ai
+    monkeypatch.setenv("ARGO_FETCH_PARALLEL", "0")  # 同隔离：不真打 parallel MCP（曾致单测挂 8s 网络等待）
     _set_key(monkeypatch)
 
 
