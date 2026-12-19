@@ -179,12 +179,13 @@
       "expect": {
         "dims": {
           "https://weread.qq.com/book-detail?bookId=santi": {
-            "relevance_min": 0.6
+            "relevance_min": 0.6,
+            "authority_min": 0.75
           }
         }
       },
       "floor_mrr": 1.0,
-      "floor_ndcg": 0.834
+      "floor_ndcg": 1.0
     },
     {
       "id": "stock_floor_sina",
