@@ -242,8 +242,9 @@ class CircuitBreaker:
             self._sig = self._file_sig()
         except FileNotFoundError:
             self._sig = None  # 文件不存在，保留内存态
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, AttributeError) as _e:
+            import logging as _lg
+            _lg.getLogger("unified_search.breaker").debug(f"熔断状态重载跳过: {type(_e).__name__}")
     def record_success(self, engine: str) -> None:
         """引擎成功返回：本已健康 closed 且无失败计数时内存短路（零文件锁、零写盘）。"""
         with self._lock:

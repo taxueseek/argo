@@ -237,6 +237,7 @@ def _main():
     resolved_engine = args.engine
     intent_boost: list[str] | None = None
     intent_res: dict[str, Any] | None = None
+    _academic_pipe = bool(args.academic_deep) or (args.intent == "academic")
     if args.intent:
         from intent_router import resolve_intent
         intent_res = resolve_intent(args.intent, engine=resolved_engine, domain=engine_domain, depth=depth, mode=args.mode); resolved_engine = intent_res["engine"]
@@ -274,6 +275,7 @@ def _main():
         engine_params=engine_params or None,
         timing=_timing,
         include_local=(True if args.include_local else (False if args.no_local else None)),
+        academic_pipe=_academic_pipe,
         quiet=args.json_output,
     )
     if _timing is not None and "timing" in results:

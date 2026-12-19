@@ -286,6 +286,51 @@ def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
         mode=mode, depth=depth, context=context,
         login_hint=_detect_login_intent(query, None),
     )
+def _route_academic(ctx: _RouteCtx, domain: dict[str, Any], entity_type: str) -> dict[str, Any]:
+    """学术专用路由（方案乙）：源池收窄 + 预算窗 + 诚实缺口。
+
+    - 选源：academic_pipeline.narrow_academic_combo（论文池/试验台账），
+      显式 --engine 已在上层分流（本函数只处理 auto 路径）。
+    - 预算：deep/research 不截断；auto/balanced 取前 7；fast 取前 3——
+      与通用预算窗同口径，但成员恒学术（禁语言合并拉入 local_bing 等通用源）。
+    - 缺口：源池全缺席时 engines_combo 为空并在 reason 标缺口，由执行层诚实
+      返回空结果 + failures，不补通用源冒充学术（MECE 实体隔离）。
+    - 语言：zh_filter_en_only 既有规则经 apply_domain_combo_rules 保留
+      （中文查询过滤 en-only 源），但不再经 _merge_language_engines 拉通用源。
+    """
+    query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
+    engines_boost = ctx.engines_boost; _done = ctx.done
+    try:
+        from academic_pipeline import narrow_academic_combo
+        declared = list((domain or {}).get("engines_combo") or [])
+        combo = narrow_academic_combo(declared, enabled, entity_type=entity_type)
+    except ImportError:
+        combo = [e for e in ((domain or {}).get("engines_combo") or []) if e in enabled]
+    # 中文查询过滤 en-only 源（既有域规则，保持）
+    try:
+        combo = apply_domain_combo_rules(domain or {"name": "academic"}, list(combo), query, enabled, _specs_snapshot())
+    except (ImportError, TypeError, ValueError, KeyError, AttributeError) as _ce:
+        import logging as _lgc
+        _lgc.getLogger("unified_search.route").debug(f"学术域规则跳过: {type(_ce).__name__}")
+    # 预算窗（与 engine_policy 同口径的近似）：fast 3、auto/balanced 7、deep/research 不截断
+    try:
+        from engine_policy import combo_budget
+        _budget = combo_budget(mode=mode, depth=depth, context=context)
+    except Exception:
+        _budget = None
+    if _budget is None:
+        _budget = 3 if mode in ("fast", "budget") else 7
+        if depth == "deep" or context == "research":
+            _budget = max(len(combo), 1)
+    kept = combo[:max(int(_budget), 1)] if combo else []
+    if not kept:
+        reason = f"学术管线（entity={entity_type}）：学术源池无可用引擎（缺口诚实上报，不回落通用源）"
+        return _done(engine="none", engines=[], engines_combo=[], engines_fallback=[], reason=reason, confidence=0.0, features=features, domain="academic" if entity_type == "publication" else "clinical_trials", parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, sources_gap=["academic_pool_empty"])
+    parallel = len(kept) > 1 and mode != "fast"
+    reason = f"学术专用管线（entity={entity_type}，源池收窄 {len(combo)}→{len(kept)}）→ {_engine_display(kept[0])}" + (f" [boost={engines_boost}]" if engines_boost else "")
+    return _done(engine=kept[0], engines=kept, engines_combo=kept, engines_fallback=[e for e in combo if e not in kept], reason=reason, confidence=0.9, features=features, domain="academic" if entity_type == "publication" else "clinical_trials", parallel=parallel, no_early_stop=(depth == "deep" or context == "research"), mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True)
+
+
 def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
     query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
     engines_boost, lang_engines = ctx.engines_boost, ctx.lang_engines; tfidf_best, tfidf_best_score = ctx.tfidf_best, ctx.tfidf_best_score; tfidf_scores = ctx.tfidf_scores; _done = ctx.done
@@ -312,14 +357,19 @@ def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
     fallback_combo = breaker_filter(fallback_combo, enabled, empty=("anysearch",)); fallback_combo, _demoted = promote_executable_primary(fallback_combo, enabled=enabled)
     low = tfidf_scores and all(s[1] < TFIDF_MIN_SCORE for s in tfidf_scores); reason = (f"TF-IDF 低分回退通用引擎 → {_engine_display(fallback_combo[0])}" if low else f"无匹配域，回退 {_engine_display(fallback_combo[0])}")
     return _done(engine=fallback_combo[0], engines=fallback_combo, engines_combo=fallback_combo, engines_fallback=[], reason=reason, confidence=0.35 if low else 0.3, features=features, domain="general_search", parallel=False if mode == "fast" else len(fallback_combo) > 1, tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best else [], mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None))
-def route_query(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
-    """路由决策主函数（一次请求共享同一份选源状态快照）。"""
+def route_query(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None, academic_pipe: bool = False) -> dict[str, Any]:
+    """路由决策主函数（一次请求共享同一份选源状态快照）。
+
+    academic_pipe=True（--intent academic / --academic-deep 触发）走学术专用管线：
+    域命中时 combo 只收学术源池，且跳过语言合并/geo/通用种子；未命中学术域也只以
+    学术源池回退，禁回落 general_search（基线实测三靶落 general_search 的堵口）。
+    """
     from router_select import selection_session
     with selection_session():
-        return _route_query_impl(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override)
+        return _route_query_impl(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override, academic_pipe=academic_pipe)
 
 
-def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
+def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None, academic_pipe: bool = False) -> dict[str, Any]:
     start = time.perf_counter()
     def _done(**kw: Any) -> dict[str, Any]:
         try:
@@ -362,8 +412,23 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
             except Exception:
                 hard_down = {e for e in enabled if quota_mgr.is_hard_down(e)}
             if hard_down: enabled = (enabled - hard_down) or enabled
-    domains_cfg = get_domains(cfg); _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
-    secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
+    domains_cfg = get_domains(cfg)
+    if academic_pipe:
+        # 学术专用管线：一律钉 academic 域语义（源池收窄在 _route_by_domain 内完成），
+        # 不吃 TF-IDF 通用覆写与次域拉入；试验实体由源池分流（见 academic_pipeline）。
+        _acad_domain = next((d for d in domains_cfg if d.get("name") == "academic"), None) or {}
+        _domain_hits = [_acad_domain] if _acad_domain else []
+        domain = _acad_domain if _acad_domain else None
+        secondary = []
+        try:
+            from academic_pipeline import entity_type_for_query as _etq
+            _entity_type = _etq(query)
+        except ImportError:
+            _entity_type = "publication"
+    else:
+        _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
+        secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
+        _entity_type = "publication"
     hard_domain = bool(domain and domain.get("patterns")); tfidf_best = None; tfidf_best_score = 0.0
     tfidf_scores: list = []
     skip_tfidf = mode == "fast" and hard_domain
@@ -384,6 +449,8 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
             import logging
             logging.getLogger("unified_search.route").debug(f"TF-IDF 路由跳过: {type(e).__name__}")
     ctx = _RouteCtx(query=query, features=features, enabled=enabled, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_engines=lang_engines, tfidf_best=tfidf_best, tfidf_best_score=tfidf_best_score, tfidf_scores=tfidf_scores, done=_done)
+    if academic_pipe:
+        return _route_academic(ctx, domain or {}, _entity_type)
     if domain: return _route_by_domain(ctx, domain, secondary)
     if tfidf_best and tfidf_best in enabled: return _route_by_tfidf(ctx)
     return _route_by_fallback(ctx)
@@ -391,10 +458,15 @@ def _clone_json_val(v: Any) -> Any:
     if isinstance(v, dict): return {k: _clone_json_val(val) for k, val in v.items()}
     if isinstance(v, list): return [_clone_json_val(item) for item in v]
     return v
-def route_query_cached(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None) -> dict[str, Any]:
-    """route_query 的跨进程缓存包装：按文件 mtime/size 复用内存解析结果，跳过重复读盘与反序列化。"""
+def route_query_cached(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None, academic_pipe: bool = False) -> dict[str, Any]:
+    """route_query 的跨进程缓存包装：按文件 mtime/size 复用内存解析结果，跳过重复读盘与反序列化。
+
+    academic_pipe 为真时绕开跨进程缓存（缓存键未含该维度，混用会串味；
+    学术查询量小，直算成本可接受，且保证管线口径不被旧缓存污染）。
+    """
     import json
-    if lang_override: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override)
+    if lang_override: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override, academic_pipe=academic_pipe)
+    if academic_pipe: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, academic_pipe=True)
     if not _route_cache_enabled(): return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
     fingerprint = _route_state_fingerprint()
     if not fingerprint: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)

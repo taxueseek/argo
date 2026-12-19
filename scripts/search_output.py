@@ -57,7 +57,7 @@ def _apply_result_security_gate(results: Any) -> None:
             elif _sec.get("quarantined"): _r[_k] = _sec["cleaned_content"]; _threat_hit = True
         if _threat_hit or _gate_hit: _r["content_quarantined"] = True; _r["content_quarantine_reason"] = (_QUARANTINE_REASON_THREAT if _threat_hit else _QUARANTINE_REASON_GATE_UNAVAILABLE)
     if _gate_errs: _log(f"结果内容安全检测异常（{_gate_errs} 处，首错 {_first_err}），已隔离原文")
-_AGENT_RESULT_FIELDS = ("title", "url", "snippet", "source", "score", "ref", "published_at", "fetch_suggested", "full_text_url", "is_local", "authority_level", "summary", "image_url", "image_url_preview", "image_license", "author", "tags", "similarity", "channel", "episode_count", "duration_minutes", "local_body", "retrieval", "fetch_blocked", "upstream", "grok_usage")
+_AGENT_RESULT_FIELDS = ("title", "url", "snippet", "source", "score", "ref", "published_at", "fetch_suggested", "full_text_url", "is_local", "authority_level", "summary", "image_url", "image_url_preview", "image_license", "author", "tags", "similarity", "channel", "episode_count", "duration_minutes", "local_body", "retrieval", "fetch_blocked", "upstream", "grok_usage", "entity_type", "identifier", "record_id", "doi", "pmid", "pmcid", "arxiv_id", "openalex_id", "nct_id", "journal", "authors", "sources", "source_records", "citation_counts", "relevance_score", "ranking_reasons", "score_version")
 def _ensure_authority_levels(results: list[dict[str, Any]]) -> None:
     try:
         from rank_signals import authority_level
@@ -103,7 +103,7 @@ def _slim_verify_with(v: Any) -> dict[str, Any] | None:
     if n: out["result_count"] = n
     return out or None
 def _strip_for_agent(payload: dict[str, Any]) -> dict[str, Any]:
-    keep_top = ("query", "engine", "engines", "engines_used", "domain", "count", "mode", "depth", "status", "outcome", "truncated", "fetch_required", "evidence_loop", "errors", "login_hint", "funnel", "limitations", "recovery", "time_filter_warning", "warnings", "timing", "meta", "failures", "content_trust", "local_results", "web_results", "local_seek_skipped", "local_seek_skip_reason", "facets", "verify", "evidence_reorder", "numverify", "numeric_reorder", "verify_with", "intent_resolution", "next_actions", "as_of", "since", "until", "sort")
+    keep_top = ("query", "engine", "engines", "engines_used", "domain", "count", "mode", "depth", "status", "outcome", "truncated", "fetch_required", "evidence_loop", "errors", "login_hint", "funnel", "limitations", "recovery", "time_filter_warning", "warnings", "timing", "meta", "failures", "content_trust", "local_results", "web_results", "local_seek_skipped", "local_seek_skip_reason", "facets", "verify", "evidence_reorder", "numverify", "numeric_reorder", "verify_with", "intent_resolution", "next_actions", "as_of", "since", "until", "sort", "identifier_resolve", "citation_verdict", "query_analysis", "mesh_hint", "sources_queried", "sources_succeeded", "sources_skipped", "entity_type", "trial_rows_missing_nct")
     out: dict[str, Any] = {k: payload[k] for k in keep_top if payload.get(k) is not None}
     for _key, _slim in (("verify", _slim_verify), ("evidence_reorder", _slim_reorder), ("numverify", _slim_numverify), ("verify_with", _slim_verify_with)):
         if payload.get(_key) is not None:

@@ -150,13 +150,85 @@ def minhash_dedupe(results: list[dict[str, Any]], threshold: float = 0.85, enabl
         else:
             kept.append(r); kept_keys.append((sig, rdata, rhash))
     return kept, removed
+def _weak_title_year_key(row: dict[str, Any]) -> str:
+    """弱回退键：规范化标题 + 年份（两者俱全才产键）。
+
+    PubMed 页（PMID）与 PMC 页（PMCID 或 DOI）标识符字面不对齐、外部映射
+    无法在线求得时，靠标题年份兜底：Nature 同理（标题须与任意强 ID 比对后
+    才合并）。无年份的泛标题不产键，避免普通网页同题误并。
+    """
+    title = str(row.get("title") or "").strip().casefold()
+    year = str(row.get("published_at") or row.get("year") or "")[:4]
+    if not title or not (year.isdigit() and len(year) == 4):
+        return ""
+    norm = " ".join("".join(ch if ch.isalnum() else " " for ch in title).split())
+    return f"ty:{norm}|{year}" if norm else ""
+
+
 def deduplicate_by_url(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """URL 去重（归一化键）。"""
-    seen: set[str] = set()
-    out = []
+    """强 ID 优先去重，回退 URL 归一化键（方案甲）。
+
+    同一论文在 PubMed 页、PMC 页、doi.org 页下 URL 各异但 DOI/PMID 相同——
+    URL 键必然漏合并（基线实测同 DOI 三条并列）。现先按强标识符
+    （doi/pmid/pmcid/arxiv_id/openalex_id/semantic_scholar_id/nct_id）合并，
+    保留首条为主条并回填 sources（来源引擎名按源隔离，不合成引用总数）；
+    次级弱键为标题加年份（两行标识符不相交且不冲突时合并，PMID 页与带 DOI
+    的 PMC 页同篇即此情形）；其余回退原 URL 键，行为与改前一致。
+    引用数按源分开存 citation_counts，不相加、不覆盖。
+    """
+    try:
+        from identifier import extract_identifiers_from_row
+    except ImportError:
+        extract_identifiers_from_row = None  # type: ignore[assignment]
+    out: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    key_to_idx: dict[str, int] = {}
+    ty_to_idx: dict[str, int] = {}
+    def _ids_no_conflict(a_ids: dict[str, str], b_ids: dict[str, str]) -> bool:
+        return all(a_ids.get(f) in (None, v) for f, v in b_ids.items())
     for r in results:
+        if not isinstance(r, dict):
+            out.append(r); continue
+        ids = extract_identifiers_from_row(r) if extract_identifiers_from_row else {}
+        hit_idx: int | None = None
+        for _f, _v in ids.items():
+            _k = f"{_f}:{_v}"
+            if _k in key_to_idx:
+                hit_idx = key_to_idx[_k]; break
+        if hit_idx is None:
+            _tyk = _weak_title_year_key(r)
+            if _tyk and _tyk in ty_to_idx:
+                _cand = out[ty_to_idx[_tyk]]
+                _cand_ids = extract_identifiers_from_row(_cand) if extract_identifiers_from_row else {}
+                if _ids_no_conflict(_cand_ids, ids):
+                    hit_idx = ty_to_idx[_tyk]
+        if hit_idx is not None:
+            keep = out[hit_idx]
+            src = r.get("source") or r.get("_engine") or ""
+            srcs = list(keep.get("sources") or ([keep.get("source")] if keep.get("source") else []))
+            if src and src not in srcs: srcs.append(src)
+            if srcs: keep["sources"] = srcs
+            recs = list(keep.get("source_records") or [])
+            recs.append({"source": src or None, "url": r.get("url") or "", "identifiers": ids})
+            keep["source_records"] = recs
+            for _f, _v in ids.items():
+                if _f not in keep or not keep.get(_f): keep[_f] = _v
+            keep.setdefault("citation_counts", {})
+            if r.get("upstream_authority") not in (None, "") and src:
+                keep["citation_counts"].setdefault(src, r.get("upstream_authority"))
+            for _f, _v in ids.items():
+                key_to_idx.setdefault(f"{_f}:{_v}", hit_idx)
+            _tyk2 = _weak_title_year_key(r)
+            if _tyk2: ty_to_idx.setdefault(_tyk2, hit_idx)
+            continue
         key = (_canonical_url(r.get("url", "")) or (f"title:{r.get('title', '')}" if r.get("title") else "") or (f"card:{r.get('card_type', '')}" if r.get("card_type") else "") or f"anon:{len(out)}")
-        if key not in seen: seen.add(key); out.append(r)
+        if key in seen_urls: continue
+        seen_urls.add(key)
+        idx = len(out); out.append(r)
+        for _f, _v in ids.items():
+            key_to_idx.setdefault(f"{_f}:{_v}", idx)
+        _tyk3 = _weak_title_year_key(r)
+        if _tyk3: ty_to_idx.setdefault(_tyk3, idx)
     return out
 _LANG_SCRIPT: dict[str, tuple[str, str | None]] = {
     "ja": (r"[\u3040-\u30ff]", None),                      # 平假名 / 片假名

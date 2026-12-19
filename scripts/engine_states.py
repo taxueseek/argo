@@ -159,6 +159,16 @@ NUMERIC_MISSING = "missing"
 NUMERIC_UNFETCHABLE = "unfetchable"
 NUMERIC_VERDICTS = frozenset({NUMERIC_CONFIRMED, NUMERIC_PARTIAL, NUMERIC_MISSING, NUMERIC_UNFETCHABLE})
 NUMERIC_PENALIZED = frozenset({NUMERIC_MISSING, NUMERIC_PARTIAL})
+# 书目核验四态（方案甲）：期望字段 vs 权威记录比对结论；与正文抓取验证不同名义
+CITATION_VERIFIED = "verified"
+CITATION_MISMATCH = "mismatch"
+CITATION_NOT_FOUND = "not_found"
+CITATION_MANUAL_NEEDED = "manual_needed"
+CITATION_VERDICTS = frozenset({CITATION_VERIFIED, CITATION_MISMATCH, CITATION_NOT_FOUND, CITATION_MANUAL_NEEDED})
+CITATION_FIELD_MATCH = "match"
+CITATION_FIELD_MISSING = "missing"
+CITATION_FIELD_UNCHECKABLE = "uncheckable"
+CITATION_FIELD_STATES = frozenset({CITATION_FIELD_MATCH, "mismatch", CITATION_FIELD_MISSING, CITATION_FIELD_UNCHECKABLE})
 COVERAGE_COVERED = "COVERED"
 COVERAGE_PARTIAL = "PARTIAL"
 COVERAGE_NOT_COVERED = "NOT_COVERED"
@@ -251,6 +261,8 @@ register_state_machine("plan", states=PLAN_STATUSES, description="搜索计划�
 register_state_machine("batch_probe", states=PROBE_ITEM_STATES, description="批处理预检条目态：unsupported / needs_auth / already_have / not_found / unknown")
 register_state_machine("batch_probe_verdict", states=PROBE_VERDICTS, description="批处理预检结论：go / go_with_skips / stop")
 register_state_machine("numeric", states=NUMERIC_VERDICTS, description="数值印证：confirmed / partial / missing / unfetchable")
+register_state_machine("citation_verdict", states=CITATION_VERDICTS, description="书目核验：verified / mismatch / not_found / manual_needed")
+register_state_machine("citation_field", states=CITATION_FIELD_STATES, description="书目字段比对：match / mismatch / missing / uncheckable")
 register_state_machine("coverage", states=COVERAGE_STATUSES, description="取证覆盖：COVERED / PARTIAL / NOT_COVERED")
 register_state_machine("cache", states=CACHE_LEVELS, description="缓存层级：L1 / L2 / L?")
 register_state_machine("verification", states=VERIFICATION_STATUSES, description="候选核验：candidate / opened")

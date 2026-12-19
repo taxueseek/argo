@@ -484,7 +484,7 @@ def mask_query(query: str) -> str:
     if len(q) <= 4:
         return q[0] + "…"
     return q[:4] + f"…（{len(q)} 字）"
-BROAD_SILENT_CATCH_BASELINE = 160
+BROAD_SILENT_CATCH_BASELINE = 159
 # 子技能侧同形宽捕获基线（2026-12-19 扩围登记时实测 31 处；棘轮只准减）。
 # 根因同一真源：scripts/ 基线在此，sub-skills/ 基线亦在此，不另立第二份数字。
 SUBSKILL_SILENT_CATCH_BASELINE = 31

@@ -63,7 +63,7 @@
 | `argo job` | 招聘多平台聚合 |
 | `argo preflight` | 批量 URL 预检（`--probe` 联网探测） |
 | `argo engine` | 新引擎一键接入（spec→探测→派生→语料→验证→准入→同步；`add --from-yaml/--from-url`，协议探测与 HAR 合成见「新源发现」节） |
-| `argo cite` | DOI 引用条目（四格式） |
+| `argo cite` | DOI 引用条目（四格式；`--check` 字段级核验四态） |
 | `argo code` | 代码搜索门面（`qa`/`doc`/`snippet` 三模式，规范过滤与 `--full` 二跳读取） |
 | `argo mcp` | 多客户端 MCP 注入/诊断/还原 |
 | `argo paths` | 路径自省与状态目录自检 |
@@ -843,13 +843,22 @@ argo preflight --probe "url1" ...    # 追加联网探测（404/410 判死）
 ```
 引用或抓取一批来源前先过一遍。MCP 工具 `argo_preflight` 同能力。
 
-### argo cite — DOI 引用条目
+### argo cite — DOI 引用条目与字段级核验
 
 ```bash
 argo cite "10.1038/xxx" "10.1000/yyy"          # 默认 GB/T 7714
 argo cite "10.1038/xxx" --style apa            # apa | bibtex | numeric | gbt7714
+argo cite "10.1038/nature14539" --json --check \
+  --expected-title "Large language models for clinical diagnosis" \
+  --expected-authors "Smith" --expected-year 2024 --expected-journal "Nature"
+# citation_verdict 四态：verified / mismatch / not_found / manual_needed（逐字段 expected/actual）
 ```
 Crossref+OpenAlex 免 key。MCP 工具 `argo_cite`（dois 数组 + style）。
+`--check` 是书目字段核验（期望 vs 权威库记录），与 `search --verify` 的正文抓取验证不同名、不共用字段；未给期望字段时只解析（manual_needed），不伪造 verified。纯标识符查询（整串 DOI/arXiv/PMID 等）经 `argo search` 直接走权威解析（`identifier_resolve` 头），显式 `--engine` 不拦截。
+
+### 学术管线（--intent academic / --academic-deep）
+
+两入口走学术专用管线（`academic_pipe`）：源池只含学术源（Crossref/OpenAlex/Europe PMC/arXiv 等，通用源禁入，显式 `--engine` 直通不收窄）；试验类查询（临床试验/NCT/phase）只走 ClinicalTrials.gov 台账与论文物理隔离；中文查询头带 `query_analysis.mesh_required` 与 `mesh_hint`（未核词时 limitations 明示），并以同义词表推导英文式在学术池内补召；结果行带单义 `relevance_score`（版本 `argo-academic-relevance-1`，只测检索相关，不测证据质量）与稳定 `record_id`。无学术源可用时诚实返回缺口，不回落通用源冒充。
 
 ### argo job / paths
 

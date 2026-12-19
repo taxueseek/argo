@@ -19,6 +19,7 @@
 #      由 pre-commit 的分片并行消化（4 片墙钟 ~8s，见该文件头注释），
 #      不需要靠「豁免出本地」来换时间。
 #
+tests/test_academic_pipeline.py
 tests/test_affected_tests_gate.py
 tests/test_agent_yaml_and_schema.py
 tests/test_agents_routing.py
@@ -83,6 +84,7 @@ tests/test_health_gate_perf.py
 tests/test_help_covers_dispatch.py
 tests/test_hotpath_import_lint.py
 tests/test_http_attribution.py
+tests/test_identifier_verdict.py
 tests/test_image_sources.py
 tests/test_install_script_contract.py
 tests/test_intent_and_agent_cli.py

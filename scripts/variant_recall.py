@@ -24,7 +24,12 @@ def responded_engines(engine_outcomes: Any, order: Any = None) -> list[str]:
     if order is None: return seen
     allowed = set(seen); return [e for e in order if e in allowed]
 def should_variant_recall(req: Any, clean_lists: list, max_results: int, ok_engines: Any = None) -> bool:
-    """是否触发 multi-query 变体召回波。"""
+    """是否触发 multi-query 变体召回波。
+
+    学术专用管线（方案乙）下 decision 带 academic_pipe：变体词只许在学术源池内补跑，
+    通用变体引擎（实测混入 yuanbao/uapi）不得借此绕过源池收窄——eng_pool 由
+    variant_recall_wave 按 PUBLICATION_SOURCES 过滤，本门只决定是否触发。
+    """
     try:
         from engine_env import env_flag
         if not env_flag("ARGO_MULTI_QUERY", default=True): return False
@@ -47,6 +52,17 @@ def variant_recall_wave(req: Any, engine_search: Any, ok_engines: Any = None) ->
     base = req.retrieval_query
     if not base: return []
     pool = (retrieval_variants(base, max_n=_VARIANT_MAX_QUERIES + 1)[1:] + structural_variants(base))
+    # 学术管线中文补召（方案乙）：中文课题在学术英文源池直搜常零召回，
+    # 用同义词表推导的英文式在同一学术池内增量补跑（不引入通用源）。
+    _dec2 = getattr(req, "decision", None)
+    if isinstance(_dec2, dict) and _dec2.get("academic_pipe"):
+        try:
+            from academic_pipeline import english_expansion_for_query as _exp
+            _en_q = _exp(base)
+            if _en_q and _en_q != base:
+                pool = [_en_q] + list(pool)
+        except ImportError:
+            pass
     seen: set[str] = set()
     variants: list[str] = []
     for v in pool:
@@ -55,6 +71,13 @@ def variant_recall_wave(req: Any, engine_search: Any, ok_engines: Any = None) ->
     if not variants: return []
     eng_pool = list(req.engines)
     if ok_engines is not None: allowed = set(ok_engines); eng_pool = [e for e in eng_pool if e in allowed]
+    _dec = getattr(req, "decision", None)
+    if isinstance(_dec, dict) and _dec.get("academic_pipe"):
+        try:
+            from academic_pipeline import PUBLICATION_SOURCES as _ACAD_POOL
+            eng_pool = [e for e in eng_pool if e in set(_ACAD_POOL)]
+        except ImportError:
+            pass
     engines = (eng_pool[:_VARIANT_MAX_ENGINES] if len(eng_pool) > _VARIANT_MAX_ENGINES else eng_pool)
     if not engines: return []
     try:

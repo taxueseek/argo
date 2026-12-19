@@ -188,6 +188,103 @@ def execute_search(query: str, decision: dict[str, Any], max_results: int, timeo
     run = dispatch(prepared.req, prepared.run, hooks); run = postprocess(prepared.req, run, hooks); return finalize(prepared.req, run, hooks)
 from local_seek import resolve_include_local as _resolve_include_local
 
+def _identifier_fastpath(original_query, *, engine, local_first, video_only, grok, force_search, input_kind, n, mode, depth, tier, kind, cache, timing, envelope):
+    """纯强标识符查询的 Resolve 快路径（方案甲）：整串即 DOI/arXiv/PMID 等时，
+    直接回权威记录，不进关键词管线。何时不拦截：显式 --engine、local-first、视频、
+    grok、force-search、known-url（URL 交接在先）、plan-only（调用方已在此前处理）。
+    本地文件语义下纯数字 PMID 会与文件名撞形态——触发条件已要求 5 位以上且经
+    detect_identifier 白名单核验，普通关键词（含空格）永不命中。
+    失败策略：解析失败（查无/网络）也不回退关键词噪声，诚实返回 not_found 结果
+    并把失败写进 errors——「查无」与「搜偏了」必须可区分。
+    """
+    if local_first or video_only or grok or force_search: return None
+    if engine and str(engine).strip() not in ("", "auto"): return None
+    if kind == "known-url": return None
+    if input_kind and str(input_kind) not in ("auto", "keyword"): return None
+    try:
+        from identifier import detect_identifier, resolve_identifier, stable_record_id
+    except ImportError:
+        return None
+    det = detect_identifier(original_query)
+    if det is None: return None
+    import logging as _logging
+    _logging.getLogger("unified_search").debug(f"identifier fastpath: {det['type']}:{det['canonical']}")
+    started = time.monotonic()
+    try:
+        record = resolve_identifier(det["type"], det["value"])
+        err_text = ""
+    except Exception as e:  # CiteError（查无）与网络错误同路：诚实交付，不回退噪声
+        record = None; err_text = str(e)
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    entity_type = (record or {}).get("entity_type") or ("trial" if det["type"] == "nct" else "publication")
+    if record is None:
+        row: dict[str, Any] = {"title": f"{det['type']}:{det['canonical']}（权威库未查到）", "url": "", "snippet": "", "source": "identifier_resolve", "score": 0.0, "entity_type": entity_type, "identifier": det}
+        results: list[dict[str, Any]] = []
+        errors = [f"identifier_resolve: {err_text}"]
+        outcome_status = "error"
+    else:
+        title = str(record.get("title") or "")
+        authors = record.get("authors") or []
+        def _author_name(a: Any) -> str:
+            if isinstance(a, dict): return " ".join(p for p in (a.get("given") or "", a.get("family") or "") if p).strip()
+            return str(a or "")
+        row = {
+            "title": title,
+            "url": str(record.get("url") or ""),
+            "snippet": str(record.get("abstract") or "")[:600],
+            "source": str(record.get("source") or "identifier_resolve"),
+            "score": 1.0,
+            "entity_type": entity_type,
+            "identifier": det,
+            "record_id": stable_record_id(record),
+            "authors": authors,
+            "author": ", ".join(_author_name(a) for a in authors[:5]),
+            "published_at": str(record.get("year") or ""),
+            "journal": str(record.get("journal") or ""),
+            "doi": str(record.get("doi") or ""),
+            "pmid": str(record.get("pmid") or ""),
+            "pmcid": str(record.get("pmcid") or ""),
+            "arxiv_id": str(record.get("arxiv_id") or ""),
+            "openalex_id": str(record.get("openalex_id") or ""),
+            "nct_id": str(record.get("nct_id") or ""),
+            "preprint_server": record.get("preprint_server"),
+            "type": str(record.get("type") or ""),
+        }
+        results = [row]; errors = []; outcome_status = "completed"
+    out: dict[str, Any] = {
+        "query": original_query, "engine": "identifier_resolve", "engines": [],
+        "engines_combo": [], "engines_used": [str(record.get("source"))] if record else ["identifier_resolve"],
+        "cached": False, "domain": "academic" if entity_type == "publication" else "clinical_trials",
+        "elapsed_ms": elapsed_ms, "results": results, "count": len(results),
+        "errors": errors, "engine_outcomes": [], "wasted_engine_ms": 0,
+        "early_stopped": False, "mode": mode, "depth": depth, "status": outcome_status,
+        "input_kind": kind, "execution_tier": tier, "requires_confirmation": False,
+        "schema_version": "1.0", "candidates": [], "coverage": [],
+        "funnel": {"routed": 1, "called": 1, "returned": len(results), "deduped": len(results), "filtered": len(results), "kept": len(results)},
+        "identifier_resolve": {"type": det["type"], "canonical": det["canonical"], "entity_type": entity_type, "status": "resolved" if record else "not_found"},
+        "outcome": "ok" if record else "error", "truncated": False,
+        "limitations": [] if record else ["纯标识符权威解析未命中（查无或网络失败）：" + err_text + "；未回退关键词搜索以免噪声冒充结果，如需全文模糊搜用 --input-kind keyword"],
+        "fetch_required": False,
+        "evidence_loop": {"high_consequence_domain": None, "suggested": [], "verified_count": 0, "pending_count": 0},
+        "login_hint": {"needs_login": False, "reason": ""},
+    }
+    try:
+        from search_output import build_next_actions as _bna
+        _na = _bna(out)
+        if _na: out["next_actions"] = _na
+    except (ImportError, TypeError, ValueError, KeyError, AttributeError) as _be:
+        import logging as _lg3
+        _lg3.getLogger("unified_search").debug(f"identifier fastpath next_actions 跳过: {type(_be).__name__}")
+    if envelope:
+        try:
+            from candidate_envelope import attach_envelope as _attach
+            _attach(out, query=original_query, input_kind=kind, route_reason="identifier_resolve", extra_limitations=out["limitations"])
+        except (ImportError, TypeError, ValueError, KeyError, AttributeError, OSError) as _ee:
+            import logging as _lg4
+            _lg4.getLogger("unified_search").debug(f"identifier fastpath envelope 跳过: {type(_ee).__name__}")
+    return out
+
+
 def _search_grok_web(query, n, timeout, since, until, include_domains, exclude_domains):
     """单次计费：不进入多源管线的补搜、重试和恢复链。"""
     from engines import get_registry
@@ -209,6 +306,67 @@ def _search_grok_web(query, n, timeout, since, until, include_domains, exclude_d
     return {"engine": "grok_web", "engines_used": ["grok_web"], "domain": "web", "results": hits,
             "count": len(hits), "errors": errors,
             "engine_outcomes": [outcome], "elapsed_ms": elapsed}
+
+def _annotate_academic_result(result, query, decision):
+    """学术管线后处理：实体标注、相关性单义分、来源账、MeSH 前置头（方案乙）。
+
+    - entity_type 按路由决策写入每行（trial 行缺 NCT 时保留空并计数进头）；
+    - relevance_score 单义标注（不改融合分 score），按分稳定排序并截 n；
+    - sources_queried/succeeded/skipped/errors 按引擎 outcome 汇总（诚实四态）；
+    - query_analysis + mesh_hint 写进头：含 CJK 且未核词时 outcome 保持但
+      limitations 追加明示（降级措辞，不改 outcome 状态机值）。
+    """
+    from academic_pipeline import analyze_query, annotate_academic_rows, lookup_mesh_hint
+    entity_type = str((decision or {}).get("entity_type") or "publication")
+    rows = [r for r in (result.get("results") or []) if isinstance(r, dict)]
+    for r in rows:
+        r.setdefault("entity_type", entity_type)
+    rows = annotate_academic_rows(rows, query)
+    rows.sort(key=lambda r: (-float(r.get("relevance_score") or 0), str(r.get("record_id") or "")))
+    result["results"] = rows
+    result["count"] = len(rows)
+    analysis = analyze_query(query)
+    result["query_analysis"] = analysis
+    hint = lookup_mesh_hint(query)
+    result["mesh_hint"] = hint
+    result["entity_type"] = entity_type
+    # 来源四态：以 engine_outcomes 为准（适配器存在 ≠ 本次已查）
+    outcomes = result.get("engine_outcomes") or []
+    queried: list[str] = []
+    succeeded: list[str] = []
+    skipped: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    for o in outcomes:
+        if not isinstance(o, dict):
+            continue
+        eng = str(o.get("engine") or "")
+        if not eng:
+            continue
+        queried.append(eng)
+        st = str(o.get("status") or "")
+        if st in ("ok", "ok-cached", "partial", "no-results", "no-results-cached"):
+            succeeded.append(eng)
+        elif str(st).startswith("skipped"):
+            skipped.append({"engine": eng, "reason": st})
+        else:
+            errors.append({"engine": eng, "status": st, "error": str(o.get("error") or o.get("detail") or "")[:200]})
+    if not queried:
+        queried = list(result.get("engines_used") or [])
+        succeeded = list(queried)
+    result["sources_queried"] = list(dict.fromkeys(queried))
+    result["sources_succeeded"] = list(dict.fromkeys(succeeded))
+    result["sources_skipped"] = skipped
+    # trial 行完整性：缺 NCT 的行计数（实体隔离的审计痕）
+    if entity_type == "trial":
+        missing_nct = sum(1 for r in rows if not (r.get("nct_id") or "NCT" in str(r.get("url") or "").upper()))
+        result["trial_rows_missing_nct"] = missing_nct
+    if analysis.get("mesh_required") and not hint.get("checked"):
+        lims = result.setdefault("limitations", [])
+        lims.append("含中文查询未核 MeSH 词：英文源召回不可靠（mesh_required=true），建议先核主题词或扩英文式；当前结果仅供线索")
+    if entity_type == "trial":
+        result.setdefault("limitations", []).append("试验台账与论文发现隔离：本结果为 ClinicalTrials.gov 注册记录，不是已发表论文，不得当疗效证据引用")
+    return result
+
 
 def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = False,
                  skip_cache: bool = False, timeout: int | None = None,
@@ -235,6 +393,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
                  engine_sub_domain: str | None = None,
                  engine_params: dict[str, Any] | None = None,
                  quiet: bool = False,
+                 academic_pipe: bool = False,
                  timing: StageTiming | None = None) -> dict[str, Any]:
     """统一搜索便捷入口。"""
     from route_policy import GROK_ENGINES, GROK_TIMEOUT_CAP, grok_route_error
@@ -303,6 +462,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     except Exception as e:
         import logging
         logging.getLogger("unified_search").debug(f"plan 分流跳过: {type(e).__name__}")
+    _id_fastpath = _identifier_fastpath(original_query, engine=engine, local_first=local_first, video_only=video_only, grok=grok, force_search=force_search, input_kind=input_kind, n=n, mode=mode, depth=depth, tier=tier, kind=kind, cache=cache, timing=timing, envelope=envelope)
+    if _id_fastpath is not None: return _id_fastpath
     if (engine == "auto" and not local_first and not re.search(r"\w", original_query)):
         out = {
             "query": original_query,
@@ -333,7 +494,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override="local_search", mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs)
         _tock(timing, "route", _tk_route)
     else:
-        _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs); _tock(timing, "route", _tk_route)
+        _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs, academic_pipe=academic_pipe and engine in (None, "auto")); _tock(timing, "route", _tk_route)
     decision.update(video_only=video_only, min_duration=min_duration, max_duration=max_duration)
     if decision_operators: decision["operators"] = decision_operators
     if context == "research": decision["no_early_stop"] = True
@@ -346,6 +507,9 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         from cache import get_shared_cache  # 进程级单例，跨请求复用 L1 缓存
         cache = get_shared_cache()
     _local_seek_explicit = include_local is not None; _include_local_requested = include_local is not False; include_local = _resolve_include_local(include_local, mode, query, decision.get("domain"))
+    if academic_pipe and engine in (None, "auto"):
+        # 学术管线关闭本地文件混入：local_files 行不是论文，不得与 trial/publication 同列
+        include_local = False; _local_seek_explicit = True; _include_local_requested = True
     _local_seek_intent_skipped = (_include_local_requested and not include_local)
     from x_keyword_route import is_x_request, search_x_keywords
     x_route = not local_first and not video_only and is_x_request(engine, query, decision)
@@ -408,6 +572,12 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         if _local_seek_results is not None:
             return _local_seek_results
         return _run_local_seek(q, max_n, search_dir, echo=not quiet)
+    if academic_pipe and engine in (None, "auto"):
+        try:
+            result = _annotate_academic_result(result, original_query, decision)
+        except Exception as _ae:
+            import logging as _lg2
+            _lg2.getLogger("unified_search").debug(f"学术后处理跳过: {type(_ae).__name__}")
     result = shape_response(_ShapeContext(query=original_query, kind=kind, tier=tier, envelope=envelope, decision=decision, extra_lim=extra_lim, cache=cache, include_domains=include_domains, exclude_domains=exclude_domains, include_local=include_local, n=n, run_local_seek=_local_seek_wrapper), result)
     try:
         from serp_kill_log import drain_serp_guard_kills
