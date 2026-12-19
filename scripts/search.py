@@ -322,6 +322,18 @@ def _annotate_academic_result(result, query, decision):
     for r in rows:
         r.setdefault("entity_type", entity_type)
     rows = annotate_academic_rows(rows, query)
+    # 画像层（方案 A）：补 venue/引用速度/paper_type/难度并合并版本链。
+    # 开关 ARGO_ACADEMIC_PROFILE 默认开，=0 回退原行为（零污染）。
+    if entity_type == "publication" and __import__("os").environ.get("ARGO_ACADEMIC_PROFILE", "1") not in ("0", "false", "off"):
+        try:
+            from academic_profile import annotate_profile_rows, merge_version_chains
+            annotate_profile_rows(rows)
+            rows, _folded = merge_version_chains(rows)
+            if _folded:
+                result["version_folded"] = _folded
+        except (ImportError, TypeError, ValueError, AttributeError) as _pe:
+            import logging as _plg
+            _plg.getLogger("unified_search.academic").debug(f"画像后处理跳过: {type(_pe).__name__}")
     rows.sort(key=lambda r: (-float(r.get("relevance_score") or 0), str(r.get("record_id") or "")))
     result["results"] = rows
     result["count"] = len(rows)

@@ -239,6 +239,27 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
             fact_alignment = align_facts(merged, min_results=3, mode=mode, depth=depth)
         except Exception:
             fact_alignment = None
+    # 学术画像层（方案 B）：专题分层 + 三层缺口，只吃 publication 行；<2 篇论文则诚实空
+    topic_pack = None; research_gaps = []
+    if os.environ.get("ARGO_ACADEMIC_PROFILE", "1") not in ("0", "false", "off"):
+        try:
+            from academic_profile import annotate_profile_rows, build_topic_pack, extract_gaps
+            _pubs = [r for r in merged if isinstance(r, dict) and r.get("entity_type") != "trial"]
+            annotate_profile_rows(_pubs)
+            topic_pack = build_topic_pack(_pubs)
+            research_gaps = extract_gaps(_pubs)
+            # 保留口径：有 ≥1 篇论文即保留分层（1 篇的包是线索），缺口独立保留；
+            # 0 篇论文时整包诚实空（不把噪声网页包装成学术画像）
+            if not topic_pack or not topic_pack.get("counts") or topic_pack["counts"].get("total_publications", 0) < 1:
+                topic_pack = None
+                if not research_gaps:
+                    research_gaps = []
+                elif topic_pack and topic_pack.get("counts", {}).get("total_publications", 0) == 0:
+                    research_gaps = research_gaps
+        except (ImportError, TypeError, ValueError, AttributeError) as _pe:
+            import logging as _plg
+            _plg.getLogger("unified_search.research").debug(f"dossier 画像层跳过: {type(_pe).__name__}")
+            topic_pack = None; research_gaps = []
     return {
         "kind": "dossier",
         "query": query,
@@ -258,6 +279,8 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
         "fact_alignment": fact_alignment,
         "blind_spots": blind_spots,
         "gaps": gaps,
+        "topic_pack": topic_pack,
+        "research_gaps": research_gaps,
         "elapsed_ms": collection["elapsed_ms"],
         "sub_query_count": len(sub_results),
         "protocol": "references/research-protocol.md",

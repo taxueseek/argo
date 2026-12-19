@@ -27,6 +27,8 @@ def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dic
         if r.get("_recovered"): item["recovered"] = r["_recovered"]
         for k in ("selection", "absorption", "credibility_fast", "evidence_flags"):
             if k in r: item[k] = r[k]
+        for k in ("profile_label", "profile_score", "venue_rank", "citation_velocity"):
+            if r.get(k) is not None: item[k] = r[k]
         for k in ("fetch_suggested", "has_fetched_evidence", "post_fetch_absorption", "syndicated_count"):
             if r.get(k) is not None: item[k] = r[k]
         if r.get("also_seen_on"): item["also_seen_on"] = r["also_seen_on"]
@@ -98,6 +100,8 @@ def _compact_research_result(report: dict[str, Any], summary: bool = False) -> d
     if report.get("coverage_map"): out["coverage_map"] = report["coverage_map"]
     if report.get("verification_records"): out["verification_records"] = report["verification_records"][:12]
     if report.get("blind_spots"): out["blind_spots"] = report["blind_spots"][:8]
+    if report.get("topic_pack"): out["topic_pack"] = report["topic_pack"]
+    if report.get("research_gaps"): out["research_gaps"] = report["research_gaps"][:12]
     return out
 def _cap_extract_output(output: dict[str, Any]) -> dict[str, Any]:
     tables = output.get("tables")

@@ -20,6 +20,7 @@
 #      不需要靠「豁免出本地」来换时间。
 #
 tests/test_academic_pipeline.py
+tests/test_academic_profile.py
 tests/test_affected_tests_gate.py
 tests/test_agent_yaml_and_schema.py
 tests/test_agents_routing.py

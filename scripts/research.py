@@ -69,10 +69,16 @@ def _dossier_cache_key(
         except Exception:
             return None
     hop_key = "auto" if adaptive_hop is None else bool(adaptive_hop)
+    # 画像层版本入键：ARGO_ACADEMIC_PROFILE 开关变化或画像规则升级时旧缓存自然失效
+    try:
+        from academic_profile import PROFILE_VERSION as _PV
+    except ImportError:
+        _PV = "none"
+    _prof_flag = os.environ.get("ARGO_ACADEMIC_PROFILE", "1")
     raw = json.dumps([
         (query or "").strip().lower(), num_sub_queries, max_results, depth, mode,
         prof_key, budget, route_strategy or "", wp_sig,
-        bool(broaden), bool(cross_lingual_trace), hop_key,
+        bool(broaden), bool(cross_lingual_trace), hop_key, _PV, _prof_flag,
     ], ensure_ascii=False)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 _ACADEMIC_QUERY_RE = re.compile(
