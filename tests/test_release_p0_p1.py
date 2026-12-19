@@ -203,9 +203,20 @@ def test_real_repo_collect_external_credits_finds_pr59_coauthor():
     assert "PR #59" in credits["refs"]
 
 
-def test_incomplete_history_detects_shallow_clone(tmp_path):
-    """浅检出即使 `git log tag..HEAD` 成功，也必须被识别为历史不完整。"""
+def test_incomplete_history_detects_shallow_clone(tmp_path, monkeypatch):
+    """浅检出即使 `git log tag..HEAD` 成功，也必须被识别为历史不完整。
+
+    隔离外层 GIT_* 环境：调用方若以 `--git-dir/--work-tree` 跑测试，
+    `git clone` 会继承它们并把目标仓的 core.worktree 写成外层临时目录，
+    进而污染外层仓库配置（2026-12-19 实测主仓 .git/config 被写坏）。
+    """
+    import os
     import subprocess
+
+    for _var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE"):
+        monkeypatch.delenv(_var, raising=False)
+    _clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
     origin = tmp_path / "origin"
     origin.mkdir()
@@ -213,7 +224,7 @@ def test_incomplete_history_detects_shallow_clone(tmp_path):
     def git(cwd, *args):
         return subprocess.run(
             ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-            cwd=cwd, capture_output=True, text=True, check=True,
+            cwd=cwd, capture_output=True, text=True, check=True, env=_clean_env,
         )
 
     git(origin, "init", "-q")
@@ -226,7 +237,7 @@ def test_incomplete_history_detects_shallow_clone(tmp_path):
     shallow = tmp_path / "shallow"
     subprocess.run(
         ["git", "clone", "-q", "--depth=1", origin.as_uri(), str(shallow)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, env=_clean_env,
     )
     assert _incomplete_history_reason(shallow, "v2.19.0") is not None
     assert _incomplete_history_reason(origin, "v2.19.0") is None
