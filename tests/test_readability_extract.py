@@ -221,6 +221,50 @@ class TestReadabilityExtract(unittest.TestCase):
         self.assertIn("型号A | 15999元", lines, f"第一行不是独立一行：{lines}")
         self.assertIn("型号B | 8888元", lines, f"第二行不是独立一行：{lines}")
 
+    def test_table_header_row_kept_separate(self):
+        """表头行（th）独立成行，不得黏到首个数据格上。
+
+        历史形态（2026-12-19 实测 commandcode.ai/docs/provider）：th 不在
+        BLOCK_TAGS 时不 flush，表头文字滞留在缓冲并拼到首个 td 上，输出成
+        「EndpointMethodFormat`.../chat/completions`」一行，两边都读不出。
+        """
+        pad = "这一段正文足够长，用来隔离表格行为而不是被短块阈值整段丢弃。" * 2
+        html = f"""<html><body><div><p>{pad}</p><table>
+        <thead><tr><th>Endpoint</th><th>Method</th><th>Format</th></tr></thead>
+        <tbody><tr><td>/chat/completions</td><td>POST</td><td>OpenAI</td></tr>
+        <tr><td>/messages</td><td>POST</td><td>Anthropic</td></tr></tbody></table></div></body></html>"""
+        content, _ = extract_readability(html, 4000)
+        lines = [ln.strip() for ln in content.split("\n") if ln.strip()]
+        self.assertIn("Endpoint | Method | Format", lines, f"表头行未独立成行：{lines}")
+        self.assertIn("/chat/completions | POST | OpenAI", lines, f"首数据行被表头污染：{lines}")
+        self.assertIn("/messages | POST | Anthropic", lines)
+
+    def test_long_table_not_diluted_below_threshold(self):
+        """长表格不得因按块数归一化而整表被阈值误杀。
+
+        历史形态（2026-12-19 实测 commandcode.ai/docs/provider）：分组分按
+        块数开方归一后，44 格大表得 6.2 分与阈值同量级、15 格小表仅 3.1 分
+        被丢弃，整页 5 张表只剩 1 张；修复后按非链接纯文本总量保底 >=400 字的
+        表格组入选，页首的端点表必须留在正文里。
+        """
+        pad = "这一段正文足够长，用来隔离表格行为而不是被短块阈值整段丢弃。" * 2
+        rows = "".join(
+            f"<tr><td>https://api.example.com/provider/v1/endpoint-{i:02d}</td>"
+            f"<td>POST</td><td>OpenAI Chat Completions 格式说明第{i}行</td></tr>"
+            for i in range(16))
+        html = f"""<html><body><div><p>{pad}</p><table>
+        <thead><tr><th>Endpoint</th><th>Method</th><th>Format</th></tr></thead>
+        <tbody>{rows}</tbody></table></div></body></html>"""
+        content, _ = extract_readability(html, 0)
+        self.assertIn("Endpoint | Method | Format", content)
+        self.assertIn("endpoint-00", content)
+        self.assertIn("endpoint-15", content)
+        # 豆芽表格（纯文本不足 400 字）仍走原阈值，不因保底泛滥
+        small = f"""<html><body><div><p>{pad}</p><table>
+        <tr><td>甲</td><td>乙</td></tr></table></div></body></html>"""
+        small_content, _ = extract_readability(small, 4000)
+        self.assertNotIn("甲 | 乙", small_content)
+
     def test_single_cell_row_not_joined_to_next(self):
         """一行一格时不得与下一行粘连。"""
         pad = "这一段正文足够长，用来隔离表格行为而不是被短块阈值整段丢弃。" * 2

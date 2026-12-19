@@ -37,6 +37,39 @@ def gate_delivery(text: str) -> str:
     cleaned = sec.get("cleaned_content")
     if isinstance(cleaned, str) and cleaned: return cleaned
     return GATE_UNAVAILABLE_TEXT
+# 存档代次（2026-12-19）：与 cache.FETCH_PIPELINE_VERSION 同步递增。正文提取
+# 语义变更后，旧代次存档必须失联——否则 --full 会把旧提取结果当全文回放，
+# 修复在用户侧永不生效（实测修复后 --full 仍返回旧档 8473 字、表格整段缺失，
+# fetch_method=fulltext）。代次不一致时 load 返回 None，调用方走重抓路径；
+# 新抓结果 save 时覆盖旧档。搜索缓存已有同样的版本隔离（cache.py）。
+ARCHIVE_GENERATION = 4
+_META_SUFFIX = ".meta.json"
+def _meta_path(url: str, kind: str) -> Path:
+    return Path(str(path_for(url, kind)) + _META_SUFFIX)
+def _archive_fresh(url: str, kind: str) -> bool:
+    """存档是否为当前代次产出；无边车文件视为旧代次（失联）。窄口径异常：
+    边车读写只可能 OSError/JSON 错误，系统性故障按失联处理且不进宽捕获棘轮。"""
+    try:
+        meta = _meta_path(url, kind)
+        if meta.is_file():
+            data = json.loads(meta.read_text(encoding="utf-8", errors="replace"))
+            return int(data.get("generation", -1)) == ARCHIVE_GENERATION
+    except (OSError, ValueError, TypeError):
+        pass
+    return False
+def _archive_present(url: str, kind: str) -> bool:
+    """存档正文是否存在（不论代次），供安全审计路径登记旧档在场。"""
+    try:
+        return path_for(url, kind).is_file()
+    except OSError:
+        return False
+def _stamp_meta(url: str, kind: str) -> None:
+    try:
+        import argo_paths
+        argo_paths.atomic_write_text(_meta_path(url, kind),
+            json.dumps({"generation": ARCHIVE_GENERATION}, ensure_ascii=False))
+    except OSError:
+        pass
 def save(url: str, text: str, kind: str = "md") -> str | None:
     """存档完整正文，返回路径；不满足条件或失败时返回 None。
 
@@ -54,17 +87,19 @@ def save(url: str, text: str, kind: str = "md") -> str | None:
     try:
         import argo_paths
         path = path_for(url, kind)
-        if path.is_file() and path.stat().st_size > size:
+        # 取长保全只在同代次内成立：旧管线产出的「更长」是错误提取的长度，
+        # 不能靠长度压过新管线结果（新结果可能更短也可能更长，一律以新代次为准）。
+        if path.is_file() and _archive_fresh(url, kind) and path.stat().st_size > size:
             os.utime(path, None)
             return str(path)
-        argo_paths.atomic_write_text(path, text); _index(url, kind, path, size); _evict(); return str(path)
+        argo_paths.atomic_write_text(path, text); _stamp_meta(url, kind); _index(url, kind, path, size); _evict(); return str(path)
     except Exception:
         return None
 def load(url: str, kind: str = "md") -> str | None:
-    """按 URL 回读归档正文；没有则 None。"""
+    """按 URL 回读归档正文；没有则 None。旧代次存档同样返回 None（失联重抓）。"""
     try:
         path = path_for(url, kind)
-        if path.is_file():
+        if path.is_file() and _archive_fresh(url, kind):
             os.utime(path, None)  # 回读即续命，参与 LRU
             return path.read_text(encoding="utf-8", errors="replace")
     except Exception:
@@ -84,7 +119,9 @@ def entries() -> list[dict]:
     try:
         d = store_dir()
         for p in d.iterdir():
-            if p.suffix == ".jsonl" or not p.is_file(): continue
+            # 边车文件（代次标记）不是归档本身：不计入条数与配额，
+            # 其清理随正文一并发生（见 _evict._drop），否则台账对账误判死行。
+            if p.suffix == ".jsonl" or p.name.endswith(_META_SUFFIX) or not p.is_file(): continue
             st = p.stat()
             out.append({"path": str(p), "bytes": st.st_size, "mtime": st.st_mtime})
     except Exception:
@@ -103,6 +140,7 @@ def _evict() -> None:
         nonlocal dropped
         try:
             os.unlink(seq["path"])
+            Path(seq["path"] + _META_SUFFIX).unlink(missing_ok=True)
         except Exception:
             return 0
         dropped += 1; return seq["bytes"]

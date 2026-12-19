@@ -7,7 +7,11 @@ from typing import Any, Callable, Sequence
 from net_proxy import open_url  # 出口调度唯一入口（issue #13 同类修复）
 SKIP_TAGS = {"script", "style", "nav", "header", "footer", "aside", "noscript", "iframe", "form", "button", "dialog"}
 CONTAINER_TAGS = {"div", "article", "main", "section", "blockquote"}
-BLOCK_TAGS = {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "pre", "td"}
+# th 与 td 同等对待：表头是表格的一等公民。FORMER BUG（2026-12-19 实测
+# commandcode.ai/models）：th 不在 BLOCK_TAGS 时，表头文字不会 flush 成块，
+# 会滞留在 _current 里黏到首个 td 上（「EndpointMethodFormat`...chat/completions`」），
+# 页首行因此读不出列名。th 在 _flush_block 里与 td 同走 min_chars=2 的短块通道。
+BLOCK_TAGS = {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "pre", "td", "th"}
 TAG_WEIGHT = {
     "article": 1.5, "main": 1.5, "blockquote": 1.2, "p": 1.1,
     "td": 1.0, "div": 1.0, "section": 0.9, "pre": 1.0,
@@ -22,6 +26,13 @@ INTERIOR_MAX_LINK = 0.5       # 核心组之间：链接占比低于一半即正
 EDGE_MAX_LINK = 0.5           # 两侧扩展的同一上限（标签云/分享/相关文章在此被拦）
 EDGE_TRAILING_LONE_MAX = 80   # 尾部孤立短块上限：版权行、备案号不成段
 EDGE_CROSS_BARRIER_MIN = 3    # 跨过尾部屏障的最小块数：一行文内链接不至于截断正文
+# 表格组保底（2026-12-19 实测 commandcode.ai/docs/provider 修复）：_group_score 按
+# 块数开方归一后，长表格（上百格）的单格均分会被摊薄到正文阈值之下而整表丢失，
+# 典型的「44 格大表 6.2 分 vs 3 格小表 3.1 分」——归一惩罚的正是信息最密的表。
+# 下方 _is_substantial_table_group 用「纯文本总量」而非归一分判保底：组内非链接
+# 纯文本 >= 该门槛的表格组，其归一分按组内最大单格分计（下限），不再被块数摊薄；
+# 文本不足的豆芽表格仍按原阈值过滤，正文区的导航小表不会因此泛滥进正文。
+TABLE_KEEP_MIN_PLAIN_CHARS = 400  # 表格组保底门槛：组内非链接纯文本下限（字符）
 SKIP_BARRIER_MIN_CHARS = 20   # 被跳过区域（nav/form/iframe…）至少含这么多字才算屏障
 EDGE_SKIP = "skip"            # 向前扩展：这组不要，但不是终点（见 _edge_ok）
 TRAILER_HEADING_RE = re.compile(
@@ -193,7 +204,7 @@ class ReadabilityExtractor(HTMLParser):
         self._current_plain = []; is_heading = tag.startswith("h") and len(tag) == 2 and tag[1].isdigit()
         if link_chars and link_chars >= len(plain) and not is_heading:
             self._barrier_pending = "links"; return
-        min_chars = 2 if tag == "td" else (6 if is_heading else MIN_BLOCK_CHARS)
+        min_chars = 2 if tag in ("td", "th") else (6 if is_heading else MIN_BLOCK_CHARS)
         if len(plain) < min_chars: return
         if tag == "blockquote": text = "\n".join("> " + ln for ln in raw.split("\n") if ln.strip())
         else:
@@ -208,7 +219,15 @@ class ReadabilityExtractor(HTMLParser):
         if not self._blocks: return []
         merged = self._build_groups()
         if not merged: return []
-        max_score = max(s for s, _ in merged); threshold = max_score * 0.6; keep = [s >= threshold for s, _ in merged]; self._complete_article_span(merged, keep); kept = [g for (_, g), k in zip(merged, keep) if k]
+        max_score = max(s for s, _ in merged); threshold = max_score * 0.6; keep = [s >= threshold for s, _ in merged]
+        # 表格保底：纯文本总量达标的表格组，其归一化分组分会被长表摊薄而误杀。
+        # 这类组直接保底保留（下限取组内最大单格分），正文选择仍由后续 span 补全
+        # 与 _edge_ok 统一收口——保底只放宽「是否入选」，不跳过链接/屏障纪律。
+        for i, (s, g) in enumerate(merged):
+            if not keep[i] and self._is_substantial_table_group(g):
+                merged[i] = (max(s, max(b.score for b in g)), g)
+                keep[i] = True
+        self._complete_article_span(merged, keep); kept = [g for (_, g), k in zip(merged, keep) if k]
         kept.sort(key=lambda g: g[0].start)  # 文档顺序
         parts: list[str] = []
         total = 0
@@ -255,6 +274,15 @@ class ReadabilityExtractor(HTMLParser):
         if cells:
             parts.append(" | ".join(cells))
         return "\n".join(parts)
+    @staticmethod
+    def _is_substantial_table_group(group: Sequence[TextBlock]) -> bool:
+        """是否够格被保底的「实例表格」组：全部成员为单元格，且非链接纯文本总量达标。
+
+        纯文本（plain_chars）只数非链接锚文本，导航小表的链接占比高、总量小，
+        双重条件下基本进不来；门槛之下的豆芽表格走原阈值路径，不受影响。
+        """
+        if not group or any(b.kind != "cell" for b in group): return False
+        return sum(b.plain_chars - b.link_chars for b in group) >= TABLE_KEEP_MIN_PLAIN_CHARS
     @staticmethod
     def _group_score(blocks: Sequence[TextBlock]) -> float:
         """一组块的总分：求和归一化到块数，避免容器内块数虚高。"""

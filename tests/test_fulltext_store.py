@@ -99,6 +99,23 @@ class TestFulltextStore(_IsolatedStore):
         fs.finalize_delivery(url, {"success": True, "content": "B" * 3039}, 8000)
         self.assertEqual(len(fs.load(url, "text") or ""), 47668)
 
+    def test_stale_generation_archive_is_unreachable(self):
+        """旧管线提取的存档不得被 --full 回放（2026-12-19 实测根因）。
+
+        提取语义变更（表格保底）部署后，修复若只改提取器、存档仍回放旧结果，
+        用户侧永远看不到修复：--full 返回旧档 8473 字且表格整段缺失。
+        代次不一致（含无边车文件的历史存档）时 load 必须失联、save 必须覆盖。
+        """
+        url = "https://example.com/stale-gen"
+        path = fs.save(url, "新管线正文。" * 200, "text")
+        self.assertEqual(fs.load(url, "text"), "新管线正文。" * 200)
+        Path(str(path) + fs._META_SUFFIX).unlink()  # 模拟历史存档（无边车）
+        self.assertIsNone(fs.load(url, "text"), "无代次标记的旧存档仍被回读")
+        returned = fs.save(url, "新管线短版。", "text")
+        self.assertEqual(returned, path)
+        self.assertEqual(fs.load(url, "text"), "新管线短版。",
+                         "旧代次长档靠取长保全压住了新管线结果")
+
     def test_missing_returns_none(self):
         self.assertIsNone(fs.load("https://never-fetched.example/x", "text"))
         self.assertIsNone(fs.load_path("/nonexistent/path.md"))

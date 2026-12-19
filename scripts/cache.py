@@ -523,7 +523,8 @@ class SQLiteCache:
 EMPTY_RESULT_TTL = 45
 FETCH_DEFAULT_TTL = 3600
 FETCH_EVIDENCE_KEY = "evidence"
-FETCH_PIPELINE_VERSION = 3
+# 提取语义变更必须 +1，否则旧缓存冒充新结果。v4（2026-12-19）：表格保底 + th 独立行。
+FETCH_PIPELINE_VERSION = 4
 
 class LoginCacheRejected(ValueError):
     """登录态 / 不可缓存载荷禁止写入公共 SearchCache。"""

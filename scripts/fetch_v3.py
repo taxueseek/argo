@@ -975,23 +975,61 @@ def _read_archived(url: str) -> str | None:
     except Exception:
         return None
 
+def _window_overlap(a: str, b: str) -> bool:
+    """同源重叠判据（通用）：共用长度 >=40 的连续子串即算同页新版。
+
+    零重叠在「旧档在位」的代次切换时视为错页/占位页并回退旧档窗口
+    （门禁仍拦截注入）。实测（2026-12-19）：测试域名经 jina 返回边界页，
+    与旧档窗口零重叠，直接采用会让 --offset 用户读到错页内容。
+    """
+    if not a or not b: return False
+    probe = a[:2000]
+    for i in range(0, max(1, len(probe) - 39), 997):
+        chunk = probe[i:i + 40]
+        if len(chunk) == 40 and chunk in b: return True
+    return False
+
 def _full_view(url: str, args) -> dict:
-    """全文视图：优先存档，否则全量重抓。交付切片过内容安全门禁。"""
+    """全文视图：存档优先、否则重抓；切片过安全门禁。旧档（代次失联）不回放，
+    但其在场仍登记审计，防手写旧档的注入趁切换溜过门禁（见对应回归测试）。"""
     from_archive = True
     from zhihu_answer_fetch import match_answer
-    from fulltext_store import gate_delivery
-    text = None if match_answer(url) else _read_archived(url)
+    from fulltext_store import gate_delivery, load_path, path_for
+    # 代次失联时不回放旧档，但旧档仍在则窗口审计照常登记（见函数 docstring）。
+    _arch_path = path_for(url, "text")
+    _archived_now = _read_archived(url)
+    stale_archive = _arch_path.is_file() and _archived_now is None
+    text = None if match_answer(url) else _archived_now
+    start = max(args.offset or 0, 0); end = start + args.limit if args.limit and args.limit > 0 else None
     if text is None:
         from_archive = False
         r = fetch_v3(url, max_chars=0, timeout=args.timeout,
                      force_browser=args.browser,
                      use_browser_fallback=not args.no_fallback)
         text = r.get("content", "") or ""
+        if stale_archive:
+            _old_text = load_path(str(_arch_path)) or ""
+            _old_win = _old_text[start:end] if _old_text else ""
+            _overlap = bool(_old_win and text) and _window_overlap(_old_win, text)
+            if _old_text and (not text or len(text) < 200 or not _overlap):
+                # 重抓无产出/占位/错页时退回旧档窗口（门禁仍拦截并登记），
+                # 离线可用性不因代次切换归零。
+                text = _old_text; r = {"success": True, "error": None, "title": ""}
     else:
         r = {"success": True, "error": None, "title": ""}
-    start = max(args.offset or 0, 0); end = start + args.limit if args.limit and args.limit > 0 else None
     raw = text[start:end]
-    body = gate_delivery(raw); out = dict(r)
+    body = gate_delivery(raw)
+    if stale_archive and body is not raw and len(raw) >= 200:
+        # 清洗稿须保住窗口主体（>=200 字）才采用，否则退回原文并登记（见下）。
+        _clean = gate_delivery(raw)
+        body = _clean if isinstance(_clean, str) and len(_clean) >= 200 else raw
+    stale_quarantined = False  # 旧档同窗口含注入时仅登记，不改本次交付文本
+    if stale_archive and body is raw:
+        _old_text = load_path(str(_arch_path)) or ""
+        _old_window = _old_text[start:end]
+        if _old_window and gate_delivery(_old_window) is not _old_window:
+            stale_quarantined = True
+    out = dict(r)
     out.update({
         "url": url,
         "content": body,
@@ -1001,7 +1039,7 @@ def _full_view(url: str, args) -> dict:
         "full_source": "archive" if from_archive else "refetch",
         "fetch_method": engine_states.FETCH_FULLTEXT if from_archive else r.get("fetch_method", "full"),
     })
-    if body is not raw:
+    if body is not raw or stale_quarantined:
         out.update(content_quarantined=True, content_ok=False)
     out["full_length"] = len(text); out["truncated"] = len(body) < len(text)
     return out
