@@ -120,6 +120,24 @@ class TestFulltextStore(_IsolatedStore):
         self.assertIsNone(fs.load("https://never-fetched.example/x", "text"))
         self.assertIsNone(fs.load_path("/nonexistent/path.md"))
 
+    def test_generation_derives_from_pipeline_version(self):
+        """代次单一真源：存档代次必须等于 cache.FETCH_PIPELINE_VERSION。
+
+        历史双写（两处各写一个 4、无引用关系）漏改一处即静默回放旧档；
+        本用例改为机械对拍：任一侧单独变更都必须立刻红。"""
+        import cache
+        self.assertEqual(fs._pipeline_generation(), cache.FETCH_PIPELINE_VERSION)
+        self.assertEqual(fs.ARCHIVE_GENERATION, cache.FETCH_PIPELINE_VERSION)
+
+    def test_load_path_audit_channel_bypasses_generation_by_design(self):
+        """显式路径回读是审计通道（有意不断路）：旧档须可读才能登记风险与
+        计算质量信号；交付回放走 load() 的代次门禁（见上一用例）。"""
+        url = "https://example.com/audit-channel"
+        path = fs.save(url, "审计正文。" * 100, "text")
+        Path(str(path) + fs._META_SUFFIX).unlink()  # 旧代次（无边车）
+        self.assertIsNone(fs.load(url, "text"), "交付路径必须拒绝旧档")
+        self.assertEqual(fs.load_path(path), "审计正文。" * 100)
+
     def test_eviction_by_count(self):
         import time
         orig = fs.MAX_FILES

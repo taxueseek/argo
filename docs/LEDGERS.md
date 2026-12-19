@@ -60,7 +60,7 @@
   ```
 
 ### 5. 技术债棘轮（Quality & Size Ratchets）
-- **宽吞异常棘轮**（`tests/test_silent_catch_gate.py`）：AST 扫 scripts/ 的 `except Exception: pass/continue`（sub-skills 不在本棘轮口径），基线真源是 `scripts/badcase_ledger.py` 的 `BROAD_SILENT_CATCH_BASELINE`（测试与 `overview` 消费同一常量，任何地方不再手写该数字）。窄化存量时下调该常量一处即可。
+- **宽吞异常棘轮**（`tests/test_silent_catch_gate.py`）：AST 扫 `except Exception: pass/continue`，范围含 `scripts/` 与 `sub-skills/` 两根（2026-12-19 扩围登记：sub-skills 同形存量 31 处此前不可见）。两条基线同真源于 `scripts/badcase_ledger.py`（`BROAD_SILENT_CATCH_BASELINE` 与 `SUBSKILL_SILENT_CATCH_BASELINE`，测试与 `overview` 消费同一常量，任何地方不再手写数字）。窄化存量时下调对应常量一处即可。
 - **千行文件祖父清单**（`test_module_size_gate.py`）：登记已有的历史大文件，上限锁定为登记行数。新文件严禁超过 1000 行。
 - **存根日落到期门禁**（`test_stub_targets.py`）：退役存根必须显式声明 `__sunset_version__`，到达日落版本时门禁报错阻断，倒逼物理清退。
 

@@ -485,6 +485,9 @@ def mask_query(query: str) -> str:
         return q[0] + "…"
     return q[:4] + f"…（{len(q)} 字）"
 BROAD_SILENT_CATCH_BASELINE = 160
+# 子技能侧同形宽捕获基线（2026-12-19 扩围登记时实测 31 处；棘轮只准减）。
+# 根因同一真源：scripts/ 基线在此，sub-skills/ 基线亦在此，不另立第二份数字。
+SUBSKILL_SILENT_CATCH_BASELINE = 31
 
 def overview() -> dict[str, Any]:
     """汇总四大系统台账（坏例、休眠源、技术债棘轮、存根日落）全局概览。"""
@@ -509,6 +512,7 @@ def overview() -> dict[str, Any]:
         "badcases": bc_block,
         "ratchets": {
             "broad_silent_catch_baseline": BROAD_SILENT_CATCH_BASELINE,
+            "subskill_silent_catch_baseline": SUBSKILL_SILENT_CATCH_BASELINE,
         },
     }
     try:

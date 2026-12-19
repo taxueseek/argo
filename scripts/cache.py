@@ -38,7 +38,7 @@ from cache_key_vdom import cache_key_vdom, combo_policy_stamp  # 缓存键维度
 from cli_io import dumps
 from except_sets import IO_BENIGN, SHAPE_BENIGN
 DEFAULT_DB_PATH = str(argo_paths.db_path())
-DEFAULT_TTL = 3600
+DEFAULT_TTL = 3600  # 与 CACHE_TIERS["general"] 同值，此处先定义供 resolve_ttl 兜底；抓取默认 TTL 见文件尾 FETCH_DEFAULT_TTL 派生
 MAX_MEMORY_ITEMS = 1000
 MAX_DB_SIZE_MB = 200
 COMPRESSION_THRESHOLD = 768
@@ -53,6 +53,8 @@ CACHE_TIERS = {
 }
 SAME_DAY_ELIGIBLE_TIERS = {"research", "evergreen"}
 REALTIME_TTL_CAP = 900
+# 时效上限单一真源：三档硬顶共用本表，禁止再内联同形字典字面量（resolve_ttl 等）。
+TIER_TTL_CAPS = {"financial": CACHE_TIERS["financial"], "news": CACHE_TIERS["news"], "realtime": REALTIME_TTL_CAP}
 DOMAIN_TIER_MAP = {
     "stock_query": "financial",
     "fund_query": "financial",
@@ -521,10 +523,11 @@ class SQLiteCache:
             ).fetchone()
         return (row[0] or 0) / 1024 / 1024
 EMPTY_RESULT_TTL = 45
-FETCH_DEFAULT_TTL = 3600
 FETCH_EVIDENCE_KEY = "evidence"
-# 提取语义变更必须 +1，否则旧缓存冒充新结果。v4（2026-12-19）：表格保底 + th 独立行。
+# 提取语义变更必须 +1（只改此处），否则旧缓存冒充新结果。v4（2026-12-19）：
+# 表格保底 + th 独立行；全文代次派生自本常量，禁止双写同一数值。
 FETCH_PIPELINE_VERSION = 4
+FETCH_DEFAULT_TTL = CACHE_TIERS["general"]
 
 class LoginCacheRejected(ValueError):
     """登录态 / 不可缓存载荷禁止写入公共 SearchCache。"""
@@ -612,8 +615,7 @@ class SearchCache:
         if query and is_freshness_sensitive_query(query):
             ttl = min(ttl, REALTIME_TTL_CAP)
         if tier in ("financial", "news", "realtime"):
-            cap = {"financial": 300, "news": 600, "realtime": REALTIME_TTL_CAP}[tier]
-            ttl = min(ttl, cap)
+            ttl = min(ttl, TIER_TTL_CAPS[tier])
         return ttl
     @staticmethod
     def _seconds_until_end_of_day() -> int:
@@ -631,8 +633,7 @@ class SearchCache:
         if query and is_freshness_sensitive_query(query):
             return min(ttl, REALTIME_TTL_CAP)
         if tier in ("financial", "news", "realtime"):
-            cap = {"financial": 300, "news": 600, "realtime": REALTIME_TTL_CAP}[tier]
-            return min(ttl, cap)
+            return min(ttl, TIER_TTL_CAPS[tier])
         if tier in SAME_DAY_ELIGIBLE_TIERS and base_ttl is None:
             return max(ttl, self._seconds_until_end_of_day())
         return ttl
@@ -793,8 +794,7 @@ class SearchCache:
                     for r in rs[:5]
                 )
             if _fp(old_results) == _fp(result_list):
-                cap = {"financial": 300, "news": 600, "realtime": REALTIME_TTL_CAP}.get(
-                    DOMAIN_TIER_MAP.get(domain, "general"))
+                cap = TIER_TTL_CAPS.get(DOMAIN_TIER_MAP.get(domain, "general"))
                 return min(base_ttl * 2, max(base_ttl, cap)) if cap else base_ttl * 2
             return base_ttl
         except SHAPE_BENIGN:

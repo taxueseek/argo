@@ -334,3 +334,13 @@ def test_route_cache_fingerprint_tracks_new_route_switches(monkeypatch):
     base = route_cache._route_state_fingerprint()
     monkeypatch.setenv("ARGO_PATTERN_SEEDS", "0")
     assert route_cache._route_state_fingerprint() != base
+
+
+def test_empty_fingerprint_never_produces_cache_key():
+    """状态指纹为空（读取失败）时绝不生成缓存键：空指纹会让不同熔断/隔离
+    状态塌缩到同一缓存桶，决策被陈旧复用（防线见 route_cache._route_cache_key）。"""
+    import route_cache
+
+    assert route_cache._route_cache_key("q", "auto", "auto", "fast", "search", None, "") is None
+    assert route_cache._route_cache_key("q", "auto", "auto", "fast", "search", None, None) is None
+    assert route_cache._route_cache_key("q", "auto", "auto", "fast", "search", None, "fp=1") is not None

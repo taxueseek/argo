@@ -398,7 +398,9 @@ def route_query_cached(query: str, engine_override: str = "auto", mode: str = "a
     if not _route_cache_enabled(): return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
     fingerprint = _route_state_fingerprint()
     if not fingerprint: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
-    t0 = time.time(); key = _route_cache_key(query, engine_override, mode, depth, context, engines_boost, fingerprint); entries = _route_cache_read(); hit = entries.get(key)
+    t0 = time.time(); key = _route_cache_key(query, engine_override, mode, depth, context, engines_boost, fingerprint)
+    if key is None: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)  # 键函数防线：空指纹不查不写
+    entries = _route_cache_read(); hit = entries.get(key)
     if _route_cache_entry_valid(hit, _ROUTE_CACHE_TTL_S):
         decision = _clone_json_val(hit["decision"]); decision["route_cached"] = True; decision["elapsed_ms"] = round((time.time() - t0) * 1000, 2); sample_route(decision, decision); return decision
     decision = route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost); decision["route_cached"] = False

@@ -37,12 +37,21 @@ def gate_delivery(text: str) -> str:
     cleaned = sec.get("cleaned_content")
     if isinstance(cleaned, str) and cleaned: return cleaned
     return GATE_UNAVAILABLE_TEXT
-# 存档代次（2026-12-19）：与 cache.FETCH_PIPELINE_VERSION 同步递增。正文提取
-# 语义变更后，旧代次存档必须失联——否则 --full 会把旧提取结果当全文回放，
-# 修复在用户侧永不生效（实测修复后 --full 仍返回旧档 8473 字、表格整段缺失，
-# fetch_method=fulltext）。代次不一致时 load 返回 None，调用方走重抓路径；
-# 新抓结果 save 时覆盖旧档。搜索缓存已有同样的版本隔离（cache.py）。
-ARCHIVE_GENERATION = 4
+# 存档代次（2026-12-19）：正文提取语义变更后，旧代次存档必须失联——否则
+# --full 会把旧提取结果当全文回放，修复在用户侧永不生效（实测修复后 --full
+# 仍返回旧档 8473 字、表格整段缺失，fetch_method=fulltext）。代次不一致时
+# load 返回 None，调用方走重抓路径；新抓结果 save 时覆盖旧档。搜索缓存已有
+# 同样的版本隔离（cache.py）。
+# 单一真源：代次值直接引用 cache.FETCH_PIPELINE_VERSION，禁止手工双写——
+# 注释式「同步递增」曾在两处各写一个 4，无机械对拍，漏改一处即静默回放旧档。
+def _pipeline_generation() -> int:
+    """当前管线代次（单一真源在 cache.FETCH_PIPELINE_VERSION；延迟导入避环）。"""
+    try:
+        from cache import FETCH_PIPELINE_VERSION
+        return int(FETCH_PIPELINE_VERSION)
+    except (ImportError, ValueError, TypeError):
+        return -1  # 取不到真源时所有存档视为旧代次（失联重抓），不误放行旧档
+ARCHIVE_GENERATION = _pipeline_generation()
 _META_SUFFIX = ".meta.json"
 def _meta_path(url: str, kind: str) -> Path:
     return Path(str(path_for(url, kind)) + _META_SUFFIX)
@@ -53,7 +62,7 @@ def _archive_fresh(url: str, kind: str) -> bool:
         meta = _meta_path(url, kind)
         if meta.is_file():
             data = json.loads(meta.read_text(encoding="utf-8", errors="replace"))
-            return int(data.get("generation", -1)) == ARCHIVE_GENERATION
+            return int(data.get("generation", -1)) == _pipeline_generation()
     except (OSError, ValueError, TypeError):
         pass
     return False
@@ -67,7 +76,7 @@ def _stamp_meta(url: str, kind: str) -> None:
     try:
         import argo_paths
         argo_paths.atomic_write_text(_meta_path(url, kind),
-            json.dumps({"generation": ARCHIVE_GENERATION}, ensure_ascii=False))
+            json.dumps({"generation": _pipeline_generation()}, ensure_ascii=False))
     except OSError:
         pass
 def save(url: str, text: str, kind: str = "md") -> str | None:
@@ -106,7 +115,12 @@ def load(url: str, kind: str = "md") -> str | None:
         pass
     return None
 def load_path(path: str) -> str | None:
-    """按显式路径回读（结果里给的 full_text_path 可能来自旧状态目录）。"""
+    """按显式路径回读（结果里给的 full_text_path 可能来自旧状态目录）。
+
+    有意不查代次边车：本函数是审计与质量信号通道（见 fetch_v3._full_view
+    旧档登记、fetch_quality 质量评估），旧档须可读才能登记风险与计算信号；
+    面向用户的交付回放走 load()，其代次门禁不变。此处特意不断路。
+    """
     try:
         p = Path(path).expanduser()
         if p.is_file(): return p.read_text(encoding="utf-8", errors="replace")

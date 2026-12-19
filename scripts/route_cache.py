@@ -78,7 +78,15 @@ def _route_state_fingerprint() -> str:
         pass
     parts.append("code=" + _code_stamp())
     return "|".join(parts)
-def _route_cache_key(query: str, engine_override: str, mode: str, depth: str, context: str, engines_boost: list[str] | None, fingerprint: str) -> str:
+def _route_cache_key(query: str, engine_override: str, mode: str, depth: str, context: str, engines_boost: list[str] | None, fingerprint: str) -> str | None:
+    """路由缓存键；指纹为空（状态读取失败）时返回 None，调用方必须跳过缓存。
+
+    自明性：_route_state_fingerprint 三处失败均返回空串。空指纹若进入键，
+    不同熔断/隔离状态会在失败窗口塌缩为同一缓存桶，决策最长被陈旧复用一小时
+    （TTL 见 _ROUTE_CACHE_TTL_S）。主调用方 route_query_cached 在查键前已旁路，
+    本函数再设防线，使任何新调用方漏判空指纹也不会静默写坏键。
+    """
+    if not fingerprint: return None
     import hashlib, json
     raw = json.dumps({"v": _ROUTE_CACHE_SCHEMA, "q": " ".join(str(query or "").split()), "eo": engine_override or "auto", "mode": mode, "depth": depth, "context": context, "boost": [str(b) for b in (engines_boost or [])], "fp": fingerprint}, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
