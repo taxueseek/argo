@@ -63,19 +63,38 @@ def _latin_subtype(text: str) -> str:
     scores = {lang: sum(1 for w in sw if w in words) for lang, sw in _LATIN_STOPWORDS.items()}
     best = max(scores, key=lambda k: scores[k])
     return best if scores[best] >= 2 else "latin"
+# 查询词元的加权口径：区分「题眼词」与「年份/泛词」。
+# 背景（2026-12-19 实测）：查询 "DeepSeek-AI arXiv 2026" 的词元里
+# deepseek/ai/arxiv 才是判别信号，2026 是泛词。旧实现纯子串命中率下
+# 一个题眼都没命中的竞赛论文标题（"Second MOASEI Competition ... 2026"）
+# 与真论文同为低分，一组 10 条全噪声却能以 avg 恰过 0.2 逃过噪声门。
+# - 长词元（>=6）与专名（含数字的复合词，如 arxiv 含 x 的短词不算）权重 2，
+#   年份类纯数字词元权重 0.25，其余 1；
+# - 年份词单独命中时 relevance 按覆盖率加权折算，不再按整词计满分。
+_YEAR_TOKEN = re.compile(r"^(19|20)\d{2}$")
+def _query_tokens(query: str) -> list[tuple[str, float]]:
+    """提取查询词元与权重：长词/复合专名权重 2，年份词 0.25，其余 1。"""
+    seen: list[tuple[str, float]] = []
+    used: set[str] = set()
+    for tok in re.findall(r"[a-z0-9\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7a3]+", query.lower()):
+        if len(tok) < 3 or tok in used: continue
+        used.add(tok)
+        if _YEAR_TOKEN.match(tok): w = 0.25
+        elif len(tok) >= 6 or (any(c.isdigit() for c in tok) and any(c.isalpha() for c in tok)): w = 2.0
+        else: w = 1.0
+        seen.append((tok, w))
+    return seen
 def relevance(query: str, item: dict[str, Any]) -> float:
-    """查询词元在结果中的命中率（0~1）。"""
+    """查询词元在结果中的加权命中率（0~1）。"""
     blob = ((item.get("title") or "") + " " + (item.get("snippet") or "")).lower()
     if not blob.strip(): return 0.0
-    toks = [t for t in re.findall(r"[a-z]{3,}", query.lower())]
-    if toks: return sum(1 for t in toks if t in blob) / len(toks)
-    cjk = re.findall(r"[\u4e00-\u9fff\u3040-\u30ff]{2,}", query)
-    if cjk: return sum(1 for c in cjk if c in blob) / len(cjk)
-    han = re.findall(r"[\uac00-\ud7af]{2,}", query)
-    if han: return sum(1 for c in han if c in blob) / len(han)
-    words = [w for w in re.split(r"\s+", query) if len(w) >= 3]
-    if words: return sum(1 for w in words if w in blob) / len(words)
-    return 0.0
+    toks = _query_tokens(query)
+    if not toks:
+        words = [w for w in re.split(r"\s+", query) if len(w) >= 3]
+        if words: return sum(1 for w in words if w in blob) / len(words)
+        return 0.0
+    tot = sum(w for _, w in toks)
+    return sum(w for t, w in toks if t in blob) / tot if tot else 0.0
 def assess_results(query: str, results: list[dict[str, Any]], *, expected_lang: str | None = None, sample: int = _SAMPLE_ITEMS) -> dict[str, Any]:
     """评估一组结果：主语言、语言匹配、相关度、噪声判定。"""
     if not results: return {"lang": None, "lang_profile": {}, "lang_match": None, "relevance": 0.0, "verdict": "empty", "sampled": 0, "reasons": ["no results"]}
@@ -87,15 +106,17 @@ def assess_results(query: str, results: list[dict[str, Any]], *, expected_lang: 
     if expected_lang:
         lang_match = _lang_compatible(lang, expected_lang)
         if not lang_match: reasons.append(f"结果语言 {lang} != 期望 {expected_lang}")
-    if avg_rel >= OK_RELEVANCE: verdict = "ok"
-    elif avg_rel < NOISE_RELEVANCE:
+    low_frac = (sum(1 for x in rels if x < NOISE_RELEVANCE) / len(rels)) if rels else 0.0
+    if avg_rel >= OK_RELEVANCE and low_frac < 0.5: verdict = "ok"
+    elif avg_rel < NOISE_RELEVANCE or (avg_rel < OK_RELEVANCE and low_frac >= 0.6):
         verdict = "noise"
         if lang_match is False: reasons.append("语言不符且相关度低 → 噪声")
         else:
             reasons.append("语言相符但相关度极低 → 引擎未按查询检索（静默降级）")
+        if low_frac >= 0.6: reasons.append(f"抽样中 {round(low_frac * 100)}% 条目相关度 < {NOISE_RELEVANCE}")
     else:
         verdict = "low"; reasons.append("相关度偏低")
-    return {"lang": lang, "lang_profile": prof, "lang_match": lang_match, "relevance": avg_rel, "verdict": verdict, "sampled": len(head), "reasons": reasons}
+    return {"lang": lang, "lang_profile": prof, "lang_match": lang_match, "relevance": avg_rel, "low_frac": round(low_frac, 3), "verdict": verdict, "sampled": len(head), "reasons": reasons}
 _SCRIPT_FAMILY = {"latin": {"en", "de", "fr", "es", "pt", "it", "nl", "pl", "tr", "vi", "latin"}, "cyrillic": {"ru", "uk", "bg", "cyrillic"}}
 def _family_of(lang: str) -> str | None:
     for fam, members in _SCRIPT_FAMILY.items():

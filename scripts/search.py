@@ -167,7 +167,7 @@ from stage_timing import (  # noqa: E402
     tick as _tick,
     tock as _tock,
 )
-def execute_search(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: SearchCache, skip_cache: bool, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, as_of: str | None = None) -> dict[str, Any]:
+def execute_search(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: SearchCache, skip_cache: bool, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, as_of: str | None = None, offline_replay: bool = False) -> dict[str, Any]:
     hooks = _SearchHooks(
         engine_search=engine_search, available_engines=available_engines,
         get_cost_factor=get_cost_factor,
@@ -183,7 +183,7 @@ def execute_search(query: str, decision: dict[str, Any], max_results: int, timeo
         straggler_grace_s=_straggler_grace(),
         serial_stagger_s=_serial_stagger(),
     )
-    prepared = prepare(query, decision, max_results, timeout, depth, cache, skip_cache, mode=mode, since=since, until=until, sort=sort, on_progress=on_progress, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, hooks=hooks)
+    prepared = prepare(query, decision, max_results, timeout, depth, cache, skip_cache, mode=mode, since=since, until=until, sort=sort, on_progress=on_progress, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, offline_replay=offline_replay, hooks=hooks)
     if prepared.cached is not None: return prepared.cached
     run = dispatch(prepared.req, prepared.run, hooks); run = postprocess(prepared.req, run, hooks); return finalize(prepared.req, run, hooks)
 from local_seek import resolve_include_local as _resolve_include_local

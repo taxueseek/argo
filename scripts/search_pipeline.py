@@ -58,6 +58,10 @@ class _SearchRequest:
     engine_sub_domain: str | None = None
     engine_params: dict[str, Any] | None = None
     as_of: str | None = None
+    offline_replay: bool = False
+    # 离线重放（replay_eval）：引擎返回全部来自录制文件，噪声门兜底与
+    # 恢复链会调用未录制的引擎并被误判为「路由变了」。开启后两条补搜
+    # 路径整体跳过，只测加工逻辑本身；线上搜索默认 False 不受影响。
 @dataclass(frozen=True)
 class _SearchRun:
     """运行侧状态：被阶段逐步改写（`replace` 返回新实例）。"""
@@ -128,9 +132,14 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     _noise_dropped: list[dict[str, Any]] = []
     try:
         from result_lang import assess_results as _assess_lang
-        from lang_pref import BASELINE_LANGS, WEAK_QUERY_LANGS
-        _baseline_or_weak = frozenset(BASELINE_LANGS) | WEAK_QUERY_LANGS; _q_lang = _q_lang_for_fusion
-        if _q_lang and _q_lang not in _baseline_or_weak:
+        from lang_pref import WEAK_QUERY_LANGS
+        _q_lang = _q_lang_for_fusion
+        # 噪声门覆盖全部可判定语言（含基线 zh/en）：基线语言的「语言不符」分支
+        # 本就不会触发，但「相关度极低 → 静默降级」分支对 en/zh 同样成立。
+        # 此前 `not in BASELINE` 把 en/zh 整段跳过，导致英文学术查询
+        # （如 "DeepSeek-AI arXiv 2026" 经 arxiv 引擎返回竞赛论文噪声）
+        # 完整放行。弱语言（mixed/other/空）仍跳过：期望语言本身不可靠。
+        if _q_lang and _q_lang not in WEAK_QUERY_LANGS:
             _kept = []
             for _lst in clean_lists:
                 if not _lst: continue
@@ -143,7 +152,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except Exception as _e:  # 噪声门是质量增强，失败不得拖垮主流程
         import logging as _lg
         _lg.getLogger("unified_search.search").debug(f"噪声门跳过: {_e}")
-    if not clean_lists and _noise_dropped and not getattr(req, "as_of", None):
+    if not clean_lists and _noise_dropped and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         try:
             _fb = _fallback_candidates(already=set(raw_results.keys()), available=set(available_engines()), breaker=breaker, mode=mode)
             if len(_fb) > 1:
@@ -225,7 +234,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except OPT_IMPORT + SHAPE_BENIGN:
         _echo_triggered = False
     _url_extract_only = bool(engines) and set(engines) <= URL_INPUT_ENGINES
-    if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only and not getattr(req, "as_of", None):
+    if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
         if getattr(req, "engine_params", None): _dk["engine_params"] = req.engine_params

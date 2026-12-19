@@ -225,7 +225,7 @@ def _run_pipeline(case: dict, *, engine_call: Callable) -> dict:
     decision = _route_decision(case)
     payload = search.execute_search(
         query, decision, max_results, timeout, depth,
-        SearchCache(), True, mode=mode,
+        SearchCache(), True, mode=mode, offline_replay=True,
     )
     payload["_domain_decided"] = decision.get("domain")
     payload["_engines_combo"] = decision.get("engines_combo") or decision.get("engines")
