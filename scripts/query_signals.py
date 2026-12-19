@@ -175,4 +175,10 @@ def _sufficient_internal(results: list[dict[str, Any]], mode: str, min_results: 
         need_snip = 1 if need <= 2 else max(2, need - 1); ok = len(goods) >= need and with_snippet >= min(need_snip, len(goods)); return ok and (len(goods) > need or score_clarity_ok(goods))
     threshold = 2 if mode == "fast" else 3
     if authority_max is not None and authority_max >= 3: need = max(2, threshold - 1); return (len(goods) >= need and with_snippet >= 1 and query_coverage_ok(goods, query))
-    ok = len(goods) >= threshold and with_snippet >= (1 if mode == "fast" else 2); strict = authority_max in (None, 0); return (ok and query_coverage_ok(goods, query, strict=strict) and (len(goods) > threshold or score_clarity_ok(goods)))
+    ok = len(goods) >= threshold and with_snippet >= (1 if mode == "fast" else 2); strict = authority_max in (None, 0)
+    # QPP 平坦守卫只在「恰达下限 + 无权威信号」时生效：
+    # 恰达下限且分数全等、无任何权威标注时，结果排序不可信，继续等下一引擎；
+    # 有权威标注（≥1）时分数平坦多为上游占位分，不应阻断早停——
+    # 此前该守卫对所有恰达下限结果生效，把「已够」拖成「等满第二引擎」（实测 p50 +1.5–2.0s）。
+    at_floor_flat = len(goods) == threshold and authority_max in (None, 0) and not score_clarity_ok(goods)
+    return ok and query_coverage_ok(goods, query, strict=strict) and not at_floor_flat

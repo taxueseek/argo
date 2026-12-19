@@ -198,6 +198,7 @@ def _run_concurrent(mod, req: dict, ckey=_UNSET, *, _cache_checked: bool = False
         if ckey is not None:
             with _CACHE_LOCK:
                 hit = _RESP_CACHE.get(ckey)
+                if hit is not None: _resp_cache_touch(ckey)
             if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S:
                 return _replayed(hit[1], _t_req)
     t0 = time.perf_counter()
@@ -227,9 +228,7 @@ def _run_concurrent(mod, req: dict, ckey=_UNSET, *, _cache_checked: bool = False
     }
     if ckey is not None and code == 0 and resp["stdout"]:
         with _CACHE_LOCK:
-            if len(_RESP_CACHE) >= _RESP_CACHE_MAX:
-                _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
-            _RESP_CACHE[ckey] = (time.monotonic(), resp)
+            _resp_cache_put(ckey, resp)
     return resp
 
 
@@ -276,6 +275,21 @@ _RESP_CACHE: dict[tuple, tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
 _RESP_CACHE_MAX = 256
 _RESP_CACHE_TTL_S = 60.0
+def _resp_cache_put(ckey: tuple, resp: dict) -> None:
+    """写入响应缓存（调用方须持 _CACHE_LOCK）：满时淘汰最久未使用项（LRU），而非最早插入项。
+
+    此前 FIFO `pop(next(iter))` 使热点条目（如重复查询）被新条目冲掉后重算；
+    现在写入与命中都把条目挪到末尾（普通 dict 保序，删后重插即可），
+    淘汰最久未用者，重复查询保持常驻。TTL 不变（60s）。
+    """
+    _RESP_CACHE.pop(ckey, None)
+    _RESP_CACHE[ckey] = (time.monotonic(), resp)
+    while len(_RESP_CACHE) > _RESP_CACHE_MAX:
+        _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
+def _resp_cache_touch(ckey: tuple) -> None:
+    """命中时刷新顺序（调用方须持 _CACHE_LOCK）：删后重插把条目挪到末尾成最新。"""
+    hit = _RESP_CACHE.pop(ckey, None)
+    if hit is not None: _RESP_CACHE[ckey] = hit
 _CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget", "seek", "research", "wide-research"})
 _STATEFUL_RESEARCH_FLAGS = frozenset({"--write-report", "--write-html", "--pointer-only", "--auto-note", "--allow-recompute", "--run-dir", "--archive-dir", "--archive-tag", "--archive-note", "--search-archive", "merge", "followup"})
 _BOOT_NO_CACHE = False
@@ -383,6 +397,7 @@ def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dic
         if ckey is not None:
             with _CACHE_LOCK:
                 hit = _RESP_CACHE.get(ckey)
+                if hit is not None: _resp_cache_touch(ckey)
             if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return _replayed(hit[1], _t_req)
     if script == "seek":
         seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
@@ -418,8 +433,7 @@ def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dic
     resp = {"ok": True, "exit_code": code, "stdout": out.getvalue(), "stderr": err.getvalue(), "took_ms": round((time.perf_counter() - t0) * 1000, 1)}
     if ckey is not None and code == 0 and resp["stdout"]:
         with _CACHE_LOCK:
-            if len(_RESP_CACHE) >= _RESP_CACHE_MAX: _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
-            _RESP_CACHE[ckey] = (time.monotonic(), resp)
+            _resp_cache_put(ckey, resp)
     return resp
 def _peer_closed(conn: socket.socket) -> bool:
     import select
@@ -505,6 +519,7 @@ class _Server:
             if ckey is not None:
                 with _CACHE_LOCK:
                     hit = _RESP_CACHE.get(ckey)
+                    if hit is not None: _resp_cache_touch(ckey)
                 if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S:
                     self.last_activity = time.monotonic()
                     return _replayed(hit[1], time.perf_counter())

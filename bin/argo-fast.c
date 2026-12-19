@@ -374,6 +374,8 @@ int main(int argc, char **argv) {
     close(fd);
     const char *ok_val = resp.data ? find_top_level_key(resp.data, "ok") : NULL;
     if (!ok_val || strncmp(ok_val, "true", 4) != 0) {
+        /* daemon returns busy (serial lock held): fall back to the cold path,
+           same contract as the Python client (daemon is an accelerator, not a dependency). */
         free(resp.data);
         fallback_exec(argv[0], argc, argv);
     }

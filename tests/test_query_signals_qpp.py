@@ -79,3 +79,39 @@ class TestEarlyStopWiring:
     def test_single_answer_snapshot_not_blocked(self):
         """need=1（真答案型）：1 条结果无 3 个分可评，fail-open 放行。"""
         assert results_sufficient(_goods(1), mode="auto", min_results=1) is True
+
+    def test_authority_signal_exempts_flat_from_block(self):
+        """有权威标注（authority_level≥1）时，恰达下限＋平坦占位分可早停。
+
+        go-faster 回归锁（2026-12-19）：此前 `len>threshold or clarity`
+        对所有恰达下限结果一律要求分数有区分度，把「已够」拖成等满
+        第二引擎（实测 p50 墙钟 +1.5–2.0s）。守卫本意是「排序信号不可信」，
+        有权威标注时排序已有第二信号，不应再拦。
+        无权威标注时仍拦（见 test_bare_minimum_flat_scores_refuse_early_stop）。
+        """
+        rs = [dict(g, authority_level=1) for g in _goods(3, score=1.0)]
+        assert results_sufficient(rs, mode="auto") is True
+
+
+class TestGoFasterRegressions:
+    """go-faster 优化的确定性回归锁（2026-12-19）。"""
+
+    def test_resp_cache_lru_evicts_least_recently_used(self):
+        """daemon 响应缓存满时淘汰最久未用者，热点条目（被命中刷新过）常驻。"""
+        import daemon
+        saved = dict(daemon._RESP_CACHE)
+        try:
+            daemon._RESP_CACHE.clear()
+            for i in range(daemon._RESP_CACHE_MAX):
+                with daemon._CACHE_LOCK:
+                    daemon._resp_cache_put((f"k{i}",), {"stdout": "x"})
+            hot = ("k0",)
+            with daemon._CACHE_LOCK:
+                daemon._resp_cache_touch(hot)
+                daemon._resp_cache_put(("knew",), {"stdout": "y"})
+            with daemon._CACHE_LOCK:
+                assert hot in daemon._RESP_CACHE
+                assert ("k1",) not in daemon._RESP_CACHE  # 最久未用者被淘汰
+        finally:
+            daemon._RESP_CACHE.clear()
+            daemon._RESP_CACHE.update(saved)
