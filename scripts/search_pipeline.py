@@ -152,8 +152,11 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except Exception as _e:  # 噪声门是质量增强，失败不得拖垮主流程
         import logging as _lg
         _lg.getLogger("unified_search.search").debug(f"噪声门跳过: {_e}")
-    _academic_pipe_skip = bool((decision or {}).get("academic_pipe"))
-    if not clean_lists and _noise_dropped and not _academic_pipe_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
+    _declared_domain = (decision or {}).get("declared_domain") or domain
+    _narrow_pool_skip = bool((decision or {}).get("academic_pipe")) \
+        or _declared_domain in ("news", "social", "calc", "image-reverse") \
+        or bool((decision or {}).get("narrow_pool"))
+    if not clean_lists and _noise_dropped and not _narrow_pool_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         try:
             _fb = _fallback_candidates(already=set(raw_results.keys()), available=set(available_engines()), breaker=breaker, mode=mode)
             if len(_fb) > 1:
@@ -235,10 +238,15 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except OPT_IMPORT + SHAPE_BENIGN:
         _echo_triggered = False
     _url_extract_only = bool(engines) and set(engines) <= URL_INPUT_ENGINES
-    # 学术专用管线（方案乙）：恢复链会按通用池补位（实测中文学术查询混入 yuanbao/uapi），
-    # 与源池收窄自相矛盾。academic_pipe 请求整体跳过恢复链，空结果诚实交付。
-    _academic_pipe_skip = bool((decision or {}).get("academic_pipe")) or domain in ("academic", "clinical_trials") and bool((decision or {}).get("entity_type"))
-    if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only and not _academic_pipe_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
+    # 窄池契约（方案甲泛化，学术在先）：恢复链会按通用池补位，与源池收窄自相矛盾。
+    # academic_pipe、声明意图为窄意图（news/social/calc/image-reverse）或显式 narrow_pool
+    # 的请求整体跳过恢复链，空结果诚实交付；其余域恢复只许在声明 combo 内换引擎
+    # （由 route 收窄后的 engines_fallback 强制，见 route.py 域分支）。
+    _narrow_pool_skip = bool((decision or {}).get("academic_pipe")) \
+        or domain in ("academic", "clinical_trials") and bool((decision or {}).get("entity_type")) \
+        or (decision or {}).get("declared_domain") in ("news", "social", "calc", "image-reverse") \
+        or bool((decision or {}).get("narrow_pool"))
+    if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only and not _narrow_pool_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
         if getattr(req, "engine_params", None): _dk["engine_params"] = req.engine_params

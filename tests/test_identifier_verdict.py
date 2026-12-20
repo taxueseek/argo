@@ -3,7 +3,8 @@
 
 离线用例（不联网）：violation 形态全部用内存 fixture 构造。
 覆盖：
-  1. detect_identifier：DOI/arXiv/PMID/PMCID/OpenAlex/NCT 纯串命中；年份纯数字、
+  1. detect_identifier：DOI/arXiv/显式 pmid:/PMCID/OpenAlex/NCT 纯串命中；无前缀
+     纯数字（年份与 PMID 号段样）一律不命中（形态碰撞防线，防劫持普通查询）；
      含空格关键词、多标识符混排不命中（防绕过正常搜索）。
   2. canonical：DOI 去前缀小写、arXiv 去版本、PMCID/NCT/OpenAlex 大写。
   3. extract_identifiers_from_row：字段优先 + URL 补缺（PMC 页带 DOI 仍登记 pmcid）。
@@ -43,7 +44,7 @@ def test_detect_pure_identifiers():
     assert detect_identifier("10.1038/nature14539")["type"] == "doi"
     assert detect_identifier("10.1038/nature14539.")["canonical"] == "10.1038/nature14539"
     assert detect_identifier("doi:10.1038/nature14539")["type"] == "doi"
-    assert detect_identifier("36812645")["type"] == "pmid"
+    assert detect_identifier("pmid:36812645")["type"] == "pmid"  # 显式前缀才判 PMID（纯数字禁单义）
     assert detect_identifier("PMC9931230")["type"] == "pmcid"
     assert detect_identifier("W4415849485")["type"] == "openalex"
     assert detect_identifier("NCT04443907")["type"] == "nct"
@@ -52,6 +53,8 @@ def test_detect_pure_identifiers():
 
 def test_detect_rejects_non_identifiers():
     assert detect_identifier("2024") is None  # 年份不得当 PMID
+    assert detect_identifier("36812645") is None  # 无前缀纯数字禁单义（PMID/A股同号段，防劫持）
+    assert detect_identifier("600519") is None  # A 股代码不得被当 PMID 走学术快路径
     assert detect_identifier("generative AI medical education") is None
     assert detect_identifier("10.1038/nature14539 Large language models Smith 2024") is None  # 混排走检索管线
     assert detect_identifier("") is None

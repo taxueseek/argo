@@ -27,6 +27,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any
 
+# 锚点形态（跨域共用，见 anchors.py）：纯数字串（年份/股票代码/PMID等）全球空间
+# 碰撞，检测层禁止单义判定——无显式前缀时一律不据此拦截，交锚点层多解释消歧
+# （detect_anchor 返回 candidates 并列）或路由层关键词检索。唯一例外是已因显式
+# academic 意图钉住学术域的查询：用户已声明语境，数字才可按 PMID 判读（见
+# anchors.detect_anchor 的 force_intent 门控）。
+
 # 热路径纪律（test_hotpath_import_lint）：detect/canonical 是每次 search 必经的
 # 纯函数层，顶层 import citations→engines_base 会把重模块拖进缓存命中路径。
 # 故 CiteError/fetch_metadata/http_open 一律在解析分支内延迟导入（Resolve 真发生时才付费）。
@@ -118,8 +124,11 @@ def detect_identifier(text: Any) -> dict[str, str] | None:
     """纯标识符检测：整串（去空白后）恰好是一个强标识符时返回 {type, value, canonical}。
 
     判定顺序特意避开现存误判：
-    - PMID（纯数字）排在 arXiv 新式 ID 之后再判，且要求 5 位以上数字串——
-      避免「2024」这类年份被当 PMID 解析（与 arXiv 四位点四至五位形态不冲突）。
+    - 无显式前缀的纯数字串一律不据此单义判定（形态碰撞防线）：5 位以上数字
+      既是 PMID 号段、也是 A 股/港股代码常见形态，单义拦截必劫持普通查询
+      （实测 `600519` 茅台代码回胃炎论文）。显式 ``pmid:`` 前缀才按 PMID 解析；
+      学术语境下的纯数字由 anchors.detect_anchor 以 force_intent 门控判读，
+      普通查询则落 anchors 的 disambiguate 候选或正常路由，禁在此猜族。
     - DOI 必须是整串形态（含 10. 前缀），避免正文里顺带出现的 DOI 误触发解析。
     - 含空格或多个标识符的混排串返回 None，交给正常检索管线（核验走 cite --check）。
     """
@@ -160,10 +169,13 @@ def detect_identifier(text: Any) -> dict[str, str] | None:
     if m:
         value = canonical_identifier("semantic_scholar", m.group(1))
         return {"type": "semantic_scholar", "value": value, "canonical": value}
-    m = _RE_PMID.fullmatch(s_clean)
-    if m and len(m.group(1)) >= 5:
-        value = m.group(1)
-        return {"type": "pmid", "value": value, "canonical": value}
+    # 纯数字禁单义（见 docstring）：仅显式 pmid:/PMID 前缀可判读 PMID；
+    # 无前缀纯数字（含 5 位以上 PMID 号段样）一律回 None，交 anchors 消歧。
+    if s_clean.casefold().startswith("pmid:"):
+        m = _RE_PMID.fullmatch(s_clean)
+        if m:
+            value = m.group(1)
+            return {"type": "pmid", "value": value, "canonical": value}
     return None
 
 

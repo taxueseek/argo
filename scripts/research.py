@@ -166,6 +166,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
                 context="research",
                 local_first=engine_override == "local_search",
                 engines_boost=boost_override or boosts,
+                declared_intent=("academic" if (profile or {}).get("key") == "academic" else None),
                 envelope=False,
             )
         result = None; upgraded = False

@@ -75,6 +75,11 @@ from search_output import (  # noqa: E402
     format_timing,
     funnel_collapse,
 )
+from anchors import (  # noqa: E402
+    anchor_object_url as _anchor_object_url,
+    detect_anchor as _detect_anchor,
+    eval_calc_expression as _eval_calc_expression,
+)
 _IMPORTS_DONE = time.perf_counter()
 def engine_search(*args, **kwargs):
     """惰性包装 engines.search（见上方说明）。"""
@@ -285,6 +290,144 @@ def _identifier_fastpath(original_query, *, engine, local_first, video_only, gro
     return out
 
 
+def _anchor_fastpath(original_query, *, engine, local_first, video_only, grok, force_search, input_kind, n, mode, depth, tier, kind, timing, envelope, intent=None):
+    """跨域锚点快路径（方案乙）：带前缀强形态（CVE/专利号/ISBN/LEI）直达一手源
+    对象行；算式本地安全求值；坐标回 OSM 对象；纯数字码多候选并列消歧。
+    门控与 _identifier_fastpath 同口径（显式引擎/local-first/视频/grok/强制搜/
+    known-url 不拦截）。学术强标识已由 _identifier_fastpath 在先拦截，本函数只
+    消费 _detect_anchor 判定的跨域锚（其学术族交 identifier，防双真源）。
+
+    诚实策略：direct 锚一手源查无时返回 not_found 零结果（仍把对象 URL 置顶为
+    待人工核验线索，outcome 空结果语义由 count=0 与 anchor 头表达），绝不回退
+    关键词噪声冒充本体。disambiguate 锚不拦截计算与强形态：学术 fastpath 已
+    在先处理纯数字时本函数不重复判读（普通查询纯数字交回管线，由路由决定）。
+    """
+    if local_first or video_only or grok or force_search: return None
+    if engine and str(engine).strip() not in ("", "auto"): return None
+    if kind == "known-url": return None
+    if input_kind and str(input_kind) not in ("auto", "keyword"): return None
+    try:
+        anchor = _detect_anchor(original_query, intent=intent)
+    except (ImportError, ValueError, TypeError, AttributeError) as _ae:
+        import logging as _alg
+        _alg.getLogger("unified_search").debug(f"anchor fastpath 跳过: {type(_ae).__name__}")
+        return None
+    if anchor is None: return None
+    mode_kind = str(anchor.get("resolve_mode") or "")
+    if mode_kind == "disambiguate": return None  # 纯数字/裸代码多义：不单义拦截
+    import logging as _logging
+    _logging.getLogger("unified_search").debug(f"anchor fastpath: {anchor.get('kind')}:{anchor.get('canonical')}")
+    started = time.monotonic()
+    kind_name = str(anchor.get("kind") or "")
+    canon = str(anchor.get("canonical") or "")
+    hint = str(anchor.get("engine_hint") or "")
+    obj_url = _anchor_object_url(anchor)
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    outcome_status = "ok"
+    domain_name = {"cve": "security_search", "ghsa": "security_search",
+                   "patent": "patent_search", "isbn": "book_search",
+                   "lei": "company_search", "coordinate": "geo_places",
+                   "calc": "calc"}.get(kind_name, "anchor")
+    if mode_kind == "compute":
+        try:
+            value = _eval_calc_expression(str(anchor.get("value") or ""))
+            pretty = f"{value:.10g}"
+            rows = [{"title": f"{anchor.get('value')} = {pretty}",
+                     "url": obj_url,
+                     "snippet": f"本地安全求值（AST 白名单）：{anchor.get('value')} = {pretty}（与 WolframAlpha 同口径的精确计算；如需符号化请显式 --engine wolframalpha）",
+                     "source": "anchor_calc", "score": 1.0,
+                     "entity_type": "calculation", "anchor": anchor,
+                     "answer": pretty}]
+            domain_name = "calc"
+        except (ValueError, ZeroDivisionError, OverflowError) as _ce:
+            errors = [f"anchor_calc: {_ce}"]
+            rows = []
+            outcome_status = "error"
+    elif mode_kind == "object":
+        rows = [{"title": canon, "url": obj_url,
+                 "snippet": f"坐标锚：{canon}（经纬度对象页，逆地理地名请查 OSM 标注）",
+                 "source": "anchor_object", "score": 1.0,
+                 "entity_type": "coordinate", "anchor": anchor}]
+    elif mode_kind == "direct":
+        # 一手源按号直查：只跑 hint 引擎一跳，命中回显本体；查无诚实零结果，
+        # 对象 URL 仍回显（标注待人工核验），不以关键词噪声冒充。
+        fetched: list[dict[str, Any]] = []
+        if hint:
+            try:
+                # 专利号一手源按号本体查（实测带种类码 B1 查无、去码命中本体）
+                lookup_q = canon
+                if kind_name == "patent":
+                    import re as _re
+                    lookup_q = _re.sub(r"[A-Z][0-9]*$", "", canon.upper())
+                raw = engine_search(lookup_q, hint, n=3, timeout=8, depth="fast", mode=mode)
+                fetched = [r for r in (raw or []) if isinstance(r, dict) and "error" not in r]
+                if fetched:
+                    # 只留号本体命中行（publication_number/URL 含号本体），防近邻冒充本体
+                    needle = lookup_q.upper()
+                    exact = [r for r in fetched if needle in str(r.get("publication_number") or r.get("url") or "").upper()]
+                    fetched = exact or fetched[:1]
+            except Exception as _fe:  # 引擎调用异常不得反噬快路径：记错后走诚实零结果
+                errors = [f"{hint}: {type(_fe).__name__}"]
+                fetched = []
+        if fetched:
+            for r in fetched:
+                r = dict(r)
+                r.setdefault("anchor", anchor)
+                r.setdefault("entity_type", {"cve": "vulnerability", "ghsa": "vulnerability",
+                                              "patent": "patent", "isbn": "book",
+                                              "lei": "company"}.get(kind_name, "record"))
+                rows.append(r)
+            outcome_status = "ok"
+        else:
+            rows = []
+            outcome_status = "error"
+            if not errors:
+                errors = [f"{hint or 'anchor'}: 未查到 {canon}（权威源无此记录）"]
+    else:
+        return None
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    used = ([hint] if hint and rows else []) or (["anchor_calc"] if kind_name == "calc" else ["anchor_object"])
+    out: dict[str, Any] = {
+        "query": original_query, "engine": "anchor_resolve", "engines": [],
+        "engines_combo": [], "engines_used": used,
+        "cached": False, "domain": domain_name,
+        "elapsed_ms": elapsed_ms, "results": rows, "count": len(rows),
+        "errors": errors, "engine_outcomes": [], "wasted_engine_ms": 0,
+        "early_stopped": False, "mode": mode, "depth": depth,
+        "status": "completed" if rows else "error",
+        "input_kind": kind, "execution_tier": tier, "requires_confirmation": False,
+        "schema_version": "1.0", "candidates": [], "coverage": [],
+        "funnel": {"routed": 1, "called": 1, "returned": len(rows), "deduped": len(rows), "filtered": len(rows), "kept": len(rows)},
+        "anchor_resolve": {"kind": kind_name, "canonical": canon, "resolve_mode": mode_kind,
+                           "status": "resolved" if rows else "not_found",
+                           "engine_hint": hint, "object_url": obj_url},
+        "outcome": "ok" if rows else "empty" if mode_kind != "compute" else "error",
+        "truncated": False,
+        "limitations": ([] if rows else [
+            f"锚点 {kind_name}:{canon} 一手源未查到，未回退关键词搜索以免噪声冒充本体；"
+            f"对象页供人工核验：{obj_url}；如需模糊搜用 --input-kind keyword"]),
+        "fetch_required": False,
+        "evidence_loop": {"high_consequence_domain": None, "suggested": [], "verified_count": 0, "pending_count": 0},
+        "login_hint": {"needs_login": False, "reason": ""},
+    }
+    try:
+        from search_output import build_next_actions as _bna
+        _na = _bna(out)
+        if _na: out["next_actions"] = _na
+    except (ImportError, TypeError, ValueError, KeyError, AttributeError) as _be:
+        import logging as _lg3
+        _lg3.getLogger("unified_search").debug(f"anchor fastpath next_actions 跳过: {type(_be).__name__}")
+    if envelope:
+        try:
+            from candidate_envelope import attach_envelope as _attach
+            _attach(out, query=original_query, input_kind=kind, route_reason="anchor_resolve", extra_limitations=out["limitations"])
+        except (ImportError, TypeError, ValueError, KeyError, AttributeError, OSError) as _ee:
+            import logging as _lg4
+            _lg4.getLogger("unified_search").debug(f"anchor fastpath envelope 跳过: {type(_ee).__name__}")
+    return out
+
+
 def _search_grok_web(query, n, timeout, since, until, include_domains, exclude_domains):
     """单次计费：不进入多源管线的补搜、重试和恢复链。"""
     from engines import get_registry
@@ -406,6 +549,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
                  engine_params: dict[str, Any] | None = None,
                  quiet: bool = False,
                  academic_pipe: bool = False,
+                 declared_intent: str | None = None,
                  timing: StageTiming | None = None) -> dict[str, Any]:
     """统一搜索便捷入口。"""
     from route_policy import GROK_ENGINES, GROK_TIMEOUT_CAP, grok_route_error
@@ -476,6 +620,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         logging.getLogger("unified_search").debug(f"plan 分流跳过: {type(e).__name__}")
     _id_fastpath = _identifier_fastpath(original_query, engine=engine, local_first=local_first, video_only=video_only, grok=grok, force_search=force_search, input_kind=input_kind, n=n, mode=mode, depth=depth, tier=tier, kind=kind, cache=cache, timing=timing, envelope=envelope)
     if _id_fastpath is not None: return _id_fastpath
+    _anchor_out = _anchor_fastpath(original_query, engine=engine, local_first=local_first, video_only=video_only, grok=grok, force_search=force_search, input_kind=input_kind, n=n, mode=mode, depth=depth, tier=tier, kind=kind, timing=timing, envelope=envelope, intent=("academic" if academic_pipe else None))
+    if _anchor_out is not None: return _anchor_out
     if (engine == "auto" and not local_first and not re.search(r"\w", original_query)):
         out = {
             "query": original_query,
@@ -508,6 +654,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     else:
         _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs, academic_pipe=academic_pipe and engine in (None, "auto")); _tock(timing, "route", _tk_route)
     decision.update(video_only=video_only, min_duration=min_duration, max_duration=max_duration)
+    if declared_intent: decision["declared_domain"] = declared_intent
     if decision_operators: decision["operators"] = decision_operators
     if context == "research": decision["no_early_stop"] = True
     if explain:

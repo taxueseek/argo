@@ -105,4 +105,4 @@ def test_variant_wave_academic_filter():
     assert "academic_pipe" in src and "PUBLICATION_SOURCES" in src
     # 管线后处理拒绝恢复链补位已在 search_pipeline 门禁（源码断言见 test 侧巡检）
     pipe_src = (Path(variant_recall.__file__).resolve().parent / "search_pipeline.py").read_text(encoding="utf-8")
-    assert "_academic_pipe_skip" in pipe_src
+    assert "_narrow_pool_skip" in pipe_src and '"academic_pipe"' in pipe_src

@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""anchors.py — 全域锚点层（方案甲前置的「锚定优先」，本轮方案乙）。
+
+与 identifier.py 的分工（奥卡姆剃刀，不另立第二套判据）：
+- identifier.detect_identifier 是学术强标识的专有判据（DOI/arXiv/PMID…），
+  语义为「整串恰为强标识符」；其纯数字 PMID 形态与全球数字代码空间碰撞，
+  本层负责跨域消歧：普通查询中纯数字串一律多解释并列，禁止据此单义拦截。
+- 本模块只判形态与生成候选描述符：{kind, value, canonical, span, engine_hint,
+  resolve_mode（direct|disambiguate|compute|object）}。真正的权威记录解析仍归
+  identifier.resolve_identifier（owner 层 resolve）；非学术族只做「引擎提示 +
+  有限字段回显」，不自建第二套解析器。
+- 只读、无网络、无状态：调用方决定是否拦截、如何展示候选。fastpath 在
+  search.py 统一消费（见 _anchor_fastpath）。
+
+第一性原理三条：
+1. 形态唯一才可单义（带字母前缀的规范号直达；纯数字禁单义）。
+2. 查无即诚实，不回退关键词噪声冒充本体（假 CVE/假专利号同理）。
+3. 一手源按号直查优先于全文关键词碰巧命中（真号本体第一）。
+"""
+from __future__ import annotations
+
+import ast
+import math
+import re
+import urllib.parse
+from typing import Any
+
+# --------------------------------------------------------------------------
+# 形态表（MECE 按解析源穷尽；新族只在此登记加一行加一个分支）
+# --------------------------------------------------------------------------
+
+# 带字母前缀的强形态：整串匹配（允许句中抽取时用 finditer 版本）。
+_RE_CVE = re.compile(r"(CVE-\d{4}-\d{4,7})", re.I)
+_RE_GHSA = re.compile(r"(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})", re.I)
+_RE_ISBN13 = re.compile(r"\b(97[89]\d{10})\b")
+_RE_ISBN13_DASH = re.compile(r"\b(97[89](?:-\d+){2,4})\b")
+_RE_ISBN10 = re.compile(r"\b(\d{9}[\dXx])\b")
+_RE_PATENT_US = re.compile(r"\b(US\d{7,11}[A-Z]\d?)\b", re.I)
+_RE_PATENT_CN = re.compile(r"\b(CN\d{9,13}[AYUB])\b", re.I)
+_RE_PATENT_EPWO = re.compile(r"\b(?:EP|WO)\d{6,10}[A-Z]\d?\b", re.I)
+_RE_LEI = re.compile(r"\b([0-9A-Z]{18}\d{2})\b")
+_RE_CREDIT_CODE = re.compile(r"\b([0-9A-HJ-NPQRTUWXY]{18})\b")
+_RE_COORD = re.compile(r"(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?)")
+_RE_TICKER_US = re.compile(r"^([A-Z]{1,5}(?:\.[A-Z])?)$")
+# 算术表达式：仅当整串像一段可求值的式子时才算锚（窗口、运算符与函数）。
+# 纯数字、年份、经纬度对、版本号在 eval 前拦截（见 is_calc_expression）。
+_RE_CALC_CHARS = re.compile(r"^[0-9a-z\s\.\+\-\*/%\(\)\^,，×÷π√]+$", re.I)
+_RE_CALC_OP = re.compile(r"[\+\-\*/%×÷]|sqrt|log|ln|sin|cos|tan|pow|pi|π|√", re.I)
+_RE_MATH_WORD = re.compile(
+    r"(sqrt|平方根|根号|log|ln|sin|cos|tan|pow|幂|\^|×|÷|\*\*|π|等于多少|等于几)", re.I)
+
+# 纯数字串形态族：一律候选并列，禁止单义 fastpath（形态碰撞防线）。
+_RE_DIGITS = re.compile(r"^(\d{4,10})$")
+# 六位标准 A 股码头：0/3 深市、6/9 沪市、8 北京所（688 科创归 6），见 _is_ashare6。
+
+
+def _is_ashare6(digits: str) -> bool:
+    return bool(re.fullmatch(r"[03689]\d{5}", digits or ""))
+
+
+def _isbn13_valid(digits: str) -> bool:
+    """ISBN-13 校验位（mod 10 交替权重）。无连字符的 13 位串还可能是普通长数字，
+    校验位通过才作 ISBN 候选（防误判纯数字串）。"""
+    d = re.sub(r"\D", "", digits or "")
+    if len(d) != 13 or not d.isdigit():
+        return False
+    s = sum(int(ch) * (1 if i % 2 == 0 else 3) for i, ch in enumerate(d[:12]))
+    check = (10 - (s % 10)) % 10
+    return check == int(d[12])
+
+
+def _coord_valid(a: str, b: str) -> bool:
+    """坐标对判据：须各含小数点（防「1,2」整数对与「2024+编号」误吞）且在经纬度域内。"""
+    if "." not in str(a) or "." not in str(b):
+        return False
+    try:
+        lat, lon = float(a), float(b)
+    except ValueError:
+        return False
+    return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
+
+
+def _desc(kind: str, value: str, canonical: str, mode: str,
+          engine_hint: str = "", span: tuple[int, int] | None = None,
+          extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    d: dict[str, Any] = {
+        "kind": kind, "value": value, "canonical": canonical,
+        "resolve_mode": mode, "engine_hint": engine_hint,
+    }
+    if span is not None:
+        d["span"] = list(span)
+    if extra:
+        d.update(extra)
+    return d
+
+
+_STRONG_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    ("cve", _RE_CVE, "nvd"),
+    ("ghsa", _RE_GHSA, "nvd"),
+    ("patent", _RE_PATENT_US, "google_patents"),
+    ("patent", _RE_PATENT_CN, "google_patents"),
+    ("lei", _RE_LEI, "gleif"),
+)
+
+
+def find_strong_anchors(text: str) -> list[dict[str, Any]]:
+    """句中抽取强形态锚（CVE/GHSA/专利号/LEI 等带前缀规范号），去重保序。
+
+    抽取范围刻意收窄到「前缀已自证形态」的一族；纯数字与裸代码不在此抽取
+    （它们形态不自证，句中出现属普通文本，见 detect_anchor 的整串门控）。
+    ISBN 须带连字符或通过校验位（_isbn13_valid），纯 13 位数字串两者皆无时
+    不抽取，避免把长数字 ID 误当书号。
+    """
+    s = str(text or "")
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(kind: str, m: re.Match[str], hint: str, canon: str | None = None) -> None:
+        val = m.group(1)
+        key = (kind, (canon or val).upper())
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(_desc(kind, val, canon or val.upper(), "direct", hint,
+                          (m.start(1), m.end(1))))
+
+    for kind, pat, hint in _STRONG_PATTERNS:
+        for m in pat.finditer(s):
+            _add(kind, m, hint)
+    for m in _RE_ISBN13_DASH.finditer(s):
+        if m.group(1).count("-") >= 2:
+            _add("isbn", m, "open_library", re.sub(r"\D", "", m.group(1)))
+    for m in _RE_ISBN13.finditer(s):
+        if _isbn13_valid(m.group(1)):
+            _add("isbn", m, "open_library")
+    for m in _RE_ISBN10.finditer(s):
+        _add("isbn", m, "open_library", m.group(1).upper())
+    return out
+
+
+def is_calc_expression(text: str) -> bool:
+    """整串是否为可独立求值的算术表达式（供 calc 锚与 calc 意图门控共用）。
+
+    拦截线：纯数字、经纬度对（坐标锚处理后另行判定）、版本号（1.2.3 点段）、
+    百分比，均不算表达式；须含运算符或数学函数词且字符集落在算术白名单内。
+    """
+    s = str(text or "").strip()
+    if not s or len(s) > 120:
+        return False
+    if _RE_DIGITS.fullmatch(s.replace(" ", "")):
+        return False
+    if re.fullmatch(r"\d{1,3}(?:\.\d+)?\s*[,，]\s*-?\d{1,3}(?:\.\d+)?", s):
+        return False  # 经纬度对归坐标锚
+    if re.fullmatch(r"v?\d+(?:\.\d+){1,3}", s, re.I):
+        return False  # 版本号
+    if not _RE_CALC_CHARS.fullmatch(s):
+        return False
+    if not _RE_CALC_OP.search(s):
+        return False
+    # 仅数字与单个运算符碎片（如「2+」残片）不算：须至少两个操作数。
+    return len(re.findall(r"\d+(?:\.\d+)?", s)) >= 2 or bool(_RE_MATH_WORD.search(s))
+
+
+_CALC_FNS = {"sqrt": math.sqrt, "log": math.log10, "ln": math.log,
+             "sin": math.sin, "cos": math.cos, "tan": math.tan,
+             "pow": pow, "abs": abs, "pi": math.pi, "π": math.pi,
+             "e": math.e}
+
+
+def eval_calc_expression(expr: str) -> float:
+    """安全求值算术表达式（AST 白名单，禁 eval）：仅允许 +-*/%、括号、
+    一元负号、sqrt/log/ln/sin/cos/tan/pow/abs 函数与 pi/π 常量。
+    任何越界节点抛 ValueError，由调用方诚实降级（禁静默冒充计算）。"""
+    s = str(expr or "").replace("×", "*").replace("÷", "/").replace("，", ",")
+    s = re.sub(r"√\s*(\d+(?:\.\d+)?)", r"sqrt(\1)", s)
+    s = s.replace("^", "**")
+    try:
+        tree = ast.parse(s, mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"表达式不可解析：{s}") from e
+
+    def _ev(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _ev(node.body)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+                return float(node.value)
+            raise ValueError("仅允许数字常量")
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            v = _ev(node.operand)
+            return -v if isinstance(node.op, ast.USub) else v
+        if isinstance(node, ast.BinOp):
+            a, b = _ev(node.left), _ev(node.right)
+            if isinstance(node.op, ast.Add):
+                return a + b
+            if isinstance(node.op, ast.Sub):
+                return a - b
+            if isinstance(node.op, ast.Mult):
+                return a * b
+            if isinstance(node.op, ast.Div):
+                if b == 0:
+                    raise ValueError("除零")
+                return a / b
+            if isinstance(node.op, ast.Mod):
+                if b == 0:
+                    raise ValueError("取模除零")
+                return a % b
+            if isinstance(node.op, ast.Pow):
+                return a ** b
+            raise ValueError("不支持的运算符")
+        if isinstance(node, ast.Name):
+            if node.id in _CALC_FNS:
+                v = _CALC_FNS[node.id]
+                return float(v) if isinstance(v, (int, float)) else (_ for _ in ()).throw(ValueError("函数名不可作常量"))
+            if node.id == "e":
+                return math.e
+            raise ValueError(f"未知常量：{node.id}")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn = _CALC_FNS.get(node.func.id)
+            if fn is None or not callable(fn):
+                raise ValueError(f"未知函数：{node.func.id}")
+            if node.keywords:
+                raise ValueError("不支持关键字参数")
+            return float(fn(*[_ev(a) for a in node.args]))
+        raise ValueError(f"不允许的表达式节点：{type(node).__name__}")
+
+    return _ev(tree)
+
+
+def detect_anchor(text: Any, *, intent: str | None = None) -> dict[str, Any] | None:
+    """整串锚定判据：返回锚描述符或 None（None = 普通关键词查询，走原管线）。
+
+    force_intent（显式 --intent 已钉域）时：纯数字串在 academic 语境下可判为
+    pmid（用户已声明语境，碰撞由声明消解）；其余语境（含无意图普通查询）纯
+    数字只返回 disambiguate 候选（ashare/hkcode/pmid 三族并列），由调用方
+    决定是否并列交付，绝不单义拦截到某一族。带前缀强形态（CVE/专利号/ISBN/
+    LEI/GHSA）与坐标对、整串算式为单义直达；URL 与学术强标识不在本层判定
+    （归 identifier 与 plan 分流），避免双真源。
+    """
+    s = str(text or "").strip()
+    if not s or len(s) > 300:
+        return None
+    if any(ch.isspace() for ch in s):
+        # 含空格（词组/句子）只认算式（式子含空格合法）与坐标（逗号两端可带空格）。
+        if is_calc_expression(s):
+            return _desc("calc", s, s, "compute", "wolframalpha")
+        m = _RE_COORD.search(s)
+        if m and s.replace(" ", "") == f"{m.group(1)},{m.group(2)}":
+            return _desc("coordinate", s, f"{m.group(1)},{m.group(2)}", "object",
+                         "local_openstreetmap")
+        return None
+    s_clean = s.strip("\"'“”")
+    # 强形态（前缀自证）：CVE/GHSA/专利/LEI——其余 ISBN 须校验位或连字符。
+    for kind, pat, hint in _STRONG_PATTERNS:
+        m = pat.fullmatch(s_clean)
+        if m:
+            return _desc(kind, m.group(1), m.group(1).upper(), "direct", hint)
+    if _RE_PATENT_EPWO.fullmatch(s_clean):
+        return _desc("patent", s_clean, s_clean.upper(), "direct", "google_patents")
+    m = _RE_ISBN13_DASH.fullmatch(s_clean)
+    if m:
+        return _desc("isbn", m.group(1), re.sub(r"\D", "", m.group(1)), "direct", "open_library")
+    if _RE_ISBN13.fullmatch(s_clean) and _isbn13_valid(s_clean):
+        return _desc("isbn", s_clean, s_clean, "direct", "open_library")
+    m = _RE_ISBN10.fullmatch(s_clean)
+    if m:
+        return _desc("isbn", m.group(1), m.group(1).upper(), "direct", "open_library")
+    m = _RE_COORD.fullmatch(s_clean)
+    if m and _coord_valid(m.group(1), m.group(2)):
+        return _desc("coordinate", s_clean, s_clean, "object", "local_openstreetmap")
+    if is_calc_expression(s_clean):
+        return _desc("calc", s_clean, s_clean, "compute", "wolframalpha")
+    md = _RE_DIGITS.fullmatch(s_clean)
+    if md:
+        digits = md.group(1)
+        if (intent or "") == "academic" and len(digits) >= 5:
+            return _desc("pmid", digits, digits, "direct", "europepmc")
+        # 四位年份（1900-2099）不进任何候选：年份是最常见的纯数字查询语义，
+        # 判为 pmid/hkcode 候选只会污染普通检索（年份防线与 identifier 同步）。
+        if len(digits) == 4 and 1900 <= int(digits) <= 2099:
+            return None
+        cands: list[dict[str, str]] = []
+        if _is_ashare6(digits):
+            cands.append({"kind": "ashare", "engine_hint": "sina_quote"})
+        if len(digits) >= 5:
+            cands.append({"kind": "pmid", "engine_hint": "europepmc"})
+        if len(digits) in (4, 5):
+            cands.append({"kind": "hkcode", "engine_hint": "sina_quote"})
+        if not cands:
+            return None
+        return _desc("numeric_code", digits, digits, "disambiguate", "",
+                     extra={"candidates": cands})
+    mt = _RE_TICKER_US.fullmatch(s_clean)
+    if mt and len(s_clean) >= 1 and any(c.isalpha() for c in s_clean):
+        # 裸字母代码形态多义（单词/缩略语/股票代码），只在短串（<=5 含点号）时提示，
+        # 不拦截：其判读归路由层（us_stock 硬编码名单），锚层仅回显候选供展示。
+        return _desc("ticker", s_clean, s_clean.upper(), "disambiguate", "finviz",
+                     extra={"candidates": [{"kind": "ticker", "engine_hint": "finviz"}]})
+    return None
+
+
+def anchor_object_url(anchor: dict[str, Any]) -> str:
+    """由锚生成一手源对象 URL（供行回显与跳转；无 URL 时回空串）。"""
+    kind = str(anchor.get("kind") or "")
+    canon = str(anchor.get("canonical") or "")
+    if kind == "cve":
+        return f"https://nvd.nist.gov/vuln/detail/{canon}"
+    if kind == "ghsa":
+        return f"https://github.com/advisories/{canon}"
+    if kind == "patent":
+        # Google Patents 以号本体寻址，尾随种类码（B1/B2/A1）须剥除（实测带码 404）。
+        base = re.sub(r"[A-Z][0-9]*$", "", canon.upper())
+        return f"https://patents.google.com/patent/{base}"
+    if kind == "isbn":
+        return f"https://openlibrary.org/isbn/{canon}"
+    if kind == "lei":
+        return f"https://search.gleif.org/#/record/{canon}"
+    if kind == "coordinate":
+        lat, _, lon = canon.partition(",")
+        return f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=14/{lat}/{lon}"
+    if kind == "calc":
+        return "https://www.wolframalpha.com/input?i=" + urllib.parse.quote(str(anchor.get("value") or ""))
+    return ""
+
+
+__all__ = [
+    "detect_anchor", "find_strong_anchors", "is_calc_expression",
+    "eval_calc_expression", "anchor_object_url",
+]

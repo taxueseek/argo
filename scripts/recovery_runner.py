@@ -58,6 +58,8 @@ def run_pipeline_recovery(
         tried = list(raw_results.keys()) or list(engines); fallback_engines = decision.get("engines_fallback") or []
         import engine_states
         rec_level = max_rec_level; l3_tier = engine_states.recovery_level_tier(engine_states.RECOVERY_LEVEL_L3) or 2; cur_tier = engine_states.recovery_level_tier(rec_level) if rec_level else None
+        # 收窄后的 engines_fallback 只含域声明成员（route.py 域分支），非空即允许
+        # 在声明池内升 L3 换引擎；旧全集回退已拆除，不再因「声明存在」恒升 L3。
         if echo_triggered: rec_level = engine_states.RECOVERY_LEVEL_L3
         elif fallback_engines and decision.get("domain") not in (None, "", "general", "general_search") \
                 and (cur_tier is None or cur_tier < l3_tier):

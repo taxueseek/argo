@@ -240,7 +240,7 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
         engine=engines_combo[0],
         engines=engines_combo,
         engines_combo=engines_combo,
-        engines_fallback=([e for e in (domain.get("engines_combo") or []) if e in enabled and e not in set(engines_combo)] + [e for e in enabled if e not in engines_combo and e not in set(domain.get("engines_combo") or [])]),
+        engines_fallback=[e for e in (domain.get("engines_combo") or []) if e in enabled and e not in set(engines_combo)],
         reason=(f"{_feature_labels(features)} → 命中域 [{domain.get('name', '?')}]" + (f" [TF-IDF→{tfidf_best}]" if tfidf_best and tfidf_best in engines_combo else "") + (" [TF-IDF覆写catch-all]" if is_catch_all and tfidf_best and tfidf_best_score > TFIDF_STRONG_SCORE and tfidf_best in engines_combo else "") + (f" [boost={engines_boost}]" if engines_boost else "") + f" → {_engine_display(engines_combo[0])}"),
         confidence=confidence, features=features,
         domain=domain.get("name"), parallel=parallel,

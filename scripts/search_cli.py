@@ -276,6 +276,7 @@ def _main():
         timing=_timing,
         include_local=(True if args.include_local else (False if args.no_local else None)),
         academic_pipe=_academic_pipe,
+        declared_intent=args.intent,
         quiet=args.json_output,
     )
     if _timing is not None and "timing" in results:
