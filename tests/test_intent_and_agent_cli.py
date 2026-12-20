@@ -50,6 +50,11 @@ def _mock_engines() -> dict[str, dict]:
 
 # ── 1. --intent 路由逻辑单测（全离线、确定性） ───────────────────────────────
 
+@pytest.fixture(autouse=True)
+def _paid_policy(monkeypatch):
+    monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
+
+
 def test_intent_news_uses_deepseek_when_ready():
     res = intent_router.resolve_intent(
         "news",
@@ -61,6 +66,22 @@ def test_intent_news_uses_deepseek_when_ready():
     assert res["engine"] == "deepseek_search"
     assert res["degraded"] is False
     assert res["warnings"] == []
+
+
+@pytest.mark.parametrize("mode", ["auto", "deep"])
+@pytest.mark.parametrize("value", ["off", "0", "false", "NO"])
+def test_news_paid_off_skips_automatic_selection(monkeypatch, mode, value):
+    monkeypatch.setenv("ARGO_PAID_SEARCH", value)
+    res = intent_router.resolve_intent(
+        "news", mode=mode, get_engines_fn=_mock_engines,
+        check_env_fn=lambda *_: [], check_quota_fn=lambda *_: True,
+    )
+    assert res["engine"] == "auto"
+    assert res["domain"] == "news"
+    assert res["degraded"] is True
+    assert "google_news" in res["engines_boost"]
+    assert "ARGO_PAID_SEARCH" in res["reason"]
+    assert any("ARGO_PAID_SEARCH" in w for w in res["warnings"])
 
 
 def test_intent_news_degrades_cleanly_on_missing_key():
@@ -243,6 +264,21 @@ def test_cli_envelope_and_agent_fail_fast(monkeypatch, capsys):
         err = capsys.readouterr().err
         assert "互斥" in err
         assert called["hit"] is False, f"{argv} 应在入口 Fail-Fast，不得触发搜索"
+
+
+def test_cli_news_paid_off(monkeypatch, capsys):
+    monkeypatch.setenv("ARGO_PAID_SEARCH", "off")
+    monkeypatch.setattr(intent_router, "_default_get_engines", _mock_engines)
+    monkeypatch.setattr(intent_router, "_default_missing_env", lambda *_: [])
+    monkeypatch.setattr(intent_router, "_default_quota_available", lambda *_: True)
+    called = {}
+    monkeypatch.setattr(search_cli, "super_search", _stub_super_search(called))
+    monkeypatch.setattr(sys, "argv", ["search.py", "今日新闻", "--intent", "news", "--json"])
+    search_cli.main()
+    out = json.loads(capsys.readouterr().out)
+    assert called["engine"] == "auto"
+    assert called["engine_domain"] == "news"
+    assert "ARGO_PAID_SEARCH" in out["intent_resolution"]["reason"]
 
 
 def test_cli_agent_with_intent_propagates_resolution_and_warnings(monkeypatch, capsys):

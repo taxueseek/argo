@@ -55,10 +55,10 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
       en: ['Test-time compute scaling survey and benchmark comparison', 'Recent advances in multi-agent retrieval-augmented generation'],
     },
     trackTemplates: [
-      { id: 'track-survey', title: '综述文献与奠基工作', querySuffix: 'survey review paper arxiv seminal', rationale: 'Anchor definitions, taxonomy, and foundational work.', depends_on: [] },
-      { id: 'track-methods', title: '核心方法、数据集与实验基准', querySuffix: 'method benchmark dataset evaluation ablation', rationale: 'Extract methodological advances and metrics.', depends_on: [] },
-      { id: 'track-critique', title: '复现争议、消融失效与局限批评', querySuffix: 'limitations critique reproducibility failure analysis', rationale: 'Surface disconfirming studies and caveats.', depends_on: [] },
-      { id: 'track-frontier', title: '最新进展与开放问题', querySuffix: 'state of the art 2025 2026 open problems future work', rationale: 'Map recent breakthroughs and open questions.', depends_on: ['track-survey', 'track-methods', 'track-critique'] },
+      { id: 'track-survey', title: '综述文献与奠基工作', querySuffix: 'survey review paper arxiv seminal', rationale: 'Anchor definitions, taxonomy, and foundational work.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
+      { id: 'track-methods', title: '核心方法、数据集与实验基准', querySuffix: 'method benchmark dataset evaluation ablation', rationale: 'Extract methodological advances and metrics.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
+      { id: 'track-critique', title: '复现争议、消融失效与局限批评', querySuffix: 'limitations critique reproducibility failure analysis', rationale: 'Surface disconfirming studies and caveats.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
+      { id: 'track-frontier', title: '最新进展与开放问题', querySuffix: 'state of the art 2025 2026 open problems future work', rationale: 'Map recent breakthroughs and open questions.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: ['track-survey', 'track-methods', 'track-critique'] },
     ],
   }),
   Object.freeze({
@@ -83,10 +83,10 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
       en: ['Data center liquid cooling value chain, margins and competitive landscape'],
     },
     trackTemplates: [
-      { id: 'track-market-sizing', title: '市场规模、增速与测算口径', querySuffix: '市场规模 增速 渗透率 统计口径 年报 行业协会', rationale: 'Establish verified market size, growth rate, measurement scope, and scenario assumptions.', depends_on: [] },
-      { id: 'track-value-chain', title: '产业链上下游、成本利润与瓶颈卡点', querySuffix: '产业链 上下游 成本结构 毛利率 产能瓶颈 国产替代 代表企业', rationale: 'Map upstream/midstream/downstream players, margin pools, bottlenecks, and substitution.', depends_on: [] },
-      { id: 'track-competition-model', title: '竞争格局、代表玩家与商业模式', querySuffix: '竞争格局 市场份额 CR3 CR5 商业模式 盈利模式 护城河 定价权', rationale: 'Evaluate market concentration, leader share shifts, unit economics, and pricing power.', depends_on: [] },
-      { id: 'track-drivers-trends', title: '政策环境、行业痛点、趋势阶段与证伪条件', querySuffix: '政策监管 驱动因素 行业痛点 技术路线 风险 证伪', rationale: 'Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals.', depends_on: ['track-market-sizing', 'track-value-chain', 'track-competition-model'] },
+      { id: 'track-market-sizing', title: '市场规模、增速与测算口径', querySuffix: '市场规模 增速 渗透率 统计口径 年报 行业协会', rationale: 'Establish verified market size, growth rate, measurement scope, and scenario assumptions.', engines_boost: ['eastmoney', 'byted', 'anysearch'], depends_on: [] },
+      { id: 'track-value-chain', title: '产业链上下游、成本利润与瓶颈卡点', querySuffix: '产业链 上下游 成本结构 毛利率 产能瓶颈 国产替代 代表企业', rationale: 'Map upstream/midstream/downstream players, margin pools, bottlenecks, and substitution.', engines_boost: ['eastmoney', 'zhihu', 'byted'], depends_on: [] },
+      { id: 'track-competition-model', title: '竞争格局、代表玩家与商业模式', querySuffix: '竞争格局 市场份额 CR3 CR5 商业模式 盈利模式 护城河 定价权', rationale: 'Evaluate market concentration, leader share shifts, unit economics, and pricing power.', engines_boost: ['eastmoney', 'zhihu', 'anysearch'], depends_on: [] },
+      { id: 'track-drivers-trends', title: '政策环境、行业痛点、趋势阶段与证伪条件', querySuffix: '政策监管 驱动因素 行业痛点 技术路线 风险 证伪', rationale: 'Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals.', engines_boost: ['byted', 'zhihu', 'anysearch'], depends_on: ['track-market-sizing', 'track-value-chain', 'track-competition-model'] },
     ],
   }),
   Object.freeze({
@@ -111,10 +111,10 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
       en: ['Local full-text vs vector database benchmarks and architecture trade-offs'],
     },
     trackTemplates: [
-      { id: 'track-architecture', title: '核心架构、实现原理与官方文档', querySuffix: 'architecture design implementation official documentation', rationale: 'Verify canonical design and official documentation.', depends_on: [] },
-      { id: 'track-benchmarks', title: '性能基准、量化指标与横向对比', querySuffix: 'benchmark latency throughput performance comparison', rationale: 'Collect reproducible quantitative benchmarks.', depends_on: [] },
-      { id: 'track-production', title: '生产实践、缺陷反例与边界限制', querySuffix: 'production issues limitations pitfalls postmortem', rationale: 'Surface failure modes and operational limits.', depends_on: [] },
-      { id: 'track-alternatives', title: '生态演进、替代路线与选型建议', querySuffix: 'alternatives vs migration roadmap 2026', rationale: 'Compare competing approaches and decision boundaries.', depends_on: ['track-architecture', 'track-benchmarks', 'track-production'] },
+      { id: 'track-architecture', title: '核心架构、实现原理与官方文档', querySuffix: 'architecture design implementation official documentation', rationale: 'Verify canonical design and official documentation.', engines_boost: ['octen', 'github', 'anysearch'], depends_on: [] },
+      { id: 'track-benchmarks', title: '性能基准、量化指标与横向对比', querySuffix: 'benchmark latency throughput performance comparison', rationale: 'Collect reproducible quantitative benchmarks.', engines_boost: ['octen', 'anysearch', 'github'], depends_on: [] },
+      { id: 'track-production', title: '生产实践、缺陷反例与边界限制', querySuffix: 'production issues limitations pitfalls postmortem', rationale: 'Surface failure modes and operational limits.', engines_boost: ['hackernews', 'github', 'octen'], depends_on: [] },
+      { id: 'track-alternatives', title: '生态演进、替代路线与选型建议', querySuffix: 'alternatives vs migration roadmap 2026', rationale: 'Compare competing approaches and decision boundaries.', engines_boost: ['octen', 'anysearch', 'hackernews'], depends_on: ['track-architecture', 'track-benchmarks', 'track-production'] },
     ],
   }),
   Object.freeze({
@@ -172,12 +172,16 @@ function normalizeTrackTemplates(raw, fallbackTemplates) {
     const rawId = String(item.id || `track-${i + 1}`).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-')
     const id = seen.has(rawId) ? `${rawId}-${i + 1}` : rawId
     seen.add(id)
+    const boost = Array.isArray(item.engines_boost)
+      ? item.engines_boost.map(s => String(s || '').trim()).filter(Boolean).slice(0, 6)
+      : []
     out.push({
       id,
       title,
       querySuffix: String(item.querySuffix || '').trim(),
       rationale: String(item.rationale || title).trim(),
       depends_on: Array.isArray(item.depends_on) ? item.depends_on.map(s => String(s || '').trim()).filter(Boolean) : [],
+      ...(boost.length ? { engines_boost: boost } : {}),
     })
   }
   return out.length > 0 ? out : fallbackTemplates
@@ -284,13 +288,19 @@ export function buildDomainTracks(id, question, maximum = 4, stateDir) {
   const templates = Array.isArray(pack?.trackTemplates) && pack.trackTemplates.length
     ? pack.trackTemplates
     : BUILTIN_MAP.get('general').trackTemplates
-  const tracks = templates.map(tpl => ({
-    id: tpl.id,
-    title: tpl.title,
-    question: tpl.querySuffix ? `${q} ${tpl.querySuffix}`.trim() : q,
-    rationale: tpl.rationale || tpl.title,
-    depends_on: Array.isArray(tpl.depends_on) ? [...tpl.depends_on] : [],
-  }))
+  const tracks = templates.map(tpl => {
+    const boost = Array.isArray(tpl.engines_boost)
+      ? tpl.engines_boost.map(s => String(s || '').trim()).filter(Boolean).slice(0, 6)
+      : []
+    return {
+      id: tpl.id,
+      title: tpl.title,
+      question: tpl.querySuffix ? `${q} ${tpl.querySuffix}`.trim() : q,
+      rationale: tpl.rationale || tpl.title,
+      depends_on: Array.isArray(tpl.depends_on) ? [...tpl.depends_on] : [],
+      ...(boost.length ? { engines_boost: boost } : {}),
+    }
+  })
   const requested = Number.isFinite(maximum) ? maximum : tracks.length
   const cap = Math.max(1, Math.min(requested, tracks.length))
   return tracks.slice(0, cap)

@@ -118,7 +118,7 @@
 |------|------|----------|
 | `ARGO_ADAPTIVE_GRACE` | 对冲宽限窗按主引擎历史 P75 自适应收窄（只缩不放） | 默认开；=0 关闭（回固定 base 窗，作消融对照）。v2 冻结期 A/B 曾判未证实收益，c52b7d4 起转默认启用 |
 | `ARGO_GENERAL_FALLBACK_LEAD` | 通用兜底链领队覆盖（传引擎名，提到首位） | 默认空=按 `source_selection` 实测先验排序；=anysearch 复现旧顺位。会钉住顺序，用于交错 A/B |
-| `ARGO_PAID_SEARCH` | 付费搜索对冲开关 | 默认 `auto`：在 english_tech / intl_news_flash / global_event 的付费位插入 DeepSeek（预算用完回落 TinyFish）；`off` 关闭。见 `scripts/paid_policy.py` |
+| `ARGO_PAID_SEARCH` | 付费搜索策略 | 默认 `auto`，新闻意图、付费对冲和通用候选池可按密钥与预算选用 `deepseek_search`。`off` 关闭这些自动选择路径，`--intent news` 回落到新闻优先路由。显式 `--engine deepseek_search` 仍优先。见 `scripts/paid_policy.py` |
 | `ARGO_SEARCH_SITE_INTERVAL` | Argo Search 同站最小请求间隔秒数（节奏锁，旧名 `EGO_SEARCH_SITE_INTERVAL` 回退） | 默认 8；新名优先，双读过渡（阶段一） |
 | `ARGO_PAID_HEDGE_DEFER` | english_tech/general_search 的付费对冲降到第三位（免费源先跑，不达标才付费） | 默认空=预算充足时第二位；DeepSeek 剩余预算 <25% 自动降位；=1 强制降位，=0 禁止自动降位。新闻域始终第二位 |
 | `ARGO_BUDGET_DEEPSEEK_SEARCH` | DeepSeek 月度预算（元） | 默认 5（≈1000 次成功调用）；0=关闭自动使用。也可用 `argo budget set deepseek_search 5` 写共享文件 |

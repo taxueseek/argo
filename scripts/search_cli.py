@@ -114,7 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--yaml", action="store_true", dest="yaml_output", help="Agent 紧凑 YAML 输出：在 agent 档基础上无损去重与 YAML-Compact 序列化，" "比 --agent 显著节省上下文 Token；与 --json / --envelope / --fields full 互斥")
     parser.add_argument("--format", choices=("json", "yaml"), default=None, dest="output_format", help="显式指定结构化输出格式（json 或 yaml）；不传时保持原有 --json/文本行为")
     parser.add_argument("--schema", action="store_true", help="离线自描述契约：零网络开销返回参数、互斥规则与结果字段说明（支持 --yaml）")
-    parser.add_argument("--intent", choices=("news", "academic", "social", "image-reverse", "calc"), default=None, help="高层意图路由（免记 explicit_only 引擎名）：news=时事（有 key/预算自动用 " "deepseek_search，否则降级）、academic=学术多源、social=社交、image-reverse=反搜图、" "calc=精确计算（wolframalpha）")
+    parser.add_argument("--intent", choices=("news", "academic", "social", "image-reverse", "calc"), default=None, help="高层意图路由（免记 explicit_only 引擎名）：news=时事（付费策略允许且密钥、预算可用时选用 deepseek_search，否则降级）、academic=学术多源、social=社交、image-reverse=反搜图、calc=精确计算（wolframalpha）")
     parser.add_argument("--archive", action="store_true", help="将本次搜索 envelope 落盘到工作区归档（不抓正文/不下载）"); parser.add_argument("--archive-dir", type=str, default=None, help="归档根目录（默认 ARGO_ARCHIVE_ROOT 或 工作区/数据/argo-search-archive）")
     parser.add_argument("--archive-tag", default=None, help="归档标签，便于 list 过滤"); parser.add_argument("--archive-note", default=None, help="归档备注")
     parser.add_argument("--verify", nargs="?", const=3, type=int, default=None, metavar="TOP_K", help="证据核验：对 top-k 未核验结果 fetch 正文、回填证据分、输出 evidence_revision 分布（默认 3）")

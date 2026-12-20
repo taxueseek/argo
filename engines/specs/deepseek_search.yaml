@@ -1,8 +1,9 @@
 # DeepSeek Search 引擎（官方 API）——默认开启（需 DEEPSEEK_API_KEY，无 key 时自动停用）
 #
 # 它是什么：DeepSeek 官方网页搜索（POST api.deepseek.com/v1/tools/search），
-# 按次计费 5 元/千次**成功**请求，账号级 QPS 5。返回结果自带四样 Argo 既有
-# 中文 API 引擎（bocha/byted/metaso/octen）都没有的结构化字段：
+# 每千次成功请求 5 元。官方账号级上限为 Search 100 QPS、Fetch 25 QPS，
+# 本引擎的客户端限速为 5 QPS。计费与限速见 https://api-docs.deepseek.com/zh-cn/guides/search/
+# 返回结果包含以下结构化字段：
 #   - authority：0-4 权威分级（-1 未知，≥3 极权威）
 #   - rerank_score：0-3 排序分（≥1.5 优质，综合相关性/权威性/时效）
 #   - date：发布时间，RFC 3339 UTC
@@ -25,17 +26,15 @@
 #      路由自动跳过，不影响其他源
 #   2. 健康门：python3 scripts/engine_validate.py --engine deepseek_search --stage all --admit
 #   3. 显式调用：argo search "查询" --engine deepseek_search
-# 路由形态：不进任何域 combo；auto/deep 档位下仅可能经 TF-IDF 强匹配注入
-# （罕见，如查询本身就是 deepseek 主题），显式 --engine deepseek_search
-# 是主路径；fast/budget 模式按成本纪律自动排除付费源。计费口径见文件头
-# （5 元/千次成功请求，失败/空结果不计费）。
+# 除显式点名外，新闻意图、付费对冲和通用候选池可按策略选用该引擎。
+# ARGO_PAID_SEARCH=off 关闭这些自动选择路径，显式 --engine 的优先级不变。
 #
 # 配套 Fetch 接口（api.deepseek.com/v1/tools/fetch，返回 Markdown 正文）
 # 留作抓取链备选，本 spec 只接 search。
 engine_id: deepseek_search
 type: http
 enabled: true          # 默认开；无 DEEPSEEK_API_KEY 时不可用，路由自动跳过
-explicit_only: true    # 不进任何域 combo 与通用兜底，只经 --engine 显式调用
+explicit_only: true    # 常规自动路由排除，付费策略可单独选用
 cost_tier: paid
 method: POST
 url: https://api.deepseek.com/v1/tools/search

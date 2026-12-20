@@ -61,17 +61,10 @@ def _is_research(mode: str, depth: str, context: str) -> bool:
 def _usable(candidates: list[str], *, mode: str) -> list[str]:
     from engine_state_view import filter_usable_candidates
     return filter_usable_candidates(candidates, enabled=set(candidates), mode=mode)
-def _paid_search_enabled() -> bool:
-    try:
-        from engine_env import get_env
-        raw = str(get_env("ARGO_PAID_SEARCH", "auto") or "auto")
-    except Exception:
-        import os
-        raw = os.environ.get("ARGO_PAID_SEARCH", "auto")
-    return raw.strip().lower() not in ("off", "0", "false", "no")
 def _paid_candidate_allowed(engine: str, mode: str) -> bool:
     from engine_state_view import check_paid_gate
-    ok, _ = check_paid_gate(engine, mode=mode, paid_candidates=PAID_GENERAL_CANDIDATES, paid_enabled=_paid_search_enabled())
+    from paid_policy import paid_search_enabled
+    ok, _ = check_paid_gate(engine, mode=mode, paid_candidates=PAID_GENERAL_CANDIDATES, paid_enabled=paid_search_enabled())
     return ok
 def candidate_allowed(engine: str, enabled: set[str], mode: str) -> bool:
     """通用候选是否允许参与：enabled 成员，或预算内的白名单付费源。"""

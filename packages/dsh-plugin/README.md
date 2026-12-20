@@ -31,7 +31,8 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 ### 当前启用状态（web profile）
 
 `wide_research` 编排、默认 6 个原生工具（`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`）、搜索分析工作台（`/argo`）与 DSH `v0.2.2-rc.5` 路由感知 `web_search` 装饰器均已默认启用：
-- **DSH `v0.2.2-rc.5` 及以上**：`web` 服务行的 `searchProvider` 建议**留空**（自动选择）——DeepSeek 模型路由透传宿主原生 `deepseek-official` 免费搜索，其他模型路由由本插件的路由装饰器透明转交 `argo`；如希望所有模型一律走 `argo`，仍可在 `web` 行显式设置 `searchProvider: argo`。**DSH 0.3.0-rc.3 起 Chat 预设只开放 `web_search` 与 `web_fetch`**：希望 Chat 模式搜索也走 Argo，必须在 `web` 行显式 `searchProvider: argo`（未 pin 时 DeepSeek 路由走官方免费搜索，Chat 的 `web_search` 不会转交 Argo）。
+- **DSH `v0.2.2-rc.5` 及以上**建议将 `web` 服务行的 `searchProvider` 留空。插件将 `deepseek-official` 和 `deepseek-account` 模型路由的 `web_search` 交给宿主，其他路由转交 Argo。DeepSeek 服务端搜索免工具调用费，模型 Token 仍计费。
+- 显式指定 `searchProvider` 时插件遵从该设置。`deepseek-search-api` 直连按次计费的独立接口。要让所有模型都走 Argo，请设置 `searchProvider: argo`。DSH 0.3.0-rc.3 起 Chat 预设只开放 `web_search` 与 `web_fetch`，同样遵循这一路由规则。
 - `mcp-argo` 段注释掉的「按需开启」只针对 MCP 完整工具面，不代表整个插件未启用。
 
 本 bundle 的 `cordis.patch.yml` 在 `wide-research` 行显式设置 `fetchProviderEnabled: false`（主动关闭 fetch seam），因此默认 `web` 服务行不 pin `fetchProvider`，`web_fetch` 走宿主官方 HTTP；若改为启用 fetch seam，必须按本文「web seam 的 pin 必读」一节在 `web` 服务行加 `fetchProvider: argo`，否则多个可用 provider 会触发 `WEB_PROVIDER_AMBIGUOUS`。
@@ -103,7 +104,7 @@ packages/dsh-plugin/scripts/sync-local.sh            # 2. 仅对目录副本做�
 
 ## DeepSeek 官方 key：DSH 凭证服务原生供给
 
-argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，结果自带 authority 权威分级 / rerank_score 排序分 / 发布时间）与 DSH 官方搜索后端**共用同一把 key**。插件经 DSH 原生凭证 seam 取用，不需要任何手工配置：
+Argo 的 `deepseek_search` 引擎直连 `api.deepseek.com/v1/tools/search`，返回权威分级、排序分和发布时间。按[官方计费规则](https://api-docs.deepseek.com/zh-cn/guides/search/)，HTTP 200 且结果非空时每千次请求 5 元。`web.searchProvider` 只控制宿主 `web_search`，不改变 `argo_search` 的计费。插件可通过 DSH 凭证服务复用已配置的 `DEEPSEEK_API_KEY`。
 
 ```yaml
 - id: wide-research
@@ -137,7 +138,7 @@ argo 的 `deepseek_search` 引擎（官方 `api.deepseek.com/v1/tools/search`，
 | 2.28.0 | 0.3.0-rc.3 | 原生工具默认收敛为 6 个规范能力（`argo_search` / `argo_fetch` / `argo_code` / `argo_evidence` / `argo_clarify` / `argo_crawl`），其余 13 个按需勾选；设置页新增「推荐默认」预设；`argo-rank` 随根包分发，无需单独安装 |
 | 2.27.0 | 0.3.0-rc.3 | 适配 DSH 0.3.0-rc.3：宿主类型差分 0 破坏性变更、冒烟通过；`package.json` 补登 `0.3.0-rc.3` 兼容准入（`engines.dsh` / `dsh.compatibility.dsh` / `dshReleases`） |
 | 2.26.0 | 0.3.0-rc.2 | 对齐 DSH 0.3.0-rc.2：原生工具与 `wide_research` 声明 `host: 'independent'`（远程执行主机 / PTC 下可用）与 `isConcurrencySafe`；`ARGO_MCP_TOOLS` 进面板白名单并修复 `argoEnv` 数组读取；新增 CUA 协同接入（`argo mcp --cua` + `references/cua.md`） |
-| 2.16.0 | 0.2.2-rc.5 | 新增路由感知 `web_search` 装饰器（未 pin `searchProvider` 时 DeepSeek 路由透传官方免费搜索，其余路由自动转交 argo）；补齐 `WebSearchProvider` / `WebFetchProvider` 的 `title`/`description`/`ready` 契约；新增 `/argo` 搜索分析工作台（8 专题模式 + 左答右证 SSE + 多轮追问 + 定时监控） |
+| 2.16.0 | 0.2.2-rc.5 | 新增路由感知 `web_search` 装饰器（未 pin `searchProvider` 时 DeepSeek 路由透传宿主搜索，其余路由自动转交 argo）。补齐 `WebSearchProvider` / `WebFetchProvider` 的 `title`/`description`/`ready` 契约。新增 `/argo` 搜索分析工作台（8 专题模式 + 左答右证 SSE + 多轮追问 + 定时监控） |
 | 2.11.2 | 0.2.2-rc.1 | `package.json` 的 compatibility 已含该版本；`wide_research` 与原生工具走既有工具面，插件侧无需改动 |
 | 2.9.9（上一版，兼容） | 0.2.1-rc.2 | 自带设置页（接入 / 工具 / API 密钥 / 研究 / 高级）新增路由观测卡片（getRouteHealth 只读本机 usage_log / route.jsonl 汇总最近路由决策，无日志不假装有数据）与工具推荐组合（按场景一键套用工具勾选，中英双语）；双栈入口 `startActivation({provider, label, request, signal, delivery})`；rc.2 移除 `toolFilter` 启动期字段后由插件内 tool guard 阻止 worker 嵌套调用 `wide_research`；`wide_research` 端到端实测通过（planner → 2 worker → synthesis，passed=true / 14 sources） |
 | 2.9.7（上一版，兼容） | 0.2.1-alpha.1（实测，兼容） | 旧宿主走 `start(provider, request)` 分支，`toolFilter` 启动期字段仍认；该分支由插件单测覆盖，未在 alpha.x 上重跑端到端 |
