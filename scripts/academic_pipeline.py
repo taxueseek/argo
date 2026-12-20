@@ -198,9 +198,87 @@ def narrow_academic_combo(combo: list[str], enabled: set[str], *, entity_type: s
     return []
 
 
+def _norm_title_key(title: str) -> str:
+    """规范标题键：NFKC＋小写＋标点空白归一（与 academic_profile._title_key 同口径）。"""
+    import unicodedata as _ud
+    s = _ud.normalize("NFKC", str(title or "")).casefold()
+    s = re.sub(r"[^\w\s]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _strip_quotes(q: str) -> str:
+    return str(q or "").strip().strip("\"'“”‘’")
+
+
+_STOPWORDS = frozenset({
+    "a", "an", "the", "is", "are", "was", "were", "of", "for", "in", "on", "to",
+    "and", "or", "with", "from", "by", "at", "as", "it", "its", "you", "your",
+    "all", "need", "needs", "using", "based", "via", "towards", "toward",
+})
+
+
+def title_channel_queries(query: str) -> dict[str, str]:
+    """精确标题通道的查询改写（方案甲补召）：按库方言生成标题字段检索式。
+
+    判据（MECE 对象分派）：查询为引号短语、或词数 >=3 且含停用词的英文
+    题名词组、或整串即标题样长词组时触发。产出：
+    - arxiv: ti:"标题核"（尾缀主题词剥离见下方实现；整短语对「标题＋主题词」
+      查询恒零命中，实测 totalResults=0）
+    - crossref: 原查询（query.title 由 spec 模板下推，前缀 query.title=）
+    - openalex: 原查询（标题词项 OR 在 spec 层处理）
+    非英文/短查询返回空 dict（不触发，零开销）。
+    """
+    text = _strip_quotes(str(query or "")).strip()
+    if not text or len(text) < 12:
+        return {}
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9\-]*", text)]
+    if len(words) < 3:
+        return {}
+    lowered = {w.casefold() for w in words}
+    has_stop = bool(lowered & _STOPWORDS)
+    quoted = str(query or "").strip().startswith(("\"", "'", "“", "‘"))
+    # 英文占比：拉丁词须占多数，中文整句不走标题通道（走 MeSH/扩式）
+    if len(words) < 3 or (has_stop is False and not quoted and len(words) < 4):
+        return {}
+    if any("一" <= ch <= "鿿" for ch in text) and len(words) < 4:
+        return {}
+    # arXiv ti:"整短语" 对「标题＋主题词」查询恒零命中（实测
+    # ti:"attention is all you need transformer" totalResults=0）——
+    # 标题通道须剥掉尾缀主题词，只用停用词切出的标题核。core 为去掉
+    # 尾部连续非停用词后的核（至少保留 2 词且含停用词）。
+    _words = text.split()
+    _core_words = list(_words)
+    # 仅当整串像「标题核＋主题词尾缀」才剥尾：须 ≥2 个停用词、尾缀恰为
+    # 末尾 1 词（"attention is all you need transformer" 型），且整串未被
+    # 引号锁定（引号＝用户断言整串即标题，禁剥）。BERT 全标题含 of/for
+    # 两停用词但尾缀 2 词（Language Understanding），整串保留不剥。
+    def _stop_count(ws: list[str]) -> int:
+        return sum(1 for w in ws if w.casefold().strip(".,:;") in _STOPWORDS)
+    if _stop_count(_core_words) >= 2 and not quoted and len(_core_words) >= 4:
+        # 只剥最后一个词（尾缀主题词），且剥完仍含 ≥2 停用词才算标题核
+        _cand = _core_words[:-1]
+        if _core_words[-1].casefold().strip(".,:;") not in _STOPWORDS and _stop_count(_cand) >= 2:
+            _core_words = _cand
+    _core = " ".join(_core_words)
+    return {
+        "arxiv": f'ti:"{_core}"',
+        "crossref": text,
+        "openalex": text,
+        "semantic_scholar": text,
+        "_core": _core,
+    }
+
+
 def relevance_score_row(row: dict[str, Any], query: str) -> tuple[float, list[str]]:
     """学术相关性单义打分（版本化规则，与融合分分离）：题名命中 5、摘要 2、主题词 1、
     整短语题名命中 +3、强标识符精确命中 +100。只测检索相关，不测证据质量。
+
+    v2 精确通道（方案甲，2026-12-20）：查询作规范标题键与行标题全等时
+    +50（title:exact match），标题以查询为前缀/包含查询规范键时 +20
+    （title:phrase prefix）；多词标题查询的仿题会被词项分与精确分拉开差距
+    （Attention 原文 30+50 对仿题词项最高 30）。引号短语查询先剥外层引号
+    再按此判，短语内停用词不影响全等判定（规范键比对）。
+    v1 规则为无加权时代口径，RELEVANCE_SCORE_VERSION 已随之升至 -2。
 
     中文课题经英文扩式补召时行文本为英文——此时除原查询词外并入扩式词
     （english_expansion_for_query 推导结果）一并打分，否则英文行恒 0 分被
@@ -238,6 +316,18 @@ def relevance_score_row(row: dict[str, Any], query: str) -> tuple[float, list[st
             score += 1.0; reasons.append(f"subject:{term}")
     if folded and folded in title:
         score += 3.0; reasons.append("title:exact phrase")
+    # v2 精确通道：规范标题全等 / 短语包含（对停用词免疫，解决精确题名翻车）
+    _qkey = _norm_title_key(_strip_quotes(text))
+    _tkey = _norm_title_key(str(row.get("title") or ""))
+    if _qkey and _tkey:
+        if _qkey == _tkey:
+            score += 50.0; reasons.append("title:exact match")
+        elif len(_qkey) >= 12 and _qkey in _tkey:
+            score += 20.0; reasons.append("title:phrase prefix")
+        elif len(_tkey) >= 12 and _tkey in _qkey:
+            # 查询＝标题＋主题词（如「attention is all you need transformer」）：
+            # 标题被查询完整包含同样是强信号，与上一支对称
+            score += 20.0; reasons.append("title:in query phrase")
     # 扩式词并计（中文原查询在英文行上恒低分时的补正；英文原查询时扩式为空自动跳过）
     _en_terms = [t.casefold() for t in _LATIN_RE.findall(english_expansion_for_query(text))]
     for term in dict.fromkeys(_en_terms):
@@ -260,7 +350,8 @@ def relevance_score_row(row: dict[str, Any], query: str) -> tuple[float, list[st
 
 
 # 相关性规则版本（改规则必须改版本，跨次可比对前提）
-RELEVANCE_SCORE_VERSION = "argo-academic-relevance-1"
+# v2（2026-12-20）：精确标题全等 +50／短语包含 +20（见 relevance_score_row）
+RELEVANCE_SCORE_VERSION = "argo-academic-relevance-2"
 
 
 def annotate_academic_rows(rows: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:

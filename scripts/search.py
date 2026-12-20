@@ -477,7 +477,46 @@ def _annotate_academic_result(result, query, decision):
         except (ImportError, TypeError, ValueError, AttributeError) as _pe:
             import logging as _plg
             _plg.getLogger("unified_search.academic").debug(f"画像后处理跳过: {type(_pe).__name__}")
-    rows.sort(key=lambda r: (-float(r.get("relevance_score") or 0), str(r.get("record_id") or "")))
+    # 联合排序键（方案甲）：相关性主序不变，画像分作同分破平局，附件双重降权。
+    # profile_score 已含附件 0.3 折与 venue/velocity 先验；is_attachment 再 -50
+    # 确保附件行不靠词项同分压过正文行（CRISPR .s001 案例）。
+    def _acad_sort_key(r: dict[str, Any]) -> tuple[float, float, str]:
+        rel = float(r.get("relevance_score") or 0)
+        if r.get("is_attachment"):
+            rel -= 50.0
+        prof = float(r.get("profile_score") or 0)
+        return (-rel, -prof, str(r.get("record_id") or ""))
+    rows.sort(key=_acad_sort_key)
+    # 分项评分表（方案乙 B）：每条汇总已有维度为 score_breakdown，
+    # 与 callers 已有 rerank_dims/profile_components 并列，不另算一套分。
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        _bd: dict[str, Any] = {}
+        if r.get("relevance_score") is not None:
+            _bd["relevance"] = r.get("relevance_score")
+        if r.get("profile_score") is not None:
+            _bd["profile"] = r.get("profile_score")
+        _pc = r.get("profile_components") if isinstance(r.get("profile_components"), dict) else {}
+        for _k in ("venue", "velocity", "read_first", "evidence"):
+            if _pc.get(_k) is not None:
+                _bd[f"profile_{_k}"] = _pc[_k]
+        if r.get("citations") is not None:
+            _bd["citations"] = r.get("citations")
+        if r.get("citation_velocity") is not None:
+            _bd["citation_velocity"] = r.get("citation_velocity")
+        if r.get("evidence_strength") is not None:
+            _bd["evidence_strength"] = r.get("evidence_strength")
+        _rd = r.get("rerank_dims") if isinstance(r.get("rerank_dims"), dict) else {}
+        for _k in ("authority", "freshness", "completeness"):
+            if _rd.get(_k) is not None:
+                _bd[_k] = _rd[_k]
+        if r.get("is_attachment"):
+            _bd["attachment_penalty"] = -50
+        if r.get("ranking_reasons"):
+            _bd["reasons"] = list(r["ranking_reasons"])[:8]
+        if _bd:
+            r["score_breakdown"] = _bd
     result["results"] = rows
     result["count"] = len(rows)
     analysis = analyze_query(query)

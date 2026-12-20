@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 189 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 190 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（53）
+### 能力开关（54）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -35,6 +35,7 @@
 | `ARGO_PATTERN_SEEDS` | 显式专用源的确定性模式种子（DOI→doi、App Store→appstore、数学→zbmath、AI 实验室→ai_labs、社科→ncpssd、知乎→zhihu_questions/kb） | 默认开；=0 关闭模式种子（explicit_only 仍仅显式 `--engine`） |
 | `ARGO_AUTO_VERIFY` | 高后果域自动核验（fetch_required 且非 fast/budget 时自动 `--verify 2`） | 默认开；=0 关闭；墙钟仍受 `ARGO_VERIFY_BUDGET_S` 约束 |
 | `ARGO_ACADEMIC_PROFILE` | 学术画像层（venue 分级／引用速度／paper_type／难度／版本合并／dossier 专题包与缺口；见 `scripts/academic_profile.py`） | 默认开；=0 关闭并回退原行为 |
+| `ARGO_RAW_BUDGET_S` | 正文直达（`--raw-content`／学术标题类默认）全局墙钟预算（秒） | 默认 8：到点未回的条目标 `fetch_failed`；单条另有 2.5s 墙钟硬顶 |
 | `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（industry/academic 预设自动开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto；=0 关闭，=1 强制开启 |
 | `ARGO_RESEARCH_AUTO_HOP` | 深度研究自动桥接跳（常规档、无工作包且首轮稀疏/有失败子查询时执行 1 轮） | 默认开；=0 关闭；fast/budget 档不启用 |
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |

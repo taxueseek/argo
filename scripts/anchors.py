@@ -157,6 +157,11 @@ def is_calc_expression(text: str) -> bool:
         return False
     if not _RE_CALC_OP.search(s):
         return False
+    # 防线（BERT 标题实测）：连字符拆词或单词内嵌运算符词（如 Pre-training 的
+    # "in" 之外，BERT 标题含 of/for 等介词与连字符）不得冒充算式——真实算式
+    # 几乎不含字母连字符；含 "-" 的字母词组一律让行普通检索。
+    if "-" in s and re.search(r"[A-Za-z]\s*-\s*[A-Za-z]", s):
+        return False
     # 仅数字与单个运算符碎片（如「2+」残片）不算：须至少两个操作数。
     return len(re.findall(r"\d+(?:\.\d+)?", s)) >= 2 or bool(_RE_MATH_WORD.search(s))
 

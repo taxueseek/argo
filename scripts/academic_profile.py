@@ -236,6 +236,16 @@ def _evidence_strength(row: dict[str, Any]) -> float | None:
     return round(sum(vals) / len(vals) * 5.0, 2)
 
 
+_ATTACHMENT_RE = re.compile(r"\.s\d{3}(?:/|$)|/fig-\d+|/suppl(?:ement|ementary)?\b|/additional[-_]?file|/review\d*(?:/|$)|/v\d+/review", re.I)
+
+
+def is_attachment_row(row: dict[str, Any]) -> bool:
+    """附件/图表/审稿页判据：URL 含 .sNNN 补充文件、/fig-N、suppl、additional file、
+    或 Crossref 审稿附件（/vN/reviewN）。这类行不是论文本体，学术排序须降权。"""
+    url = str((row or {}).get("url") or "")
+    return bool(_ATTACHMENT_RE.search(url))
+
+
 def annotate_profile_row(row: dict[str, Any]) -> dict[str, Any]:
     """给单行补画像字段（原地修改并返回）：venue/venue_rank/citations/citation_velocity/
     velocity_score/paper_type/difficulty_level/read_first_score/profile_score/profile_label。
@@ -263,6 +273,12 @@ def annotate_profile_row(row: dict[str, Any]) -> dict[str, Any]:
     is_preprint = any(h in str(row.get("url") or "") for h in _PREPRINT_HOSTS) or (
         row.get("source_type") == "preprint")
     comp = {"venue": vscore, "velocity": vel, "read_first": rfirst, "evidence": evid}
+    # 附件降权（方案甲）：补充文件/图表/审稿页不是论文本体，画像分打 3 折并明示，
+    # 避免 .s001 类行凭题名词项分压过正文行（CRISPR 题实测第一名即 .s001）。
+    row["is_attachment"] = is_attachment_row(row)
+    if row["is_attachment"]:
+        profile_score = round(profile_score * 0.3, 2)
+        comp["attachment_penalty"] = 0.3
     row["venue"] = vp["venue"]
     row["venue_rank"] = vp["venue_rank"]
     row["venue_score"] = vscore
@@ -283,6 +299,8 @@ def annotate_profile_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def _profile_label(row: dict[str, Any]) -> str:
     bits = []
+    if row.get("is_attachment"):
+        bits.append("附件")
     v = row.get("venue")
     rank = row.get("venue_rank")
     if v:

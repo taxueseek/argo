@@ -173,6 +173,41 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             import logging as _lg2
             _lg2.getLogger("unified_search.search").debug(f"噪声门兜底跳过: {_e2}")
     clean_lists, _variant_recalled = augment_with_variants(req, engine_search, clean_lists, max_results, ok_engines=responded_engines(engine_outcomes, engines))
+    # 精确标题补召（方案甲）：arXiv 裸词按时间序召不回经典原文（实测
+    # "attention is all you need transformer" 前十无 1706.03762），学术管线
+    # 下用 ti:"标题" 在 arxiv/openalex/crossref 标题通道补一波并合并。
+    _title_recalled = 0
+    try:
+        from academic_pipeline import title_channel_queries as _tcq
+        _tc = _tcq(req.retrieval_query or query)
+        if _tc and (decision or {}).get("academic_pipe"):
+            _tc_lug = []
+            for _eng, _tq in _tc.items():
+                if _eng.startswith("_") or _eng not in engines:
+                    continue
+                # 标题通道只补 arxiv（实测 Crossref query.title 需 spec 模板
+                # 改造，未落地前重复原文裸查只增噪声）；其余库走主波原查询。
+                if _eng != "arxiv":
+                    continue
+                try:
+                    _tres = engine_search(_tq, _eng, n=max_results, timeout=min(float(req.eff_timeout or 6.0), 6.0), depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=True)
+                except Exception as _te:  # 单引擎失败可见于日志，主波结果不受影响
+                    _log(f"标题通道 {_eng} 失败: {type(_te).__name__}")
+                    continue
+                from search_outcome import is_search_outcome as _isso
+                _trows = _tres.get("items") if _isso(_tres) else _tres
+                _tgoods = [r for r in (_trows or []) if isinstance(r, dict) and "error" not in r]
+                for r in _tgoods:
+                    r.setdefault("_engine", _eng)
+                    r.setdefault("_title_channel", True)
+                if _tgoods:
+                    _tc_lug.append(_tgoods)
+            if _tc_lug:
+                clean_lists = clean_lists + _tc_lug
+                _title_recalled = sum(len(x) for x in _tc_lug)
+    except Exception as _tce:
+        import logging as _tlg
+        _tlg.getLogger("unified_search.search").debug(f"标题通道补召跳过: {_tce}")
     if len(clean_lists) > 1:
         _rp = _fusion_profile(query, domain)
         merged = _fusion_rrf(clean_lists, lang=_q_lang_for_fusion, profile=_rp)
@@ -345,7 +380,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     if _site_include or _site_exclude:
         result_payload["site_filter"] = {"sites": _site_include, "exclude_sites": _site_exclude}
         result_payload["site_filtered"] = site_filtered
-    result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped)  # 观测补账：均不在漏斗 returned 口径内
+    result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped, title_recalled=locals().get("_title_recalled", 0))  # 观测补账：均不在漏斗 returned 口径内
     if _syndication_folded > 0:
         result_payload["syndication_folded"] = _syndication_folded
     return replace(run, merged=merged, minhash_removed=minhash_removed, image_dup_removed=image_dup_removed, image_dropped=image_dropped, excluded_count=excluded_count, time_filtered=time_filtered, time_filter_warning=time_filter_warning, recovery_info=recovery_info, rank_method=rank_method, reranker_status=reranker_status, local_rerank_on=local_rerank_on, fact_alignment=fact_alignment, number_conflict=number_conflict, noise_dropped=_noise_dropped, funnel=funnel, result_payload=result_payload)

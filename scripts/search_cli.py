@@ -118,6 +118,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--archive", action="store_true", help="将本次搜索 envelope 落盘到工作区归档（不抓正文/不下载）"); parser.add_argument("--archive-dir", type=str, default=None, help="归档根目录（默认 ARGO_ARCHIVE_ROOT 或 工作区/数据/argo-search-archive）")
     parser.add_argument("--archive-tag", default=None, help="归档标签，便于 list 过滤"); parser.add_argument("--archive-note", default=None, help="归档备注")
     parser.add_argument("--verify", nargs="?", const=3, type=int, default=None, metavar="TOP_K", help="证据核验：对 top-k 未核验结果 fetch 正文、回填证据分、输出 evidence_revision 分布（默认 3）")
+    parser.add_argument("--raw-content", nargs="?", const=5, type=int, default=None, metavar="TOP_K", help="正文直达：对 top-k 结果取正文片段回填 raw_content（学术域默认仅精确标题类 top3，--no-raw 关闭，显式本开关取满 top-k）；每条带 raw_content_status（ok/fetch_failed/paywalled）")
+    parser.add_argument("--no-raw", action="store_true", help="关闭学术域默认正文直达（回到仅摘要模式）")
+    parser.add_argument("--explain-scores", action="store_true", help="通用域按需查看分项表：对非学术结果合成 score_breakdown（rerank_dims/authority/freshness 分解）；学术域默认已附（见 search.py 学术后处理），本开关不重复合成。与 --explain（路由解释）分工")
     parser.add_argument("--numverify", nargs="?", const=3, type=int, default=None, metavar="TOP_K", help="数值印证：对摘要含价格/百分比/日期的 top-k 结果 fetch 原文比对数字，" "对不上者降权（missing 强降、partial 弱降，默认 3）")
     parser.add_argument("--verify-with", nargs="?", const="auto", default=None, metavar="ENGINE", help="核对配对：主查之外用指定引擎跑一次轻量核对，独立交付官方簇与域级" "重叠（缺省 auto=按查询类型选，如价格类→exa；无规则命中则跳过）"); return parser
 _ENGINE_BLOCK_REASONS: tuple[tuple[str, str], ...] = ((engine_states.ENGINE_BLOCK_DISABLED, "enabled=False（未启用）"), (engine_states.ENGINE_BLOCK_MISSING_ENV, "缺环境变量（配好密钥即可用）"), (engine_states.ENGINE_BLOCK_MISSING_DEPS, "缺可选依赖（装好即可用）"), (engine_states.ENGINE_BLOCK_QUOTA_EXHAUSTED, "配额耗尽（等窗口重置）"), (engine_states.ENGINE_BLOCK_NOT_ROUTABLE, "其它不可路由（见 --engine <名> 全量行）"))
@@ -291,6 +294,46 @@ def _main():
             if not args.json_output: print(f"  [archive] {meta.get('run_id')} → {meta.get('run_dir')}", file=sys.stderr)
         except Exception as e:
             print(f"  [archive error] {type(e).__name__}: {e}", file=sys.stderr)
+    # 正文直达（方案乙，默认收紧版）：学术域默认仅精确/标识/综述高价值题附正文
+    # top3（eval20 planB 实测 top5 全量使学术题均时 2.1s→5.4s、exact1 超时零结果，
+    # 故默认改为「--raw-content 显式才全量，学术默认 top3 且仅标题/标识类」）。
+    # 状态逐条标注（ok/fetch_failed/paywalled），失败不静默用标题冒充正文。
+    _raw_k = args.raw_content
+    if _raw_k is None and _academic_pipe and not args.no_raw:
+        try:
+            from academic_pipeline import title_channel_queries as _tcq2
+            _is_title_q = bool(_tcq2(args.query))
+        except Exception:
+            _is_title_q = False
+        _raw_k = 3 if _is_title_q else 0
+    if _raw_k:
+        try:
+            from raw_direct import attach_raw_content
+            _raw_stats = attach_raw_content(results.get("results") or [], top_k=_raw_k)
+            results["raw_content"] = _raw_stats
+            if not args.json_output:
+                print(f"  [raw] 正文直达 {_raw_stats.get('ok', 0)}/{_raw_stats.get('attempted', 0)} 条 ok，" f"失败 {_raw_stats.get('failed', 0)}（{_raw_stats.get('ms', 0)}ms）", file=sys.stderr)
+        except Exception as _raw_e:
+            print(f"  [raw error] {type(_raw_e).__name__}: {_raw_e}", file=sys.stderr)
+    # 通用域分项表（--explain-scores 接线）：学术行已由 search.py 附
+    # score_breakdown，此处只补非学术行已有维度，不另算一套分。
+    if args.explain_scores:
+        for _r in results.get("results") or []:
+            if not isinstance(_r, dict) or _r.get("score_breakdown"):
+                continue
+            _bd: dict[str, Any] = {}
+            if _r.get("score") is not None:
+                _bd["score"] = _r.get("score")
+            _rd = _r.get("rerank_dims") if isinstance(_r.get("rerank_dims"), dict) else {}
+            for _k in ("relevance", "authority", "freshness", "completeness"):
+                if _rd.get(_k) is not None:
+                    _bd[_k] = _rd[_k]
+            if _r.get("authority") is not None:
+                _bd.setdefault("authority", _r.get("authority"))
+            if _r.get("freshness") is not None:
+                _bd.setdefault("freshness", _r.get("freshness"))
+            if _bd:
+                _r["score_breakdown"] = _bd
     _t_verify0 = time.perf_counter()
     _auto_verify = _auto_verify_k(results, args.verify, args.mode)
     _verify_k = args.verify or _auto_verify
