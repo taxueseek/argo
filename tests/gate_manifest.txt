@@ -133,6 +133,7 @@ tests/test_release_consistency.py
 tests/test_release_p0_p1.py
 tests/test_relevance_bm25.py
 tests/test_research_notes.py
+tests/test_route_accuracy_upgrade.py
 tests/test_routing_snapshot.py
 tests/test_runtime_selection_gate.py
 tests/test_sag2_enhancements.py

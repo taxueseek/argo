@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """route.py — 路由**编排**（本模块只做决策调度，规则与策略各自成模块）"""
 from __future__ import annotations
-import sys, time
+import re, sys, time
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
 from search_types import slot_record as dataclass
 from typing import Any, Callable
@@ -155,6 +155,43 @@ class _RouteCtx:
     tfidf_best_score: float
     tfidf_scores: list
     done: Callable[..., dict[str, Any]]
+def _build_route_trace(
+    query: str,
+    *,
+    stage: str,
+    domain: str | None,
+    candidate_domains: list[str],
+    features: dict[str, Any] | None,
+    demoted_primary: str | None = None,
+) -> dict[str, Any]:
+    """构造紧凑、确定性、可审计的自明路由追踪对象。"""
+    feats = features or {}
+    trace: dict[str, Any] = {
+        "stage": stage,
+        "primary_domain": domain,
+        "candidate_domains": list(candidate_domains),
+        "primary_lang": str(feats.get("primary_lang") or ""),
+        "effective_lang": str(feats.get("effective_lang") or feats.get("primary_lang") or ""),
+        "intents": list(feats.get("intents") or []),
+    }
+    if demoted_primary:
+        trace["demoted_primary"] = demoted_primary
+    try:
+        from local_intent import explain_local_intent
+    except ImportError:
+        return trace
+    li = explain_local_intent(query, domain)
+    compact_li: dict[str, Any] = {
+        "run_local": bool(li["run_local"]),
+        "decision": str(li["decision"]),
+        "matched_signals": list(li["matched_signals"]),
+    }
+    if li["run_local"] and li.get("cleaned_query") and li["cleaned_query"] != query.strip():
+        compact_li["cleaned_query"] = str(li["cleaned_query"])
+    trace["local_intent"] = compact_li
+    return trace
+
+
 def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dict[str, Any]]) -> dict[str, Any]:
     query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
     engines_boost, lang_engines = ctx.engines_boost, ctx.lang_engines; tfidf_best, tfidf_best_score = ctx.tfidf_best, ctx.tfidf_best_score; tfidf_scores = ctx.tfidf_scores; _done = ctx.done
@@ -206,7 +243,7 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     pre_policy_pool = build_refill_pool(engines_combo, mode, depth, context)
     engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep)
     engines_combo = _filter_lang_bound_family(engines_combo, features, _specs_snapshot(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, domain, mode, parallel, must_keep)
-    engines_combo = _inject_multilingual_backup(engines_combo, enabled, features); p = domain.get("primary"); _foreign_macro = (domain.get("name") == "macro_data" and is_foreign_macro_query(query))
+    engines_combo = _inject_multilingual_backup(engines_combo, enabled, features); p = domain.get("primary"); _foreign_macro = (domain.get("name") == "macro_data" and is_foreign_macro_query(query) and not re.search(r"(?i)\bfred\b", query))
     _research_boost = bool(context == "research" and engines_boost)
     if (p and p in engines_combo and engines_combo[0] != p and not _foreign_macro and not _research_boost):
         try:
@@ -249,6 +286,14 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
         tfidf_scores=([{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best and tfidf_best in engines_combo else []),
         mode=mode, depth=depth, context=context,
         login_hint=_detect_login_intent(query, domain.get("name")),
+        route_trace=_build_route_trace(
+            query,
+            stage="domain_rule",
+            domain=domain.get("name"),
+            candidate_domains=[str(d.get("name")) for d in ([domain] + list(secondary)) if d.get("name")],
+            features=features,
+            demoted_primary=_demoted,
+        ),
     )
 def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
     query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
@@ -285,6 +330,14 @@ def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
         tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores],
         mode=mode, depth=depth, context=context,
         login_hint=_detect_login_intent(query, None),
+        route_trace=_build_route_trace(
+            query,
+            stage="tfidf",
+            domain="general_search",
+            candidate_domains=[],
+            features=features,
+            demoted_primary=_demoted,
+        ),
     )
 def _route_academic(ctx: _RouteCtx, domain: dict[str, Any], entity_type: str) -> dict[str, Any]:
     """学术专用路由（方案乙）：源池收窄 + 预算窗 + 诚实缺口。
@@ -325,10 +378,12 @@ def _route_academic(ctx: _RouteCtx, domain: dict[str, Any], entity_type: str) ->
     kept = combo[:max(int(_budget), 1)] if combo else []
     if not kept:
         reason = f"学术管线（entity={entity_type}）：学术源池无可用引擎（缺口诚实上报，不回落通用源）"
-        return _done(engine="none", engines=[], engines_combo=[], engines_fallback=[], reason=reason, confidence=0.0, features=features, domain="academic" if entity_type == "publication" else "clinical_trials", parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, sources_gap=["academic_pool_empty"])
+        _ad = "academic" if entity_type == "publication" else "clinical_trials"
+        return _done(engine="none", engines=[], engines_combo=[], engines_fallback=[], reason=reason, confidence=0.0, features=features, domain=_ad, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, sources_gap=["academic_pool_empty"], route_trace=_build_route_trace(query, stage="academic_pipe", domain=_ad, candidate_domains=[_ad], features=features))
     parallel = len(kept) > 1 and mode != "fast"
     reason = f"学术专用管线（entity={entity_type}，源池收窄 {len(combo)}→{len(kept)}）→ {_engine_display(kept[0])}" + (f" [boost={engines_boost}]" if engines_boost else "")
-    return _done(engine=kept[0], engines=kept, engines_combo=kept, engines_fallback=[e for e in combo if e not in kept], reason=reason, confidence=0.9, features=features, domain="academic" if entity_type == "publication" else "clinical_trials", parallel=parallel, no_early_stop=(depth == "deep" or context == "research"), mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True)
+    _ad = "academic" if entity_type == "publication" else "clinical_trials"
+    return _done(engine=kept[0], engines=kept, engines_combo=kept, engines_fallback=[e for e in combo if e not in kept], reason=reason, confidence=0.9, features=features, domain=_ad, parallel=parallel, no_early_stop=(depth == "deep" or context == "research"), mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, route_trace=_build_route_trace(query, stage="academic_pipe", domain=_ad, candidate_domains=[_ad], features=features))
 
 
 def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
@@ -356,7 +411,7 @@ def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
     fallback_combo = _apply_engine_policy(fallback_combo, mode=mode, depth=depth, context=context, engines_boost=engines_boost, enabled=enabled, must_keep=must_keep_fb)
     fallback_combo = breaker_filter(fallback_combo, enabled, empty=("anysearch",)); fallback_combo, _demoted = promote_executable_primary(fallback_combo, enabled=enabled)
     low = tfidf_scores and all(s[1] < TFIDF_MIN_SCORE for s in tfidf_scores); reason = (f"TF-IDF 低分回退通用引擎 → {_engine_display(fallback_combo[0])}" if low else f"无匹配域，回退 {_engine_display(fallback_combo[0])}")
-    return _done(engine=fallback_combo[0], engines=fallback_combo, engines_combo=fallback_combo, engines_fallback=[], reason=reason, confidence=0.35 if low else 0.3, features=features, domain="general_search", parallel=False if mode == "fast" else len(fallback_combo) > 1, tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best else [], mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None))
+    return _done(engine=fallback_combo[0], engines=fallback_combo, engines_combo=fallback_combo, engines_fallback=[], reason=reason, confidence=0.35 if low else 0.3, features=features, domain="general_search", parallel=False if mode == "fast" else len(fallback_combo) > 1, tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best else [], mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None), route_trace=_build_route_trace(query, stage="fallback", domain="general_search", candidate_domains=[], features=features, demoted_primary=_demoted))
 def route_query(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None, academic_pipe: bool = False) -> dict[str, Any]:
     """路由决策主函数（一次请求共享同一份选源状态快照）。
 
@@ -388,7 +443,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         _feats = extract_features(query)
         if lang_override: _feats = apply_lang_override(_feats, lang_override)
         _hits = match_domains(query, max_n=1, intents=_feats.get("intents")); _domain = _hits[0].get("name") if _hits else None
-        return _done(engine=engines[0], engines=engines, engines_combo=engines, reason=f"用户指定: {', '.join(engines)}", confidence=1.0, features=_feats, domain=_domain, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None))
+        return _done(engine=engines[0], engines=engines, engines_combo=engines, reason=f"用户指定: {', '.join(engines)}", confidence=1.0, features=_feats, domain=_domain, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None), route_trace=_build_route_trace(query, stage="bang" if _bangs else "explicit", domain=_domain, candidate_domains=[_domain] if _domain else [], features=_feats))
     features = extract_features(query)
     if lang_override: features = apply_lang_override(features, lang_override)
     lang_engines = _select_language_engines(features); enabled = set(get_engines(routable_only=True).keys())

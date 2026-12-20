@@ -157,6 +157,14 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
         return boosts
     def _search_one(sq: dict[str, str], idx: int = 0) -> dict[str, Any]:
         boosts = _boost_for(idx, sq); strategy = resolve_route_strategy(route_strategy, mode); use_local_first = should_use_local_first(strategy)
+        prof_key = (profile or {}).get("key") or ""
+        sq_strat = str(sq.get("strategy") or "")
+        if prof_key == "academic" or sq_strat == "academic" or _ACADEMIC_QUERY_RE.search(sq.get("query") or ""):
+            sq_intent: str | None = "academic"
+        elif prof_key == "social" or sq_strat == "social":
+            sq_intent = "social"
+        else:
+            sq_intent = None
         def _run(engine_override: str | None, boost_override: list[str] | None) -> dict:
             return super_search(
                 sq["query"], n=max_results, timeout=timeout,
@@ -166,7 +174,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
                 context="research",
                 local_first=engine_override == "local_search",
                 engines_boost=boost_override or boosts,
-                declared_intent=("academic" if (profile or {}).get("key") == "academic" else None),
+                declared_intent=sq_intent,
                 envelope=False,
             )
         result = None; upgraded = False
@@ -182,6 +190,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
             "strategy": sq["strategy"],
             "engine_hint": "auto",
             "engines_boost": boosts,
+            "declared_intent": sq_intent,
             "results": result.get("results", []),
             "engines_used": result.get("engines_used", []),
             "elapsed_ms": result.get("elapsed_ms", 0),
@@ -189,6 +198,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
             "upgraded_to_full": upgraded,
             "route_strategy": strategy,
             "domain": result.get("domain") or "",
+            "route_reason": result.get("route_reason") or "",
         }
         if not out["results"]:
             raw_errs = result.get("errors")
@@ -545,7 +555,7 @@ def _attach_profile_and_plan(
                 "engines_priority": engines_priority,
                 "vertical_engines": vertical_engines,
             }
-        report["topic_profile"] = meta.get("name"); report["topic_profile_key"] = None; report["discipline"] = meta.get("discipline"); report["quality_gates"] = meta.get("quality_gates") or []
+        report["topic_profile"] = meta.get("name"); report["topic_profile_key"] = profile.get("key"); report["discipline"] = meta.get("discipline"); report["quality_gates"] = meta.get("quality_gates") or []
         report["report_sections"] = meta.get("report_sections") or []; report["source_grades"] = meta.get("source_grades") or {}; report["engines_priority"] = meta.get("engines_priority") or engines_priority
         report["vertical_engines"] = meta.get("vertical_engines") or vertical_engines
         if meta.get("discipline") == "finance":

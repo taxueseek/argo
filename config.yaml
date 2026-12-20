@@ -226,7 +226,7 @@ domains:
   priority: 880
   parallel: false
   patterns:
-  - match: '(?i)(基金净值|基金排行|基金经理|公募基金|私募基金|公募|私募|选基|买基金|基金定投|基金收益|基金持仓|基金代码|基金份额代码)'
+  - match: '(?i)(基金\s*(?:净值|排行|经理|定投|收益|持仓|代码|份额代码|规模|费率)|公募基金|私募基金|公募|私募|选基|买基金)'
     unless: '(?i)(管理办法|条例|法规|规定|征求意见|证监会令|逐条解读|政策解读|立方米|平米)'
   - (?i)\b(ETF|LOF|FOF)\b
   # QDII/外管局额度类（2026-11-17 外部审计：此类查询此前掉进 chinese_general
@@ -269,7 +269,7 @@ domains:
   priority: 850
   parallel: false
   patterns:
-  - (沪铜|沪铝|沪锌|沪铅|沪镍|沪锡|沪金|沪银|螺纹钢|热轧卷板|热卷|黄金期货|白银期货|原油期货|上期所|上海期货交易所)
+  - (沪铜|沪铝|沪锌|沪铅|沪镍|沪锡|沪金|沪银|螺纹钢|热轧卷板|热卷|(?:黄金|白银|原油)\s*期货|上期所|上海期货交易所)
   - (?i)(\bSHFE\b|copper\s+futures|crude\s+oil\s+futures|rebar\s+futures)
   primary: shfe
 - desc: 美股结构化财务（SEC XBRL companyfacts：营收/净利/资产/EPS 年度值）
@@ -591,8 +591,8 @@ domains:
   priority: 710
   parallel: false
   patterns:
-  - (?i)((npm|pypi|cargo|maven)\s+\S+\s+(最新版本|弃用|版本历史|发布时间))
-  - (?i)((最新版本|版本历史|弃用状态|是否弃用|deprecat).{0,16}(npm|pypi|cargo|maven|包))
+  - (?i)((npm|pypi|cargo|maven)\s+\S+\s+(最新版本|弃用|版本历史|发布时间|latest\s+version|version\s+history|release\s+date|deprecated|deprecation))
+  - (?i)((最新版本|版本历史|弃用状态|是否弃用|deprecat|latest\s+version).{0,16}(npm|pypi|cargo|maven|包))
   - (?i)\bdeps\.dev\b
   primary: deps_dev
 - desc: 双边商品贸易（UN Comtrade）
@@ -931,7 +931,8 @@ domains:
   - cls_telegraph
   fallback: cls_telegraph
   name: jin10_flash
-  priority: 540
+  priority: 590
+  intents: [news]
   parallel: false
   patterns:
   - (?i)(金十|jin10|财经快讯|市场快讯|7x24快讯)
@@ -1071,7 +1072,7 @@ domains:
   priority: 460
   parallel: false
   patterns:
-  - (?i)\b(LLM|GPT|Claude|Gemini|GLM|Llama|Mistral|DeepSeek|Qwen|Grok)\b
+  - (?i)\b(LLM|GPT|Claude|Gemini|GLM|Llama|Mistral|DeepSeek|Qwen|Grok|ChatGPT|OpenAI\s+o[134](?:-mini|-pro)?)\b
   # 2026-10-25 补 unless：综述/论文语境让位给 tech_deep（openalex/arxiv）——
   # 实测「大模型 长上下文 综述」被本域 models_dev 抢走，模型目录答不了综述。
   # 2026-11-06 补 unless：比较决策题（「A 和 B 对比/区别/哪个好」）整类让位通用域，
@@ -1079,7 +1080,9 @@ domains:
   # 宏的既有口径一致（2026-10-31 评测基线）。此前「模型定价对比」这类查询被
   # 本域 intent_required 的「对比」豁免词留住，models_dev 目录答不了横向对比。
   - match: '(?i)(模型|model).{0,24}(价格|定价|成本|pricing|多少钱|上下文|context|token|支持视觉|vision|能力|免费|开源)'
-    unless: '(?i)(综述|survey|论文|文献|研究进展|预印本|state\s+of\s+the\s+art|SOTA)|@compare_or_award'
+    unless:
+    - '(?i)(综述|survey|论文|文献|研究进展|预印本|state\s+of\s+the\s+art|SOTA)'
+    - '@compare_or_award'
   - (?i)(API price|pricing|context window|token limit|vision model|tool call)
   # 点查域意图豁免词（语义见 route_domains.intent_required）
   # 扩展（2026-10-06）：意图门 token 门槛降到 4 后，4 token 的真点查
@@ -1943,7 +1946,7 @@ domains:
   intents: [news]
   parallel: true
   patterns:
-  - (?i)(最新新闻|最新进展|今天发生|突发|breaking)
+  - (?i)(最新新闻|最新进展|热点新闻|今日热点|今日新闻|今天发生|今天.{0,6}新闻|突发|breaking)
   # `latest` 单独出现不足以判实时新闻：软件/技术查询（latest version、
   # AI agent framework 2026 latest）会被误路由到这里，combo 只有新闻源。
   # 只保留明确的新闻搭配（latest on/about/in、latest news/headlines/
@@ -2058,7 +2061,7 @@ domains:
   - anysearch
   fallback: anysearch
   name: video
-  priority: 90
+  priority: 125
   parallel: true
   no_early_stop: true
   patterns:
@@ -2222,7 +2225,7 @@ domains:
   #      才否决，同句带评价/讨论/舆情则保留本域。实测「小红书 露营 攻略」
   #      仍归内容域，「小红书 GPT-6 测评/评价/热议」归本域。
   - match: '(?i)(小红书|抖音|推特|twitter|reddit|b站|bilibili|微博|评论|帖子|热门|trending|viral|public opinion|public sentiment|market sentiment|舆论|舆情|种草|拔草|用户体验|口碑|社区讨论|社区评价|(?<![A-Za-z0-9])X(?![A-Za-z0-9])\s*(?:上|平台)|\bTwitter\s+上)'
-    unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术))'
+    unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术)|\b(?:github|gitlab|huggingface|pypi|npm|crates)\s+trending\b)'
   - (?i)(xhs|douyin|tweet|retweet|up主|博主|粉丝|点赞|转发|收藏)
   - (?i)(from\s*:|to\s*:|subreddit\s*:|lang\s*:|filter\s*:images|min_faves\s*:|min_retweets\s*:|since\s*:|until\s*:|nitter\b|via\s*:)
   primary: zhihu

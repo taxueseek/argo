@@ -99,7 +99,11 @@ def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], q
         if not engines_combo: engines_combo = [e for e in ["arxiv", "anysearch", "local_search"] if e in enabled]
     if domain.get("name") == "macro_data":
         from macro_countries import is_foreign_macro_query
-        if is_foreign_macro_query(query) and "worldbank" in engines_combo: engines_combo = ["worldbank"] + [e for e in engines_combo if e != "worldbank"]
+        _explicit_fred = bool(re.search(r"(?i)\bfred\b", query))
+        if _explicit_fred and "fred" in engines_combo:
+            engines_combo = ["fred"] + [e for e in engines_combo if e != "fred"]
+        elif is_foreign_macro_query(query) and "worldbank" in engines_combo:
+            engines_combo = ["worldbank"] + [e for e in engines_combo if e != "worldbank"]
         if "nbs_stats" in engines_combo and ("中国" in query or "china" in query.lower()): engines_combo = ["nbs_stats"] + [e for e in engines_combo if e != "nbs_stats"]
     return engines_combo
 def resolve_pure_combo_fallback(domain: dict[str, Any]) -> list[str]:

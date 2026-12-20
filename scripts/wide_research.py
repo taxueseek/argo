@@ -14,6 +14,8 @@ from wide_research_presets import (  # noqa: E402
     audit_industry_report,
     build_industry_tracks,
     build_preset_tracks,
+    detect_preset,
+    explain_preset_detection,
     persist_html_report,
 )
 from source_independence import cluster_sources  # noqa: E402
@@ -29,12 +31,21 @@ def _clip(value: Any, limit: int, default: str = "") -> str:
     text = str(value if value is not None else default).strip()
     return text[:limit]
 def normalize_track(raw: Any, index: int) -> dict[str, Any] | None:
-    """对齐插件 normalizeTrack：id/title/question 必需，rationale/depends_on 可选。"""
+    """对齐插件 normalizeTrack：id/title/question 必需，rationale/depends_on 及可选路由提示透传。"""
     if not isinstance(raw, dict): return None
     title = _clip(raw.get("title"), 120); question = _clip(raw.get("question"), 800)
     if not title or not question: return None
     track_id = _clip(raw.get("id") or f"track-{index + 1}", 64); track_id = re.sub(r"[^a-z0-9_-]+", "-", track_id.lower()).strip("-") or f"track-{index + 1}"
-    return {"id": track_id, "title": title, "question": question, "rationale": _clip(raw.get("rationale"), 360, "Independent evidence-collection angle."), "depends_on": [str(d).strip() for d in (raw.get("depends_on") or []) if str(d).strip()][:8]}
+    out: dict[str, Any] = {"id": track_id, "title": title, "question": question, "rationale": _clip(raw.get("rationale"), 360, "Independent evidence-collection angle."), "depends_on": [str(d).strip() for d in (raw.get("depends_on") or []) if str(d).strip()][:8]}
+    intent = str(raw.get("intent") or "").strip().lower()
+    if intent in ("academic", "social", "news"):
+        out["intent"] = intent
+    raw_boost = raw.get("engines_boost")
+    if isinstance(raw_boost, (list, tuple)):
+        boost = [str(e).strip() for e in raw_boost if str(e).strip()][:6]
+        if boost:
+            out["engines_boost"] = boost
+    return out
 def normalize_tracks(raw: Any, maximum: int = 9) -> list[dict[str, Any]]:
     """接受 list / JSON 字符串 / {"tracks": [...]}，去重、截断到 maximum。"""
     if raw is None or raw == "": return []
@@ -357,14 +368,37 @@ def clear_wide_run_cache() -> None:
     with _WIDE_RUN_CACHE_LOCK:
         _WIDE_RUN_CACHE.clear()
 
-def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: int, depth: str, mode: str, shared_cache: Any, finding_urls_out: dict[str, list[str]] | None = None) -> dict[str, Any]:
-    """确定性单轨检索执行器：直接调用 Argo super_search，返回标准化 track 结果。"""
+def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: int, depth: str, mode: str, shared_cache: Any, finding_urls_out: dict[str, list[str]] | None = None, track_routes_out: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """确定性单轨检索执行器：直接调用 Argo super_search，透传轨道意图与源前置，返回标准化 track 结果。"""
     from search import super_search
-    res = super_search(
-        query=track["question"], n=max_results, timeout=timeout,
-        depth=depth, mode=mode, skip_cache=False, cache=shared_cache,
-        context="research", envelope=False,
-    )
+    track_intent = str(track.get("intent") or "").strip().lower() or None
+    track_boost = list(track.get("engines_boost") or []) or None
+    search_kwargs: dict[str, Any] = {
+        "query": track["question"],
+        "n": max_results,
+        "timeout": timeout,
+        "depth": depth,
+        "mode": mode,
+        "skip_cache": False,
+        "cache": shared_cache,
+        "context": "research",
+        "envelope": False,
+    }
+    if track_boost:
+        search_kwargs["engines_boost"] = track_boost
+    if track_intent:
+        search_kwargs["declared_intent"] = track_intent
+    if track_intent == "academic":
+        search_kwargs["academic_pipe"] = True
+    res = super_search(**search_kwargs)
+    if track_routes_out is not None:
+        track_routes_out[track["id"]] = {
+            "domain": res.get("domain") or "",
+            "engines_used": list(res.get("engines_used") or []),
+            "declared_intent": track_intent,
+            "engines_boost": track_boost or [],
+            "route_reason": res.get("route_reason") or "",
+        }
     hits = res.get("results") or []
     sources: list[dict[str, Any]] = []
     findings: list[str] = []
@@ -450,7 +484,16 @@ def run_wide_research(
     q = (question or "").strip()
     if not q: raise ValueError("wide_research run requires a non-empty question")
     preset_key = (preset or "").strip().lower()
-    planned = normalize_tracks(tracks, max_tracks) if tracks else build_preset_tracks(preset_key or "general", q, min(max_tracks, 4))
+    preset_auto_detected = False
+    preset_info: dict[str, Any] | None = None
+    if tracks:
+        planned = normalize_tracks(tracks, max_tracks)
+    else:
+        if not preset_key:
+            preset_info = explain_preset_detection(q)
+            preset_key = preset_info["preset"]
+            preset_auto_detected = True
+        planned = build_preset_tracks(preset_key, q, min(max_tracks, 4))
     if len(planned) < 2: raise ValueError("wide_research run 至少需要 2 条有效轨道")
     effective_cite_bind = _cite_bind_enabled(cite_bind, preset_key)
     no_cache = use_cache is False or os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes")
@@ -486,12 +529,13 @@ def run_wide_research(
             tracks_dir.mkdir(parents=True, exist_ok=True)
         all_results: list[dict[str, Any]] = []
         finding_urls_by_track: dict[str, list[str]] = {}
+        track_routes_by_id: dict[str, dict[str, Any]] = {}
         grace = max(0.0, float(straggler_grace_s or 0.0))
         def _dispatch(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
             bound = float(timeout * 2 + 5)
             finished, unfinished = run_bounded(
                 batch,
-                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache, finding_urls_out=finding_urls_by_track),
+                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache, finding_urls_out=finding_urls_by_track, track_routes_out=track_routes_by_id),
                 bound,
                 max_workers=min(len(batch), max(1, int(max_workers))),
                 quorum_ratio=0.75 if grace > 0 else None,
@@ -571,6 +615,13 @@ def run_wide_research(
             "stats": stats, "warnings": warnings, "quality_gate_results": gates,
             "report_path": report_path, "html_report_path": html_report_path,
             "cite_bind_auto": bool(effective_cite_bind and not cite_bind),
+            "routing": {
+                "preset": preset_key or "custom",
+                "preset_auto_detected": preset_auto_detected,
+                "preset_reason": (preset_info["reason"] if preset_info else (f"用户显式指定预设 [{preset_key}]" if preset_key else "用户自定义轨道")),
+                "preset_signals": (preset_info["matched_signals"] if preset_info else []),
+                "track_routes": track_routes_by_id,
+            },
         }
         if not (pointer_only and report_path):
             payload.update({"sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "source_independence": independence, "cite_bind": cb, "report": report_text})

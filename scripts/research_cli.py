@@ -39,9 +39,9 @@ def main() -> None:
     profile_obj: dict[str, Any] | None = None
     profile_applied = None; profile_key = None
     try:
-        from topic_research_profiles import (get_profile, list_profiles, detect_topic_from_query, list_triggers)
+        from topic_research_profiles import (get_profile, list_profiles, detect_topic_from_query, explain_topic_detection, list_triggers)
     except ImportError:
-        get_profile = list_profiles = detect_topic_from_query = list_triggers = None  # type: ignore
+        get_profile = list_profiles = detect_topic_from_query = explain_topic_detection = list_triggers = None  # type: ignore
     if args.topic and str(args.topic).lower() in ("help", "list", "--help"):
         if list_profiles:
             print("可用选题类型（--topic）：")
@@ -60,6 +60,7 @@ def main() -> None:
             print("  python3 research.py \"固态电池\" --work-packages '[{\"id\":\"d\",\"question\":\"定义\"}]'")
         sys.exit(0)
     if not args.query: parser.error("需要研究查询；或使用 --topic help 查看选题与触发词")
+    topic_detection_info: dict[str, Any] | None = None
     if args.topic and get_profile and list_profiles:
         profile_obj = get_profile(args.topic)
         if not profile_obj:
@@ -69,11 +70,16 @@ def main() -> None:
         profile_key = args.topic.strip().lower()
         from topic_research_profiles import ALIASES
         profile_key = ALIASES.get(args.topic.strip()) or ALIASES.get(profile_key) or profile_key
+        topic_detection_info = {"topic": profile_key, "auto_detected": False, "reason": f"用户显式指定 --topic {args.topic}"}
     elif not args.no_auto_topic and detect_topic_from_query and get_profile:
-        auto_key = detect_topic_from_query(args.query)
+        topic_detection_info = explain_topic_detection(args.query) if explain_topic_detection else {"topic": detect_topic_from_query(args.query)}
+        topic_detection_info["auto_detected"] = True
+        auto_key = topic_detection_info.get("topic")
         if auto_key:
             profile_obj = get_profile(auto_key); profile_key = auto_key
-            if profile_obj and not args.json: print(f"  [topic auto] → {auto_key}（{profile_obj['name']}）", file=sys.stderr)
+            if profile_obj and not args.json:
+                reason = topic_detection_info.get("reason") or auto_key
+                print(f"  [topic auto] → {auto_key}（{profile_obj['name']}；{reason}）", file=sys.stderr)
     if profile_obj:
         if args.sub_queries is None: args.sub_queries = int(profile_obj.get("sub_queries") or 4)
         if args.max_results is None: args.max_results = int(profile_obj.get("max_results") or 5)
@@ -92,6 +98,8 @@ def main() -> None:
     if profile_applied:
         report["topic_profile"] = profile_applied
         if profile_key: report["topic_profile_key"] = profile_key
+    if topic_detection_info is not None:
+        report["topic_detection"] = topic_detection_info
     if args.verify or args.deep_read:
         def _do_verify() -> dict[str, Any] | None:
             try:

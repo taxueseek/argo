@@ -243,6 +243,7 @@ def test_every_rule_compiles_and_survives_compilation():
         # 子串不得吸进专用数据域
         ("air_quality", "空气净化器 怎么选"),
         ("citation_graph", "参考文献格式 怎么写"),
+        ("social", "GitHub trending rust projects"),
     ],
 )
 def test_unless_has_a_negative_case(domain_name, query):

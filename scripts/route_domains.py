@@ -158,22 +158,24 @@ def _init_anchor_index(compiled: list[dict[str, Any]], dom_fp: tuple | None = No
             pass
 
 def _get_candidate_domain_indices(query: str) -> set[int] | None:
-    """通过锚点字典快速扫描返回候选域索引集合；无索引时返回 None。"""
+    """通过锚点字典快速扫描返回候选域索引集合；无索引时返回 None。
+
+    零漏检契约：每个位置枚举全部命中的锚点长度并逐字符前进（不做最长贪心截断），
+    防止较长锚点（如 `大模型`/`datasets`/`市场快讯`）遮蔽其真子串锚点对应的其他域。
+    """
     if not _anchor_matcher:
         return None
     candidates = set(_unconstrained_domains); q_low = query.lower(); qn = len(q_low); fc_map = _anchor_first_char_lens; a2d = _anchor_to_domains
-    i = 0
-    while i < qn:
+    for i in range(qn):
         lens = fc_map.get(q_low[i])
         if not lens:
-            i += 1; continue
-        rem = qn - i; matched_ln = 0
+            continue
+        rem = qn - i
         for ln in lens:
             if ln <= rem:
                 doms = a2d.get(q_low[i:i + ln])
                 if doms:
-                    candidates.update(doms); matched_ln = ln; break
-        i += matched_ln if matched_ln > 0 else 1
+                    candidates.update(doms)
     return candidates
 
 def _ensure_domain_compiled(domain: dict[str, Any]) -> list[tuple[Any, Any]]:
@@ -269,6 +271,20 @@ def platform_native_engine(query: str) -> str | None:
             return eng
     return None
 
+def _expand_unless_macros(raw: str) -> str:
+    """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。"""
+    if "@" not in raw:
+        return raw
+    if raw in _UNLESS_MACROS:
+        return _UNLESS_MACROS[raw]
+    out = raw
+    for name, body in _UNLESS_MACROS.items():
+        if name in out:
+            inner = body[4:] if body.startswith("(?i)") else body
+            out = out.replace(name, f"(?:{inner})")
+    return out
+
+
 def _split_pattern_entry(entry: Any) -> tuple[Any, Any]:
     """触发词条目的两种形态：字符串，或 `{match, unless}`（unless 支持 @宏名 展开）。"""
     if isinstance(entry, dict):
@@ -276,10 +292,8 @@ def _split_pattern_entry(entry: Any) -> tuple[Any, Any]:
         if isinstance(unless, list):
             parts: list[str] = []
             for item in unless:
-                if isinstance(item, str) and item in _UNLESS_MACROS:
-                    parts.append(_UNLESS_MACROS[item])
-                elif isinstance(item, str) and item:
-                    parts.append(item)
+                if isinstance(item, str) and item:
+                    parts.append(_expand_unless_macros(item))
             if parts:
                 merged = parts[0]
                 for p in parts[1:]:
@@ -289,8 +303,8 @@ def _split_pattern_entry(entry: Any) -> tuple[Any, Any]:
                 unless = merged
             else:
                 unless = None
-        elif isinstance(unless, str) and unless in _UNLESS_MACROS:
-            unless = _UNLESS_MACROS[unless]
+        elif isinstance(unless, str) and unless:
+            unless = _expand_unless_macros(unless)
         return entry.get("match"), unless
     return entry, None
 
@@ -359,8 +373,11 @@ def _social_domain_first(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not social:
         return hits
     idx_first_social = hits.index(social[0])
-    _SPECIFIC_BEFORE_SOCIAL = ("redskill_search", "zhihu_user_data",
-                               "hot_trending", "video")
+    _SPECIFIC_BEFORE_SOCIAL = (
+        "redskill_search", "zhihu_user_data", "zhihu_content",
+        "zhihu_hot_list", "hackernews_search", "v2ex_search",
+        "hot_trending", "video",
+    )
     idx_specific = next(
         (i for i, h in enumerate(hits)
          if h.get("name") in _SPECIFIC_BEFORE_SOCIAL), None
@@ -507,21 +524,47 @@ def match_domains(query: str, domains: list[dict[str, Any]] | None = None,
             prio, sec_score, _, _ = scored; fired.append((prio, -idx, domain, sec_score))
     if fired:
         fired.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        top_fired = fired[:max_n]
-        hits.append(top_fired[0][2]); secondary_hits = [(item[2], item[3]) for item in top_fired]
+        # 1. 先跑点查意图门（_intent_gate）：点查域让位后，替补主域按 priority 顺位产生，
+        #    不再因 secondary_hits 先按 sec_score 排好序而让低优长匹配域抢主位。
+        surviving_doms = _intent_gate([item[2] for item in fired], query)
+        surviving_ids = {id(d) for d in surviving_doms}
+        fired = [item for item in fired if id(item[2]) in surviving_ids]
+    if fired:
+        # 2. 严格去重：secondary_hits 只取 fired[1:]，避免主域占掉次域槽位；
+        # 3. 意图提权守卫：次域只有同时满足「自身带 intent_bonus、主域无 intent_bonus、
+        #    次域综合分高于主域、且主域不是高优垂直域（priority 差 < 100）」时才提权，
+        #    防止通用 news/compare 域凭「最新/对比」劫持 fund_query/macro_data/jin10_flash。
+        primary_prio, _, primary_dom, primary_sec_score = fired[0]
+        secondary_hits = [(item[2], item[3], item[0]) for item in fired[1:]]
         secondary_hits.sort(key=lambda x: x[1], reverse=True)
-        if hits and secondary_hits:
-            primary_bonus = _intent_bonus(hits[0], intents); best_bonus = _intent_bonus(secondary_hits[0][0], intents)
+        hits.append(primary_dom)
+        if secondary_hits:
+            best_dom, best_sec_score, best_prio = secondary_hits[0]
+            primary_bonus = _intent_bonus(primary_dom, intents)
+            best_bonus = _intent_bonus(best_dom, intents)
             _specific = {"redskill_search", "zhihu_user_data",
                          "hot_trending", "video"}
-            primary_specific = hits[0].get("name") in _specific
+            primary_specific = primary_dom.get("name") in _specific
             if (primary_bonus == 0.0 and best_bonus > 0.0
+                    and best_sec_score > primary_sec_score
+                    and (primary_prio - best_prio) < 100.0
                     and not primary_specific):
-                promoted = secondary_hits.pop(0)[0]; hits.insert(0, promoted)
+                promoted = secondary_hits.pop(0)[0]
+                hits.insert(0, promoted)
         hits.extend(h[0] for h in secondary_hits)
-    hits = _social_domain_first(hits); hits = _intent_gate(hits, query); hits = _channel_intent_gate(hits, query)
-    hits = hits[:max_n]
-    return hits if hits else ([catch_all] if catch_all else [])
+    hits = _social_domain_first(hits); hits = _channel_intent_gate(hits, query)
+    deduped: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for h in hits:
+        nm = str(h.get("name") or "")
+        if nm and nm in seen_names:
+            continue
+        if nm:
+            seen_names.add(nm)
+        deduped.append(h)
+        if len(deduped) >= max_n:
+            break
+    return deduped if deduped else ([catch_all] if catch_all else [])
 
 def match_domain(query: str, domains: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """兼容旧接口：返回首个命中域（或 catch-all）。"""

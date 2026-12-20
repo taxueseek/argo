@@ -1,20 +1,86 @@
 #!/usr/bin/env python3
 """wide_research_presets.py — 领域多轨预设（industry）、行研量化/证伪门禁与零依赖离线 HTML 研报渲染。"""
 from __future__ import annotations
-import html, re
+import html, re, time
 from pathlib import Path
 from typing import Any
 VALID_PRESETS: tuple[str, ...] = ("industry", "tech", "academic", "general")
+
+_PRESET_RULES: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
+    ("academic", (
+        (r"(?i)\b(?:arxiv|doi|preprint|meta-analysis|systematic\s+review|clinical\s+trial|ablation|survey|peer[\s-]review|benchmark\s+dataset)\b", 3),
+        (r"(?:论文|文献|综述|学术|预印本|临床试验|荟萃分析|复现争议|消融|期刊|引用网络|研究现状)", 3),
+        (r"(?i)\b(?:paper|literature|reproducibility|citations?)\b", 2),
+    )),
+    ("industry", (
+        (r"(?:产业链|市场规模|竞争格局|上下游|渗透率|国产替代|商业模式|产能瓶颈|行业研究|行业分析|行业深度|赛道|行业报告|商业化|盈利模式|市场份额|CR3|CR5)", 3),
+        (r"(?i)\b(?:market\s+size|value\s+chain|supply\s+chain|industry\s+analysis|competitive\s+landscape|unit\s+economics|market\s+share)\b", 3),
+        (r"(?:龙头企业|代表企业|成本结构|毛利率|定价权|出货量|增速|招股书|年报)", 2),
+    )),
+    ("tech", (
+        (r"(?i)\b(?:architecture|benchmark|latency|throughput|postmortem|runtime|async|kubernetes|docker|postgresql|mysql|redis|rust|golang|tokio|smol|microservice|compiler|distributed\s+system)\b", 3),
+        (r"(?:架构原理|架构设计|性能基准|异步运行时|生产实践|实现原理|事务隔离|数据库|分布式|源码分析|底层原理|技术选型|吞吐|延迟|并发)", 3),
+        (r"(?i)\b(?:framework|sdk|api|database|engine|migration|roadmap|production\s+issues|pitfalls)\b", 2),
+    )),
+)
+
+
+def explain_preset_detection(question: str) -> dict[str, Any]:
+    """根据研究问题自动推断最佳 MECE 预设，并返回自明依据。"""
+    q = (question or "").strip()
+    if not q:
+        return {"preset": "general", "scores": {}, "matched_signals": [], "reason": "空问题，默认 general 预设"}
+    scores: dict[str, int] = {}
+    signals: dict[str, list[str]] = {}
+    for preset_name, rules in _PRESET_RULES:
+        total = 0
+        hits: list[str] = []
+        for pat, weight in rules:
+            for m in re.finditer(pat, q):
+                tok = m.group(0).strip()
+                if tok and tok not in hits:
+                    hits.append(tok)
+                    total += weight
+        if total > 0:
+            scores[preset_name] = total
+            signals[preset_name] = hits[:6]
+    if not scores:
+        return {
+            "preset": "general",
+            "scores": {},
+            "matched_signals": [],
+            "reason": "未命中行业/学术/技术强信号，采用 general 多视角预设",
+        }
+    best = max(("industry", "academic", "tech"), key=lambda k: scores.get(k, 0))
+    if scores.get(best, 0) < 3:
+        return {
+            "preset": "general",
+            "scores": scores,
+            "matched_signals": signals.get(best, []),
+            "reason": f"信号偏弱（{scores}），保守采用 general 预设",
+        }
+    return {
+        "preset": best,
+        "scores": scores,
+        "matched_signals": signals.get(best, []),
+        "reason": f"命中 {best} 预设（score={scores[best]}, 信号={', '.join(signals.get(best, []))}）",
+    }
+
+
+def detect_preset(question: str) -> str:
+    """自动推断最佳 MECE 预设（industry / academic / tech / general）。"""
+    return explain_preset_detection(question)["preset"]
+
 
 def build_industry_tracks(question: str, maximum: int = 4) -> list[dict[str, Any]]:
     """为行业研究构建标准 MECE 4 轨（规模/产业链/竞争商业模式/驱动痛点与证伪）。"""
     q = (question or "").strip()
     if not q: raise ValueError("build_industry_tracks requires a non-empty question/topic.")
     tracks = [
-        {"id": "track-market-sizing", "title": "市场规模、增速与测算口径", "question": f"{q} 市场规模 增速 渗透率 统计口径 年报 行业协会", "rationale": "Establish verified market size, growth rate, measurement scope, and scenario assumptions.", "depends_on": []},
-        {"id": "track-value-chain", "title": "产业链上下游、成本利润与瓶颈卡点", "question": f"{q} 产业链 上下游 成本结构 毛利率 产能瓶颈 国产替代 代表企业", "rationale": "Map upstream/midstream/downstream players, margin pools, bottlenecks, and substitution.", "depends_on": []},
-        {"id": "track-competition-model", "title": "竞争格局、代表玩家与商业模式", "question": f"{q} 竞争格局 市场份额 CR3 CR5 商业模式 盈利模式 护城河 定价权", "rationale": "Evaluate market concentration, leader share shifts, unit economics, and pricing power.", "depends_on": []},
-        {"id": "track-drivers-trends", "title": "政策环境、行业痛点、趋势阶段与证伪条件", "question": f"{q} 政策监管 驱动因素 行业痛点 技术路线 风险 证伪", "rationale": "Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals.", "depends_on": ["track-market-sizing", "track-value-chain", "track-competition-model"]},
+        {"id": "track-market-sizing", "title": "市场规模、增速与测算口径", "question": f"{q} 市场规模 增速 渗透率 统计口径 年报 行业协会", "rationale": "Establish verified market size, growth rate, measurement scope, and scenario assumptions.", "depends_on": [], "engines_boost": ["eastmoney", "byted", "anysearch"]},
+        {"id": "track-value-chain", "title": "产业链上下游、成本利润与瓶颈卡点", "question": f"{q} 产业链 上下游 成本结构 毛利率 产能瓶颈 国产替代 代表企业", "rationale": "Map upstream/midstream/downstream players, margin pools, bottlenecks, and substitution.", "depends_on": [], "engines_boost": ["eastmoney", "zhihu", "byted"]},
+        {"id": "track-competition-model", "title": "竞争格局、代表玩家与商业模式", "question": f"{q} 竞争格局 市场份额 CR3 CR5 商业模式 盈利模式 护城河 定价权", "rationale": "Evaluate market concentration, leader share shifts, unit economics, and pricing power.", "depends_on": [], "engines_boost": ["eastmoney", "zhihu", "anysearch"]},
+        {"id": "track-drivers-trends", "title": "政策环境、行业痛点、趋势阶段与证伪条件", "question": f"{q} 政策监管 驱动因素 行业痛点 技术路线 风险 证伪", "rationale": "Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals.", "depends_on": ["track-market-sizing", "track-value-chain", "track-competition-model"], "engines_boost": ["byted", "zhihu", "anysearch"]},
     ]
     return tracks[: max(1, min(maximum, len(tracks)))]
 
@@ -22,11 +88,12 @@ def build_tech_tracks(question: str, maximum: int = 4) -> list[dict[str, Any]]:
     """为技术/架构调研构建 MECE 4 轨（架构原理/性能基准/生产案例与局限/演进与替代方案）。"""
     q = (question or "").strip()
     if not q: raise ValueError("build_tech_tracks requires a non-empty question/topic.")
+    yr = time.localtime().tm_year
     tracks = [
-        {"id": "track-architecture", "title": "核心架构、实现原理与官方文档", "question": f"{q} architecture design implementation official documentation", "rationale": "Verify canonical design, mechanisms, and primary engineering documentation.", "depends_on": []},
-        {"id": "track-benchmarks", "title": "性能基准、量化指标与横向对比", "question": f"{q} benchmark latency throughput performance comparison", "rationale": "Collect reproducible quantitative metrics and head-to-head comparisons.", "depends_on": []},
-        {"id": "track-production", "title": "生产实践、缺陷反例与边界限制", "question": f"{q} production issues limitations pitfalls postmortem", "rationale": "Surface real-world failure modes, operational limits, and skeptical evidence.", "depends_on": []},
-        {"id": "track-alternatives", "title": "生态演进、替代路线与选型建议", "question": f"{q} alternatives vs migration roadmap 2026", "rationale": "Compare competing approaches and synthesize decision boundaries.", "depends_on": ["track-architecture", "track-benchmarks", "track-production"]},
+        {"id": "track-architecture", "title": "核心架构、实现原理与官方文档", "question": f"{q} architecture design implementation official documentation", "rationale": "Verify canonical design, mechanisms, and primary engineering documentation.", "depends_on": [], "engines_boost": ["octen", "github", "anysearch"]},
+        {"id": "track-benchmarks", "title": "性能基准、量化指标与横向对比", "question": f"{q} benchmark latency throughput performance comparison", "rationale": "Collect reproducible quantitative metrics and head-to-head comparisons.", "depends_on": [], "engines_boost": ["octen", "anysearch", "github"]},
+        {"id": "track-production", "title": "生产实践、缺陷反例与边界限制", "question": f"{q} production issues limitations pitfalls postmortem", "rationale": "Surface real-world failure modes, operational limits, and skeptical evidence.", "depends_on": [], "engines_boost": ["hackernews", "github", "octen"]},
+        {"id": "track-alternatives", "title": "生态演进、替代路线与选型建议", "question": f"{q} alternatives vs migration roadmap {yr}", "rationale": "Compare competing approaches and synthesize decision boundaries.", "depends_on": ["track-architecture", "track-benchmarks", "track-production"], "engines_boost": ["octen", "anysearch", "hackernews"]},
     ]
     return tracks[: max(1, min(maximum, len(tracks)))]
 
@@ -34,11 +101,13 @@ def build_academic_tracks(question: str, maximum: int = 4) -> list[dict[str, Any
     """为学术文献调研构建 MECE 4 轨（综述与奠基/方法与实验/反例与复现争议/前沿开放问题）。"""
     q = (question or "").strip()
     if not q: raise ValueError("build_academic_tracks requires a non-empty question/topic.")
+    yr = time.localtime().tm_year
+    acad_boost = ["arxiv", "openalex", "semantic_scholar", "crossref"]
     tracks = [
-        {"id": "track-survey", "title": "综述文献与奠基工作", "question": f"{q} survey review paper arxiv seminal", "rationale": "Anchor core definitions, taxonomy, and foundational peer-reviewed work.", "depends_on": []},
-        {"id": "track-methods", "title": "核心方法、数据集与实验基准", "question": f"{q} method benchmark dataset evaluation ablation", "rationale": "Extract methodological advances, baselines, and reported metrics.", "depends_on": []},
-        {"id": "track-critique", "title": "复现争议、消融失效与局限批评", "question": f"{q} limitations critique reproducibility failure analysis", "rationale": "Actively search for disconfirming studies, negative results, and methodological caveats.", "depends_on": []},
-        {"id": "track-frontier", "title": "最新进展与开放问题", "question": f"{q} state of the art 2025 2026 open problems future work", "rationale": "Map recent breakthroughs and unresolved research gaps.", "depends_on": ["track-survey", "track-methods", "track-critique"]},
+        {"id": "track-survey", "title": "综述文献与奠基工作", "question": f"{q} survey review paper arxiv seminal", "rationale": "Anchor core definitions, taxonomy, and foundational peer-reviewed work.", "depends_on": [], "intent": "academic", "engines_boost": acad_boost},
+        {"id": "track-methods", "title": "核心方法、数据集与实验基准", "question": f"{q} method benchmark dataset evaluation ablation", "rationale": "Extract methodological advances, baselines, and reported metrics.", "depends_on": [], "intent": "academic", "engines_boost": acad_boost},
+        {"id": "track-critique", "title": "复现争议、消融失效与局限批评", "question": f"{q} limitations critique reproducibility failure analysis", "rationale": "Actively search for disconfirming studies, negative results, and methodological caveats.", "depends_on": [], "intent": "academic", "engines_boost": acad_boost},
+        {"id": "track-frontier", "title": "最新进展与开放问题", "question": f"{q} state of the art {yr - 1} {yr} open problems future work", "rationale": "Map recent breakthroughs and unresolved research gaps.", "depends_on": ["track-survey", "track-methods", "track-critique"], "intent": "academic", "engines_boost": acad_boost},
     ]
     return tracks[: max(1, min(maximum, len(tracks)))]
 

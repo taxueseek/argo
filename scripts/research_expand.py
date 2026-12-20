@@ -2,16 +2,42 @@
 """research_expand.py — 检索扩词（不是问题树）。"""
 from __future__ import annotations
 import re
+import time
 from typing import Any
 
 import _argo_rank_bridge  # noqa: F401
 from argo_rank.local.multihop import activate_bridge_terms as _activate_bridge_terms
 from argo_rank.local.multihop import extract_bridge_terms_from_text
+
+_EXPLICIT_COMPARE_SPLIT_RE = re.compile(r"(?:\bvs\.?\b|\bversus\b|对比|比较|相比)", re.I)
+_CONJ_COMPARE_INTENT_RE = re.compile(r"(?:对比|比较|区别|差异|哪个好|谁更|优缺点|选哪个)", re.I)
+_CONJ_SPLIT_RE = re.compile(r"(?:和|与|及)")
+
+
+def _split_compare_entities(query: str) -> list[str]:
+    """只在真正对比语境下拆出实体子查询，避免把「A与B的市场规模」拆成失去主语的碎片。"""
+    if _EXPLICIT_COMPARE_SPLIT_RE.search(query):
+        raw_parts = _EXPLICIT_COMPARE_SPLIT_RE.split(query, maxsplit=1)
+    elif _CONJ_COMPARE_INTENT_RE.search(query) and _CONJ_SPLIT_RE.search(query):
+        cleaned = _CONJ_COMPARE_INTENT_RE.sub("", query).strip()
+        raw_parts = _CONJ_SPLIT_RE.split(cleaned, maxsplit=1)
+    else:
+        return []
+    parts: list[str] = []
+    for p in raw_parts[:2]:
+        p = re.sub(r"^(?:的|之|关于)\s*|\s*(?:对比|比较|区别|差异|深度对比|哪个好)$", "", p.strip()).strip()
+        if p and len(p) > 2:
+            parts.append(p)
+    return parts if len(parts) == 2 else []
+
+
 def _english_anchor(query: str) -> str:
     tokens = [w for w in query.split() if w.isascii() and len(w) > 1 and any(c.isalnum() for c in w) and not w.isdigit()]; text = " ".join(tokens)
     if not text: return ""
     if len(tokens) >= 2: return text
     return text if len(text) >= 5 else ""
+
+
 def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
     """按关键词特征扩检索词。产出的是搜索变体，不是可验证子问题。"""
     sub_queries: list[dict[str, str]] = []
@@ -19,21 +45,21 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
     if has_chinese and has_english:
         eng_words = _english_anchor(query)
         if eng_words: sub_queries.append({"query": eng_words, "intent": "英文核心概念搜索", "strategy": "english_focused"})
-    compare_match = re.search(r"(?:vs| versus |对比|比较|和|与|及)", query, re.I)
-    if compare_match:
-        parts = re.split(r"(?:vs| versus |对比|比较|和|与|及)", query, flags=re.I)
-        for part in parts[:2]:
-            part = part.strip()
-            if part and len(part) > 2: sub_queries.append({"query": part, "intent": f"独立搜索：{part[:20]}", "strategy": "split_compare"})
+    for part in _split_compare_entities(query):
+        sub_queries.append({"query": part, "intent": f"独立搜索：{part[:20]}", "strategy": "split_compare"})
     how_match = re.search(r"(?:如何|怎么|how|why|为什么|最佳实践|best practice)", query, re.I)
     if how_match: sub_queries.append({"query": f"{query} tutorial guide best practices", "intent": "教程/最佳实践", "strategy": "tutorial"})
     bug_match = re.search(r"(?:bug|error|问题|报错|故障|issue|panic|crash|exception)", query, re.I)
     if bug_match: sub_queries.append({"query": f"{query} solution fix workaround community", "intent": "社区解决方案", "strategy": "community_fix"})
-    academic_match = re.search(r"(?:论文|paper|arxiv|学术|综述|review|survey|研究)", query, re.I)
-    if academic_match: sub_queries.append({"query": f"{query} arxiv semantic scholar 2024 2025", "intent": "学术文献补充", "strategy": "academic"})
+    academic_match = re.search(r"(?:论文|paper|arxiv|学术|综述|review|survey|临床试验|荟萃分析|meta-analysis)", query, re.I)
+    if academic_match:
+        yr = time.localtime().tm_year
+        sub_queries.append({"query": f"{query} arxiv semantic scholar {yr - 1} {yr}", "intent": "学术文献补充", "strategy": "academic"})
     security_match = re.search(r"(?:CVE|漏洞|vulnerability|security|exploit|PoC)", query, re.I)
     if security_match: sub_queries.append({"query": f"{query} NVD exploit PoC advisory", "intent": "安全数据源补充", "strategy": "security"})
-    finance_match = re.search(r"(?:股价|财报|年报|中报|季报|业绩|营收|利润|基金|股票|行情|金融" r"|financial|earnings|stock|revenue)", query, re.I)
+    industry_match = re.search(r"(?:产业链|市场规模|竞争格局|渗透率|上下游|行业研究|赛道|行业报告)", query, re.I)
+    if industry_match: sub_queries.append({"query": f"{query} 行业报告 市场份额 龙头企业", "intent": "行业与产业链数据补充", "strategy": "industry"})
+    finance_match = re.search(r"(?:股价|财报|年报|中报|季报|业绩|营收|利润|基金|股票|行情|金融|美联储|降息|美债|股息|红利|ETF" r"|financial|earnings|stock|revenue)", query, re.I)
     if finance_match: sub_queries.append({"query": f"{query} 东方财富 雪球 研报", "intent": "金融数据补充", "strategy": "finance"})
     if len(sub_queries) < num_sub and all(sq["query"] != query for sq in sub_queries): sub_queries.append({"query": query, "intent": "综合搜索", "strategy": "general"})
     return _deduplicate_sub_queries(sub_queries[:num_sub])

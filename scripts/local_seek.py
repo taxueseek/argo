@@ -8,11 +8,15 @@ _LOCAL_SEEK_TIMEOUT_S = 3.0
 _LAST_LOCAL_SEEK_MS = 0
 _LAST_LOCAL_SEEK_COUNT = 0
 _LAST_LOCAL_SEEK_SKIPPED = False
+_LAST_LOCAL_SEEK_QUERY = ""
 def local_seek_last_skipped() -> bool: return _LAST_LOCAL_SEEK_SKIPPED
 def local_seek_accounting() -> dict[str, Any]:
     """最近一次本机检索的账（读侧唯一入口）。"""
     if _LAST_LOCAL_SEEK_SKIPPED: return {"local_seek_skipped": True}
-    return {"local_seek_ms": _LAST_LOCAL_SEEK_MS, "local_seek_count": _LAST_LOCAL_SEEK_COUNT}
+    out: dict[str, Any] = {"local_seek_ms": _LAST_LOCAL_SEEK_MS, "local_seek_count": _LAST_LOCAL_SEEK_COUNT}
+    if _LAST_LOCAL_SEEK_QUERY:
+        out["local_seek_query"] = _LAST_LOCAL_SEEK_QUERY
+    return out
 _LOCAL_SEEK_MAX_HITS = 3
 _SEARCH_WARNINGS: list[str] = []
 def _note_warning(msg: str, echo: bool = True) -> None:
@@ -164,8 +168,16 @@ def _candidate_targeted_roots() -> list[str]:
         if os.path.isdir(real_c) and not _is_broad_local_root(real_c) and not _is_own_install_root(real_c): valid_roots.append(real_c)
     _CACHED_TARGETED_ROOTS = (env_key, time.time(), list(valid_roots)); return valid_roots
 def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, warn: bool = True, echo: bool = True) -> list[dict[str, Any]]:
-    global _LAST_LOCAL_SEEK_MS, _LAST_LOCAL_SEEK_COUNT, _LAST_LOCAL_SEEK_SKIPPED
-    _t0 = time.time(); _LAST_LOCAL_SEEK_SKIPPED = False; target = search_dir or _local_seek_dir(); is_targeted_fallback = not target; targets = [target] if target else _candidate_targeted_roots()
+    global _LAST_LOCAL_SEEK_MS, _LAST_LOCAL_SEEK_COUNT, _LAST_LOCAL_SEEK_SKIPPED, _LAST_LOCAL_SEEK_QUERY
+    _t0 = time.time(); _LAST_LOCAL_SEEK_SKIPPED = False
+    try:
+        from local_intent import extract_local_search_query
+    except ImportError:
+        effective_query = query
+    else:
+        effective_query = extract_local_search_query(query)
+    _LAST_LOCAL_SEEK_QUERY = effective_query if effective_query != query else ""
+    target = search_dir or _local_seek_dir(); is_targeted_fallback = not target; targets = [target] if target else _candidate_targeted_roots()
     if not targets:
         _LAST_LOCAL_SEEK_SKIPPED = True
         if warn: _note_warning("  [include-local] 当前目录处于宽泛根且未发现预设私域资产目录，已跳过本地检索；" "要搜特定目录请指定 --path 或切换到目标目录重试", echo)
@@ -177,7 +189,7 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
     _cap = min(max_n, _max_local_hits()); _targeted_deadline = (_t0 + 0.35) if is_targeted_fallback else None
     for tgt in targets:
         if _targeted_deadline and time.time() >= _targeted_deadline: break
-        cache_key = f"{query}|{max_n}|{tgt}"; cached = _LOCAL_SEEK_CACHE.get(cache_key)
+        cache_key = f"{effective_query}|{max_n}|{tgt}"; cached = _LOCAL_SEEK_CACHE.get(cache_key)
         if cached is not None and time.time() - cached[0] < _LOCAL_SEEK_TTL_S: hits = cached[1]
         else:
             disk_hit = _seek_disk_cache_get(cache_key)
@@ -188,10 +200,10 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
                 if not _seek_py_ok: continue
                 payload = None; _budget = (min(_LOCAL_SEEK_TIMEOUT_S, max(0.1, _targeted_deadline - time.time())) if _targeted_deadline else _LOCAL_SEEK_TIMEOUT_S)
                 try:
-                    payload = seek_query_payload(query, tgt, max_n, time_budget=_budget, warn=warn, echo=echo)
+                    payload = seek_query_payload(effective_query, tgt, max_n, time_budget=_budget, warn=warn, echo=echo)
                 except Exception:
                     payload = None
-                if payload is None: payload = _seek_query_subprocess(seek_py, query, tgt, max_n)
+                if payload is None: payload = _seek_query_subprocess(seek_py, effective_query, tgt, max_n)
                 if payload is None or payload.get("_error"): hits = []
                 else:
                     hits = _payload_to_hits(payload, max_n, cache_key); _seek_disk_cache_put(cache_key, hits)

@@ -48,7 +48,7 @@ TOPIC_PROFILES: dict[str, dict[str, Any]] = {
         "source_grades": {"primary": ["交易所/公司公告", "监管文件", "官方统计"], "secondary": ["券商研报摘要", "权威财经媒体", "eastmoney 行情数据"], "tertiary": ["论坛观点", "自媒体解读"]},
         "quality_gates": ["关键数字是否标注来源与时点", "是否区分事实、市场观点与推断", "是否写明盲区/未找到的数据", "是否包含风险与反对论点", "是否避免「买入/卖出」式喊口号（研究包≠投顾建议）"],
         "report_sections": ["市场疑问", "关键证据", "多空/分歧", "风险与盲区", "相关信源", "免责声明"],
-        "auto_triggers": ["投资", "理财", "基金", "股票", "债券", "etf", "估值", "仓位", "政策利率", "宏观流动性"],
+        "auto_triggers": ["投资", "理财", "基金", "股票", "债券", "etf", "估值", "仓位", "政策利率", "宏观流动性", "美联储", "降息", "加息", "美债", "国债", "黄金", "股息", "红利", "回测", "通胀", "资产配置"],
     },
     "finance": {
         "name": "金融深度研究",
@@ -65,7 +65,7 @@ TOPIC_PROFILES: dict[str, dict[str, Any]] = {
         "source_grades": {"一手": ["年报/季报/公告", "监管问询与回复", "官方宏观数据"], "权威": ["主流券商研报", "交易所披露", "权威财经社"], "参考": ["卖方路演纪要转述", "行业媒体", "社区讨论"]},
         "quality_gates": ["是否抓住「市场当前最关键疑问」而非堆砌公开摘要", "是否标注信源级别（一手/权威/参考）", "宏观-行业-公司-估值是否至少覆盖两层且互相校验", "是否有多空对抗或共识/分歧", "是否有风险清单（区分致命伤 vs 波动）", "是否注明盲区；搜不到写「未找到公开数据」而非编造", "是否含简短免责（不构成投资建议）"],
         "report_sections": ["市场疑问", "投资/分析论点（非买卖指令）", "证据层（宏观/行业/公司/估值）", "共识与分歧", "催化剂与风险", "盲区与下一步核验", "相关信源", "免责声明"],
-        "auto_triggers": ["研报", "ic 报告", "深度研报", "一致预期", "目标价", "事件驱动", "电话会", "主题策略", "行业比较", "comps", "dcf", "pe 对标", "财报点评", "超预期", "低于预期", "券商观点"],
+        "auto_triggers": ["研报", "ic 报告", "深度研报", "一致预期", "目标价", "事件驱动", "电话会", "主题策略", "行业比较", "comps", "dcf", "pe 对标", "财报点评", "超预期", "低于预期", "券商观点", "财报", "估值分析", "年报", "季报", "毛利率", "现金流", "业绩指引"],
     },
     "academic": {
         "name": "科研 / 学术",
@@ -83,7 +83,7 @@ TOPIC_PROFILES: dict[str, dict[str, Any]] = {
         "quality_gates": ["研究问题是否可检验（什么算回答）", "是否区分用户材料 / 公开来源 / 推断 / 未知", "是否标注共识 vs 开放问题", "是否写威胁效度（偏倚、样本、测量）", "是否禁止编造 DOI、论文、期刊要求或运行结果", "是否给出可复现的下一步（单一步骤，不一次铺整条链）"],
         "report_sections": ["问题框架（Question）", "方法与检索策略（Method）", "主要发现（Results）", "分析与分类（Analysis / Taxonomy）", "局限（Limitations）", "下一步（Next Steps）", "相关信源（References）"],
         "research_modes": {"literature": ["文献", "literature", "综述", "survey", "related work"], "hypothesis": ["假设", "hypothesis", "是否导致", "does x cause"], "benchmark": ["基准", "benchmark", "对比", "compare against"], "reproduction": ["复现", "reproduce", "replicate", "验证论文"]},
-        "auto_triggers": ["论文", "arxiv", "doi", "文献", "综述", "survey", "meta-analysis", "科研", "学术", "peer review", "数据集", "replication", "消融", "ablation", "hypothesis", "systematic"],
+        "auto_triggers": ["论文", "arxiv", "doi", "文献", "综述", "survey", "meta-analysis", "科研", "学术", "peer review", "数据集", "replication", "消融", "ablation", "hypothesis", "systematic", "临床试验", "荟萃分析", "clinical trial", "preprint", "实验结果", "机制研究"],
     },
     "tech": {
         "name": "数码科技",
@@ -99,7 +99,29 @@ TOPIC_PROFILES: dict[str, dict[str, Any]] = {
         "source_grades": {"primary": ["专业评测站", "官方规格"], "secondary": ["知乎/V2EX 实测"], "tertiary": ["营销软文"]},
         "quality_gates": ["是否区分规格参数与主观体验", "是否有可比价/竞品对照"],
         "report_sections": ["关键发现", "对比要点", "相关信源"],
-        "auto_triggers": ["显卡", "手机", "笔记本", "评测", "数码", "硬件"],
+        "auto_triggers": ["显卡", "手机", "笔记本", "评测", "数码", "硬件", "架构", "benchmark", "runtime", "数据库", "postgresql", "mysql", "redis", "kubernetes", "rust", "golang", "性能对比", "事务", "分布式", "实现原理", "源码", "async", "tokio"],
+    },
+    "industry": {
+        "name": "行业 / 产业链深度研究",
+        "description": "市场规模、产业链上下游、竞争格局、商业模式与证伪条件",
+        "discipline": "business",
+        "engines_priority": ["eastmoney", "zhihu", "byted", "anysearch"],
+        "vertical_engines": ["eastmoney", "cls_telegraph", "nbs_stats", "worldbank", "un_comtrade"],
+        "query_templates": [
+            "{query} 市场规模 增速 渗透率 统计口径",
+            "{query} 产业链 上下游 成本结构 产能瓶颈",
+            "{query} 竞争格局 市场份额 代表企业 商业模式",
+            "{query} 政策监管 行业痛点 风险 证伪条件",
+        ],
+        "depth": "deep",
+        "sub_queries": 4,
+        "max_results": 6,
+        "evidence_weights": {"has_numbers": 1.4, "has_comparison": 1.2, "has_definition": 0.7, "authority": 1.3, "freshness": 1.1},
+        "freshness_cutoff_days": 90,
+        "source_grades": {"primary": ["年报/招股书/统计局", "行业协会白皮书"], "secondary": ["券商行业深度研报", "龙头公司披露"], "tertiary": ["自媒体转述"]},
+        "quality_gates": ["是否标明市场规模的统计口径与时间窗", "是否拆清产业链上下游利润池与瓶颈", "是否给出可检验的证伪条件"],
+        "report_sections": ["市场规模与增速", "产业链与瓶颈", "竞争格局与商业模式", "政策与证伪条件", "相关信源"],
+        "auto_triggers": ["产业链", "市场规模", "竞争格局", "赛道", "行业研究", "行业分析", "行业深度", "上下游", "渗透率", "国产替代", "产能瓶颈", "商业化", "行业报告", "market size", "value chain", "industry analysis"],
     },
     "tool": {
         "name": "效率工具",
@@ -184,7 +206,11 @@ ALIASES: dict[str, str] = {
     "效率": "tool",
     "internet": "internet",
     "互联网": "internet",
-    "行业": "internet",
+    "行业": "industry",
+    "行业研究": "industry",
+    "产业链": "industry",
+    "赛道": "industry",
+    "industry": "industry",
     "social": "social",
     "社交": "social",
     "舆情": "social",
@@ -199,20 +225,42 @@ def get_profile(topic: str) -> dict[str, Any] | None:
 def list_profiles() -> list[dict[str, Any]]:
     """列出所有可用 profile。"""
     return [{"key": key, "name": p["name"], "description": p["description"], "engines": p["engines_priority"], "depth": p["depth"], "discipline": p.get("discipline", "general")} for key, p in TOPIC_PROFILES.items()]
-def detect_topic_from_query(query: str) -> str | None:
-    """从查询文本启发式推断 topic key（显式 --topic 优先于本函数）。"""
-    if not query: return None
-    q = query.lower(); order = ["academic", "finance", "investment", "ai", "social", "tech", "tool", "internet"]
+def explain_topic_detection(query: str) -> dict[str, Any]:
+    """从查询文本启发式推断 topic key 并返回自明依据（得分与命中触发词）。"""
+    if not query:
+        return {"topic": None, "scores": {}, "matched_triggers": [], "reason": "空查询"}
+    q = query.lower()
+    order = ["academic", "industry", "finance", "investment", "ai", "social", "tech", "tool", "internet"]
     scores: dict[str, int] = {k: 0 for k in order}
+    matched_by_key: dict[str, list[str]] = {k: [] for k in order}
     for key in order:
         prof = TOPIC_PROFILES[key]
         for trig in prof.get("auto_triggers") or []:
-            if trig.lower() in q: scores[key] += 2 if len(trig) >= 4 else 1
+            tl = trig.lower()
+            if tl in q:
+                scores[key] += 2 if len(tl) >= 4 or any("\u4e00" <= c <= "\u9fff" for c in tl) else 1
+                matched_by_key[key].append(trig)
         for alias, mapped in ALIASES.items():
-            if mapped == key and len(alias) >= 2 and alias.lower() in q: scores[key] += 1
+            if mapped == key and len(alias) >= 2 and alias.lower() in q:
+                if alias not in matched_by_key[key]:
+                    scores[key] += 1
+                    matched_by_key[key].append(alias)
     best = max(order, key=lambda k: scores[k])
-    if scores[best] <= 0: return None
-    return best
+    if scores[best] <= 0:
+        return {"topic": None, "scores": {}, "matched_triggers": [], "reason": "未命中任何专题触发词"}
+    nonzero = {k: v for k, v in scores.items() if v > 0}
+    hits = matched_by_key[best][:6]
+    return {
+        "topic": best,
+        "scores": nonzero,
+        "matched_triggers": hits,
+        "reason": f"命中专题 [{best}]（score={scores[best]}, 触发词={', '.join(hits)}）",
+    }
+
+
+def detect_topic_from_query(query: str) -> str | None:
+    """从查询文本启发式推断 topic key（显式 --topic 优先于本函数）。"""
+    return explain_topic_detection(query)["topic"]
 def build_profile_sub_queries(query: str, profile: dict[str, Any], num_sub: int = 4) -> list[dict[str, str]]:
     """用 profile.query_templates 生成子查询列表。"""
     if len(query.strip()) > 50: return [{"query": query, "intent": "原始查询", "strategy": "direct"}]
