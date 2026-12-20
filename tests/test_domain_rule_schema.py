@@ -245,6 +245,7 @@ def test_every_rule_compiles_and_survives_compilation():
         ("citation_graph", "参考文献格式 怎么写"),
         ("social", "GitHub trending rust projects"),
         ("ml_models", "Diffusion model CFG guidance paper"),
+        ("hk_filings", "腾讯控股港股今天多少钱"),
     ],
 )
 def test_unless_has_a_negative_case(domain_name, query):
@@ -273,7 +274,7 @@ def test_unless_declared_domains_are_covered_by_negative_cases():
                # 2026-12-04：entity_search 的「总部在哪」挂 @question_direction
                "entity_search",
                # 2026-12-09：空气质量与引文域的 unless 反例
-               "air_quality", "citation_graph"}
+               "air_quality", "citation_graph", "hk_filings"}
     declared = {d.get("name") for d in DOMAINS
                 if any(_split_pattern_entry(p)[1] for p in _entries_of(d))}
     missing = sorted(declared - covered)

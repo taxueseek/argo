@@ -119,18 +119,20 @@ def _content_similarity(a: str, b: str) -> float:
 def _content_sig(r: dict[str, Any]) -> str: title = normalize_title_suffix(r.get("title", "") or ""); return f"{title} {r.get('snippet', '') or ''}".strip()
 def _url_data_key(url: str) -> tuple[str, str, str]:
     sep = url.find("://")
-    if sep != -1:
-        rest = url[sep + 3 :]
-        hash_pos = rest.find("#")
-        if hash_pos != -1:
-            rest = rest[:hash_pos]
-        q_pos = rest.find("?")
-        query = rest[q_pos + 1 :] if q_pos != -1 else ""
-        head = rest[:q_pos] if q_pos != -1 else rest
-        slash = head.find("/")
-        if slash == -1:
-            return head, "", query
-        return head[:slash], head[slash:], query
+    if sep > 0 and ";" not in url:
+        scheme = url[:sep]
+        if scheme[0].isalpha() and all(c.isalnum() or c in "+-." for c in scheme):
+            rest = url[sep + 3 :]
+            hash_pos = rest.find("#")
+            if hash_pos != -1:
+                rest = rest[:hash_pos]
+            q_pos = rest.find("?")
+            query = rest[q_pos + 1 :] if q_pos != -1 else ""
+            head = rest[:q_pos] if q_pos != -1 else rest
+            slash = head.find("/")
+            if slash == -1:
+                return head, "", query
+            return head[:slash], head[slash:], query
     from urllib.parse import urlparse
     parsed = urlparse(url)
     return parsed.netloc, parsed.path, parsed.query

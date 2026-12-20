@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """engine_admission.py — 引擎生产准入状态"""
 from __future__ import annotations
-import json, os, time
+import json, os, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,26 +45,32 @@ def _admission_ttl() -> float:
     raw = os.environ.get("ARGO_ADMISSION_TTL_S", "")
     if raw.strip(): return _parse_ttl(raw)
     return _envfile_ttl()
-_admission_stat_cache: dict[str, tuple[int, int, int, dict[str, Any] | None]] = {}
+_admission_stat_cache: dict[str, tuple[int, int, int, int, dict[str, Any] | None]] = {}
 def _read_admission_file(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8")); return data if isinstance(data, dict) else None
     except (OSError, json.JSONDecodeError, ValueError):
         return None
 _REAL_READ_ADMISSION_FILE = _read_admission_file
-def _read_admission_with_stat(path: Path, file_stat: tuple[int, int, int] | None) -> dict[str, Any] | None:
-    if _read_admission_file is not _REAL_READ_ADMISSION_FILE or file_stat is None:
+def _read_admission_with_stat(path: Path, file_stat: tuple[int, int, int, int] | None) -> dict[str, Any] | None:
+    if _read_admission_file is not _REAL_READ_ADMISSION_FILE or file_stat is None or sys.platform.startswith("win"):
         return _read_admission_file(path)
     key = str(path)
     cached = _admission_stat_cache.get(key)
-    if cached is not None and cached[0] == file_stat[0] and cached[1] == file_stat[1] and cached[2] == file_stat[2]:
-        return dict(cached[3]) if cached[3] is not None else None
+    if (
+        cached is not None
+        and cached[0] == file_stat[0]
+        and cached[1] == file_stat[1]
+        and cached[2] == file_stat[2]
+        and cached[3] == file_stat[3]
+    ):
+        return dict(cached[4]) if cached[4] is not None else None
     parsed = _REAL_READ_ADMISSION_FILE(path)
-    _admission_stat_cache[key] = (file_stat[0], file_stat[1], file_stat[2], parsed)
+    _admission_stat_cache[key] = (file_stat[0], file_stat[1], file_stat[2], file_stat[3], parsed)
     return dict(parsed) if parsed is not None else None
-_admission_dir_set_cache: dict[str, tuple[float, dict[str, tuple[int, int, int]]]] = {}
-def _scan_dir_stats(d: Path) -> dict[str, tuple[int, int, int]]:
-    out: dict[str, tuple[int, int, int]] = {}
+_admission_dir_set_cache: dict[str, tuple[float, dict[str, tuple[int, int, int, int]]]] = {}
+def _scan_dir_stats(d: Path) -> dict[str, tuple[int, int, int, int]]:
+    out: dict[str, tuple[int, int, int, int]] = {}
     try:
         for entry in os.scandir(d):
             if not entry.name.endswith(".json"):
@@ -73,11 +79,11 @@ def _scan_dir_stats(d: Path) -> dict[str, tuple[int, int, int]]:
                 st = entry.stat()
             except OSError:
                 continue
-            out[entry.name[:-5]] = (st.st_mtime_ns, st.st_size, st.st_ino)
+            out[entry.name[:-5]] = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
     except OSError:
         return {}
     return out
-def _admission_exists_set(adm_dir: Path | None = None) -> dict[str, tuple[int, int, int]]:
+def _admission_exists_set(adm_dir: Path | None = None) -> dict[str, tuple[int, int, int, int]]:
     d = adm_dir if adm_dir is not None else _default_admission_dir(); key = str(d); now = time.monotonic(); hit = _admission_dir_set_cache.get(key)
     if hit is not None and now - hit[0] < _admission_ttl(): return hit[1]
     stems = _scan_dir_stats(d)
@@ -88,20 +94,20 @@ def _admission_dir_set_add(dir_key: str, stem: str) -> None:
         updated = dict(hit[1])
         try:
             st = os.stat(os.path.join(dir_key, f"{stem}.json"))
-            updated[stem] = (st.st_mtime_ns, st.st_size, st.st_ino)
+            updated[stem] = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
         except OSError:
             updated.pop(stem, None)
         _admission_dir_set_cache[dir_key] = (hit[0], updated)
-def scan_admission_stems(adm_dir: Path | None = None) -> dict[str, tuple[int, int, int]]:
-    """返回准入目录下已存在的 `.json` stem → (mtime_ns, size, ino) 快照。"""
+def scan_admission_stems(adm_dir: Path | None = None) -> dict[str, tuple[int, int, int, int]]:
+    """返回准入目录下已存在的 `.json` stem → (mtime_ns, ctime_ns, size, ino) 快照。"""
     d = adm_dir if adm_dir is not None else _default_admission_dir()
     if _admission_ttl() > 0:
         return _admission_exists_set(d)
     return _scan_dir_stats(d)
-def load_admission(engine_id: str, *, _adm_dir: Path | None = None, _existing_stems: dict[str, tuple[int, int, int]] | frozenset[str] | None = None) -> dict[str, Any] | None:
+def load_admission(engine_id: str, *, _adm_dir: Path | None = None, _existing_stems: dict[str, tuple[int, int, int, int]] | frozenset[str] | None = None) -> dict[str, Any] | None:
     """读一份准入记录（带进程内 TTL 缓存，批量过滤支持 stat 快照复用）。"""
     adm_dir = _adm_dir if _adm_dir is not None else _default_admission_dir(); stem = _admission_stem(engine_id)
-    file_stat: tuple[int, int, int] | None = None
+    file_stat: tuple[int, int, int, int] | None = None
     if _existing_stems is not None:
         if isinstance(_existing_stems, dict):
             file_stat = _existing_stems.get(stem)
@@ -117,7 +123,7 @@ def load_admission(engine_id: str, *, _adm_dir: Path | None = None, _existing_st
             exists_map = _admission_exists_set(adm_dir)
             file_stat = exists_map.get(stem)
             if file_stat is None: _admission_read_cache[str(path)] = (now, None); return None
-    data = _read_admission_with_stat(path, file_stat) if file_stat is not None else _read_admission_file(path)
+    data = _read_admission_with_stat(path, file_stat) if (ttl > 0 and file_stat is not None) else _read_admission_file(path)
     if ttl > 0: _admission_read_cache[str(path)] = (now, data)
     return data
 def load_admission_fresh(engine_id: str) -> dict[str, Any] | None:
@@ -128,7 +134,7 @@ def load_admission_fresh(engine_id: str) -> dict[str, Any] | None:
 def save_admission(engine_id: str, record: dict[str, Any]) -> dict[str, Any]:
     path = admission_path(engine_id)
     out = {"engine_id": engine_id, "admitted_at": record.get("admitted_at"), "stages_passed": list(record.get("stages_passed") or []), "quality_score": record.get("quality_score"), "avg_latency_ms": record.get("avg_latency_ms"), "blocked": bool(record.get("blocked", False)), "reason": record.get("reason") or "", "updated_at": _now_iso(), "health": record.get("health"), "quality": record.get("quality")}
-    path.write_text(dumps_pretty(out), encoding="utf-8"); _admission_read_cache.pop(str(path), None); _admission_dir_set_add(str(path.parent), path.stem); return out
+    path.write_text(dumps_pretty(out), encoding="utf-8"); _admission_read_cache.pop(str(path), None); _admission_stat_cache.pop(str(path), None); _admission_dir_set_add(str(path.parent), path.stem); return out
 def set_blocked(engine_id: str, blocked: bool, reason: str = "") -> dict[str, Any]:
     current = load_admission_fresh(engine_id) or {"engine_id": engine_id, "stages_passed": []}
     current["blocked"] = blocked; current["reason"] = reason

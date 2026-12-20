@@ -55,10 +55,10 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
       en: ['Test-time compute scaling survey and benchmark comparison', 'Recent advances in multi-agent retrieval-augmented generation'],
     },
     trackTemplates: [
-      { id: 'track-survey', title: '综述文献与奠基工作', querySuffix: 'survey review paper arxiv seminal', rationale: 'Anchor definitions, taxonomy, and foundational work.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
-      { id: 'track-methods', title: '核心方法、数据集与实验基准', querySuffix: 'method benchmark dataset evaluation ablation', rationale: 'Extract methodological advances and metrics.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
-      { id: 'track-critique', title: '复现争议、消融失效与局限批评', querySuffix: 'limitations critique reproducibility failure analysis', rationale: 'Surface disconfirming studies and caveats.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
-      { id: 'track-frontier', title: '最新进展与开放问题', querySuffix: 'state of the art 2025 2026 open problems future work', rationale: 'Map recent breakthroughs and open questions.', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: ['track-survey', 'track-methods', 'track-critique'] },
+      { id: 'track-survey', title: '综述文献与奠基工作', querySuffix: 'survey review paper arxiv seminal', rationale: 'Anchor definitions, taxonomy, and foundational work.', intent: 'academic', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
+      { id: 'track-methods', title: '核心方法、数据集与实验基准', querySuffix: 'method benchmark dataset evaluation ablation', rationale: 'Extract methodological advances and metrics.', intent: 'academic', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
+      { id: 'track-critique', title: '复现争议、消融失效与局限批评', querySuffix: 'limitations critique reproducibility failure analysis', rationale: 'Surface disconfirming studies and caveats.', intent: 'academic', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: [] },
+      { id: 'track-frontier', title: '最新进展与开放问题', querySuffix: `state of the art ${new Date().getFullYear() - 1} ${new Date().getFullYear()} open problems future work`, rationale: 'Map recent breakthroughs and open questions.', intent: 'academic', engines_boost: ['arxiv', 'openalex', 'semantic_scholar', 'crossref'], depends_on: ['track-survey', 'track-methods', 'track-critique'] },
     ],
   }),
   Object.freeze({
@@ -114,7 +114,7 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
       { id: 'track-architecture', title: '核心架构、实现原理与官方文档', querySuffix: 'architecture design implementation official documentation', rationale: 'Verify canonical design and official documentation.', engines_boost: ['octen', 'github', 'anysearch'], depends_on: [] },
       { id: 'track-benchmarks', title: '性能基准、量化指标与横向对比', querySuffix: 'benchmark latency throughput performance comparison', rationale: 'Collect reproducible quantitative benchmarks.', engines_boost: ['octen', 'anysearch', 'github'], depends_on: [] },
       { id: 'track-production', title: '生产实践、缺陷反例与边界限制', querySuffix: 'production issues limitations pitfalls postmortem', rationale: 'Surface failure modes and operational limits.', engines_boost: ['hackernews', 'github', 'octen'], depends_on: [] },
-      { id: 'track-alternatives', title: '生态演进、替代路线与选型建议', querySuffix: 'alternatives vs migration roadmap 2026', rationale: 'Compare competing approaches and decision boundaries.', engines_boost: ['octen', 'anysearch', 'hackernews'], depends_on: ['track-architecture', 'track-benchmarks', 'track-production'] },
+      { id: 'track-alternatives', title: '生态演进、替代路线与选型建议', querySuffix: `alternatives vs migration roadmap ${new Date().getFullYear()}`, rationale: 'Compare competing approaches and decision boundaries.', engines_boost: ['octen', 'anysearch', 'hackernews'], depends_on: ['track-architecture', 'track-benchmarks', 'track-production'] },
     ],
   }),
   Object.freeze({
@@ -175,12 +175,14 @@ function normalizeTrackTemplates(raw, fallbackTemplates) {
     const boost = Array.isArray(item.engines_boost)
       ? item.engines_boost.map(s => String(s || '').trim()).filter(Boolean).slice(0, 6)
       : []
+    const intent = typeof item.intent === 'string' && item.intent.trim() ? item.intent.trim().toLowerCase() : ''
     out.push({
       id,
       title,
       querySuffix: String(item.querySuffix || '').trim(),
       rationale: String(item.rationale || title).trim(),
       depends_on: Array.isArray(item.depends_on) ? item.depends_on.map(s => String(s || '').trim()).filter(Boolean) : [],
+      ...(intent ? { intent } : {}),
       ...(boost.length ? { engines_boost: boost } : {}),
     })
   }
@@ -292,12 +294,14 @@ export function buildDomainTracks(id, question, maximum = 4, stateDir) {
     const boost = Array.isArray(tpl.engines_boost)
       ? tpl.engines_boost.map(s => String(s || '').trim()).filter(Boolean).slice(0, 6)
       : []
+    const intent = typeof tpl.intent === 'string' && tpl.intent.trim() ? tpl.intent.trim().toLowerCase() : ''
     return {
       id: tpl.id,
       title: tpl.title,
       question: tpl.querySuffix ? `${q} ${tpl.querySuffix}`.trim() : q,
       rationale: tpl.rationale || tpl.title,
       depends_on: Array.isArray(tpl.depends_on) ? [...tpl.depends_on] : [],
+      ...(intent ? { intent } : {}),
       ...(boost.length ? { engines_boost: boost } : {}),
     }
   })

@@ -66,6 +66,36 @@ def analyze_query(query: str) -> dict[str, Any]:
     }
 
 
+_CN_SYNONYMS_CACHE: tuple[tuple[int, int] | None, dict[str, Any]] | None = None
+
+
+def _load_cn_synonyms() -> dict[str, Any]:
+    """按文件 (mtime_ns, size) 缓存中英同义词表，避免 relevance_score_row 逐行重复读盘。"""
+    global _CN_SYNONYMS_CACHE
+    try:
+        import json as _json
+        import os as _os
+        from pathlib import Path as _Path
+        _p = _Path(__file__).resolve().parent.parent / "backends" / "query_synonyms_cn.json"
+        try:
+            st = _os.stat(_p)
+            sig: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        if _CN_SYNONYMS_CACHE is not None and _CN_SYNONYMS_CACHE[0] == sig:
+            return _CN_SYNONYMS_CACHE[1]
+        _data = _json.loads(_p.read_text(encoding="utf-8")) if sig is not None else {}
+        _syn = _data.get("synonyms") or {}
+        if not isinstance(_syn, dict):
+            _syn = {}
+        _CN_SYNONYMS_CACHE = (sig, _syn)
+        return _syn
+    except (OSError, ValueError, AttributeError) as _e:
+        import logging as _lg
+        _lg.getLogger("unified_search.academic").debug(f"同义词表读取跳过: {type(_e).__name__}")
+        return {}
+
+
 def english_expansion_for_query(query: str) -> str:
     """中文课题 → 英文检索式（离线同义词表推导，供学术源池补召）。
 
@@ -77,16 +107,7 @@ def english_expansion_for_query(query: str) -> str:
     text = str(query or "")
     if not text:
         return ""
-    try:
-        import json as _json
-        from pathlib import Path as _Path
-        _p = _Path(__file__).resolve().parent.parent / "backends" / "query_synonyms_cn.json"
-        _data = _json.loads(_p.read_text(encoding="utf-8")) if _p.exists() else {}
-        _syn = _data.get("synonyms") or {}
-    except (OSError, ValueError, AttributeError) as _e:
-        import logging as _lg
-        _lg.getLogger("unified_search.academic").debug(f"同义词表读取跳过: {type(_e).__name__}")
-        _syn = {}
+    _syn = _load_cn_synonyms()
     out = text
     # 长词优先替换，避免短词先把长词吃掉（如「人工智能」先于「生成式人工智能」）
     for cn in sorted(_syn.keys(), key=len, reverse=True):

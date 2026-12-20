@@ -14,6 +14,8 @@ _ROUTE_CODE_FILES: tuple[str, ...] = (
     "route.py", "route_cache.py", "route_combo.py", "route_domains.py",
     "route_features.py", "route_lang.py", "route_policy.py", "route_primary.py",
     "router_select.py", "paid_policy.py", "tfidf_router.py", "engine_policy.py",
+    "semantic_classifier.py", "local_intent.py", "query_understanding.py",
+    "macro_countries.py", "academic_pipeline.py",
     "config.py", "quota.py", "budget.py", "circuit_breaker.py", "source_lifecycle.py",
 )
 def _code_stamp() -> str:

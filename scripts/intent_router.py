@@ -45,8 +45,8 @@ def resolve_intent(intent: str, *, engine: str = "auto", domain: str | None = No
     engines_boost: list[str] | None = None
     if intent == "news":
         from paid_policy import paid_search_enabled
-        if mode == "fast" or not paid_search_enabled():
-            policy = "mode=fast" if mode == "fast" else "ARGO_PAID_SEARCH=off"
+        if mode in ("fast", "budget") or not paid_search_enabled():
+            policy = f"mode={mode}" if mode in ("fast", "budget") else "ARGO_PAID_SEARCH=off"
             degraded = True
             resolved_domain = resolved_domain or "news"
             engines_boost = list(_INTENT_BOOST["news_fallback"])

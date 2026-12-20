@@ -47,9 +47,16 @@ def _emit_cache_hit(query: str, payload: dict[str, Any]) -> None:
 def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int, depth: str, cache: Any, skip_cache: bool, *, mode: str = "auto", since: str | None = None, until: str | None = None, sort: str = "relevance", on_progress: Optional[Callable[[Stage, dict[str, Any]], None]] = None, engine_domain: str | None = None, engine_sub_domain: str | None = None, engine_params: dict[str, Any] | None = None, timing: StageTiming | None = None, as_of: str | None = None, offline_replay: bool = False, hooks: _SearchHooks) -> _Prepared:
     """请求侧整理 + 缓存查询；命中时 `cached` 非空（调用方直接返回它）。"""
     domain = decision.get("domain") or "general"; engine_label = decision.get("engine", "auto"); engines_combo = decision.get("engines_combo", decision.get("engines", [engine_label]))
-    engines = [e for e in engines_combo if e] or ["anysearch"]; parallel = decision.get("parallel", False) and len(engines) > 1
+    _acad_pipe = bool(decision.get("academic_pipe"))
+    engines = [e for e in engines_combo if e]
+    if not engines and not _acad_pipe:
+        engines = ["anysearch"]
+    parallel = decision.get("parallel", False) and len(engines) > 1
     if on_progress: on_progress(Stage.START, {"query": query})
     since_iso, until_iso, since_ts, until_ts = _normalize_time_window(since, until); cache_engine_key = decision.get("engine_request") or "auto"
+    if _acad_pipe: cache_engine_key += "|acad=1"
+    _decl_intent = (decision or {}).get("declared_domain")
+    if _decl_intent: cache_engine_key += f"|intent={_decl_intent}"
     if engine_domain: cache_engine_key += f"|ed={engine_domain}"
     if engine_sub_domain: cache_engine_key += f"|esd={engine_sub_domain}"
     if engine_params:
@@ -84,6 +91,7 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
                 "domain": domain, "elapsed_ms": cache_elapsed,
                 "tfidf_scores": tfidf_scores,
                 "route_reason": hit.get("route_reason") or decision.get("reason"),
+                **({"route_trace": decision["route_trace"]} if isinstance(decision.get("route_trace"), dict) else {}),
                 "login_hint": decision.get("login_hint"),
                 "results": hit_results,
                 "count": len(hit_results),

@@ -56,7 +56,7 @@ def _parse_envfile(text: str) -> dict[str, str]:
         data[k] = val
     return data
 _envfile_stat_sig: tuple = ()
-def _envfile_fast_sig(paths: list[Path]) -> tuple[str, tuple[tuple[str, int, int, int, int], ...]]:
+def _envfile_fast_sig(paths: list[Path]) -> tuple[bool, tuple[tuple[str, int, int, int, int], ...]]:
     """返回 (fast, sig)：fast=False 表示该平台不能用元数据判内容是否变化。
 
     签名含 ctime_ns：POSIX 上 st_ctime 是「状态变更时间」，写入内容、chmod、
@@ -83,6 +83,7 @@ def _envfile_load() -> dict[str, str]:
         os.environ.get(ENV_ENV_FILE, ""),
         os.environ.get(ENV_XDG_CONFIG, ""),
         os.environ.get(ENV_APPDATA, ""),
+        os.environ.get("HOME", ""),
     )
     rs = sys.modules.get("router_select")
     sess = rs.current_session() if rs is not None and hasattr(rs, "current_session") else None
@@ -120,9 +121,14 @@ def _envfile_load() -> dict[str, str]:
         sess.envfile = res
     return res
 def reset_envfile_cache() -> None:
-    """清空 env 文件缓存，强制下次读取重新读盘。"""
+    """清空 env 文件缓存（含当前选源会话缓存），强制下次读取重新读盘。"""
     global _envfile_cache, _envfile_sig, _envfile_stat_sig, _zhihu_keychain_cache
     with _envfile_lock: _envfile_cache = {}; _envfile_sig = (); _envfile_stat_sig = (); _zhihu_keychain_cache = None
+    rs = sys.modules.get("router_select")
+    sess = rs.current_session() if rs is not None and hasattr(rs, "current_session") else None
+    if sess is not None:
+        sess.envfile = None
+        sess.envfile_key = None
 _ZHIHU_KEYCHAIN_NEG_TTL_S = 60.0
 _zhihu_keychain_cache: tuple[float, str] | None = None
 def _decode_keyring_secret(raw: str) -> str:
@@ -364,17 +370,17 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
         if not get_env(candidates): missing.append(candidates[0])
     return missing
 def env_ready(engine_id: str, spec: dict[str, Any] | None = None) -> bool: return len(missing_env_for(engine_id, spec)) == 0
-_ENGINE_LIST_ENV_CACHE: dict[str, tuple[str, set[str] | None]] = {}
+_ENGINE_LIST_ENV_CACHE: dict[str, tuple[str, frozenset[str] | None]] = {}
 def parse_engine_list_env(var_name: str) -> set[str] | None:
-    """解析逗号分隔引擎列表；未设置返回 None。按当前原始值缓存，改 env 立即生效。"""
+    """解析逗号分隔引擎列表；未设置返回 None。按当前原始值缓存，返回独立副本防调用方污染。"""
     raw = os.environ.get(var_name, "")
     cached = _ENGINE_LIST_ENV_CACHE.get(var_name)
     if cached is not None and cached[0] == raw:
-        return cached[1]
+        return set(cached[1]) if cached[1] is not None else None
     stripped = raw.strip()
-    parsed = {p.strip() for p in stripped.split(",") if p.strip()} if stripped else None
+    parsed = frozenset(p.strip() for p in stripped.split(",") if p.strip()) if stripped else None
     _ENGINE_LIST_ENV_CACHE[var_name] = (raw, parsed)
-    return parsed
+    return set(parsed) if parsed is not None else None
 def is_engine_allowed_by_env(engine_id: str) -> bool:
     """ARGO_ENABLE_ENGINES 白名单 / ARGO_DISABLE_ENGINES 黑名单。"""
     enabled = parse_engine_list_env("ARGO_ENABLE_ENGINES"); disabled = parse_engine_list_env("ARGO_DISABLE_ENGINES")

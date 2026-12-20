@@ -29,13 +29,17 @@ _STOP_TOKENS = frozenset({
 
 
 def extract_semantic_tokens(text: str) -> list[str]:
-    """提取多语语义特征：中文双字/三字切片 + 必要单字 + 英文词与 4-char 词干。"""
+    """提取多语语义特征：中文双字/三字切片（仅单字词才发单字，避免单字跨领域噪音）+ 英文词与 4-char 词干。"""
     if not text:
         return []
     tokens: list[str] = []
     for m in _CJK_RUN_RE.finditer(text):
         run = m.group(0)
         n = len(run)
+        if n == 1:
+            if run not in _STOP_TOKENS:
+                tokens.append(run)
+            continue
         for i in range(n - 1):
             bg = run[i:i + 2]
             if bg not in _STOP_TOKENS:
@@ -43,9 +47,6 @@ def extract_semantic_tokens(text: str) -> list[str]:
                 tokens.append(bg)
         for i in range(n - 2):
             tokens.append(run[i:i + 3])
-        for ch in run:
-            if ch not in _STOP_TOKENS:
-                tokens.append(ch)
     for m in _ASCII_WORD_RE.finditer(text.lower()):
         w = m.group(0).strip(".-_+")
         if len(w) < 2 or w in _STOP_TOKENS or w.isdigit():
@@ -183,7 +184,7 @@ class PrototypeClassifier:
 _DAILY_DOMAIN_BASE: dict[str, list[str]] = {
     "medical": [
         "用药 吃药 服药 处方药 药物相互作用 一起吃 同时服用 禁忌 副作用 不良反应 剂量 用量 说明书",
-        "临床 患者 疾病 症状 诊断 治疗 慢性病 抗生素 疫苗 手术 医院 医生 药理 疗效",
+        "临床 患者 疾病 症状 诊断 治疗 慢性病 抗生素 疫苗 手术 医院 医生 药理 疗效 感冒 发烧 退烧 咳嗽 头痛 消炎 止痛",
         "medicine drug dosage side effects adverse reaction interaction symptoms clinical treatment patient",
     ],
     "legal": [
@@ -265,8 +266,8 @@ _RESEARCH_TOPIC_PROTOTYPES: dict[str, list[str]] = {
         "academic paper literature review systematic review clinical trial efficacy mechanism empirical study reproducibility arxiv",
     ],
     "finance": [
-        "财报 年报 季报 业绩拆解 营收 毛利率 净利润 估值 估值测算 现金流 单店模型 复购率 一致预期 目标价 券商研报 财务分析",
-        "earnings report annual report financial analysis valuation revenue margin guidance equity research",
+        "财报 年报 季报 业绩拆解 营收 毛利率 净利润 估值 估值测算 现金流 单店模型 复购率 一致预期 目标价 券商研报 财务分析 金融科技 支付 银行 合规 监管",
+        "earnings report annual report financial analysis valuation revenue margin guidance equity research fintech payment banking compliance regulation",
     ],
     "investment": [
         "投资 资产配置 股息 红利 策略回测 历史回撤 收益风险 债券 可转债 黄金 央行购金 实际利率 利率周期 宏观流动性 楼市 消费 仓位",
@@ -320,6 +321,7 @@ _WIDE_PRESET_PROTOTYPES: dict[str, list[str]] = {
 }
 
 _DAILY_CLASSIFIER: PrototypeClassifier | None = None
+_DAILY_CLASSIFIER_STAMP: float | None = None
 _RESEARCH_CLASSIFIER: PrototypeClassifier | None = None
 _WIDE_CLASSIFIER: PrototypeClassifier | None = None
 
@@ -341,9 +343,15 @@ def _build_daily_prototypes() -> dict[str, list[str]]:
 
 
 def _get_daily_classifier() -> PrototypeClassifier:
-    global _DAILY_CLASSIFIER
-    if _DAILY_CLASSIFIER is None:
+    global _DAILY_CLASSIFIER, _DAILY_CLASSIFIER_STAMP
+    try:
+        from config import config_stamp
+        stamp: float | None = config_stamp()
+    except Exception:
+        stamp = None
+    if _DAILY_CLASSIFIER is None or _DAILY_CLASSIFIER_STAMP != stamp:
         _DAILY_CLASSIFIER = PrototypeClassifier(_build_daily_prototypes())
+        _DAILY_CLASSIFIER_STAMP = stamp
     return _DAILY_CLASSIFIER
 
 
@@ -361,28 +369,58 @@ def _get_wide_classifier() -> PrototypeClassifier:
     return _WIDE_CLASSIFIER
 
 
+# 单词高专指度领域锚（仅收跨领域零歧义词，防止「公司/设计/价格/空气/tokens」等泛词单词误抢）
+_UNAMBIGUOUS_SINGLE_TERMS: dict[str, frozenset[str]] = {
+    "weather_query": frozenset({"带伞", "暴雨", "雷阵雨", "台风", "降雪", "降雨", "降温", "刮风"}),
+    "air_quality": frozenset({"雾霾", "沙尘暴", "pm2.5", "pm10", "aqi"}),
+    "legal": frozenset({"起诉", "维权", "仲裁", "违约", "索赔", "判例", "诉讼"}),
+    "medical": frozenset({"退烧", "处方药", "不良反应", "副作用", "禁忌", "抗生素"}),
+}
+
+
 def classify_daily_domain(
     query: str,
     *,
     primary_lang: str | None = None,
     vetoed_domains: set[str] | None = None,
-    min_score: float = 0.20,
-    min_margin: float = 0.035,
+    min_score: float = 0.16,
+    min_margin: float = 0.03,
     min_terms: int = 2,
 ) -> dict[str, Any]:
-    """日常搜索语义域兜底分类（仅在正则落入 catch-all 时调用；要求至少 2 个独立贡献词防单字误抢）。"""
+    """日常搜索语义域兜底分类（仅在正则落入 catch-all 时调用）。
+
+    双路径自明门控：
+    - 多词路径：至少 2 个独立贡献词且 score >= min_score、margin >= min_margin；
+    - 单专指词路径：仅当命中该域显式声明的零歧义领域词（如「带伞」「雾霾」「维权」「起诉」）
+      且 score >= 0.105、margin >= 0.08 时放行，严防泛词（公司/设计/价格/空气）误抢。
+    """
     vetoed = set(vetoed_domains or ())
     if primary_lang and primary_lang not in ("zh", "mixed", "other"):
         vetoed.update({"chinese_general", "chinese_tech_deep", "medical"})
-    res = _get_daily_classifier().classify(
+    clf = _get_daily_classifier()
+    res = clf.classify(
         query,
-        min_score=min_score,
-        min_margin=min_margin,
+        min_score=min(min_score, 0.105),
+        min_margin=min(min_margin, 0.03),
         vetoed_labels=vetoed or None,
     )
-    if res.get("label") == "chinese_general" or len(res.get("matched_terms") or []) < min_terms:
+    lbl = res.get("label")
+    terms = list(res.get("matched_terms") or [])
+    score = float(res.get("score") or 0.0)
+    margin = float(res.get("margin") or 0.0)
+    multi_ok = len(terms) >= min_terms and score >= min_score and margin >= min_margin
+    unambiguous_set = _UNAMBIGUOUS_SINGLE_TERMS.get(str(lbl or ""), frozenset())
+    single_strong_ok = (
+        bool(unambiguous_set)
+        and any(t in unambiguous_set for t in terms)
+        and score >= 0.105
+        and margin >= 0.08
+    )
+    if lbl == "chinese_general" or not (multi_ok or single_strong_ok):
         res["label"] = None
         res["passed_gate"] = False
+    else:
+        res["passed_gate"] = True
     return res
 
 

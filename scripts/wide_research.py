@@ -141,13 +141,19 @@ def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | N
     by_id = {t["id"]: t for t in (tracks or [])}
     follow_ups: list[dict[str, Any]] = []
     seen: set[str] = set()
+    def _inherit_route_hints(base_track: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+        if base_track.get("intent"):
+            item["intent"] = str(base_track["intent"])
+        if base_track.get("engines_boost"):
+            item["engines_boost"] = list(base_track["engines_boost"])
+        return item
     for row in ledger:
         if len(follow_ups) >= limit: break
         if not row.get("error"): continue
         tid = row["track_id"]; fid = f"{tid}-followup"
         if fid in seen: continue
         seen.add(fid); base = by_id.get(tid, {}); title = base.get("title") or tid; question = base.get("question") or f"Retry research track {tid}"
-        follow_ups.append({"id": fid, "title": f"补漏：{title}", "question": question, "rationale": f"Targeted retry after track failure ({str(row['error'])[:120]}).", "depends_on": []})
+        follow_ups.append(_inherit_route_hints(base, {"id": fid, "title": f"补漏：{title}", "question": question, "rationale": f"Targeted retry after track failure ({str(row['error'])[:120]}).", "depends_on": []}))
     for row in ledger:
         if len(follow_ups) >= limit: break
         gaps = row.get("gaps") or []
@@ -157,7 +163,10 @@ def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | N
         tid = row["track_id"]; fid = f"{tid}-gap"
         if fid in seen: continue
         seen.add(fid); base = by_id.get(tid, {}); title = base.get("title") or tid; question = base.get("question") or tid
-        follow_ups.append({"id": fid, "title": f"缺口补证：{title}", "question": f"{question} — 重点核实缺口：{top_gap}", "rationale": f"Targeted follow-up for reported evidence gap: {top_gap[:180]}", "depends_on": []})
+        # 缺口描述若是系统通用空结果提示模板，不拼入检索词（避免污染查询），仅记入 rationale 保持自明
+        _is_generic_gap = any(m in top_gap for m in ("未检索到可用一手链接", "建议更换关键词", "人工复核"))
+        fup_q = question if _is_generic_gap else f"{question} {top_gap[:80]}"
+        follow_ups.append(_inherit_route_hints(base, {"id": fid, "title": f"缺口补证：{title}", "question": fup_q, "rationale": f"Targeted follow-up for reported evidence gap: {top_gap[:180]}", "depends_on": []}))
     return follow_ups
 def evaluate_gates(sources: list[dict[str, Any]], ledger: list[dict[str, Any]], caveats: list[str], unanswered: list[str], cite_bind: dict[str, Any] | None = None, independence: dict[str, Any] | None = None, extra_warnings: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。"""

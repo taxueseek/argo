@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
 """engine_fingerprint.py — 引擎环境指纹（驱动熔断自愈与回归差分）。"""
 from __future__ import annotations
-import hashlib, json, os, shutil, time
+import hashlib, json, os, shutil, sys, time
 from pathlib import Path
 from typing import Any
 _SPECS_DIR = Path(__file__).resolve().parent.parent / "engines" / "specs"
 _PROXY_ENV_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
-_DEP_HASH_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
+_DEP_HASH_CACHE: dict[tuple[str, int, tuple[str, ...]], tuple[float, str]] = {}
 _DEP_HASH_TTL_S = 1.0
-_SPEC_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
+_SPEC_HASH_CACHE: dict[str, tuple[int, int, int, int, str]] = {}
 def _spec_hash(engine_id: str, spec: dict[str, Any] | None = None) -> str:
     yaml_path = _SPECS_DIR / f"{engine_id}.yaml"
     try:
-        st = os.stat(yaml_path)
-        sig = (st.st_mtime_ns, st.st_size)
-        cached = _SPEC_HASH_CACHE.get(engine_id)
-        if cached is not None and cached[0] == sig[0] and cached[1] == sig[1]:
-            return cached[2]
+        key = str(yaml_path)
+        if not sys.platform.startswith("win"):
+            st = os.stat(yaml_path)
+            sig = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+            cached = _SPEC_HASH_CACHE.get(key)
+            if cached is not None and cached[:4] == sig:
+                return cached[4]
+            raw = yaml_path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()[:12]
+            _SPEC_HASH_CACHE[key] = (*sig, digest)
+            return digest
         raw = yaml_path.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()[:12]
-        _SPEC_HASH_CACHE[engine_id] = (sig[0], sig[1], digest)
-        return digest
+        return hashlib.sha256(raw).hexdigest()[:12]
     except OSError:
         pass
     if isinstance(spec, dict) and spec:
@@ -47,7 +51,7 @@ def _dep_hash(spec: dict[str, Any] | None) -> str:
         return ""
     norm = tuple(sorted(set(items)))
     path_env = os.environ.get("PATH", "")
-    cache_key = (path_env, norm)
+    cache_key = (path_env, id(shutil.which), norm)
     now = time.monotonic()
     hit = _DEP_HASH_CACHE.get(cache_key)
     if hit is not None and (now - hit[0]) < _DEP_HASH_TTL_S:

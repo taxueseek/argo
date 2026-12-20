@@ -38,7 +38,7 @@ def paid_search_enabled() -> bool:
         raw = get_env("ARGO_PAID_SEARCH", "auto")
     except Exception:
         raw = os.environ.get("ARGO_PAID_SEARCH", "auto")
-    return raw.strip().lower() not in ("off", "0", "false", "no")
+    return raw.strip().lower() not in ("off", "0", "false", "no", "disable", "disabled")
 def _key_ready(engine: str) -> bool:
     try:
         from engine_env import missing_env_for

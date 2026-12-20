@@ -10,8 +10,10 @@ def _trim_snippet(text: Any, n: int = 120) -> str | None:
 def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dict[str, Any]:
     snip_n = 80 if summary else 160
     out: dict[str, Any] = {"query": result.get("query"), "engine": result.get("engine"), "engines_used": result.get("engines_used") or result.get("engines"), "count": result.get("count"), "elapsed_ms": result.get("elapsed_ms"), "cached": result.get("cached"), "mode": result.get("mode"), "depth": result.get("depth"), "execution_tier": result.get("execution_tier"), "input_kind": result.get("input_kind"), "login_hint": result.get("login_hint")}
-    for k in ("as_of", "since", "until", "sort"):
-        if result.get(k): out[k] = result[k]
+    for k in ("as_of", "since", "until", "sort", "anchor_resolve", "identifier_resolve", "query_analysis", "mesh_hint", "sources_queried", "sources_succeeded", "sources_skipped", "sources_errors", "title_recalled", "raw_content"):
+        if result.get(k) is not None and result.get(k) != "": out[k] = result[k]
+    if not summary and result.get("route_trace"):
+        out["route_trace"] = result["route_trace"]
     if result.get("intent_resolution"): out["intent_resolution"] = result["intent_resolution"]
     if result.get("errors"): out["errors"] = result["errors"][:12]
     results = []
@@ -27,7 +29,7 @@ def _compact_search_result(result: dict[str, Any], summary: bool = False) -> dic
         if r.get("_recovered"): item["recovered"] = r["_recovered"]
         for k in ("selection", "absorption", "credibility_fast", "evidence_flags"):
             if k in r: item[k] = r[k]
-        for k in ("profile_label", "profile_score", "venue_rank", "citation_velocity"):
+        for k in ("profile_label", "profile_score", "venue_rank", "citation_velocity", "score_breakdown", "raw_content", "raw_content_status"):
             if r.get(k) is not None: item[k] = r[k]
         for k in ("fetch_suggested", "has_fetched_evidence", "post_fetch_absorption", "syndicated_count"):
             if r.get(k) is not None: item[k] = r[k]
@@ -65,7 +67,7 @@ def _compact_research_result(report: dict[str, Any], summary: bool = False) -> d
         "engines_priority", "vertical_engines", "fetch_required",
         "kind", "conclusion_cap", "quality_gate_results", "work_packages",
         "work_package_stages", "protocol", "cross_lingual_trace",
-        "search_control", "next_actions",
+        "search_control", "next_actions", "topic_detection",
     )
     out: dict[str, Any] = {k: report[k] for k in keys if k in report and report[k] is not None}
     _strip = lambda s: s  # noqa: E731

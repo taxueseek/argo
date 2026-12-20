@@ -125,6 +125,7 @@ tests/test_query_operators.py
 tests/test_quota_key_scope.py
 tests/test_ranking_contract.py
 tests/test_readme_art.py
+tests/test_recent_audit_regressions.py
 tests/test_recovery_dynamic_ranking.py
 tests/test_redactor_guard.py
 tests/test_redskill_engine.py

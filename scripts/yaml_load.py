@@ -15,8 +15,11 @@ from typing import Any
 __all__ = ["loads", "load", "safe_loader"]
 
 _INT_RE = re.compile(r"^[+-]?(?:0|[1-9][0-9]*)$")
-_FLOAT_RE = re.compile(r"^[+-]?[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?$")
+# 对齐 PyYAML 1.1 SafeLoader：支持 `1.` / `.5` / `1.0e+5`，但无符号指数 `1.0e5` 按字符串处理
+_FLOAT_RE = re.compile(r"^[+-]?(?:[0-9]+\.[0-9]*(?:[eE][+-][0-9]+)?|\.[0-9]+(?:[eE][+-][0-9]+)?)$")
 _DATE_LIKE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:$|[Tt \t])")
+_SURROGATE_ESC_RE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}")
+_FLOW_SCI_RE = re.compile(r"(?<![A-Za-z0-9_\"'])[0-9]+(?:\.[0-9]*)?[eE][+-]?[0-9]+")
 _BOOL_TRUE = frozenset({"true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON"})
 _BOOL_FALSE = frozenset({"false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF"})
 _NULL_TOKENS = frozenset({"~", "null", "Null", "NULL"})
@@ -27,10 +30,14 @@ class _FastYamlFallback(Exception):
     """遇到快路未覆盖的 YAML 语法时抛出，交由 PyYAML SafeLoader 兜底。"""
 
 
-def _strip_comment(s: str) -> str:
-    """剥离引号外以空白（或行首）起始的 # 注释。"""
+def _reject_json_constant(_val: str) -> Any:
+    raise _FastYamlFallback()
+
+
+def _strip_comment(s: str) -> tuple[str, bool]:
+    """剥离引号外以空白（或行首）起始的 # 注释，返回 (内容, 是否剥过注释)。"""
     if "#" not in s:
-        return s.rstrip()
+        return s.rstrip(), False
     in_sq = False
     in_dq = False
     esc = False
@@ -48,14 +55,20 @@ def _strip_comment(s: str) -> str:
                 in_sq = False
         else:
             if ch == '"':
-                in_dq = True
+                if idx == 0 or s[idx - 1] in (" ", "[", "{", ",", ":"):
+                    in_dq = True
+                else:
+                    raise _FastYamlFallback()
             elif ch == "'":
-                in_sq = True
+                if idx == 0 or s[idx - 1] in (" ", "[", "{", ",", ":"):
+                    in_sq = True
+                else:
+                    raise _FastYamlFallback()
             elif ch == "#" and (idx == 0 or s[idx - 1] in (" ", "\t")):
-                return s[:idx].rstrip()
+                return s[:idx].rstrip(), True
     if in_sq or in_dq:
         raise _FastYamlFallback()
-    return s.rstrip()
+    return s.rstrip(), False
 
 
 def _split_mapping_entry(content: str) -> tuple[str, str] | None:
@@ -118,9 +131,15 @@ def _split_flow_items(inner: str) -> list[str]:
                 in_sq = False
         else:
             if ch == '"':
-                in_dq = True
+                if idx == start or inner[start:idx].strip() == "":
+                    in_dq = True
+                else:
+                    raise _FastYamlFallback()
             elif ch == "'":
-                in_sq = True
+                if idx == start or inner[start:idx].strip() == "":
+                    in_sq = True
+                else:
+                    raise _FastYamlFallback()
             elif ch in ("[", "{"):
                 depth += 1
             elif ch in ("]", "}"):
@@ -151,10 +170,11 @@ def _parse_flow(raw: str) -> Any:
         return []
     if raw == "{}":
         return {}
-    try:
-        return json.loads(raw)
-    except ValueError:
-        pass
+    if not _FLOW_SCI_RE.search(raw) and not _SURROGATE_ESC_RE.search(raw):
+        try:
+            return json.loads(raw, parse_constant=_reject_json_constant)
+        except ValueError:
+            pass
     inner = raw[1:-1].strip()
     if not inner:
         return [] if c0 == "[" else {}
@@ -183,7 +203,7 @@ def _parse_scalar(raw: str) -> Any:
         return None
     c0 = raw[0]
     if c0 == '"':
-        if len(raw) < 2 or raw[-1] != '"':
+        if len(raw) < 2 or raw[-1] != '"' or _SURROGATE_ESC_RE.search(raw):
             raise _FastYamlFallback()
         try:
             return json.loads(raw)
@@ -199,7 +219,7 @@ def _parse_scalar(raw: str) -> Any:
         return inner.replace("''", "'")
     if c0 in ("[", "{"):
         return _parse_flow(raw)
-    if c0 in _UNSAFE_SCALAR_LEAD:
+    if c0 in _UNSAFE_SCALAR_LEAD or raw == "-" or raw.startswith("- "):
         raise _FastYamlFallback()
     if raw in _NULL_TOKENS:
         return None
@@ -207,12 +227,19 @@ def _parse_scalar(raw: str) -> Any:
         return True
     if raw in _BOOL_FALSE:
         return False
-    if raw[0].isdigit() or raw[0] in ("+", "-"):
+    if raw[0].isdigit() or raw[0] in ("+", "-", "."):
         if _INT_RE.match(raw):
             return int(raw)
         if _FLOAT_RE.match(raw):
             return float(raw)
-        if _DATE_LIKE_RE.match(raw) or ":" in raw or "_" in raw or raw.startswith(("0x", "0X", "0o", "0O", "0")):
+        body = raw[1:] if raw[0] in ("+", "-") else raw
+        if (
+            _DATE_LIKE_RE.match(raw)
+            or ":" in raw
+            or "_" in raw
+            or body.startswith(("0x", "0X", "0o", "0O", "0b", "0B"))
+            or (len(body) > 1 and body[0] == "0" and body[1].isdigit())
+        ):
             raise _FastYamlFallback()
     if raw.lower() in (".inf", "+.inf", "-.inf", ".nan"):
         raise _FastYamlFallback()
@@ -230,48 +257,50 @@ def _parse_key(raw: str) -> Any:
 
 def _fast_loads(text: str) -> Any:
     """常见块状 YAML 的严格快路解析；任意复杂语法抛出 `_FastYamlFallback`。"""
-    lines: list[tuple[int, int, str]] = []
+    lines: list[tuple[int, int, str, bool]] = []
     for line_no, raw_line in enumerate(text.splitlines()):
         if not raw_line:
             continue
+        if "\t" in raw_line:
+            raise _FastYamlFallback()
         stripped_l = raw_line.lstrip(" ")
         if not stripped_l:
             continue
-        if stripped_l[0] == "\t":
-            raise _FastYamlFallback()
         if stripped_l[0] == "#":
             continue
         indent = len(raw_line) - len(stripped_l)
         if indent == 0 and (stripped_l == "---" or stripped_l.startswith("--- ") or stripped_l == "..." or stripped_l.startswith("%")):
             raise _FastYamlFallback()
-        content = _strip_comment(stripped_l)
+        content, had_comment = _strip_comment(stripped_l)
         if not content:
             continue
-        lines.append((line_no, indent, content))
+        lines.append((line_no, indent, content, had_comment))
     if not lines:
         return None
 
     n = len(lines)
 
-    def _consume_plain_scalar(first_raw: str, idx: int, base_indent: int, prev_line_no: int) -> tuple[Any, int]:
+    def _consume_plain_scalar(first_raw: str, idx: int, base_indent: int, prev_line_no: int, prev_had_comment: bool) -> tuple[Any, int]:
         """解析标量；若后续紧邻行更深缩进且起首为纯标量，按 YAML 规则以单空格折叠。"""
         if idx < n and lines[idx][1] > base_indent:
-            if not first_raw or first_raw[0] in _UNSAFE_SCALAR_LEAD:
+            if prev_had_comment or not first_raw or first_raw[0] in _UNSAFE_SCALAR_LEAD:
                 raise _FastYamlFallback()
             parts = [first_raw]
             last_ln = prev_line_no
             while idx < n and lines[idx][1] > base_indent:
-                cur_ln, _, cur_c = lines[idx]
+                cur_ln, _, cur_c, cur_hc = lines[idx]
                 if cur_ln != last_ln + 1:
                     raise _FastYamlFallback()
                 parts.append(cur_c)
                 last_ln = cur_ln
                 idx += 1
+                if cur_hc and idx < n and lines[idx][1] > base_indent:
+                    raise _FastYamlFallback()
             return _parse_scalar(" ".join(parts)), idx
         return _parse_scalar(first_raw), idx
 
     def _parse_block(idx: int, min_indent: int) -> tuple[Any, int]:
-        _, indent, content = lines[idx]
+        _, indent, content, _ = lines[idx]
         if indent < min_indent:
             return None, idx
         if content == "-" or content.startswith("- "):
@@ -283,9 +312,9 @@ def _fast_loads(text: str) -> Any:
             raise _FastYamlFallback()
         return _parse_scalar(content), idx + 1
 
-    def _parse_value(v_raw: str, idx: int, base_indent: int, line_no: int) -> tuple[Any, int]:
+    def _parse_value(v_raw: str, idx: int, base_indent: int, line_no: int, had_comment: bool) -> tuple[Any, int]:
         if v_raw:
-            return _consume_plain_scalar(v_raw, idx, base_indent, line_no)
+            return _consume_plain_scalar(v_raw, idx, base_indent, line_no, had_comment)
         if idx < n and lines[idx][1] > base_indent:
             return _parse_block(idx, base_indent + 1)
         if idx < n and lines[idx][1] == base_indent and (lines[idx][2] == "-" or lines[idx][2].startswith("- ")):
@@ -295,7 +324,7 @@ def _fast_loads(text: str) -> Any:
     def _parse_seq(idx: int, seq_indent: int) -> tuple[list[Any], int]:
         out: list[Any] = []
         while idx < n:
-            line_no, indent, content = lines[idx]
+            line_no, indent, content, had_comment = lines[idx]
             if indent < seq_indent or (indent == seq_indent and not (content == "-" or content.startswith("- "))):
                 break
             if indent > seq_indent:
@@ -309,25 +338,29 @@ def _fast_loads(text: str) -> Any:
                 else:
                     out.append(None)
                 continue
+            if rest == "-" or rest.startswith("- "):
+                raise _FastYamlFallback()
             item_indent = seq_indent + (len(content) - len(rest))
             kv = _split_mapping_entry(rest)
             if kv is not None:
                 entry: dict[Any, Any] = {}
                 k = _parse_key(kv[0])
-                entry[k], idx = _parse_value(kv[1], idx + 1, item_indent, line_no)
+                if k == "<<":
+                    raise _FastYamlFallback()
+                entry[k], idx = _parse_value(kv[1], idx + 1, item_indent, line_no, had_comment)
                 if idx < n and lines[idx][1] == item_indent and _split_mapping_entry(lines[idx][2]) is not None:
                     more, idx = _parse_map(idx, item_indent)
                     entry.update(more)
                 out.append(entry)
                 continue
-            val, idx = _consume_plain_scalar(rest, idx + 1, seq_indent, line_no)
+            val, idx = _consume_plain_scalar(rest, idx + 1, seq_indent, line_no, had_comment)
             out.append(val)
         return out, idx
 
     def _parse_map(idx: int, map_indent: int) -> tuple[dict[Any, Any], int]:
         out: dict[Any, Any] = {}
         while idx < n:
-            line_no, indent, content = lines[idx]
+            line_no, indent, content, had_comment = lines[idx]
             if indent < map_indent:
                 break
             if indent > map_indent:
@@ -336,9 +369,9 @@ def _fast_loads(text: str) -> Any:
             if kv is None:
                 raise _FastYamlFallback()
             k = _parse_key(kv[0])
-            if k in out:
+            if k == "<<" or k in out:
                 raise _FastYamlFallback()
-            out[k], idx = _parse_value(kv[1], idx + 1, map_indent, line_no)
+            out[k], idx = _parse_value(kv[1], idx + 1, map_indent, line_no, had_comment)
         return out, idx
 
     result, end_idx = _parse_block(0, 0)

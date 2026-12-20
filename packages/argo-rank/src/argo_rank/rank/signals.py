@@ -353,20 +353,25 @@ def host_of(url: str) -> str:
     if not url:
         return ""
     sep = url.find("://")
-    if sep != -1 and "[" not in url:
-        rest = url[sep + 3 :]
-        end = len(rest)
-        for delim in ("/", "?", "#"):
-            pos = rest.find(delim)
-            if pos != -1 and pos < end:
-                end = pos
-        netloc = rest[:end]
+    if sep > 0 and "[" not in url:
+        scheme = url[:sep]
+        if scheme[0].isalpha() and all(c.isalnum() or c in "+-." for c in scheme):
+            rest = url[sep + 3 :]
+            end = len(rest)
+            for delim in ("/", "?", "#"):
+                pos = rest.find(delim)
+                if pos != -1 and pos < end:
+                    end = pos
+            netloc = rest[:end]
+            if "@" in netloc:
+                netloc = netloc.rsplit("@", 1)[1]
+            host = netloc.lower().split(":", 1)[0]
+            return host[4:] if host.startswith("www.") else host
+    try:
+        netloc = urlparse(url).netloc
         if "@" in netloc:
             netloc = netloc.rsplit("@", 1)[1]
         host = netloc.lower().split(":", 1)[0]
-        return host[4:] if host.startswith("www.") else host
-    try:
-        host = urlparse(url).netloc.lower().split(":", 1)[0]
     except ValueError:
         return ""
     return host[4:] if host.startswith("www.") else host

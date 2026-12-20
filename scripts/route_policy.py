@@ -96,7 +96,11 @@ def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], q
     if zh_filter and any("\u4e00" <= ch <= "\u9fff" for ch in query):
         from engine_families import engine_langs
         engines_combo = [e for e in engines_combo if engine_langs(e, specs.get(e)) != {"en"}]
-        if not engines_combo: engines_combo = [e for e in ["arxiv", "anysearch", "local_search"] if e in enabled]
+        if not engines_combo:
+            if domain.get("name") == "academic":
+                engines_combo = [e for e in ["arxiv", "openalex", "crossref", "semantic_scholar"] if e in enabled]
+            else:
+                engines_combo = [e for e in ["arxiv", "anysearch", "local_search"] if e in enabled]
     if domain.get("name") == "macro_data":
         from macro_countries import is_foreign_macro_query
         _explicit_fred = bool(re.search(r"(?i)\bfred\b", query))

@@ -232,6 +232,8 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 exclude_domains=arguments.get("exclude_domains") or None,
                 engines_boost=intent_res.get("engines_boost") if intent_res else None,
                 engine_domain=intent_res.get("domain") if intent_res else None,
+                academic_pipe=bool(intent_res and intent_res.get("intent") == "academic"),
+                declared_intent=(intent_res.get("intent") if intent_res else None),
                 cache=_get_cache(),
                 envelope=False,
                 context="search",

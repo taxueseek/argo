@@ -1,7 +1,22 @@
 #!/usr/bin/env python3
 """topic_research_profiles.py — 选题研究配置文件"""
 from __future__ import annotations
+import re
 from typing import Any
+
+_ASCII_TRIGGER_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _trigger_matches(term: str, q_lower: str) -> bool:
+    """触发词/别名匹配：含中文走子串，纯 ASCII 走词边界，防止 ai/rag/ic/tech 误撞长词。"""
+    tl = term.lower()
+    if any("\u4e00" <= c <= "\u9fff" for c in tl):
+        return tl in q_lower
+    pat = _ASCII_TRIGGER_RE_CACHE.get(tl)
+    if pat is None:
+        pat = re.compile(r"(?<![a-z0-9])" + re.escape(tl) + r"(?![a-z0-9])")
+        _ASCII_TRIGGER_RE_CACHE[tl] = pat
+    return pat.search(q_lower) is not None
 DEEP_RESEARCH_TRIGGERS: list[str] = ["深度研究", "深度调研", "深度报告", "深度分析", "全面调研", "系统研究", "系统综述", "文献综述", "科研调研", "做一份深度", "帮我深度", "深入研究", "deep research", "deep-research", "thorough research", "literature review", "systematic review"]
 ARGO_MAIN_SLASH = "/argo"
 ARGO_SUB_SLASH_COMMANDS: list[str] = [
@@ -237,11 +252,11 @@ def explain_topic_detection(query: str) -> dict[str, Any]:
         prof = TOPIC_PROFILES[key]
         for trig in prof.get("auto_triggers") or []:
             tl = trig.lower()
-            if tl in q:
+            if _trigger_matches(tl, q):
                 scores[key] += 2 if len(tl) >= 4 or any("\u4e00" <= c <= "\u9fff" for c in tl) else 1
                 matched_by_key[key].append(trig)
         for alias, mapped in ALIASES.items():
-            if mapped == key and len(alias) >= 2 and alias.lower() in q:
+            if mapped == key and len(alias) >= 2 and _trigger_matches(alias, q):
                 if alias not in matched_by_key[key]:
                     scores[key] += 1
                     matched_by_key[key].append(alias)

@@ -174,6 +174,7 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
                 context="research",
                 local_first=engine_override == "local_search",
                 engines_boost=boost_override or boosts,
+                academic_pipe=(sq_intent == "academic"),
                 declared_intent=sq_intent,
                 envelope=False,
             )

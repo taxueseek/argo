@@ -249,12 +249,12 @@ class AdaptiveLearner:
         cache_key = (engine, q, min_s)
         now_m = time.monotonic()
         lat_cache = getattr(self, "_latency_cache", None)
-        if lat_cache is not None:
-            hit = lat_cache.get(cache_key)
-            if hit is not None and (now_m - hit[1]) < self.SCORE_CACHE_TTL:
-                return hit[0]
         now = time.time(); cutoff = now - WINDOW_DAYS * 86400
         with self._lock:
+            if lat_cache is not None:
+                hit = lat_cache.get(cache_key)
+                if hit is not None and (now_m - hit[1]) < self.SCORE_CACHE_TTL:
+                    return hit[0]
             conn = self._connect()
             rows = conn.execute(
                 "SELECT latency_ms, created_at FROM engine_perf "
@@ -262,16 +262,16 @@ class AdaptiveLearner:
                 "  AND success = 1 AND empty = 0",
                 (engine, cutoff),
             ).fetchall()
-        val: Optional[float]
-        if not rows or len(rows) < min_s or (now - max(float(ts) for _, ts in rows)) > STALE_AFTER_SECONDS:
-            val = None
-        else:
-            lats = sorted(float(lat) for lat, _ in rows)
-            idx = min(len(lats) - 1, max(0, int(round(q * (len(lats) - 1)))))
-            val = lats[idx]
-        if lat_cache is not None:
-            lat_cache[cache_key] = (val, now_m)
-        return val
+            val: Optional[float]
+            if not rows or len(rows) < min_s or (now - max(float(ts) for _, ts in rows)) > STALE_AFTER_SECONDS:
+                val = None
+            else:
+                lats = sorted(float(lat) for lat, _ in rows)
+                idx = min(len(lats) - 1, max(0, int(round(q * (len(lats) - 1)))))
+                val = lats[idx]
+            if lat_cache is not None:
+                lat_cache[cache_key] = (val, now_m)
+            return val
 _learner: Optional[AdaptiveLearner] = None
 
 def get_learner() -> AdaptiveLearner:

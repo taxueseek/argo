@@ -37,7 +37,7 @@ _RE_ISBN13_DASH = re.compile(r"\b(97[89](?:-\d+){2,4})\b")
 _RE_ISBN10 = re.compile(r"\b(\d{9}[\dXx])\b")
 _RE_PATENT_US = re.compile(r"\b(US\d{7,11}[A-Z]\d?)\b", re.I)
 _RE_PATENT_CN = re.compile(r"\b(CN\d{9,13}[AYUB])\b", re.I)
-_RE_PATENT_EPWO = re.compile(r"\b(?:EP|WO)\d{6,10}[A-Z]\d?\b", re.I)
+_RE_PATENT_EPWO = re.compile(r"\b((?:EP|WO)\d{6,10}[A-Z]\d?)\b", re.I)
 _RE_LEI = re.compile(r"\b([0-9A-Z]{18}\d{2})\b")
 _RE_CREDIT_CODE = re.compile(r"\b([0-9A-HJ-NPQRTUWXY]{18})\b")
 _RE_COORD = re.compile(r"(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?)")
@@ -45,9 +45,10 @@ _RE_TICKER_US = re.compile(r"^([A-Z]{1,5}(?:\.[A-Z])?)$")
 # 算术表达式：仅当整串像一段可求值的式子时才算锚（窗口、运算符与函数）。
 # 纯数字、年份、经纬度对、版本号在 eval 前拦截（见 is_calc_expression）。
 _RE_CALC_CHARS = re.compile(r"^[0-9a-z\s\.\+\-\*/%\(\)\^,，×÷π√]+$", re.I)
-_RE_CALC_OP = re.compile(r"[\+\-\*/%×÷]|sqrt|log|ln|sin|cos|tan|pow|pi|π|√", re.I)
+_RE_CALC_OP = re.compile(r"[\+\-\*/%×÷\^]|\b(?:sqrt|log|ln|sin|cos|tan|pow|abs|pi)\b|π|√", re.I)
 _RE_MATH_WORD = re.compile(
-    r"(sqrt|平方根|根号|log|ln|sin|cos|tan|pow|幂|\^|×|÷|\*\*|π|等于多少|等于几)", re.I)
+    r"\b(?:sqrt|log|ln|sin|cos|tan|pow|abs|pi)\b|(?:平方根|根号|幂|\^|×|÷|\*\*|π|等于多少|等于几)", re.I)
+_CALC_ALLOWED_WORDS = frozenset({"sqrt", "log", "ln", "sin", "cos", "tan", "pow", "abs", "pi", "e"})
 
 # 纯数字串形态族：一律候选并列，禁止单义 fastpath（形态碰撞防线）。
 _RE_DIGITS = re.compile(r"^(\d{4,10})$")
@@ -67,6 +68,16 @@ def _isbn13_valid(digits: str) -> bool:
     s = sum(int(ch) * (1 if i % 2 == 0 else 3) for i, ch in enumerate(d[:12]))
     check = (10 - (s % 10)) % 10
     return check == int(d[12])
+
+
+def _isbn10_valid(code: str) -> bool:
+    """ISBN-10 校验位（mod 11 递减权重）：防止 10 位纯数字串（如时间戳/手机号前缀）绕过纯数字禁单义防线。"""
+    c = re.sub(r"[^0-9Xx]", "", code or "")
+    if len(c) != 10 or not c[:9].isdigit():
+        return False
+    total = sum((10 - i) * int(ch) for i, ch in enumerate(c[:9]))
+    last = 10 if c[9] in ("X", "x") else int(c[9])
+    return (total + last) % 11 == 0
 
 
 def _coord_valid(a: str, b: str) -> bool:
@@ -99,6 +110,7 @@ _STRONG_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("ghsa", _RE_GHSA, "nvd"),
     ("patent", _RE_PATENT_US, "google_patents"),
     ("patent", _RE_PATENT_CN, "google_patents"),
+    ("patent", _RE_PATENT_EPWO, "google_patents"),
     ("lei", _RE_LEI, "gleif"),
 )
 
@@ -134,7 +146,8 @@ def find_strong_anchors(text: str) -> list[dict[str, Any]]:
         if _isbn13_valid(m.group(1)):
             _add("isbn", m, "open_library")
     for m in _RE_ISBN10.finditer(s):
-        _add("isbn", m, "open_library", m.group(1).upper())
+        if _isbn10_valid(m.group(1)):
+            _add("isbn", m, "open_library", m.group(1).upper())
     return out
 
 
@@ -142,7 +155,7 @@ def is_calc_expression(text: str) -> bool:
     """整串是否为可独立求值的算术表达式（供 calc 锚与 calc 意图门控共用）。
 
     拦截线：纯数字、经纬度对（坐标锚处理后另行判定）、版本号（1.2.3 点段）、
-    百分比，均不算表达式；须含运算符或数学函数词且字符集落在算术白名单内。
+    百分比与任意含非数学英文词的自然语言短语，均不算表达式。
     """
     s = str(text or "").strip()
     if not s or len(s) > 120:
@@ -157,12 +170,17 @@ def is_calc_expression(text: str) -> bool:
         return False
     if not _RE_CALC_OP.search(s):
         return False
-    # 防线（BERT 标题实测）：连字符拆词或单词内嵌运算符词（如 Pre-training 的
-    # "in" 之外，BERT 标题含 of/for 等介词与连字符）不得冒充算式——真实算式
-    # 几乎不含字母连字符；含 "-" 的字母词组一律让行普通检索。
+    # 词表白名单防线：表达式内所有 ASCII 字母词必须属于允许的数学函数/常量集合，
+    # 彻底杜绝 logging/single/cost/standard/blog/power 等普通英文词误触发 calc 锚。
+    words = [w.lower() for w in re.findall(r"[A-Za-z]+", s)]
+    if any(w not in _CALC_ALLOWED_WORDS for w in words):
+        return False
     if "-" in s and re.search(r"[A-Za-z]\s*-\s*[A-Za-z]", s):
         return False
-    # 仅数字与单个运算符碎片（如「2+」残片）不算：须至少两个操作数。
+    # 至少含数字，或显式运算符连接两个常量（如 pi * e）
+    has_digit = bool(re.search(r"\d", s))
+    if not has_digit and not (len(words) >= 2 and re.search(r"[\+\-\*/%×÷\^]", s)):
+        return False
     return len(re.findall(r"\d+(?:\.\d+)?", s)) >= 2 or bool(_RE_MATH_WORD.search(s))
 
 
@@ -211,7 +229,12 @@ def eval_calc_expression(expr: str) -> float:
                     raise ValueError("取模除零")
                 return a % b
             if isinstance(node.op, ast.Pow):
-                return a ** b
+                if abs(b) > 1000 or (abs(a) > 1e6 and abs(b) > 100):
+                    raise ValueError("指数超出安全上限")
+                res = a ** b
+                if not math.isfinite(res):
+                    raise ValueError("计算结果溢出")
+                return res
             raise ValueError("不支持的运算符")
         if isinstance(node, ast.Name):
             if node.id in _CALC_FNS:
@@ -246,11 +269,11 @@ def detect_anchor(text: Any, *, intent: str | None = None) -> dict[str, Any] | N
     if not s or len(s) > 300:
         return None
     if any(ch.isspace() for ch in s):
-        # 含空格（词组/句子）只认算式（式子含空格合法）与坐标（逗号两端可带空格）。
+        # 含空格（词组/句子）只认算式（式子含空格合法）与坐标（中英文逗号两端可带空格且须在经纬度域内）。
         if is_calc_expression(s):
             return _desc("calc", s, s, "compute", "wolframalpha")
-        m = _RE_COORD.search(s)
-        if m and s.replace(" ", "") == f"{m.group(1)},{m.group(2)}":
+        m = _RE_COORD.fullmatch(s)
+        if m and _coord_valid(m.group(1), m.group(2)):
             return _desc("coordinate", s, f"{m.group(1)},{m.group(2)}", "object",
                          "local_openstreetmap")
         return None
@@ -260,15 +283,13 @@ def detect_anchor(text: Any, *, intent: str | None = None) -> dict[str, Any] | N
         m = pat.fullmatch(s_clean)
         if m:
             return _desc(kind, m.group(1), m.group(1).upper(), "direct", hint)
-    if _RE_PATENT_EPWO.fullmatch(s_clean):
-        return _desc("patent", s_clean, s_clean.upper(), "direct", "google_patents")
     m = _RE_ISBN13_DASH.fullmatch(s_clean)
     if m:
         return _desc("isbn", m.group(1), re.sub(r"\D", "", m.group(1)), "direct", "open_library")
     if _RE_ISBN13.fullmatch(s_clean) and _isbn13_valid(s_clean):
         return _desc("isbn", s_clean, s_clean, "direct", "open_library")
     m = _RE_ISBN10.fullmatch(s_clean)
-    if m:
+    if m and _isbn10_valid(m.group(1)):
         return _desc("isbn", m.group(1), m.group(1).upper(), "direct", "open_library")
     m = _RE_COORD.fullmatch(s_clean)
     if m and _coord_valid(m.group(1), m.group(2)):

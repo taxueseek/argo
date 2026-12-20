@@ -456,6 +456,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
         "domain": domain, "elapsed_ms": elapsed,
         "tfidf_scores": tfidf_scores,
         "route_reason": decision.get("reason"),
+        **({"route_trace": decision["route_trace"]} if isinstance(decision.get("route_trace"), dict) else {}),
         "results": out_results,
         "count": len(out_results), "engines_used": list(raw_results.keys()),
         "errors": _collect_errors(raw_results, engine_outcomes),
@@ -483,7 +484,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
         "login_hint": decision.get("login_hint"),
     }
     if result_payload.get("site_filter") is not None: out["site_filter"] = result_payload["site_filter"]; out["site_filtered"] = result_payload.get("site_filtered", 0)
-    for _key in ("video_filtered", "duration_filtered", "duration_unknown", "syndication_folded"):
+    for _key in ("video_filtered", "duration_filtered", "duration_unknown", "syndication_folded", "title_recalled", "variant_recalled", "phrase_dropped"):
         if _key in result_payload: out[_key] = result_payload[_key]
     if lang_pref_info is not None: out["lang_pref"] = lang_pref_info
     if timing is not None:

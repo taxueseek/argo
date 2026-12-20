@@ -267,8 +267,9 @@ def _identifier_fastpath(original_query, *, engine, local_first, video_only, gro
         "schema_version": "1.0", "candidates": [], "coverage": [],
         "funnel": {"routed": 1, "called": 1, "returned": len(results), "deduped": len(results), "filtered": len(results), "kept": len(results)},
         "identifier_resolve": {"type": det["type"], "canonical": det["canonical"], "entity_type": entity_type, "status": "resolved" if record else "not_found"},
+        "route_trace": {"stage": "identifier_fastpath", "primary_domain": "academic" if entity_type == "publication" else "clinical_trials", "candidate_domains": [], "identifier_type": det["type"]},
         "outcome": "ok" if record else "error", "truncated": False,
-        "limitations": [] if record else ["纯标识符权威解析未命中（查无或网络失败）：" + err_text + "；未回退关键词搜索以免噪声冒充结果，如需全文模糊搜用 --input-kind keyword"],
+        "limitations": [] if record else ["纯标识符权威解析未命中（查无或网络失败）：" + err_text + "；未回退关键词搜索以免噪声冒充结果，如需全文模糊搜用 --force-search"],
         "fetch_required": False,
         "evidence_loop": {"high_consequence_domain": None, "suggested": [], "verified_count": 0, "pending_count": 0},
         "login_hint": {"needs_login": False, "reason": ""},
@@ -402,11 +403,12 @@ def _anchor_fastpath(original_query, *, engine, local_first, video_only, grok, f
         "anchor_resolve": {"kind": kind_name, "canonical": canon, "resolve_mode": mode_kind,
                            "status": "resolved" if rows else "not_found",
                            "engine_hint": hint, "object_url": obj_url},
+        "route_trace": {"stage": "anchor_fastpath", "primary_domain": domain_name, "candidate_domains": [], "anchor_kind": kind_name, "resolve_mode": mode_kind},
         "outcome": "ok" if rows else "empty" if mode_kind != "compute" else "error",
         "truncated": False,
         "limitations": ([] if rows else [
             f"锚点 {kind_name}:{canon} 一手源未查到，未回退关键词搜索以免噪声冒充本体；"
-            f"对象页供人工核验：{obj_url}；如需模糊搜用 --input-kind keyword"]),
+            f"对象页供人工核验：{obj_url}；如需模糊搜用 --force-search"]),
         "fetch_required": False,
         "evidence_loop": {"high_consequence_domain": None, "suggested": [], "verified_count": 0, "pending_count": 0},
         "login_hint": {"needs_login": False, "reason": ""},
@@ -550,6 +552,7 @@ def _annotate_academic_result(result, query, decision):
     result["sources_queried"] = list(dict.fromkeys(queried))
     result["sources_succeeded"] = list(dict.fromkeys(succeeded))
     result["sources_skipped"] = skipped
+    result["sources_errors"] = errors
     # trial 行完整性：缺 NCT 的行计数（实体隔离的审计痕）
     if entity_type == "trial":
         missing_nct = sum(1 for r in rows if not (r.get("nct_id") or "NCT" in str(r.get("url") or "").upper()))
@@ -789,7 +792,12 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         pass
     for _name in _unknown_engines: result.setdefault("errors", []).append(f"{_name}: registry 查无此引擎（拼写错误，或该源未随本版发布）")
     try:
-        _ls_acct = ({"local_seek_skipped": True, "skip_reason": "public_domain_intent"} if _local_seek_intent_skipped else local_seek_accounting())
+        if _local_seek_intent_skipped:
+            _li_trace = ((decision.get("route_trace") or {}).get("local_intent") or {}) if isinstance(decision, dict) else {}
+            _skip_reason = "academic_pipe" if (academic_pipe and engine in (None, "auto")) else (str(_li_trace.get("decision") or "") or "public_domain_intent")
+            _ls_acct = {"local_seek_skipped": True, "local_seek_skip_reason": _skip_reason, "skip_reason": _skip_reason}
+        else:
+            _ls_acct = local_seek_accounting()
         result.update(_ls_acct)
         from usage_log import emit as _emit_usage_log
         from search_attribution import is_synthetic_run as _is_syn

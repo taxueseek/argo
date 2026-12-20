@@ -226,7 +226,9 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     if not _pure_combo and not is_finance_domain(domain): engines_combo = _maybe_add_geo_engine(engines_combo, features, enabled)
     if secondary and not _pure_combo:
         try:
-            _sec_specs = _specs_snapshot()
+            # 必须读已验证引擎全表（selection_session 内 O(1) 命中缓存）；
+            # _specs_snapshot() 在 engines 未加载时为空表，会导致 66 个引擎退化为 web_general 而误丢次域主源。
+            _sec_specs = get_engines()
             if not isinstance(_sec_specs, dict): _sec_specs = {}
             fam_count: dict[str, int] = {}
             for _e in engines_combo: _f = family_of(_e, _sec_specs.get(_e)); fam_count[_f] = fam_count.get(_f, 0) + 1
@@ -367,12 +369,26 @@ def _route_academic(ctx: _RouteCtx, domain: dict[str, Any], entity_type: str) ->
         combo = narrow_academic_combo(declared, enabled, entity_type=entity_type)
     except ImportError:
         combo = [e for e in ((domain or {}).get("engines_combo") or []) if e in enabled]
-    # 中文查询过滤 en-only 源（既有域规则，保持）
+    # 中文查询过滤 en-only 源（既有域规则，保持；空回退严禁混入通用源）
     try:
-        combo = apply_domain_combo_rules(domain or {"name": "academic"}, list(combo), query, enabled, _specs_snapshot())
+        combo = apply_domain_combo_rules(domain or {"name": "academic"}, list(combo), query, enabled, get_engines())
+        if entity_type == "trial":
+            from academic_pipeline import TRIAL_SOURCES
+            combo = [e for e in combo if e in TRIAL_SOURCES]
+        else:
+            from academic_pipeline import PUBLICATION_SOURCES
+            _pub_set = set(PUBLICATION_SOURCES)
+            combo = [e for e in combo if e in _pub_set]
     except (ImportError, TypeError, ValueError, KeyError, AttributeError) as _ce:
         import logging as _lgc
         _lgc.getLogger("unified_search.route").debug(f"学术域规则跳过: {type(_ce).__name__}")
+    # 显式 engines_boost 仅在学术源池内生效（前置保序，禁越池注入通用源）
+    _applied_boost: list[str] = []
+    if engines_boost and combo:
+        _combo_set = set(combo)
+        _applied_boost = [e for e in dict.fromkeys(engines_boost) if e in _combo_set]
+        if _applied_boost:
+            combo = _applied_boost + [e for e in combo if e not in set(_applied_boost)]
     # 预算窗（与 engine_policy 同口径的近似）：fast 3、auto/balanced 7、deep/research 不截断
     try:
         from engine_policy import combo_budget
@@ -384,14 +400,18 @@ def _route_academic(ctx: _RouteCtx, domain: dict[str, Any], entity_type: str) ->
         if depth == "deep" or context == "research":
             _budget = max(len(combo), 1)
     kept = combo[:max(int(_budget), 1)] if combo else []
+    if kept:
+        kept, _demoted_acad = promote_executable_primary(kept, enabled=enabled)
+    else:
+        _demoted_acad = None
     if not kept:
         reason = f"学术管线（entity={entity_type}）：学术源池无可用引擎（缺口诚实上报，不回落通用源）"
         _ad = "academic" if entity_type == "publication" else "clinical_trials"
         return _done(engine="none", engines=[], engines_combo=[], engines_fallback=[], reason=reason, confidence=0.0, features=features, domain=_ad, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, sources_gap=["academic_pool_empty"], route_trace=_build_route_trace(query, stage="academic_pipe", domain=_ad, candidate_domains=[_ad], features=features))
     parallel = len(kept) > 1 and mode != "fast"
-    reason = f"学术专用管线（entity={entity_type}，源池收窄 {len(combo)}→{len(kept)}）→ {_engine_display(kept[0])}" + (f" [boost={engines_boost}]" if engines_boost else "")
+    reason = f"学术专用管线（entity={entity_type}，源池收窄 {len(combo)}→{len(kept)}）→ {_engine_display(kept[0])}" + (f" [boost={_applied_boost}]" if _applied_boost else "")
     _ad = "academic" if entity_type == "publication" else "clinical_trials"
-    return _done(engine=kept[0], engines=kept, engines_combo=kept, engines_fallback=[e for e in combo if e not in kept], reason=reason, confidence=0.9, features=features, domain=_ad, parallel=parallel, no_early_stop=(depth == "deep" or context == "research"), mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, route_trace=_build_route_trace(query, stage="academic_pipe", domain=_ad, candidate_domains=[_ad], features=features))
+    return _done(engine=kept[0], engines=kept, engines_combo=kept, engines_fallback=[e for e in combo if e not in kept], reason=reason, confidence=0.9, features=features, domain=_ad, parallel=parallel, no_early_stop=(depth == "deep" or context == "research"), mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, "academic"), entity_type=entity_type, academic_pipe=True, route_trace=_build_route_trace(query, stage="academic_pipe", domain=_ad, candidate_domains=[_ad], features=features, demoted_primary=_demoted_acad))
 
 
 def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
@@ -450,8 +470,8 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         if not engines: engines = ["anysearch"]
         _feats = extract_features(query)
         if lang_override: _feats = apply_lang_override(_feats, lang_override)
-        _hits = match_domains(query, max_n=1, intents=_feats.get("intents")); _domain = _hits[0].get("name") if _hits else None
-        return _done(engine=engines[0], engines=engines, engines_combo=engines, reason=f"用户指定: {', '.join(engines)}", confidence=1.0, features=_feats, domain=_domain, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None), route_trace=_build_route_trace(query, stage="bang" if _bangs else "explicit", domain=_domain, candidate_domains=[_domain] if _domain else [], features=_feats))
+        _hits = match_domains(query, max_n=1, primary_lang=_feats.get("primary_lang"), intents=_feats.get("intents")); _domain = _hits[0].get("name") if _hits else None
+        return _done(engine=engines[0], engines=engines, engines_combo=engines, reason=f"用户指定: {', '.join(engines)}", confidence=1.0, features=_feats, domain=_domain, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, _domain), route_trace=_build_route_trace(query, stage="bang" if _bangs else "explicit", domain=_domain, candidate_domains=[_domain] if _domain else [], features=_feats))
     features = extract_features(query)
     if lang_override: features = apply_lang_override(features, lang_override)
     lang_engines = _select_language_engines(features); enabled = set(get_engines(routable_only=True).keys())
@@ -525,7 +545,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
                     }
     hard_domain = bool(domain and domain.get("patterns") and domain.get("name") != "chinese_general"); tfidf_best = None; tfidf_best_score = 0.0
     tfidf_scores: list = []
-    skip_tfidf = mode == "fast" and hard_domain
+    skip_tfidf = academic_pipe or (mode == "fast" and hard_domain)
     if not skip_tfidf:
         try:
             _semantic_route = sys.modules[__name__].semantic_route

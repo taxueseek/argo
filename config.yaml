@@ -257,7 +257,9 @@ domains:
   priority: 860
   parallel: false
   patterns:
-  - (?i)(港股|港交所|披露易|hkex|H股|红筹|同股不同权)
+  - match: '(?i)(港股|H股|红筹)'
+    unless: '(?i)^(?!.*(公告|披露|披露易|港交所|hkex|年报|中报|季报|招股书|通函|配股|供股|财报)).*(股价|行情|涨跌|多少钱|现价|最新价|市值|市盈率)'
+  - (?i)(港交所|披露易|hkex|同股不同权)
   - (?i)\b\d{5}\.HK\b
   primary: hkex
 - desc: 商品期货行情（上期所官方日行情）
@@ -336,7 +338,8 @@ domains:
   priority: 820
   parallel: false
   patterns:
-  - (?i)(股价|行情|涨跌|K线|大盘|大盘指数|指数行情|股票指数|沪深指数|上证指数|涨停|跌停|行业板块|板块行情|概念板块|板块轮动|概念股)
+  - match: '(?i)(股价|行情|涨跌|K线|大盘|大盘指数|指数行情|股票指数|沪深指数|上证指数|涨停|跌停|行业板块|板块行情|概念板块|板块轮动|概念股)'
+    unless: '(?i)(比特币|以太坊|莱特币|狗狗币|加密货币|虚拟货币|数字货币|币价|山寨币|稳定币|\bBTC\b|\bETH\b|\bSOL\b|\bUSDT\b|crypto)'
   - (?i)(\bstock\b|stock price|share price|market\s+cap)
   - A股|港股|股票|(?<![A-Za-z])ETF(?![A-Za-z])|板块
   - (资金流|主力资金|北向|龙虎榜|大宗交易|换手率)
@@ -391,7 +394,7 @@ domains:
   - (?i)(exchange\s+rate|fx\s+rate|currency\s+rate|usd\s*/?\s*cny|usdcny|cny\s*/?\s*usd|\bcnh\b|offshore\s+yuan)
   - 离岸人民币|在岸人民币|离岸美元
   - (人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元).{0,6}(升值|贬值|买入价|卖出价|钞买价|汇买价|中间价|走势)
-  - (人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元)\s*[/／兑対]\s*(人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元)
+  - (人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元)\s*[/／兑対换]\s*(人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元)
   - match: '(?i)外汇'
     unless: '(?i)(储备|python|github|api|接口|库|数据源|代码|开源)'
   primary: fx_rate
@@ -1812,7 +1815,7 @@ domains:
     # 「代码」在文章/工程实践句里是主题词，不是找仓库。实测「示例公司 官方
     # 博客 … 维护代码库 … 死代码」被 code_search 接走，GitHub 返回 OpenGL
     # 和 MDN 的 sidebarAction。让位给 chinese_tech_deep 的中文技术组合。
-    unless: '(?i)(统一社会信用代码|社会信用代码|信用代码|区划代码|行政代码|邮政编码|股票代码|证券代码|基金代码|基金份额代码|商品代码|HS\s*代码|海关编码|商品编码|验证码|信用卡|安全码|CVV|官方博客|博客|文章|工程实践|实践|维护|重构|死代码|屎山|清理|经验|案例|周报|月报)'
+    unless: '(?i)(统一社会信用代码|社会信用代码|信用代码|区划代码|行政代码|邮政编码|股票代码|证券代码|基金代码|基金份额代码|商品代码|HS\s*代码|海关编码|商品编码|验证码|信用卡|安全码|CVV|官方博客|博客|文章|工程实践|实践|维护|重构|死代码|屎山|清理|经验|案例|周报|月报|写代码|哪个.{0,8}(强|更好)|对比|区别|怎么选)'
   # 2026-11-04 补 @local_channel：「gitlab repo」「github repo」里的 repo 会命中
   # 本条，而上面 github 条目已否决本地通道——两条要一致，否则 repo 单独
   # 绕过否决（实测「github repo 本地搜索 代码」仍被本域接走）。
@@ -1986,8 +1989,15 @@ domains:
   # 「reddit 上对 rust 的讨论」落本域（span 7 胜过 social 的 6，域序 87
   # 远早于 98），byted 返回技术文章而非社区讨论。复合守卫实测不误伤
   # 「rust 内存安全 深入研究」这类真技术查询。
-  - match: '(?i)[一-鿿].*(?<![a-zA-Z0-9])(Rust|Python|Golang|Go|Java|JavaScript|TypeScript|React|Vue|Docker|K8s|Cursor|Copilot|Windsurf|LLMs?)(?![a-zA-Z0-9])'
-    unless: '@social_context'
+  - match: '(?i)[一-鿿].*(?<![a-zA-Z0-9])(Rust|Python|Golang|Go|Java|JavaScript|TypeScript|React|Vue|Docker|K8s|Kubernetes|Git|Nginx|Redis|MySQL|PostgreSQL|Cursor|Copilot|Windsurf|LLMs?)(?![a-zA-Z0-9])'
+    unless:
+    - '@social_context'
+    - '@local_channel'
+  - match: '(?i)(?<![a-zA-Z0-9])(Rust|Python|Golang|Go|Java|JavaScript|TypeScript|React|Vue|Docker|K8s|Kubernetes|Git|Nginx|Redis|MySQL|PostgreSQL|Cursor|Copilot|Windsurf|LLMs?)(?![a-zA-Z0-9]).*(排查|报错|启动失败|死锁|并发|内存泄漏|调优|原理|底层|对比|区别|写代码)'
+    unless:
+    - '@social_context'
+    - '@local_channel'
+    - '(?i)(最新版本|版本号|发布时间|发行版|开源\s*(项目|代码|仓库)|github|repo|官网|下载)'
   - (?i)[一-鿿].*(AI编程|大模型|量子|神经网络|机器学习|深度学习)
   primary: byted
 - desc: 英文技术通用与工程博客（octen 主搜；anysearch #2 作 hedged 救援；keenable 免费补位；eng_blogs 架构博客）
