@@ -44,8 +44,13 @@ def resolve_intent(intent: str, *, engine: str = "auto", domain: str | None = No
     engines_cfg = (get_engines_fn or _default_get_engines)(); check_env = check_env_fn or _default_missing_env; check_quota = check_quota_fn or _default_quota_available
     engines_boost: list[str] | None = None
     if intent == "news":
-        if mode == "fast":
-            degraded = True; resolved_domain = resolved_domain or "news"; engines_boost = list(_INTENT_BOOST["news_fallback"]); reason = "mode=fast 跳过付费时事源 deepseek_search，已降级为免费新闻优先路由"
+        from paid_policy import paid_search_enabled
+        if mode == "fast" or not paid_search_enabled():
+            policy = "mode=fast" if mode == "fast" else "ARGO_PAID_SEARCH=off"
+            degraded = True
+            resolved_domain = resolved_domain or "news"
+            engines_boost = list(_INTENT_BOOST["news_fallback"])
+            reason = f"{policy} 跳过付费时事源 deepseek_search，已降级为免费新闻优先路由"
             warnings.append(f"[intent:news] {reason}")
         else:
             ok, why = _engine_ready("deepseek_search", engines_cfg, mode, check_env, check_quota)

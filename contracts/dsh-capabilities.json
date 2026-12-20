@@ -298,8 +298,8 @@
       "def": "auto",
       "zh": "付费源策略",
       "en": "Paid source policy",
-      "hintZh": "auto=优势域自动使用付费源；off=只用免费源。额度见下方",
-      "hintEn": "auto = use paid sources in proven domains; off = free sources only. See quotas below"
+      "hintZh": "auto 允许按需选用付费源。off 关闭 DeepSeek 自动选源和 Grok 搜索，显式指定 deepseek_search 仍可能计费。",
+      "hintEn": "auto allows paid sources. off disables automatic DeepSeek selection and Grok search. Explicit deepseek_search requests can still incur charges."
     },
     {
       "name": "ARGO_BUDGET_DEEPSEEK_SEARCH",

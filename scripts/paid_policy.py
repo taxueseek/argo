@@ -2,7 +2,7 @@
 """paid_policy.py — 付费搜索的自动对冲位（2026-10-21，方案一）。"""
 from __future__ import annotations
 import os
-__all__ = ["PAID_DOMAIN_HEDGES", "hedge_for", "insert_hedge"]
+__all__ = ["PAID_DOMAIN_HEDGES", "paid_search_enabled", "hedge_for", "insert_hedge"]
 PAID_DOMAIN_HEDGES: dict[str, str] = {"english_tech": "deepseek_search", "intl_news_flash": "deepseek_search", "global_event": "deepseek_search"}
 _DEFER_DOMAINS = frozenset({"english_tech", "general_search"})
 _FREE_FALLBACK = "tinyfish"
@@ -32,7 +32,7 @@ def _hedge_position(domain: str) -> int:
         return 1
     # 未设置或 auto：DeepSeek 剩余预算 <25% 时自动降位
     return 2 if _budget_tight("deepseek_search") else 1
-def _enabled() -> bool:
+def paid_search_enabled() -> bool:
     try:
         from engine_env import get_env
         raw = get_env("ARGO_PAID_SEARCH", "auto")
@@ -81,7 +81,7 @@ def _paid_hedge_ready(engine: str) -> bool:
     return _key_ready(engine) and _budget_ok(engine)
 def hedge_for(domain: str, mode: str = "auto", enabled: set[str] | None = None, lang: str = "") -> list[str]:
     """返回该域应插入的付费/回落引擎（0 或 1 个）。永不抛异常。"""
-    if not _enabled() or mode in ("fast", "budget"): return []
+    if not paid_search_enabled() or mode in ("fast", "budget"): return []
     domain = str(domain or ""); engine = PAID_DOMAIN_HEDGES.get(domain)
     if not engine and domain == "general_search" and str(lang or "") == "en": engine = "deepseek_search"
     if not engine: return []

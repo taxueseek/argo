@@ -83,6 +83,24 @@ def test_argo_search_domain_routing():
         assert json.loads(resp["content"][0]["text"]) == {"local": True}
 
 
+def test_mcp_news_paid_off(monkeypatch):
+    monkeypatch.setenv("ARGO_PAID_SEARCH", "off")
+    with (
+        patch("intent_router._default_get_engines", return_value={"deepseek_search": {"enabled": True}}),
+        patch("intent_router._default_missing_env", return_value=[]),
+        patch("intent_router._default_quota_available", return_value=True),
+        patch("mcp_handlers._lazy_cached") as lazy,
+    ):
+        search = lazy.return_value.super_search
+        search.return_value = {"query": "news", "results": [], "count": 0}
+        resp = execute_tool("argo_search", {"query": "news", "intent": "news", "mode": "deep"})
+        assert not resp.get("isError")
+        assert search.call_args.kwargs["engine"] == "auto"
+        assert search.call_args.kwargs["engine_domain"] == "news"
+        data = json.loads(resp["content"][0]["text"])
+        assert "ARGO_PAID_SEARCH" in data["intent_resolution"]["reason"]
+
+
 def test_argo_search_intent_routing_and_research_hint():
     """原生 argo_search 补齐 --intent 路由；deep 检索附带研究升级提示。"""
     search_tool = next(t for t in TOOLS if t["name"] == "argo_search")
