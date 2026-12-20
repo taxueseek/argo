@@ -200,113 +200,22 @@ def _compile_domain_patterns(domains: list[dict[str, Any]]) -> list[dict[str, An
         entry = {**domain, "_idx": idx, "_rules": None, "_intent": None}
         _ensure_domain_compiled(entry); compiled.append(entry)
     return compiled
-_LITERAL_CHAR = re.compile(r"^[\w\u4e00-\u9fff \-/#&:,.'’]+\Z", re.UNICODE)
-
-def _literal_alternatives(src: str) -> tuple[list[str], bool] | None:
-    """判定 pattern 是否为纯字面 alternation；是则返回 (词表, 是否忽略大小写)。"""
-    if not src:
-        return None
-    s = src; ignore_case = False
-    if s.startswith("(?i)"):
-        s = s[4:]
-        ignore_case = True; wrapped = (s.startswith("(") and s.endswith(")")
-                   and s.count("(") == 1 and s.count(")") == 1)
-        if not wrapped:
-            depth = 0
-            for ch in s:
-                if ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-                elif ch == "|" and depth == 0:
-                    return None
-    if s.startswith("(") and s.endswith(")") and s.count("(") == 1 and s.count(")") == 1:
-        s = s[1:-1]
-    parts: list[str] = []
-    depth = 0
-    cur: list[str] = []
-    for ch in s:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if ch == "|" and depth == 0:
-            parts.append("".join(cur)); cur = []
-        else:
-            cur.append(ch)
-    parts.append("".join(cur))
-    if not parts:
-        return None
-    words: list[str] = []
-    for p in parts:
-        if not p or not _LITERAL_CHAR.match(p):
-            return None
-        if ignore_case:
-            if any(ord(c) > 127 and not ("\u4e00" <= c <= "\u9fff") for c in p):
-                return None
-            p = p.lower()
-        words.append(p)
-    return words, ignore_case
-
-class _LiteralMatch:
-    """`_LiteralMatcher.search` 的返回值：只提供调用方用到的 `.span()`。"""
-    __slots__ = ("_span",)
-    def __init__(self, span: tuple[int, int]):
-        self._span = span
-    def span(self) -> tuple[int, int]:
-        return self._span
-
-class _LiteralMatcher:
-    """纯字面 alternation 的匹配器：子串查找替代 `re.compile` + `re.search`。"""
-    __slots__ = ("_words", "_ignore_case", "_by_fc")
-    def __init__(self, words: list[str], ignore_case: bool):
-        self._words = words; self._ignore_case = ignore_case
-        if len(words) >= 6:
-            by_fc: dict[str, list[tuple[int, str]]] = {}
-            for idx, w in enumerate(words):
-                by_fc.setdefault(w[0], []).append((idx, w))
-            self._by_fc: dict[str, list[tuple[int, str]]] | None = by_fc
-        else:
-            self._by_fc = None
-    def search(self, query: str, q_lower: str | None = None) -> _LiteralMatch | None:
-        hay = (q_lower if q_lower is not None else query.lower()) if self._ignore_case else query
-        if not hay:
-            return None
-        best: tuple[int, int, int] | None = None
-        if self._by_fc is not None:
-            seen_fc: set[str] = set()
-            for ch in hay:
-                if ch in seen_fc:
-                    continue
-                seen_fc.add(ch); bucket = self._by_fc.get(ch)
-                if not bucket:
-                    continue
-                for idx, w in bucket:
-                    pos = hay.find(w)
-                    if pos < 0:
-                        continue
-                    if best is None or pos < best[0] or (pos == best[0] and idx < best[1]):
-                        best = (pos, idx, pos + len(w))
-            return _LiteralMatch((best[0], best[2])) if best is not None else None
-        for idx, w in enumerate(self._words):
-            pos = hay.find(w)
-            if pos < 0:
-                continue
-            if best is None or pos < best[0]:
-                best = (pos, idx, pos + len(w))
-        return _LiteralMatch((best[0], best[2])) if best is not None else None
+_PATTERN_CACHE: dict[str, Any] = {}
 
 def _try_compile(src: Any) -> Any:
-    """编译域规则：纯字面 alternation 走子串匹配，其余走 `re.compile`。"""
+    """编译域规则并跨域复用编译结果（避免共享 @宏 与重复正则反复编译）。"""
     if not isinstance(src, str) or not src:
         return None
-    literal = _literal_alternatives(src)
-    if literal is not None:
-        return _LiteralMatcher(*literal)
+    cached = _PATTERN_CACHE.get(src)
+    if cached is not None:
+        return None if cached is False else cached
     try:
-        return re.compile(src)
+        compiled = re.compile(src)
     except re.error:
+        _PATTERN_CACHE[src] = False
         return None
+    _PATTERN_CACHE[src] = compiled
+    return compiled
 
 def _pattern_entries(domain: dict[str, Any]) -> list[Any]:
     patterns = domain.get("patterns", [])
@@ -390,15 +299,9 @@ def _domain_fires_with_span(
 ) -> tuple[bool, int, int]:
     """一个域是否成立，并返回命中的 (是否成立, match_span_start, match_span_len)。"""
     for match_re, unless_re in _ensure_domain_compiled(domain):
-        if unless_re is not None:
-            u_hit = (unless_re.search(query, q_lower)
-                     if isinstance(unless_re, _LiteralMatcher)
-                     else unless_re.search(query))
-            if u_hit:
-                continue
-        m = (match_re.search(query, q_lower)
-             if isinstance(match_re, _LiteralMatcher)
-             else match_re.search(query))
+        if unless_re is not None and unless_re.search(query):
+            continue
+        m = match_re.search(query)
         if m is not None:
             start, end = m.span(); return True, start, end - start
     return False, 0, 0

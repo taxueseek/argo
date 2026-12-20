@@ -118,6 +118,29 @@ class TestLoaderChoice:
         with pytest.raises(yaml.YAMLError):
             yaml_load.loads("a: [未闭合\n")
 
+    def test_fast_yaml_exact_parity_with_safe_loader(self):
+        """纯 Python 快路必须与 yaml.SafeLoader 在值与类型上完全一致，复杂语法自动回落。"""
+        import datetime
+        import yaml
+
+        samples = [
+            "n: 1\ny: true\nno: false\non: yes\nnull_v: ~\n",
+            "nested:\n  - id: a\n    tags: [alpha, beta]\n    cfg: {x: 1, y: \"hi\"}\n",
+            "matrix: [[XAI_API_KEY], [ARGO_GROK_API_KEY]]\n",
+            "wrapped: first line\n  second line\n",
+            "date_val: 2026-11-15\nblock: |\n  line1\n  line2\n",
+        ]
+        for text in samples:
+            expected = yaml.load(text, Loader=yaml.SafeLoader)
+            got = yaml_load.loads(text)
+            assert got == expected
+            for k, v in expected.items():
+                assert type(got[k]) is type(v), f"key {k!r}: {type(got[k])} != {type(v)}"
+        assert isinstance(yaml_load.loads("d: 2026-11-15\n")["d"], datetime.date)
+        # 实仓 config.yaml 走快路须与 SafeLoader 完全一致
+        cfg_text = (ROOT / "config.yaml").read_text(encoding="utf-8")
+        assert yaml_load._fast_loads(cfg_text) == yaml.load(cfg_text, Loader=yaml.SafeLoader)
+
 
 class TestPeekCacheDbPathContract:
     """peek 的契约：解析至多一次、失败不写记忆、损坏配置 fail-open。

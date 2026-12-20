@@ -37,6 +37,7 @@ class AdaptiveLearner:
     def __init__(self):
         self._lock = threading.Lock(); self._local = threading.local()
         self._score_cache: dict[tuple[str, str, str, str], tuple[float, int, float]] = {}
+        self._latency_cache: dict[tuple[str, float, int], tuple[Optional[float], float]] = {}
         self._session_engines: set[str] = set()
         self._batch_depth = 0; self._batch_dirty = False; DB_DIR.mkdir(parents=True, exist_ok=True); self._init_db()
     def _prune_foreign(self, conn: sqlite3.Connection) -> None:
@@ -118,6 +119,10 @@ class AdaptiveLearner:
                 conn.commit()
             for _k in [k for k in self._score_cache if k[0] == engine]:
                 self._score_cache.pop(_k, None)
+            lat_cache = getattr(self, "_latency_cache", None)
+            if lat_cache:
+                for _k in [k for k in lat_cache if k[0] == engine]:
+                    lat_cache.pop(_k, None)
     def _score_from_row(self, row, purpose: str = "daily") -> float:
         """把一条聚合行转成 0~1 推荐分（口径见 get_score）。"""
         total, judged, judged_ok, avg_latency, avg_cost, avg_q, sum_q, last_ts = row; total = int(total or 0); judged = int(judged or 0)
@@ -240,6 +245,14 @@ class AdaptiveLearner:
         except (TypeError, ValueError):
             return None
         if not 0.0 < q < 1.0: return None
+        min_s = max(1, int(min_samples))
+        cache_key = (engine, q, min_s)
+        now_m = time.monotonic()
+        lat_cache = getattr(self, "_latency_cache", None)
+        if lat_cache is not None:
+            hit = lat_cache.get(cache_key)
+            if hit is not None and (now_m - hit[1]) < self.SCORE_CACHE_TTL:
+                return hit[0]
         now = time.time(); cutoff = now - WINDOW_DAYS * 86400
         with self._lock:
             conn = self._connect()
@@ -249,9 +262,16 @@ class AdaptiveLearner:
                 "  AND success = 1 AND empty = 0",
                 (engine, cutoff),
             ).fetchall()
-        if not rows or len(rows) < max(1, int(min_samples)): return None
-        if (now - max(float(ts) for _, ts in rows)) > STALE_AFTER_SECONDS: return None
-        lats = sorted(float(lat) for lat, _ in rows); idx = min(len(lats) - 1, max(0, int(round(q * (len(lats) - 1))))); return lats[idx]
+        val: Optional[float]
+        if not rows or len(rows) < min_s or (now - max(float(ts) for _, ts in rows)) > STALE_AFTER_SECONDS:
+            val = None
+        else:
+            lats = sorted(float(lat) for lat, _ in rows)
+            idx = min(len(lats) - 1, max(0, int(round(q * (len(lats) - 1)))))
+            val = lats[idx]
+        if lat_cache is not None:
+            lat_cache[cache_key] = (val, now_m)
+        return val
 _learner: Optional[AdaptiveLearner] = None
 
 def get_learner() -> AdaptiveLearner:

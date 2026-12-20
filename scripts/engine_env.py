@@ -55,27 +55,59 @@ def _parse_envfile(text: str) -> dict[str, str]:
             val = v.strip("'\"")
         data[k] = val
     return data
+_envfile_stat_sig: tuple = ()
 def _envfile_load() -> dict[str, str]:
-    global _envfile_cache, _envfile_sig
+    global _envfile_cache, _envfile_sig, _envfile_stat_sig
+    env_key = (
+        os.environ.get(ENV_ENV_FILE, ""),
+        os.environ.get(ENV_XDG_CONFIG, ""),
+        os.environ.get(ENV_APPDATA, ""),
+    )
+    rs = sys.modules.get("router_select")
+    sess = rs.current_session() if rs is not None and hasattr(rs, "current_session") else None
+    if sess is not None and sess.envfile is not None and sess.envfile_key == env_key:
+        return sess.envfile
     paths = _envfile_paths()
-    blobs: list[tuple[Path, bytes]] = []
+    stat_entries: list[tuple[Path, str, int, int, int]] = []
     for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        stat_entries.append((p, str(p), st.st_mtime_ns, st.st_size, st.st_ino))
+    stat_sig = tuple((sp, mtime, size, ino) for _, sp, mtime, size, ino in stat_entries)
+    with _envfile_lock:
+        if stat_sig == _envfile_stat_sig and (stat_sig or _envfile_sig == ()):
+            res = _envfile_cache
+            if sess is not None:
+                sess.envfile_key = env_key
+                sess.envfile = res
+            return res
+    blobs: list[tuple[Path, bytes]] = []
+    for p, _, _, _, _ in stat_entries:
         try:
             blobs.append((p, p.read_bytes()))
         except OSError:
             continue
     sig = tuple((str(p), hashlib.blake2b(raw, digest_size=16).hexdigest()) for p, raw in blobs)
     with _envfile_lock:
-        if sig == _envfile_sig: return _envfile_cache
-        data: dict[str, str] = {}
-        for _p, raw in blobs:
-            text = raw.decode("utf-8-sig", errors="replace")
-            for k, v in _parse_envfile(text).items(): data.setdefault(k, v)
-        _envfile_cache = data; _envfile_sig = sig; return data
+        _envfile_stat_sig = stat_sig
+        if sig == _envfile_sig:
+            res = _envfile_cache
+        else:
+            data: dict[str, str] = {}
+            for _p, raw in blobs:
+                text = raw.decode("utf-8-sig", errors="replace")
+                for k, v in _parse_envfile(text).items(): data.setdefault(k, v)
+            _envfile_cache = data; _envfile_sig = sig; res = data
+    if sess is not None:
+        sess.envfile_key = env_key
+        sess.envfile = res
+    return res
 def reset_envfile_cache() -> None:
     """清空 env 文件缓存，强制下次读取重新读盘。"""
-    global _envfile_cache, _envfile_sig, _zhihu_keychain_cache
-    with _envfile_lock: _envfile_cache = {}; _envfile_sig = (); _zhihu_keychain_cache = None
+    global _envfile_cache, _envfile_sig, _envfile_stat_sig, _zhihu_keychain_cache
+    with _envfile_lock: _envfile_cache = {}; _envfile_sig = (); _envfile_stat_sig = (); _zhihu_keychain_cache = None
 _ZHIHU_KEYCHAIN_NEG_TTL_S = 60.0
 _zhihu_keychain_cache: tuple[float, str] | None = None
 def _decode_keyring_secret(raw: str) -> str:
@@ -230,15 +262,11 @@ def expand_placeholders(value: Any) -> Any:
     if isinstance(value, dict): return {k: expand_placeholders(v) for k, v in value.items()}
     return value
 def _placeholders_in_spec(spec: dict[str, Any]) -> list[str]:
-    try:
-        blob = json.dumps(spec, ensure_ascii=False, default=str)
-    except Exception:
-        blob = str(spec)
-    found = []
-    for m in _PLACEHOLDER_RE.finditer(blob):
-        key = m.group(1)
-        if key in _NON_SECRET_PLACEHOLDERS: continue
-        if key not in found: found.append(key)
+    """扫描引擎声明里的 `{ENV_NAME}` 占位符（C 层 repr + 正则，免 json.dumps 序列化）。"""
+    found: list[str] = []
+    for key in _PLACEHOLDER_RE.findall(repr(spec)):
+        if key not in _NON_SECRET_PLACEHOLDERS and key not in found:
+            found.append(key)
     return found
 def required_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[str]:
     """推断引擎必填环境变量（返回「逻辑/主推荐」名列表，用于展示与检查）。"""
@@ -274,25 +302,26 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
     if engine_id in OPTIONAL_ENV_ENGINES and not spec.get("require_api_key"): return []
     missing: list[str] = []
     explicit = spec.get("required_env")
-    from route_policy import GROK_ENGINES
-    if engine_id in GROK_ENGINES and explicit:
-        # 两组密钥分别对应不同地址，不能互相替代，也不要求同时存在。
-        base = get_env(["ARGO_GROK_BASE_URL"], GROK_OFFICIAL).strip().rstrip("/")
-        if base == GROK_OFFICIAL:
-            if get_env(["XAI_API_KEY"]):
-                return []
-            # 会员登录态（`argo grok login`）与 API key 等价，都算「凭据就绪」
-            try:
-                from grok_auth import has_credentials
-
-                if has_credentials():
+    if explicit and engine_id.startswith("grok"):
+        from route_policy import GROK_ENGINES
+        if engine_id in GROK_ENGINES:
+            # 两组密钥分别对应不同地址，不能互相替代，也不要求同时存在。
+            base = get_env(["ARGO_GROK_BASE_URL"], GROK_OFFICIAL).strip().rstrip("/")
+            if base == GROK_OFFICIAL:
+                if get_env(["XAI_API_KEY"]):
                     return []
-            except ImportError:
-                pass
-            return ["XAI_API_KEY"]
-        if base != get_env(["ARGO_GROK_KEY_BASE_URL"]).strip().rstrip("/"):
-            return ["ARGO_GROK_KEY_BASE_URL"]
-        return [] if get_env(["ARGO_GROK_API_KEY"]) else ["ARGO_GROK_API_KEY"]
+                # 会员登录态（`argo grok login`）与 API key 等价，都算「凭据就绪」
+                try:
+                    from grok_auth import has_credentials
+
+                    if has_credentials():
+                        return []
+                except ImportError:
+                    pass
+                return ["XAI_API_KEY"]
+            if base != get_env(["ARGO_GROK_KEY_BASE_URL"]).strip().rstrip("/"):
+                return ["ARGO_GROK_KEY_BASE_URL"]
+            return [] if get_env(["ARGO_GROK_API_KEY"]) else ["ARGO_GROK_API_KEY"]
     if explicit:
         for item in explicit:
             if isinstance(item, list): candidates = item; display = item[0] if item else "?"
@@ -320,11 +349,17 @@ def missing_env_for(engine_id: str, spec: dict[str, Any] | None = None) -> list[
         if not get_env(candidates): missing.append(candidates[0])
     return missing
 def env_ready(engine_id: str, spec: dict[str, Any] | None = None) -> bool: return len(missing_env_for(engine_id, spec)) == 0
+_ENGINE_LIST_ENV_CACHE: dict[str, tuple[str, set[str] | None]] = {}
 def parse_engine_list_env(var_name: str) -> set[str] | None:
-    """解析逗号分隔引擎列表；未设置返回 None。"""
-    raw = os.environ.get(var_name, "").strip()
-    if not raw: return None
-    return {p.strip() for p in raw.split(",") if p.strip()}
+    """解析逗号分隔引擎列表；未设置返回 None。按当前原始值缓存，改 env 立即生效。"""
+    raw = os.environ.get(var_name, "")
+    cached = _ENGINE_LIST_ENV_CACHE.get(var_name)
+    if cached is not None and cached[0] == raw:
+        return cached[1]
+    stripped = raw.strip()
+    parsed = {p.strip() for p in stripped.split(",") if p.strip()} if stripped else None
+    _ENGINE_LIST_ENV_CACHE[var_name] = (raw, parsed)
+    return parsed
 def is_engine_allowed_by_env(engine_id: str) -> bool:
     """ARGO_ENABLE_ENGINES 白名单 / ARGO_DISABLE_ENGINES 黑名单。"""
     enabled = parse_engine_list_env("ARGO_ENABLE_ENGINES"); disabled = parse_engine_list_env("ARGO_DISABLE_ENGINES")

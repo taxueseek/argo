@@ -161,7 +161,7 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     is_catch_all = not domain.get("patterns", []); engines_combo = _get_engines_combo(domain, enabled, mode, features, query=query)
     try:
         from route_policy import pattern_seed_engines
-        _pattern_seeds = pattern_seed_engines(query, str(domain.get("name") or ""), enabled, get_engines(), mode=mode)
+        _pattern_seeds = pattern_seed_engines(query, str(domain.get("name") or ""), enabled, _specs_snapshot(), mode=mode)
     except Exception:
         _pattern_seeds = []
     if features.get("primary_lang") in ("ja", "ko") and engines_combo:
@@ -182,7 +182,7 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     if not _pure_combo and not is_finance_domain(domain): engines_combo = _maybe_add_geo_engine(engines_combo, features, enabled)
     if secondary and not _pure_combo:
         try:
-            _sec_specs = get_engines()
+            _sec_specs = _specs_snapshot()
             if not isinstance(_sec_specs, dict): _sec_specs = {}
             fam_count: dict[str, int] = {}
             for _e in engines_combo: _f = family_of(_e, _sec_specs.get(_e)); fam_count[_f] = fam_count.get(_f, 0) + 1
@@ -346,7 +346,7 @@ def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
     fallback_combo = _merge_language_engines(fallback_combo, features, lang_engines); fallback_combo = _maybe_add_geo_engine(fallback_combo, features, enabled)
     try:
         from route_policy import insert_pattern_seeds, pattern_seed_engines
-        _seed_fb = pattern_seed_engines(query, "general_search", enabled, get_engines(), mode=mode)
+        _seed_fb = pattern_seed_engines(query, "general_search", enabled, _specs_snapshot(), mode=mode)
         fallback_combo = insert_pattern_seeds(fallback_combo, _seed_fb)
     except Exception:
         _seed_fb = []
@@ -391,7 +391,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         return _done(engine=engines[0], engines=engines, engines_combo=engines, reason=f"用户指定: {', '.join(engines)}", confidence=1.0, features=_feats, domain=_domain, parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None))
     features = extract_features(query)
     if lang_override: features = apply_lang_override(features, lang_override)
-    lang_engines = _select_language_engines(features); cfg = load_config(); enabled = set(get_engines(routable_only=True).keys())
+    lang_engines = _select_language_engines(features); enabled = set(get_engines(routable_only=True).keys())
     if not enabled:
         from source_lifecycle import quarantined_engines
         quarantined = quarantined_engines(); enabled = {k for k, s in get_engines().items() if not s.get("explicit_only") and k not in quarantined}
@@ -412,7 +412,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
             except Exception:
                 hard_down = {e for e in enabled if quota_mgr.is_hard_down(e)}
             if hard_down: enabled = (enabled - hard_down) or enabled
-    domains_cfg = get_domains(cfg)
+    domains_cfg = get_domains()
     if academic_pipe:
         # 学术专用管线：一律钉 academic 域语义（源池收窄在 _route_by_domain 内完成），
         # 不吃 TF-IDF 通用覆写与次域拉入；试验实体由源池分流（见 academic_pipeline）。

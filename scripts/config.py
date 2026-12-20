@@ -46,7 +46,8 @@ _config_mtime: float = 0.0
 _config_load_error: str | None = None
 _warned_missing_yaml: bool = False
 def _expand_value(value: Any) -> Any:
-    if isinstance(value, str): return os.path.expanduser(value)
+    if isinstance(value, str):
+        return os.path.expanduser(value) if value.startswith("~") else value
     if isinstance(value, list): return [_expand_value(v) for v in value]
     if isinstance(value, dict): return {k: _expand_value(v) for k, v in value.items()}
     return value
@@ -107,19 +108,27 @@ def _load_external_engine_specs() -> dict[str, dict[str, Any]]:
     from yaml_load import loads as _yaml_loads
     def _load_dir(directory: Path, *, user_custom: bool = False) -> None:
         if not directory.is_dir(): return
-        for path in sorted(directory.glob("*.yaml")):
-            if path.name.startswith("_"): continue
+        try:
+            entries = sorted(
+                (e for e in os.scandir(directory) if e.name.endswith(".yaml") and not e.name.startswith("_")),
+                key=lambda e: e.name,
+            )
+        except OSError:
+            return
+        for entry in entries:
             try:
-                data = _yaml_loads(path.read_text(encoding="utf-8")) or {}
+                with open(entry.path, encoding="utf-8") as fp:
+                    text = fp.read()
+                data = _yaml_loads(text) or {}
             except Exception:
                 continue
             if not isinstance(data, dict): continue
-            engine_id = data.get("engine_id") or data.get("name") or path.stem
+            engine_id = data.get("engine_id") or data.get("name") or entry.name[:-5]
             if not isinstance(engine_id, str) or not engine_id: continue
             spec = dict(data); spec.pop("engine_id", None)
             if "type" not in spec and "url" in spec: spec["type"] = "http"
             if "enabled" not in spec: spec["enabled"] = True
-            spec["_external_spec"] = str(path)
+            spec["_external_spec"] = entry.path
             if user_custom: spec["_user_custom"] = True
             result[engine_id] = spec
     _load_dir(ENGINES_DIR / "specs"); _load_dir(user_dir, user_custom=True); return result
@@ -314,16 +323,21 @@ def get_engines(config: dict[str, Any] | None = None, *, routable_only: bool = F
     """返回启用的引擎配置字典。"""
     global _routable_memo
     if config is None and routable_only:
+        _sess = _active_route_session()
+        if _sess is not None and _sess.routable_engines is not None:
+            return dict(_sess.routable_engines)
         try:
             from engine_env import _envfile_sig
             ttl = _admission_ttl_mirror()
             if ttl > 0 and _routable_memo is not None:
                 now = time.monotonic(); key = _routable_memo_key(_envfile_sig, config_stamp()); m_key, m_at, m_val = _routable_memo
-                if m_key == key and now - m_at < 1.0: return dict(m_val)
+                if m_key == key and now - m_at < 1.0:
+                    if _sess is not None: _sess.routable_engines = m_val
+                    return dict(m_val)
         except ImportError:
             pass
     if config is None and not routable_only: _, enabled = _load_validated_cached(); return dict(enabled)
-    cfg = config if config is not None else load_config(); engines = cfg.get("engines", {})
+    cfg = config if config is not None else _load_validated_cached()[0]; engines = cfg.get("engines", {})
     result = {name: spec for name, spec in engines.items() if spec.get("enabled", True)}
     if not routable_only: return result
     try:
@@ -334,23 +348,37 @@ def get_engines(config: dict[str, Any] | None = None, *, routable_only: bool = F
         import logging
         logging.getLogger("unified_search.config").warning("routable_only 过滤不可用（%s），本次返回未过滤引擎集", e); return result
     if config is not None: return _routable_filter(result)
+    _sess = _active_route_session()
     if ttl <= 0:
-        return _routable_filter(result)  # 同一旋钮关 memo：回滚无侵入
-    now = time.monotonic(); key = _routable_memo_key(_envfile_sig, config_stamp()); filtered = _routable_filter(result); _routable_memo = (key, now, filtered); return dict(filtered)
+        filtered = _routable_filter(result)  # 同一旋钮关进程级 memo：回滚无侵入
+        if _sess is not None: _sess.routable_engines = filtered
+        return filtered
+    now = time.monotonic(); key = _routable_memo_key(_envfile_sig, config_stamp()); filtered = _routable_filter(result); _routable_memo = (key, now, filtered)
+    if _sess is not None: _sess.routable_engines = filtered
+    return dict(filtered)
 def _routable_filter(result: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     from engine_env import is_engine_allowed_by_env, env_ready
-    from engine_admission import is_blocked, _default_admission_dir
+    from engine_admission import is_blocked, _default_admission_dir, scan_admission_stems
     from source_lifecycle import filter_quarantined
-    adm_dir = _default_admission_dir(); quarantined = set(result) - set(filter_quarantined(result))
+    adm_dir = _default_admission_dir()
+    existing_stems = scan_admission_stems(adm_dir)
+    accepts_stems = bool(getattr(is_blocked, "_accepts_stems", False))
+    quarantined = set(result) - set(filter_quarantined(result))
     filtered: dict[str, dict[str, Any]] = {}
     for name, spec in result.items():
-        if not is_engine_allowed_by_env(name) or not env_ready(name, spec): continue
-        if name in quarantined: continue
-        try:
-            blocked = is_blocked(name, _adm_dir=adm_dir)
-        except TypeError:
-            blocked = is_blocked(name)
-        if blocked or spec.get("explicit_only"): continue
+        if spec.get("explicit_only") or name in quarantined:
+            continue
+        if not is_engine_allowed_by_env(name) or not env_ready(name, spec):
+            continue
+        if accepts_stems:
+            blocked = is_blocked(name, _adm_dir=adm_dir, _existing_stems=existing_stems)
+        else:
+            try:
+                blocked = is_blocked(name, _adm_dir=adm_dir)
+            except TypeError:
+                blocked = is_blocked(name)
+        if blocked:
+            continue
         filtered[name] = spec
     return filtered
 def _admission_ttl_mirror() -> float:

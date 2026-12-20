@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
 """engine_fingerprint.py — 引擎环境指纹（驱动熔断自愈与回归差分）。"""
 from __future__ import annotations
-import hashlib, json, os, shutil
+import hashlib, json, os, shutil, time
 from pathlib import Path
 from typing import Any
 _SPECS_DIR = Path(__file__).resolve().parent.parent / "engines" / "specs"
 _PROXY_ENV_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
+_DEP_HASH_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
+_DEP_HASH_TTL_S = 1.0
+_SPEC_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
 def _spec_hash(engine_id: str, spec: dict[str, Any] | None = None) -> str:
     yaml_path = _SPECS_DIR / f"{engine_id}.yaml"
     try:
+        st = os.stat(yaml_path)
+        sig = (st.st_mtime_ns, st.st_size)
+        cached = _SPEC_HASH_CACHE.get(engine_id)
+        if cached is not None and cached[0] == sig[0] and cached[1] == sig[1]:
+            return cached[2]
         raw = yaml_path.read_bytes()
-        return hashlib.sha256(raw).hexdigest()[:12]
+        digest = hashlib.sha256(raw).hexdigest()[:12]
+        _SPEC_HASH_CACHE[engine_id] = (sig[0], sig[1], digest)
+        return digest
     except OSError:
         pass
     if isinstance(spec, dict) and spec:
@@ -35,8 +45,15 @@ def _dep_hash(spec: dict[str, Any] | None) -> str:
     elif isinstance(requires, list): items = [x for x in requires if isinstance(x, str)]
     else:
         return ""
+    norm = tuple(sorted(set(items)))
+    path_env = os.environ.get("PATH", "")
+    cache_key = (path_env, norm)
+    now = time.monotonic()
+    hit = _DEP_HASH_CACHE.get(cache_key)
+    if hit is not None and (now - hit[0]) < _DEP_HASH_TTL_S:
+        return hit[1]
     sigs: list[str] = []
-    for req in sorted(set(items)):
+    for req in norm:
         if req.startswith("py:") or req.startswith("python:"): continue
         cmd = req.split(":", 1)[1] if req.startswith("bin:") else req
         path = shutil.which(cmd)
@@ -46,12 +63,13 @@ def _dep_hash(spec: dict[str, Any] | None) -> str:
             sigs.append(f"{cmd}={path}:{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             sigs.append(f"{cmd}={path}")
-    if not sigs: return ""
-    return hashlib.sha256("\n".join(sigs).encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256("\n".join(sigs).encode("utf-8")).hexdigest()[:12] if sigs else ""
+    _DEP_HASH_CACHE[cache_key] = (now, digest)
+    return digest
 def _load_spec_safe(engine_id: str) -> dict[str, Any] | None:
     try:
-        from config import load_config
-        engines = (load_config() or {}).get("engines") or {}; sp = engines.get(engine_id); return sp if isinstance(sp, dict) else None
+        from config import _load_validated_cached
+        engines = (_load_validated_cached()[0] or {}).get("engines") or {}; sp = engines.get(engine_id); return sp if isinstance(sp, dict) else None
     except (ImportError, OSError, RuntimeError, ValueError):
         return None
 def compute_engine_fingerprint(engine_id: str, spec: dict[str, Any] | None = None) -> str:

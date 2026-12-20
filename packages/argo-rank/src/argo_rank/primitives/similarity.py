@@ -22,6 +22,7 @@ __all__ = [
 NGRAM_N = 3
 MINHASH_PERM = 8
 
+_WS_RE = re.compile(r"\s+")
 _QUALIFIER_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_*.+-]+")
 FRESHNESS_QUERY_RE = re.compile(
     r"(今日|今天|昨晚|昨夜|本周|本月|实时|即时|最新|刚刚|"
@@ -38,17 +39,24 @@ def normalize_query(query: str) -> str:
     if not query:
         return ""
     q = query.replace("\u3000", " ").strip()
-    q = re.sub(r"\s+", " ", q)
+    q = _WS_RE.sub(" ", q)
     return q.casefold()
 
 
 def _ngrams(s: str, n: int = NGRAM_N) -> set[str]:
-    s = re.sub(r"\s+", "", s)
-    return {s[i : i + n] for i in range(max(len(s) - n + 1, 1))}
+    s = _WS_RE.sub("", s)
+    end = len(s) - n + 1
+    if end <= 1:
+        return {s[:n]}
+    return {s[i : i + n] for i in range(end)}
 
 
 def _hash_token(t: str, seed: int) -> int:
     h = seed * 1315423911
+    if len(t) == 3:
+        h = (h ^ ord(t[0])) * 1099511628211 & 0xFFFFFFFFFFFFFFFF
+        h = (h ^ ord(t[1])) * 1099511628211 & 0xFFFFFFFFFFFFFFFF
+        return (h ^ ord(t[2])) * 1099511628211 & 0xFFFFFFFFFFFFFFFF
     for c in t:
         h = (h ^ ord(c)) * 1099511628211 & 0xFFFFFFFFFFFFFFFF
     return h
@@ -99,7 +107,10 @@ def query_similarity(q1: str, q2: str) -> float:
     b = minhash_signature(q2)
     if not a or not b:
         return 0.0
-    hits = sum(1 for x, y in zip(a, b) if x == y)
+    hits = (
+        (a[0] == b[0]) + (a[1] == b[1]) + (a[2] == b[2]) + (a[3] == b[3])
+        + (a[4] == b[4]) + (a[5] == b[5]) + (a[6] == b[6]) + (a[7] == b[7])
+    )
     return hits / MINHASH_PERM
 
 
@@ -107,7 +118,7 @@ def split_qualifiers(query: str) -> tuple[frozenset[str], str]:
     """Split a query into (qualifiers_set, remaining_payload)."""
     text = query or ""
     quals = frozenset(q.lower() for q in _QUALIFIER_RE.findall(text))
-    payload = re.sub(r"\s+", " ", _QUALIFIER_RE.sub(" ", text)).strip()
+    payload = _WS_RE.sub(" ", _QUALIFIER_RE.sub(" ", text)).strip()
     return quals, payload
 
 

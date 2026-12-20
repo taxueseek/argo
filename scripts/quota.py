@@ -34,8 +34,8 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 def _config_engine_names() -> set[str] | None:
     try:
-        from config import load_config
-        engines = (load_config() or {}).get("engines")
+        from config import _load_validated_cached
+        engines = (_load_validated_cached()[0] or {}).get("engines")
     except Exception as e:
         import sys
         sys.stderr.write(f"[quota] 配置加载失败（{type(e).__name__}），本次跳过清理\n"); return None
@@ -76,6 +76,8 @@ class QuotaManager:
         self._lock = threading.RLock()
         self._profiles: dict = {}
         self._state: dict = {}
+        self._limited_snap: tuple[int, int] | None = None
+        self._limited_keys: tuple[str, ...] = ()
         self._load_profiles(); self._load_state()
         try:
             from hot_state import HotFile
@@ -83,6 +85,11 @@ class QuotaManager:
         except Exception:
             self._profiles_hot = None; self._state_hot = None
     def _fresh_locked(self, engine: str | None = None) -> None:
+        import sys as _sys
+        _rs = _sys.modules.get("router_select")
+        _sess = _rs.current_session() if _rs is not None and hasattr(_rs, "current_session") else None
+        if _sess is not None and id(self) in _sess.quota_fresh_ids:
+            return
         now = time.monotonic(); seen = getattr(self, "_fresh_seen", None)
         if (engine is not None and seen is not None and engine not in seen and (now - getattr(self, "_fresh_ts", 0.0)) < 0.002): seen.add(engine); return
         self._fresh_ts = now; self._fresh_seen = {engine} if engine is not None else set()
@@ -99,6 +106,8 @@ class QuotaManager:
         except Exception as e:
             import sys
             sys.stderr.write(f"[quota] 热文件检测失败（{type(e).__name__}）\n")
+        if _sess is not None:
+            _sess.quota_fresh_ids.add(id(self))
     def _load_profiles(self) -> None:
         if QUOTA_PROFILES_PATH.exists():
             try:
@@ -111,6 +120,14 @@ class QuotaManager:
         except Exception:
             self._budget_sig = None
         self._apply_quota_env_overrides()
+        self._rebuild_limited_keys()
+    def _rebuild_limited_keys(self) -> None:
+        self._limited_keys = tuple(
+            engine for engine, profile in self._profiles.items()
+            if isinstance(engine, str) and isinstance(profile, dict)
+            and (profile.get("limit") is not None or profile.get("budget_amount") is not None)
+        )
+        self._limited_snap = (id(self._profiles), len(self._profiles))
     def _apply_quota_env_overrides(self) -> None:
         for env_name, engine in _QUOTA_LIMIT_ENV:
             raw = (os.environ.get(env_name) or "").strip()
@@ -338,26 +355,38 @@ class QuotaManager:
         """一次读取并返回所有硬耗尽引擎，供路由批量排除，避免逐引擎重复刷新状态。"""
         with self._lock:
             self._fresh_locked(); now = time.time(); down: set[str] = set()
-            # 只检查有次数/预算上限或带远端耗尽标记的引擎：无上限引擎不可能硬耗尽。
-            candidates: set[str] = {
-                engine for engine, profile in self._profiles.items()
-                if isinstance(engine, str) and isinstance(profile, dict)
-                and (profile.get("limit") is not None or profile.get("budget_amount") is not None)
-            }
-            for engine, st in self._state.items():
-                if isinstance(engine, str) and isinstance(st, dict) and "remote_exhausted" in st:
-                    candidates.add(engine)
-            for engine in candidates:
-                st = self._state.get(engine); st = st if isinstance(st, dict) else {}
-                profile = self._profiles.get(engine); profile = profile if isinstance(profile, dict) else {}
-                mark = st.get("remote_exhausted")
-                if mark is not None and not self._mark_expired(engine, mark, now):
-                    down.add(engine); continue
-                expired = self._period_elapsed(engine, now)
-                used = 0 if expired else st.get("used", 0); cost_used = 0.0 if expired else st.get("cost_used", 0.0)
+            state_map = self._state
+            # 先查状态表里的远端耗尽标记（通常仅 0~5 条）
+            for engine, st in state_map.items():
+                if isinstance(st, dict) and "remote_exhausted" in st:
+                    mark = st.get("remote_exhausted")
+                    if mark is not None and not self._mark_expired(engine, mark, now):
+                        down.add(engine)
+            # 只扫有次数/预算上限的引擎（约 15 个而非全表 322 个）；若 _profiles 被外部替换/增删则自动重建索引
+            snap = (id(self._profiles), len(self._profiles))
+            if getattr(self, "_limited_snap", None) != snap:
+                self._rebuild_limited_keys()
+            for engine in self._limited_keys:
+                if engine in down:
+                    continue
+                profile = self._profiles.get(engine)
+                if not isinstance(profile, dict):
+                    continue
                 limit = profile.get("limit"); budget = profile.get("budget_amount")
-                if limit is not None and (limit - used) <= 0: down.add(engine); continue
-                if budget is not None and _at_or_over_budget(cost_used, budget): down.add(engine)
+                if limit is None and budget is None:
+                    continue
+                st = state_map.get(engine)
+                if not isinstance(st, dict):
+                    if limit is not None and limit <= 0: down.add(engine)
+                    elif budget is not None and _at_or_over_budget(0.0, budget): down.add(engine)
+                    continue
+                expired = self._period_elapsed(engine, now)
+                used = 0 if expired else st.get("used", 0)
+                if limit is not None and (limit - used) <= 0:
+                    down.add(engine); continue
+                if budget is not None:
+                    cost_used = 0.0 if expired else st.get("cost_used", 0.0)
+                    if _at_or_over_budget(cost_used, budget): down.add(engine)
             return down
     def is_hard_down(self, engine: str) -> bool:
         """配额意义上不可用：远端耗尽或本地剩余为 0。"""

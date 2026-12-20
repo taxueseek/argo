@@ -81,6 +81,10 @@ class _SelectionSession:
     config_public: dict[str, Any] | None = None
     config_validated: dict[bool, tuple[dict[str, Any], dict[str, dict[str, Any]]]] = field(default_factory=dict)
     breaker_fresh_ids: set[int] = field(default_factory=set)
+    quota_fresh_ids: set[int] = field(default_factory=set)
+    routable_engines: dict[str, dict[str, Any]] | None = None
+    envfile_key: tuple[str, str, str] | None = None
+    envfile: dict[str, str] | None = None
 
 
 _ACTIVE_SESSION: contextvars.ContextVar[_SelectionSession | None] = contextvars.ContextVar(
@@ -592,11 +596,16 @@ def _build_views(
             except Exception:
                 _note_failed_read("prior")
                 prior = 0.5
+        routable_hint = (
+            view_session is not None
+            and view_session.routable_engines is not None
+            and engine in view_session.routable_engines
+        )
         view = SourceView(
             engine=engine,
             enabled=engine in enabled_set,
-            env_allowed=_env_allowed(engine),
-            missing_env=_missing_env(engine, spec),
+            env_allowed=(True if routable_hint else _env_allowed(engine)),
+            missing_env=(() if routable_hint else _missing_env(engine, spec)),
             missing_deps=(() if dep_ready else missing_deps),
             quota_exhausted=engine in exhausted,
             hard_down=engine in hard_down,

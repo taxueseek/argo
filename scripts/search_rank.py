@@ -118,6 +118,19 @@ def _content_similarity(a: str, b: str) -> float:
     return jaccard_similarity(a, b)
 def _content_sig(r: dict[str, Any]) -> str: title = normalize_title_suffix(r.get("title", "") or ""); return f"{title} {r.get('snippet', '') or ''}".strip()
 def _url_data_key(url: str) -> tuple[str, str, str]:
+    sep = url.find("://")
+    if sep != -1:
+        rest = url[sep + 3 :]
+        hash_pos = rest.find("#")
+        if hash_pos != -1:
+            rest = rest[:hash_pos]
+        q_pos = rest.find("?")
+        query = rest[q_pos + 1 :] if q_pos != -1 else ""
+        head = rest[:q_pos] if q_pos != -1 else rest
+        slash = head.find("/")
+        if slash == -1:
+            return head, "", query
+        return head[:slash], head[slash:], query
     from urllib.parse import urlparse
     parsed = urlparse(url)
     return parsed.netloc, parsed.path, parsed.query
@@ -125,7 +138,7 @@ _RERANK_POOL_FACTOR = 3
 _RERANK_POOL_MIN = 15
 def _rerank_pool_limit(max_results: int) -> int: return max(max_results * _RERANK_POOL_FACTOR, _RERANK_POOL_MIN)
 def minhash_dedupe(results: list[dict[str, Any]], threshold: float = 0.85, enabled: bool | None = None, max_keep: int | None = None) -> tuple[list[dict[str, Any]], int]:
-    """结果级近重复去重（SimHash O(1) 剪枝 + MinHash/rapidfuzz 复核，ARGO_MINHASH_DEDUPE=0 关）。"""
+    """结果级近重复去重（SimHash + 精确鸽巢 LSH 索引 + MinHash/rapidfuzz 复核，ARGO_MINHASH_DEDUPE=0 关）。"""
     if enabled is None: enabled = env_flag("ARGO_MINHASH_DEDUPE")
     if not enabled or not results or len(results) <= 1: return results, 0
     try:
@@ -135,20 +148,87 @@ def minhash_dedupe(results: list[dict[str, Any]], threshold: float = 0.85, enabl
     pool = sorted(results, key=lambda r: (float(r.get("score", 0) or 0), float(r.get("selection", 0) or 0)), reverse=True)
     kept: list[dict[str, Any]] = []
     from pipeline_stages import simhash64
-    kept_keys: list[tuple[str, tuple[str, str, str], int | None]] = []
     fuzzy_config = fuzzy_dedupe_config()
+    fuzzy_on, fuzzy_band, _fuzzy_thr = fuzzy_config
+    sim_fn = _resolve_query_similarity()
+    use_pigeonhole = False
+    minhash_sig_fn = None
+    min_hits = 0
+    probe_lanes = 0
+    if sim_fn is not None:
+        try:
+            import _argo_rank_bridge  # noqa: F401
+            from argo_rank.primitives.similarity import MINHASH_PERM, minhash_signature, query_similarity as _default_qsim
+            if sim_fn is _default_qsim:
+                import math as _math
+                min_sim = min(threshold, fuzzy_band) if fuzzy_on else threshold
+                min_hits = _math.ceil(min_sim * MINHASH_PERM - 1e-12)
+                if 1 <= min_hits <= MINHASH_PERM:
+                    use_pigeonhole = True
+                    minhash_sig_fn = minhash_signature
+                    probe_lanes = max(1, min(MINHASH_PERM, MINHASH_PERM - min_hits + 1))
+        except ImportError:
+            pass
+    kept_keys: list[list[Any]] = []
+    buckets: list[dict[int, list[int]]] = [{} for _ in range(probe_lanes)] if use_pigeonhole else []
     removed = 0
     for r in pool:
         if max_keep is not None and len(kept) >= max_keep: break
-        sig = _content_sig(r); rkey = _canonical_url(r.get("url", "")); rdata = _url_data_key(rkey); rhash = simhash64(sig) if len(sig) >= 40 else None; is_dup = False
-        for ks, ku, kh in kept_keys:
-            if rdata[:2] == ku[:2] and rdata[2] != ku[2]: continue
-            if rhash is not None and kh is not None and (rhash ^ kh).bit_count() > 22: continue
-            _sim = _content_similarity(sig, ks)
-            if _sim >= threshold or fuzzy_near_dup(sig, ks, _sim, config=fuzzy_config): is_dup = True; break
-        if is_dup: removed += 1; r["_near_dup"] = True
+        sig = _content_sig(r); rkey = _canonical_url(r.get("url", "")); rdata = _url_data_key(rkey); is_dup = False
+        if use_pigeonhole and minhash_sig_fn is not None:
+            mh = minhash_sig_fn(sig) if sig else ()
+            rhash: int | None = None
+            rhash_computed = False
+            if mh:
+                seen_idx: set[int] = set()
+                for lane in range(probe_lanes):
+                    cand_list = buckets[lane].get(mh[lane])
+                    if not cand_list:
+                        continue
+                    for idx in cand_list:
+                        if idx in seen_idx:
+                            continue
+                        seen_idx.add(idx)
+                        kentry = kept_keys[idx]
+                        ks, ku, kmh = kentry[0], kentry[1], kentry[3]
+                        if rdata[:2] == ku[:2] and rdata[2] != ku[2]: continue
+                        hits = (
+                            (mh[0] == kmh[0]) + (mh[1] == kmh[1]) + (mh[2] == kmh[2]) + (mh[3] == kmh[3])
+                            + (mh[4] == kmh[4]) + (mh[5] == kmh[5]) + (mh[6] == kmh[6]) + (mh[7] == kmh[7])
+                        )
+                        if hits < min_hits:
+                            continue
+                        if not rhash_computed:
+                            rhash = simhash64(sig) if len(sig) >= 40 else None
+                            rhash_computed = True
+                        if kentry[2] is False:
+                            kentry[2] = simhash64(ks) if len(ks) >= 40 else None
+                        kh = kentry[2]
+                        if rhash is not None and kh is not None and (rhash ^ kh).bit_count() > 22: continue
+                        _sim = hits * 0.125
+                        if _sim >= threshold or (fuzzy_on and fuzzy_near_dup(sig, ks, _sim, config=fuzzy_config)):
+                            is_dup = True; break
+                    if is_dup:
+                        break
+            if is_dup:
+                removed += 1; r["_near_dup"] = True
+            else:
+                new_idx = len(kept)
+                kept.append(r); kept_keys.append([sig, rdata, (rhash if rhash_computed else False), mh])
+                if mh:
+                    for lane in range(probe_lanes):
+                        buckets[lane].setdefault(mh[lane], []).append(new_idx)
         else:
-            kept.append(r); kept_keys.append((sig, rdata, rhash))
+            rhash = simhash64(sig) if len(sig) >= 40 else None
+            for kentry in kept_keys:
+                ks, ku, kh = kentry[0], kentry[1], kentry[2]
+                if rdata[:2] == ku[:2] and rdata[2] != ku[2]: continue
+                if rhash is not None and kh is not None and (rhash ^ kh).bit_count() > 22: continue
+                _sim = _content_similarity(sig, ks)
+                if _sim >= threshold or fuzzy_near_dup(sig, ks, _sim, config=fuzzy_config): is_dup = True; break
+            if is_dup: removed += 1; r["_near_dup"] = True
+            else:
+                kept.append(r); kept_keys.append([sig, rdata, rhash, ()])
     return kept, removed
 def _weak_title_year_key(row: dict[str, Any]) -> str:
     """弱回退键：规范化标题 + 年份（两者俱全才产键）。

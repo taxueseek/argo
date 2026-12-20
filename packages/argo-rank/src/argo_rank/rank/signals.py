@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import math
+import operator
 import re
 from collections import Counter, OrderedDict
 from functools import lru_cache
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlparse
+
+_EQ = operator.eq
 
 from ..primitives.similarity import minhash_signature_k
 from ..primitives.text_fingerprint import tokenize_cjk_latin
@@ -308,6 +311,11 @@ def title_quality_term(title: str) -> float:
     return max(0.2, length_term * sep_term)
 
 
+_ASCII_NON_ALNUM_RE = re.compile(r"[^0-9A-Za-z]+")
+_ASCII_NON_DIGIT_RE = re.compile(r"[^0-9]+")
+
+
+@lru_cache(maxsize=2048)
 def score_completeness(title: str, snippet: str) -> float:
     """QSDM-style information/noise completeness score in [0.0, 1.0]."""
     s = snippet or ""
@@ -318,10 +326,15 @@ def score_completeness(title: str, snippet: str) -> float:
         digit_term = 0.0
         struct_term = 0.0
     else:
-        substantive = sum(1 for c in stripped if c.isalnum())
-        density_term = substantive / len(stripped)
-        digits = sum(1 for c in stripped if c.isdigit())
-        dr = digits / len(stripped)
+        n_chars = len(stripped)
+        if stripped.isascii():
+            substantive = len(_ASCII_NON_ALNUM_RE.sub("", stripped))
+            digits = len(_ASCII_NON_DIGIT_RE.sub("", stripped))
+        else:
+            substantive = sum(1 for c in stripped if c.isalnum())
+            digits = sum(1 for c in stripped if c.isdigit())
+        density_term = substantive / n_chars
+        dr = digits / n_chars
         if dr == 0:
             digit_term = 0.35
         elif dr <= 0.15:
@@ -334,10 +347,24 @@ def score_completeness(title: str, snippet: str) -> float:
     return round(min(1.0, 0.35 * title_term + 0.30 * density_term + 0.20 * digit_term + 0.15 * struct_term), 4)
 
 
+@lru_cache(maxsize=4096)
 def host_of(url: str) -> str:
     """Return normalized lowercase host with leading 'www.' folded."""
     if not url:
         return ""
+    sep = url.find("://")
+    if sep != -1 and "[" not in url:
+        rest = url[sep + 3 :]
+        end = len(rest)
+        for delim in ("/", "?", "#"):
+            pos = rest.find(delim)
+            if pos != -1 and pos < end:
+                end = pos
+        netloc = rest[:end]
+        if "@" in netloc:
+            netloc = netloc.rsplit("@", 1)[1]
+        host = netloc.lower().split(":", 1)[0]
+        return host[4:] if host.startswith("www.") else host
     try:
         host = urlparse(url).netloc.lower().split(":", 1)[0]
     except ValueError:
@@ -432,7 +459,7 @@ def cross_domain_homogeneity_penalty(
             if rows[j][0] == host_i:
                 continue
             mh_j = rows[j][1]
-            if sum(1 for a, b in zip(mh_i, mh_j) if a == b) >= min_hits:
+            if sum(map(_EQ, mh_i, mh_j)) >= min_hits:
                 mates[i] += 1
                 mates[j] += 1
     penalty: dict[str, float] = {}

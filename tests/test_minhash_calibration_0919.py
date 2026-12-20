@@ -113,3 +113,25 @@ class TestCalibrationCoupling:
         assert any("\u4e00" <= ch <= "\u9fff" for g in grams for ch in g), (
             "n-gram 里没有中文字符，中文近重复检测失效"
         )
+
+    def test_minhash_dedupe_pigeonhole_matches_bruteforce(self, monkeypatch):
+        """鸽巢 LSH 索引快路必须与逐对比较给出完全一致的保留集与去重数。"""
+        import search_rank
+        from argo_rank.primitives.similarity import query_similarity
+
+        pool = [
+            {
+                "title": f"Python Asyncio Guide {i % 5} - Event Loop 2026",
+                "url": f"https://site{i}.example.org/doc/{i}",
+                "snippet": f"Python asyncio event loop guide part {i % 5} covering tasks and coroutines in detail.",
+                "score": round(0.95 - i * 0.02, 4),
+            }
+            for i in range(18)
+        ]
+        fast_kept, fast_removed = search_rank.minhash_dedupe([dict(x) for x in pool], threshold=0.85, enabled=True)
+        # 用非默认闭包绕开鸽巢快路，强制走原始逐对比较作为真值对照
+        monkeypatch.setattr(search_rank, "_resolve_query_similarity", lambda: (lambda a, b: query_similarity(a, b)))
+        ref_kept, ref_removed = search_rank.minhash_dedupe([dict(x) for x in pool], threshold=0.85, enabled=True)
+        assert fast_removed == ref_removed
+        assert fast_removed > 0
+        assert [r["url"] for r in fast_kept] == [r["url"] for r in ref_kept]
