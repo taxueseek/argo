@@ -226,9 +226,9 @@ def list_profiles() -> list[dict[str, Any]]:
     """列出所有可用 profile。"""
     return [{"key": key, "name": p["name"], "description": p["description"], "engines": p["engines_priority"], "depth": p["depth"], "discipline": p.get("discipline", "general")} for key, p in TOPIC_PROFILES.items()]
 def explain_topic_detection(query: str) -> dict[str, Any]:
-    """从查询文本启发式推断 topic key 并返回自明依据（得分与命中触发词）。"""
+    """从查询文本推断 topic key（规则触发词优先 + 零依赖语义分类器兜底），返回自明依据。"""
     if not query:
-        return {"topic": None, "scores": {}, "matched_triggers": [], "reason": "空查询"}
+        return {"topic": None, "method": "none", "scores": {}, "matched_triggers": [], "reason": "空查询"}
     q = query.lower()
     order = ["academic", "industry", "finance", "investment", "ai", "social", "tech", "tool", "internet"]
     scores: dict[str, int] = {k: 0 for k in order}
@@ -246,16 +246,45 @@ def explain_topic_detection(query: str) -> dict[str, Any]:
                     scores[key] += 1
                     matched_by_key[key].append(alias)
     best = max(order, key=lambda k: scores[k])
-    if scores[best] <= 0:
-        return {"topic": None, "scores": {}, "matched_triggers": [], "reason": "未命中任何专题触发词"}
-    nonzero = {k: v for k, v in scores.items() if v > 0}
-    hits = matched_by_key[best][:6]
-    return {
-        "topic": best,
-        "scores": nonzero,
-        "matched_triggers": hits,
-        "reason": f"命中专题 [{best}]（score={scores[best]}, 触发词={', '.join(hits)}）",
-    }
+    if scores[best] >= 2:
+        nonzero = {k: v for k, v in scores.items() if v > 0}
+        hits = matched_by_key[best][:6]
+        return {
+            "topic": best,
+            "method": "trigger",
+            "scores": nonzero,
+            "matched_triggers": hits,
+            "reason": f"规则命中专题 [{best}]（score={scores[best]}, 触发词={', '.join(hits)}）",
+        }
+    try:
+        from semantic_classifier import classify_research_topic
+    except ImportError:
+        classify_research_topic = None  # type: ignore
+    if classify_research_topic is not None:
+        sem = classify_research_topic(query)
+        if sem.get("passed_gate") and sem.get("label"):
+            lbl = str(sem["label"])
+            terms = list(sem.get("matched_terms") or [])
+            return {
+                "topic": lbl,
+                "method": "semantic",
+                "scores": {c["label"]: c["score"] for c in (sem.get("top_candidates") or [])},
+                "matched_triggers": terms,
+                "semantic_score": sem["score"],
+                "semantic_margin": sem["margin"],
+                "reason": f"语义命中专题 [{lbl}]（sim={sem['score']:.3f}, margin={sem['margin']:.3f}, 贡献词={', '.join(terms)}）",
+            }
+    if scores[best] > 0:
+        nonzero = {k: v for k, v in scores.items() if v > 0}
+        hits = matched_by_key[best][:6]
+        return {
+            "topic": best,
+            "method": "trigger",
+            "scores": nonzero,
+            "matched_triggers": hits,
+            "reason": f"弱规则命中专题 [{best}]（score={scores[best]}, 触发词={', '.join(hits)}）",
+        }
+    return {"topic": None, "method": "none", "scores": {}, "matched_triggers": [], "reason": "未命中规则与语义阈值"}
 
 
 def detect_topic_from_query(query: str) -> str | None:

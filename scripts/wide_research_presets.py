@@ -26,10 +26,10 @@ _PRESET_RULES: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
 
 
 def explain_preset_detection(question: str) -> dict[str, Any]:
-    """根据研究问题自动推断最佳 MECE 预设，并返回自明依据。"""
+    """根据研究问题自动推断最佳 MECE 预设（规则信号 + 语义原型双层判定），返回自明依据。"""
     q = (question or "").strip()
     if not q:
-        return {"preset": "general", "scores": {}, "matched_signals": [], "reason": "空问题，默认 general 预设"}
+        return {"preset": "general", "method": "default", "scores": {}, "matched_signals": [], "reason": "空问题，默认 general 预设"}
     scores: dict[str, int] = {}
     signals: dict[str, list[str]] = {}
     for preset_name, rules in _PRESET_RULES:
@@ -44,26 +44,60 @@ def explain_preset_detection(question: str) -> dict[str, Any]:
         if total > 0:
             scores[preset_name] = total
             signals[preset_name] = hits[:6]
-    if not scores:
+    sem: dict[str, Any] | None = None
+    try:
+        from semantic_classifier import classify_wide_preset
+    except ImportError:
+        classify_wide_preset = None  # type: ignore
+    if classify_wide_preset is not None:
+        sem = classify_wide_preset(q)
+
+    best_rule = max(("industry", "academic", "tech"), key=lambda k: scores.get(k, 0)) if scores else None
+    best_rule_score = scores.get(best_rule, 0) if best_rule else 0
+    # 规则强命中（>= 6 或无更强语义对抗）直接采信；单条弱规则（3 分）若语义明确指向 general 且边际大，则尊重 general 避免误归类
+    if best_rule and best_rule_score >= 6:
         return {
-            "preset": "general",
-            "scores": {},
-            "matched_signals": [],
-            "reason": "未命中行业/学术/技术强信号，采用 general 多视角预设",
-        }
-    best = max(("industry", "academic", "tech"), key=lambda k: scores.get(k, 0))
-    if scores.get(best, 0) < 3:
-        return {
-            "preset": "general",
+            "preset": best_rule,
+            "method": "rule",
             "scores": scores,
-            "matched_signals": signals.get(best, []),
-            "reason": f"信号偏弱（{scores}），保守采用 general 预设",
+            "matched_signals": signals.get(best_rule, []),
+            "reason": f"规则强命中 {best_rule} 预设（score={best_rule_score}, 信号={', '.join(signals.get(best_rule, []))}）",
+        }
+    if best_rule and best_rule_score >= 3:
+        if sem and sem.get("passed_gate") and sem.get("label") == "general" and float(sem.get("margin") or 0.0) >= 0.04:
+            terms = list(sem.get("matched_terms") or [])
+            return {
+                "preset": "general",
+                "method": "semantic",
+                "scores": {c["label"]: c["score"] for c in (sem.get("top_candidates") or [])},
+                "matched_signals": terms,
+                "reason": f"语义对抗保留 general（sim={sem['score']:.3f}, margin={sem['margin']:.3f}, 贡献词={', '.join(terms)}）",
+            }
+        return {
+            "preset": best_rule,
+            "method": "rule",
+            "scores": scores,
+            "matched_signals": signals.get(best_rule, []),
+            "reason": f"规则命中 {best_rule} 预设（score={best_rule_score}, 信号={', '.join(signals.get(best_rule, []))}）",
+        }
+    if sem and sem.get("passed_gate") and sem.get("label"):
+        lbl = str(sem["label"])
+        terms = list(sem.get("matched_terms") or [])
+        return {
+            "preset": lbl,
+            "method": "semantic",
+            "scores": {c["label"]: c["score"] for c in (sem.get("top_candidates") or [])},
+            "matched_signals": terms,
+            "semantic_score": sem["score"],
+            "semantic_margin": sem["margin"],
+            "reason": f"语义命中 {lbl} 预设（sim={sem['score']:.3f}, margin={sem['margin']:.3f}, 贡献词={', '.join(terms)}）",
         }
     return {
-        "preset": best,
+        "preset": "general",
+        "method": "default",
         "scores": scores,
-        "matched_signals": signals.get(best, []),
-        "reason": f"命中 {best} 预设（score={scores[best]}, 信号={', '.join(signals.get(best, []))}）",
+        "matched_signals": [],
+        "reason": "未命中行业/学术/技术强信号，采用 general 多视角预设",
     }
 
 

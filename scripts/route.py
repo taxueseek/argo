@@ -27,6 +27,7 @@ from route_domains import (  # noqa: E402
     _DIFFUSE_SIGNAL_RE,
     _INTENT_MIN_TOKENS,
     platform_native_engine,
+    vetoed_domain_names,
 )
 from route_cache import (  # noqa: E402
     _ROUTE_CACHE_SCHEMA,
@@ -163,6 +164,7 @@ def _build_route_trace(
     candidate_domains: list[str],
     features: dict[str, Any] | None,
     demoted_primary: str | None = None,
+    semantic_rescue: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """构造紧凑、确定性、可审计的自明路由追踪对象。"""
     feats = features or {}
@@ -176,6 +178,8 @@ def _build_route_trace(
     }
     if demoted_primary:
         trace["demoted_primary"] = demoted_primary
+    if semantic_rescue:
+        trace["semantic_rescue"] = semantic_rescue
     try:
         from local_intent import explain_local_intent
     except ImportError:
@@ -184,15 +188,18 @@ def _build_route_trace(
     compact_li: dict[str, Any] = {
         "run_local": bool(li["run_local"]),
         "decision": str(li["decision"]),
+        "score": float(li.get("score", 0.0)),
         "matched_signals": list(li["matched_signals"]),
     }
+    if li.get("dampeners"):
+        compact_li["dampeners"] = list(li["dampeners"])
     if li["run_local"] and li.get("cleaned_query") and li["cleaned_query"] != query.strip():
         compact_li["cleaned_query"] = str(li["cleaned_query"])
     trace["local_intent"] = compact_li
     return trace
 
 
-def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dict[str, Any]]) -> dict[str, Any]:
+def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dict[str, Any]], semantic_rescue: dict[str, Any] | None = None) -> dict[str, Any]:
     query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
     engines_boost, lang_engines = ctx.engines_boost, ctx.lang_engines; tfidf_best, tfidf_best_score = ctx.tfidf_best, ctx.tfidf_best_score; tfidf_scores = ctx.tfidf_scores; _done = ctx.done
     is_catch_all = not domain.get("patterns", []); engines_combo = _get_engines_combo(domain, enabled, mode, features, query=query)
@@ -278,8 +285,8 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
         engines=engines_combo,
         engines_combo=engines_combo,
         engines_fallback=[e for e in (domain.get("engines_combo") or []) if e in enabled and e not in set(engines_combo)],
-        reason=(f"{_feature_labels(features)} → 命中域 [{domain.get('name', '?')}]" + (f" [TF-IDF→{tfidf_best}]" if tfidf_best and tfidf_best in engines_combo else "") + (" [TF-IDF覆写catch-all]" if is_catch_all and tfidf_best and tfidf_best_score > TFIDF_STRONG_SCORE and tfidf_best in engines_combo else "") + (f" [boost={engines_boost}]" if engines_boost else "") + f" → {_engine_display(engines_combo[0])}"),
-        confidence=confidence, features=features,
+        reason=(f"{_feature_labels(features)} → " + (f"语义兜底命中域 [{domain.get('name', '?')}] (score={semantic_rescue['score']:.2f}, 词={','.join(semantic_rescue.get('matched_terms') or [])[:30]})" if semantic_rescue else f"命中域 [{domain.get('name', '?')}]") + (f" [TF-IDF→{tfidf_best}]" if tfidf_best and tfidf_best in engines_combo else "") + (" [TF-IDF覆写catch-all]" if is_catch_all and tfidf_best and tfidf_best_score > TFIDF_STRONG_SCORE and tfidf_best in engines_combo else "") + (f" [boost={engines_boost}]" if engines_boost else "") + f" → {_engine_display(engines_combo[0])}"),
+        confidence=(min(confidence, 0.85) if semantic_rescue else confidence), features=features,
         domain=domain.get("name"), parallel=parallel,
         no_early_stop=bool(domain.get("no_early_stop", False)),
         early_stop_min_results=domain.get("early_stop_min_results"),
@@ -288,11 +295,12 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
         login_hint=_detect_login_intent(query, domain.get("name")),
         route_trace=_build_route_trace(
             query,
-            stage="domain_rule",
+            stage=("semantic_domain" if semantic_rescue else "domain_rule"),
             domain=domain.get("name"),
             candidate_domains=[str(d.get("name")) for d in ([domain] + list(secondary)) if d.get("name")],
             features=features,
             demoted_primary=_demoted,
+            semantic_rescue=semantic_rescue,
         ),
     )
 def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
@@ -484,7 +492,38 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
         secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
         _entity_type = "publication"
-    hard_domain = bool(domain and domain.get("patterns")); tfidf_best = None; tfidf_best_score = 0.0
+    semantic_rescue: dict[str, Any] | None = None
+    _is_catchall_domain = domain is None or domain.get("name") == "chinese_general" or not domain.get("patterns")
+    if not academic_pipe and _is_catchall_domain:
+        try:
+            from semantic_classifier import classify_daily_domain
+        except ImportError:
+            classify_daily_domain = None  # type: ignore
+        if classify_daily_domain is not None:
+            _vetoed_doms = vetoed_domain_names(query, domains_cfg)
+            # 口语对比/通用咨询句若已出现比较词，禁止语义兜底把其拉回学术或单点模型目录
+            if features.get("has_compare"):
+                _vetoed_doms.update({"academic", "ai_model"})
+            _sem_res = classify_daily_domain(
+                query,
+                primary_lang=features.get("primary_lang"),
+                vetoed_domains=_vetoed_doms,
+            )
+            _rescued_name = _sem_res.get("label")
+            if _rescued_name:
+                _rescued_dom = next((d for d in domains_cfg if d.get("name") == _rescued_name), None)
+                if _rescued_dom is not None:
+                    if domain is not None and domain.get("name") != _rescued_name:
+                        secondary = [domain] + [s for s in secondary if s.get("name") != _rescued_name]
+                    domain = _rescued_dom
+                    semantic_rescue = {
+                        "domain": _rescued_name,
+                        "score": _sem_res["score"],
+                        "margin": _sem_res["margin"],
+                        "matched_terms": _sem_res["matched_terms"],
+                        "top_candidates": _sem_res["top_candidates"],
+                    }
+    hard_domain = bool(domain and domain.get("patterns") and domain.get("name") != "chinese_general"); tfidf_best = None; tfidf_best_score = 0.0
     tfidf_scores: list = []
     skip_tfidf = mode == "fast" and hard_domain
     if not skip_tfidf:
@@ -506,7 +545,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
     ctx = _RouteCtx(query=query, features=features, enabled=enabled, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_engines=lang_engines, tfidf_best=tfidf_best, tfidf_best_score=tfidf_best_score, tfidf_scores=tfidf_scores, done=_done)
     if academic_pipe:
         return _route_academic(ctx, domain or {}, _entity_type)
-    if domain: return _route_by_domain(ctx, domain, secondary)
+    if domain: return _route_by_domain(ctx, domain, secondary, semantic_rescue=semantic_rescue)
     if tfidf_best and tfidf_best in enabled: return _route_by_tfidf(ctx)
     return _route_by_fallback(ctx)
 def _clone_json_val(v: Any) -> Any:

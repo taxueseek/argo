@@ -575,3 +575,43 @@ def intent_gated_domains(domains: list[dict[str, Any]] | None = None) -> set[str
     if domains is None:
         domains = get_domains()
     return {d.get("name", "") for d in domains if d.get("intent_required")}
+
+
+def vetoed_domain_names(query: str, domains: list[dict[str, Any]] | None = None) -> set[str]:
+    """返回本次查询被域规则 unless 或 intent_required 显式否决/让位的域名集合。
+
+    供语义兜底层读取：被规则显式否决的域不得被语义兜底复活。
+    """
+    if domains is None:
+        domains = get_domains()
+    compiled = _get_compiled_domains(domains)
+    candidates = _get_candidate_domain_indices(query)
+    vetoed: set[str] = set()
+    fired_intent_domains: list[dict[str, Any]] = []
+    for idx, d in enumerate(compiled):
+        if not d.get("patterns"):
+            continue
+        if candidates is not None and idx not in candidates:
+            continue
+        name = str(d.get("name") or "")
+        if not name:
+            continue
+        matched_any = False
+        survived_any = False
+        for match_re, unless_re in _ensure_domain_compiled(d):
+            if match_re.search(query):
+                matched_any = True
+                if unless_re is None or not unless_re.search(query):
+                    survived_any = True
+                    break
+        if matched_any and not survived_any:
+            vetoed.add(name)
+        elif survived_any and d.get("_intent") is not None:
+            fired_intent_domains.append(d)
+    if fired_intent_domains:
+        kept_names = {str(d.get("name") or "") for d in _intent_gate(fired_intent_domains, query)}
+        for d in fired_intent_domains:
+            nm = str(d.get("name") or "")
+            if nm and nm not in kept_names:
+                vetoed.add(nm)
+    return vetoed

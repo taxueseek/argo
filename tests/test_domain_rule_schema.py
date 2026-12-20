@@ -244,6 +244,7 @@ def test_every_rule_compiles_and_survives_compilation():
         ("air_quality", "空气净化器 怎么选"),
         ("citation_graph", "参考文献格式 怎么写"),
         ("social", "GitHub trending rust projects"),
+        ("ml_models", "Diffusion model CFG guidance paper"),
     ],
 )
 def test_unless_has_a_negative_case(domain_name, query):
@@ -263,7 +264,7 @@ def test_unless_declared_domains_are_covered_by_negative_cases():
     covered = {"weather_query", "geo_places", "academic", "fund_query", "org_entity",
                "fx_query", "cls_telegraph_search", "em_news_search", "legal",
                "anime_encyclopedia", "art_museum", "chinese_tech_deep",
-               "code_search", "image_search", "company_search",
+               "code_search", "image_search", "company_search", "ml_models",
                "ai_model", "us_fundamentals", "stock_query", "medical",
                "global_event", "video", "protein_search", "chem_search",
                "cn_encyclopedia", "fact_check", "sports_search", "social",

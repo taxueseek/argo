@@ -218,8 +218,7 @@ def test_local_seek_end_to_end_cleaned_query_hits_definition():
     assert any("route.py" in str(h.get("url") or "") for h in hits), (
         f"剥离壳词后应命中 route.py，实际命中: {[h.get('url') for h in hits]}"
     )
-    acct = local_seek.local_seek_accounting()
-    assert acct.get("local_seek_query") == "route_query"
+    assert local_seek.local_seek_last_query() == "route_query"
 
 
 # ── 4. 深度研究：专题识别 + 扩词准确性 + 意图透传 ─────────────────────────────
@@ -376,3 +375,81 @@ def test_route_trace_self_evidence_across_branches():
     d_fb = route.route_query("zzz qqx unrelated tokens 2026")
     assert d_fb["route_trace"]["stage"] in ("tfidf", "fallback")
     assert d_fb["route_trace"]["local_intent"]["run_local"] is False
+
+
+# ── 7. 语义原型分类器与多特征本地评分器直测（第二轮架构升级）─────────────────────
+
+
+def test_semantic_classifier_margin_gate_and_self_evidence():
+    import semantic_classifier as sc
+
+    # 口语化医学/法律查询无精确正则命中时，语义兜底可给出高置信归因与贡献词
+    med = sc.classify_daily_domain("发烧吃退烧药和抗生素可以一起服用吗")
+    assert med["passed_gate"] is True
+    assert med["label"] == "medical"
+    assert len(med["matched_terms"]) >= 2
+    assert med["margin"] > 0
+
+    law = sc.classify_daily_domain("公司无故辞退员工怎么申请劳动仲裁索赔")
+    assert law["passed_gate"] is True
+    assert law["label"] == "legal"
+    assert len(law["matched_terms"]) >= 2
+
+    # 通用/乱码查询必须被阈值与边际门拦截，不得强行归入垂直域
+    gen = sc.classify_daily_domain("完全无关的随机字符串 xyzabc123")
+    assert gen["passed_gate"] is False
+    assert gen["label"] is None
+
+
+def test_route_semantic_rescue_respects_domain_vetoes():
+    """被域规则 unless/intent_required 显式否决的域不得被语义兜底复活。"""
+    dec = route.route_query("空气净化器 怎么选", mode="auto", depth="fast")
+    assert dec.get("domain") == "chinese_general"
+
+    dec2 = route.route_query("Claude 4 和 GPT-5 哪个写代码更强", mode="auto", depth="fast")
+    assert dec2.get("domain") != "academic"
+
+    dec3 = route.route_query("Diffusion model CFG guidance paper", mode="auto", depth="fast")
+    assert dec3.get("domain") == "academic"
+
+    # ASCII 边界防线：IETF 不得被 stock_query 的 ETF 子串误吸
+    dec4 = route.route_query("HTTP 429 Retry-After IETF spec", mode="auto", depth="fast")
+    assert dec4.get("domain") != "stock_query"
+
+
+def test_local_intent_multi_feature_personal_and_concept_dampener():
+    # 第一人称近期产物 / 本地目录应稳定触发
+    for q in (
+        "我刚才改的那个脚本在哪",
+        "盘一下桌面和下载目录里的 PDF",
+        "repo 里的测试为什么挂了",
+        "how is retry_count configured in our service",
+        "which file handles auth middleware here",
+    ):
+        res = local_intent.score_local_intent(q)
+        assert res["run_local"] is True, f"{q!r} 应触发本机搜索: {res}"
+        assert res["score"] >= 2.5
+
+    # 编程语言概念/系统教学/本地生活强负例不得误触发
+    for q in (
+        "Python 的 import 机制底层是怎么实现的",
+        "本地人去成都都吃什么苍蝇馆子",
+        "本地生活赛道美团和抖音谁赢了",
+        "GitHub 上怎么建一个新 repository",
+    ):
+        res = local_intent.score_local_intent(q)
+        assert res["run_local"] is False, f"{q!r} 不应误触发本机搜索: {res}"
+
+
+def test_deep_and_wide_semantic_fallback_with_general_defense():
+    # 无字面触发词的真实专题与预设也能由语义层识别，同时公共政策保持 general
+    t1 = trp.explain_topic_detection("固态电池装车与上下游供应链国产化良率瓶颈")
+    assert t1["topic"] == "industry"
+    assert t1["method"] in ("trigger", "semantic")
+
+    w_ind = wrp.explain_preset_detection("新能源汽车出海关税壁垒与海外产能布局")
+    assert w_ind["preset"] == "industry"
+
+    w_gen = wrp.explain_preset_detection("欧洲四天工作制试点国家的真实效果与反对声音")
+    assert w_gen["preset"] == "general"
+

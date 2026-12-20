@@ -338,7 +338,7 @@ domains:
   patterns:
   - (?i)(股价|行情|涨跌|K线|大盘|大盘指数|指数行情|股票指数|沪深指数|上证指数|涨停|跌停|行业板块|板块行情|概念板块|板块轮动|概念股)
   - (?i)(\bstock\b|stock price|share price|market\s+cap)
-  - A股|港股|股票|ETF|板块
+  - A股|港股|股票|(?<![A-Za-z])ETF(?![A-Za-z])|板块
   - (资金流|主力资金|北向|龙虎榜|大宗交易|换手率)
   # 2026-10-25 补：财务数值/估值类。A/US 分流沿用「XX 股价」既有约定——
   # zh 词且无美股标记进本域（sina/eastmoney 双地覆盖），美股标记与 10-K
@@ -1057,7 +1057,8 @@ domains:
   patterns:
   - (?i)(hugging\s*face|huggingface|hf\.co|hf model|预训练模型|开源模型|llm 模型|embedding 模型|数据集 dataset)
   - (?i)\b(bert|llama|mistral|whisper|stable.?diffusion|safetensors)\b.*\b(model|checkpoint|权重)\b
-  - (?i)(模型下载|模型检索|模型库|diffusion model|text.to.image model)
+  - match: '(?i)(模型下载|模型检索|模型库|diffusion model|text.to.image model)'
+    unless: '(?i)(论文|\bpaper\b|综述|survey|preprint|arXiv|DOI|文献|引用|citation)'
   primary: huggingface
 - desc: AI 模型信息搜索（价格/上下文/能力/多模态，models.dev）
   # 通用兜底源 anysearch 必须留在前 2 位（combo_budget=2，见 security_search 注）。
@@ -1720,7 +1721,7 @@ domains:
     # 实测 0/8 误伤真论文查询（「基于微博数据的舆情分析 论文」仍归本域）。
     # 与上面的 unless 用列表并列（OR 语义：任一命中即否决这一条触发词）。
     unless:
-    - '(?i)(技巧|教程|怎么用|如何|使用|入口|官网|注册|充值|账号|订阅|价格|发布|下载|安装|对比|哪个好|好用|推荐|周报|写作|助手|插件|镜像|平替|魔法|翻墙|工程实践|实践|博客|文章|官方博客|公司|团队|案例|(?!.*(论文|paper|综述|文献|期刊|arXiv|DOI)).*(原理|是什么|解释|入门|科普|详解))'
+    - '(?i)(技巧|教程|怎么用|如何|使用|入口|官网|注册|充值|账号|订阅|价格|发布|下载|安装|对比|哪个好|哪个更|哪个.{0,8}(?:强|好|顺手|快|稳|省)|谁更|好用|推荐|周报|写作|助手|插件|镜像|平替|魔法|翻墙|工程实践|实践|博客|文章|官方博客|公司|团队|案例|(?!.*(论文|paper|综述|文献|期刊|arXiv|DOI)).*(原理|是什么|解释|入门|科普|详解))'
     - '@social_context'
   - (?i)(論文|ジャーナル|学会誌|査読|研究論文|プレプリント)
   primary: arxiv

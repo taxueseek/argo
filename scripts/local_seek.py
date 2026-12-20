@@ -10,13 +10,11 @@ _LAST_LOCAL_SEEK_COUNT = 0
 _LAST_LOCAL_SEEK_SKIPPED = False
 _LAST_LOCAL_SEEK_QUERY = ""
 def local_seek_last_skipped() -> bool: return _LAST_LOCAL_SEEK_SKIPPED
+def local_seek_last_query() -> str: return _LAST_LOCAL_SEEK_QUERY
 def local_seek_accounting() -> dict[str, Any]:
     """最近一次本机检索的账（读侧唯一入口）。"""
     if _LAST_LOCAL_SEEK_SKIPPED: return {"local_seek_skipped": True}
-    out: dict[str, Any] = {"local_seek_ms": _LAST_LOCAL_SEEK_MS, "local_seek_count": _LAST_LOCAL_SEEK_COUNT}
-    if _LAST_LOCAL_SEEK_QUERY:
-        out["local_seek_query"] = _LAST_LOCAL_SEEK_QUERY
-    return out
+    return {"local_seek_ms": _LAST_LOCAL_SEEK_MS, "local_seek_count": _LAST_LOCAL_SEEK_COUNT}
 _LOCAL_SEEK_MAX_HITS = 3
 _SEARCH_WARNINGS: list[str] = []
 def _note_warning(msg: str, echo: bool = True) -> None:
