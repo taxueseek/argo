@@ -186,6 +186,35 @@ class TestEnvFileConventions:
         assert engine_env._envfile_load()["ARGO_B"] == "2", \
             "同 mtime、同尺寸改写未触发重读（缓存签名应基于内容）"
 
+    def test_fast_sig_catches_utime_restore_and_windows_falls_back(self, tmp_path, monkeypatch):
+        """快路径签名必须能识破 utime 伪装的改写；Windows 上不得用元数据判内容。
+
+        f3f3ccef 的 stat 快路径只比 (mtime, size, ino)，外部编辑器或脚本用
+        `os.utime` 把 mtime 改回原值后签名恒等，会返回上一份密钥。本用例锁死
+        两条：POSIX 的签名含 ctime_ns（写入会更新它），Windows 返回 fast=False
+        以退回内容哈希——那里 st_ctime 是创建时间，拿它当判据会恒等命中旧缓存。
+        """
+        p = tmp_path / "env"
+        p.write_text("ARGO_B=1\n", encoding="utf-8")
+        st = p.stat()
+        fast_before, sig_before = engine_env._envfile_fast_sig([p])
+        assert fast_before == (os.name != "nt"), "平台判据与 os.name 不一致"
+        p.write_text("ARGO_B=2\n", encoding="utf-8")
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        assert p.stat().st_size == st.st_size
+        assert p.stat().st_mtime_ns == st.st_mtime_ns
+        fast_after, sig_after = engine_env._envfile_fast_sig([p])
+        if fast_before:
+            assert sig_after != sig_before, \
+                "ctime_ns 未进签名：utime 伪装的同尺寸改写会命中旧缓存"
+
+    def test_fast_sig_is_platform_switchable(self, monkeypatch):
+        """Windows 分支 fast=False，退回内容哈希；其他平台 fast=True。"""
+        monkeypatch.setattr(engine_env.sys, "platform", "win32")
+        assert engine_env._envfile_fast_sig([]) == (False, ())
+        monkeypatch.setattr(engine_env.sys, "platform", "darwin")
+        assert engine_env._envfile_fast_sig([]) == (True, ())
+
     def test_missing_files_are_tolerated(self, monkeypatch, tmp_path):
         monkeypatch.setattr(engine_env, "_envfile_paths",
                             lambda: [tmp_path / "nope", tmp_path / "also-nope"])

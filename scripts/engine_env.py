@@ -56,6 +56,27 @@ def _parse_envfile(text: str) -> dict[str, str]:
         data[k] = val
     return data
 _envfile_stat_sig: tuple = ()
+def _envfile_fast_sig(paths: list[Path]) -> tuple[str, tuple[tuple[str, int, int, int, int], ...]]:
+    """返回 (fast, sig)：fast=False 表示该平台不能用元数据判内容是否变化。
+
+    签名含 ctime_ns：POSIX 上 st_ctime 是「状态变更时间」，写入内容、chmod、
+    utime 改时间戳都会更新它，用户态无法伪造，因此能捕捉「同 mtime、同尺寸
+    原地改写」——只比 mtime/size/ino 会被 `os.utime` 一句话绕过（f3f3ccef
+    引入的回归）。mtime/size/ino 仍保留：三者任一变化都说明内容可能变了，
+    省掉一次读盘。
+
+    Windows 的 st_ctime 是创建时间，不随写入更新，拿它当判据会恒等命中旧缓存，
+    故那里返回 (False, ())，由调用方退回内容哈希。
+    """
+    if sys.platform.startswith("win"): return False, ()
+    entries: list[tuple[str, int, int, int, int]] = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        entries.append((str(p), st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino))
+    return True, tuple(entries)
 def _envfile_load() -> dict[str, str]:
     global _envfile_cache, _envfile_sig, _envfile_stat_sig
     env_key = (
@@ -68,23 +89,17 @@ def _envfile_load() -> dict[str, str]:
     if sess is not None and sess.envfile is not None and sess.envfile_key == env_key:
         return sess.envfile
     paths = _envfile_paths()
-    stat_entries: list[tuple[Path, str, int, int, int]] = []
-    for p in paths:
-        try:
-            st = os.stat(p)
-        except OSError:
-            continue
-        stat_entries.append((p, str(p), st.st_mtime_ns, st.st_size, st.st_ino))
-    stat_sig = tuple((sp, mtime, size, ino) for _, sp, mtime, size, ino in stat_entries)
-    with _envfile_lock:
-        if stat_sig == _envfile_stat_sig and (stat_sig or _envfile_sig == ()):
-            res = _envfile_cache
-            if sess is not None:
-                sess.envfile_key = env_key
-                sess.envfile = res
-            return res
+    fast, stat_sig = _envfile_fast_sig(paths)
+    if fast:
+        with _envfile_lock:
+            if stat_sig == _envfile_stat_sig and (stat_sig or _envfile_sig == ()):
+                res = _envfile_cache
+                if sess is not None:
+                    sess.envfile_key = env_key
+                    sess.envfile = res
+                return res
     blobs: list[tuple[Path, bytes]] = []
-    for p, _, _, _, _ in stat_entries:
+    for p in paths:
         try:
             blobs.append((p, p.read_bytes()))
         except OSError:
