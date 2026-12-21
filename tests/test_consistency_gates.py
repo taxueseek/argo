@@ -100,7 +100,7 @@ class TestCliEntrypoint:
     def test_usage_has_no_unescaped_fstring_braces(self):
         """字面量花括号必须双写——这是上一版崩溃的直接成因。"""
         text = BIN_ARGO.read_text(encoding="utf-8")
-        assert "{{status|inject|undo}}" in text
+        assert "{{status|inject|undo|test}}" in text
         call = re.search(r"def _usage\(\).*?return f\"\"\"(.*?)\"\"\"", text, re.S)
         assert call, "未找到 _usage 的 f-string"
         body = call.group(1)

@@ -941,7 +941,7 @@ Usage:
   argo table       {{profile|query}} 本地报表、日志与 SQLite 只读 SQL 分析（可选 DuckDB）
   argo argo-search {{status|enable|disable|search|fetch|merge}}  登录态专业搜索 argo-search（默认关，需先 enable；今日浏览器通道，未来可接 APP 等）
   argo ego-search {{status|enable|disable|search|fetch|merge}}  兼容别名（阶段三删除）
-  argo mcp       {{status|inject|undo}}   多客户端 MCP 一键注入/诊断/还原
+  argo mcp       {{status|inject|undo|test}}   多客户端 MCP 一键注入/诊断/还原/握手自检
   argo paths [--check] [--migrate]     路径自省 / 本机自检 / 搬历史状态到惯例目录
   argo runtime [--json]                运行时自省（选中的解释器 / 加速包 / 评分 / 缓存是否仍最优）
   argo daemon    {{start|status|stop}}   常驻进程（search 自动走 UDS 快路径，消每次 ~85ms 启动+import；ARGO_NO_DAEMON=1 关）

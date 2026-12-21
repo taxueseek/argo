@@ -402,5 +402,91 @@ class TestCuaMcpInjection(TestMcpSetupBase):
         self.assertIn("dsh_cua 已注入", out)
 
 
+class TestMcpSetupTestAndDiff(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="argo-mcp-test-")
+        self.old_home = os.environ.get("ARGO_HOME_OVERRIDE")
+        os.environ["ARGO_HOME_OVERRIDE"] = self.tmp
+
+    def tearDown(self):
+        import shutil
+        if self.old_home is None:
+            os.environ.pop("ARGO_HOME_OVERRIDE", None)
+        else:
+            os.environ["ARGO_HOME_OVERRIDE"] = self.old_home
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_dry_run_prints_unified_diff_without_writing(self):
+        from io import StringIO
+        cfg = Path(self.tmp) / ".cursor" / "mcp.json"
+        cfg.parent.mkdir(parents=True)
+        original = json.dumps({"mcpServers": {"other": {"command": "x"}}}, indent=2) + "\n"
+        cfg.write_text(original, encoding="utf-8")
+        buf = StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            rc = ms.main(["inject", "--client", "cursor", "--dry-run"])
+        finally:
+            sys.stdout = old_stdout
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("[dry-run] Cursor", out)
+        self.assertIn("+++", out)
+        self.assertIn('+"argo"', out.replace(" ", ""))
+        self.assertEqual(cfg.read_text(encoding="utf-8"), original)
+
+    def test_mcp_test_core_handshake_reports_metrics(self):
+        from io import StringIO
+        buf = StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            rc = ms.main(["test", "--json"])
+        finally:
+            sys.stdout = old_stdout
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["mode"], "core")
+        self.assertEqual(data["tool_count"], 4)
+        self.assertEqual(
+            set(data["tools"]),
+            {"argo_search", "argo_fetch", "argo_research", "argo_screenshot"},
+        )
+        self.assertGreater(data["schema_bytes"], 0)
+        self.assertGreater(data["est_tokens"], 0)
+        self.assertTrue(data["ping_ok"])
+        self.assertEqual(data["server_info"]["name"], "argo")
+
+    def test_mcp_test_all_mode_lists_full_surface(self):
+        from io import StringIO
+        buf = StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            rc = ms.main(["test", "--all", "--json"])
+        finally:
+            sys.stdout = old_stdout
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["mode"], "all")
+        self.assertEqual(data["tool_count"], 15)
+        self.assertGreater(data["schema_bytes"], 10000)
+
+    def test_mcp_test_missing_server_fails_loud(self):
+        from io import StringIO
+        err = StringIO()
+        old_stderr = sys.stderr
+        try:
+            sys.stderr = err
+            result = ms.probe_mcp_server(cmd=[sys.executable, "/nonexistent_argo_mcp_server.py"], timeout_s=5.0)
+        finally:
+            sys.stderr = old_stderr
+        self.assertFalse(result["ok"])
+        self.assertIn("error", result)
+
+
 if __name__ == "__main__":
     unittest.main()

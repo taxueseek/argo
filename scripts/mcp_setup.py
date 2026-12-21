@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """mcp_setup.py — Argo 多客户端 MCP 一键注入/诊断/还原（自研，零第三方依赖）"""
 from __future__ import annotations
-import argparse, json, os, shutil, sys
+import argparse, difflib, json, os, shutil, subprocess, sys, time
 from datetime import datetime
-from cli_io import dumps_pretty
+from cli_io import dumps, dumps_pretty
 from pathlib import Path
 from typing import Any
 try:
@@ -212,7 +212,7 @@ def cmd_status(clients: list[dict[str, Any]], cua: bool = False) -> None:
     for c in clients: print(_status_line(c, entry_name))
     env_path = _get_shared_env_file()
     print(f"\n统一配置真源: {env_path} ({'已配置' if env_path.exists() else '待创建'}，所有客户端共享)")
-    print("\n可用: inject [--all|--client ...] [--cua] | undo [--all|--client ...] [--cua] | config [--path] | status [--cua]")
+    print("\n可用: inject [--all|--client ...] [--cua] [--dry-run] | undo [--all|--client ...] [--cua] | test [--json] [--all] | config [--path] | status [--cua]")
 def _select(clients: list[dict[str, Any]], flags: list[str]) -> list[dict[str, Any]]:
     if not flags: return []
     expanded: list[str] = []
@@ -221,6 +221,158 @@ def _select(clients: list[dict[str, Any]], flags: list[str]) -> list[dict[str, A
     wanted = set(expanded); unknown = wanted - {c["id"] for c in clients}
     if unknown: print(f"  （忽略未知客户端: {', '.join(sorted(unknown))}）")
     return [c for c in clients if c["id"] in wanted]
+def _format_unified_diff(path: Path, old_content: str, new_content: str) -> str:
+    """生成写入前的 unified diff 预览（便于人工核对每行改动）。"""
+    diff_lines = list(difflib.unified_diff(
+        old_content.splitlines(keepends=True),
+        new_content.splitlines(keepends=True),
+        fromfile=f"{path} (before)",
+        tofile=f"{path} (after)",
+        n=2,
+    ))
+    return "".join(diff_lines)
+def _send_and_read_ndjson(proc: subprocess.Popen[str], payload: dict[str, Any], expected_id: int, deadline: float) -> dict[str, Any]:
+    """向 MCP stdio 子进程发一行 NDJSON 并读回匹配 id 的响应（带总截止时间）。"""
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    proc.stdin.flush()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"等待 JSON-RPC 响应超时（id={expected_id}）")
+        if hasattr(os, "set_blocking") and sys.platform != "win32":
+            import select
+            ready, _, _ = select.select([proc.stdout], [], [], min(remaining, 0.5))
+            if not ready:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"MCP 服务提前退出（code={proc.returncode}）")
+                continue
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError(f"MCP 服务 EOF（id={expected_id}, code={proc.poll()}）")
+        text = line.strip()
+        if not text: continue
+        msg = json.loads(text)
+        if isinstance(msg, dict) and msg.get("id") == expected_id:
+            return msg
+def probe_mcp_server(
+    cmd: list[str] | None = None,
+    env_overrides: dict[str, str] | None = None,
+    timeout_s: float = 15.0,
+) -> dict[str, Any]:
+    """对 Argo MCP 服务执行真实 stdio 握手自检（initialize + tools/list + ping）。"""
+    install_dir = Path(__file__).resolve().parent.parent
+    argv = list(cmd) if cmd is not None else [sys.executable, "-u", str(install_dir / "scripts" / "mcp_server.py")]
+    from engine_env import build_child_env
+    extra: dict[str, str | None] = {"PYTHONIOENCODING": "utf-8"}
+    if env_overrides:
+        extra.update(env_overrides)
+    env = build_child_env("mcp_probe", extra_env=extra)
+    mode = (env.get("ARGO_MCP_TOOLS") or "core").strip().lower()
+    if mode in ("", "default"): mode = "core"
+    started = time.monotonic()
+    deadline = started + timeout_s
+    proc: subprocess.Popen[str] | None = None
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        init_resp = _send_and_read_ndjson(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "argo-mcp-test", "version": "1.0"},
+                },
+            },
+            expected_id=1,
+            deadline=deadline,
+        )
+        if "error" in init_resp:
+            raise RuntimeError(f"initialize 返回错误: {init_resp['error']}")
+        init_result = init_resp.get("result") or {}
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
+        proc.stdin.flush()
+        tools_resp = _send_and_read_ndjson(
+            proc,
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            expected_id=2,
+            deadline=deadline,
+        )
+        if "error" in tools_resp:
+            raise RuntimeError(f"tools/list 返回错误: {tools_resp['error']}")
+        tools = (tools_resp.get("result") or {}).get("tools") or []
+        tools_json = json.dumps(tools, ensure_ascii=False)
+        ping_resp = _send_and_read_ndjson(
+            proc,
+            {"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {}},
+            expected_id=3,
+            deadline=deadline,
+        )
+        ping_ok = "error" not in ping_resp and isinstance(ping_resp.get("result"), dict)
+        elapsed_ms = round((time.monotonic() - started) * 1000)
+        return {
+            "ok": True,
+            "mode": mode,
+            "elapsed_ms": elapsed_ms,
+            "protocol_version": init_result.get("protocolVersion"),
+            "server_info": init_result.get("serverInfo") or {},
+            "tool_count": len(tools),
+            "tools": [t.get("name") for t in tools],
+            "schema_chars": len(tools_json),
+            "schema_bytes": len(tools_json.encode("utf-8")),
+            "est_tokens": round(len(tools_json) / 3.5),
+            "ping_ok": ping_ok,
+        }
+    except (OSError, ValueError, RuntimeError, TimeoutError, json.JSONDecodeError) as e:
+        stderr_tail = ""
+        if proc is not None and proc.poll() is not None and proc.stderr is not None:
+            stderr_tail = proc.stderr.read().strip()[-400:]
+        return {
+            "ok": False,
+            "mode": mode,
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
+            "error": str(e) + (f" | stderr: {stderr_tail}" if stderr_tail else ""),
+        }
+    finally:
+        if proc is not None:
+            try:
+                if proc.stdin is not None: proc.stdin.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+def cmd_test(as_json: bool = False, all_tools: bool = False, timeout_s: float = 15.0) -> int:
+    env_overrides = {"ARGO_MCP_TOOLS": "all" if all_tools else "core"}
+    result = probe_mcp_server(env_overrides=env_overrides, timeout_s=timeout_s)
+    if as_json:
+        print(dumps(result))
+    elif result["ok"]:
+        info = result["server_info"]
+        print(f"Argo MCP 握手自检通过（{result['elapsed_ms']} ms）")
+        print(f"  服务:   {info.get('name')} v{info.get('version')} (protocol {result['protocol_version']})")
+        print(f"  模式:   {result['mode']}（工具面 {result['tool_count']} 个：{', '.join(result['tools'])}）")
+        print(f"  体积:   {result['schema_bytes']} bytes / ~{result['est_tokens']} est tokens")
+        print(f"  Ping:   {'ok' if result['ping_ok'] else 'failed'}")
+    else:
+        print(f"Argo MCP 握手自检失败（{result['elapsed_ms']} ms）: {result['error']}", file=sys.stderr)
+    return 0 if result["ok"] else 1
 def cmd_inject(clients: list[dict[str, Any]], flags: list[str], dry_run: bool, cua: bool = False) -> None:
     targets = _select(clients, flags)
     if not targets: print("未找到匹配的已安装客户端。可执行 status 查看，或用 --all。"); return
@@ -230,7 +382,17 @@ def cmd_inject(clients: list[dict[str, Any]], flags: list[str], dry_run: bool, c
         path = _resolve(_client_config_path(c)); fmt = c.get("format", "json")
         try:
             entry = _cua_command(c) if cua else _mcp_command(c)
-            if dry_run: new_content = (_inject_toml(c, entry, entry_name) if fmt == "toml" else _inject_json(c, entry, entry_name)); print(f"  [dry-run] {c['name']} → {path}"); continue
+            if dry_run:
+                old_content = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+                new_content = (_inject_toml(c, entry, entry_name) if fmt == "toml" else _inject_json(c, entry, entry_name))
+                print(f"  [dry-run] {c['name']} → {path}")
+                diff_text = _format_unified_diff(path, old_content, new_content)
+                if diff_text:
+                    for line in diff_text.splitlines():
+                        print(f"    {line}")
+                else:
+                    print("    （无变化）")
+                continue
             backup = backup_file(path); new_content = _inject_toml(c, entry, entry_name) if fmt == "toml" else _inject_json(c, entry, entry_name); atomic_write(path, new_content, secret=True); note = f"（备份 {backup.name}）" if backup else ""
             print(f"  ✔ 已注入 {c['name']} → {path} {note}")
         except (OSError, ValueError) as e:
@@ -267,7 +429,14 @@ def main(argv: list[str] | None = None) -> int:
     p_undo.add_argument("--client", action="append", default=[], help="指定客户端 id（可多次）"); p_undo.add_argument("--dry-run", action="store_true", help="只预览不写"); p_undo.add_argument("--cua", action="store_true", help="改为移除 DSH 自动电脑操作 MCP（dsh_cua）entry")
     p_status.add_argument("--cua", action="store_true", help="查看 DSH 自动电脑操作 MCP（dsh_cua）配置状态")
     p_config = sub.add_parser("config", help="查看跨客户端共享的 MCP 配置中心")
-    p_config.add_argument("--path", action="store_true", help="仅输出配置文件绝对路径"); args = parser.parse_args(argv)
+    p_config.add_argument("--path", action="store_true", help="仅输出配置文件绝对路径")
+    p_test = sub.add_parser("test", help="对 Argo MCP 服务执行真实 JSON-RPC 握手自检")
+    p_test.add_argument("--json", action="store_true", help="输出结构化 JSON 结果")
+    p_test.add_argument("--all", action="store_true", help="以 ARGO_MCP_TOOLS=all 测试全量 15 工具面")
+    p_test.add_argument("--timeout", type=float, default=15.0, help="握手超时秒数（默认 15）")
+    args = parser.parse_args(argv)
+    if args.command == "test":
+        return cmd_test(as_json=args.json, all_tools=args.all, timeout_s=args.timeout)
     try:
         clients = load_clients()
     except Exception as e:
