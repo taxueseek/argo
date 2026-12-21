@@ -23,10 +23,10 @@
 | 写跨平台测试 | [临时目录](tests/test_fulltext_store.py) · [配置隔离](tests/test_hot_state.py) · [真实子进程](tests/test_cli_stdin_and_positional.py) | 单跑再合跑，结果一致，现场还原 |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` + `scripts/capability_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose`；`argo capabilities --json` |
-| 提交前自检 | — | `bash scripts/pre-commit`（152 个 pytest 文件 8 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-19 go-faster 实测墙钟约 20s（8 片两轮 19.6/21.4s；改前 4 片 34~38s）；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（153 个 pytest 文件 8 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py` + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-19 go-faster 实测墙钟约 20s（8 片两轮 19.6/21.4s；改前 4 片 34~38s）；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
 | 全量回归 | — | `bash scripts/test-full`（同一份 pytest-split 4 片并行，耗时表按平台选：macOS 用 `tests/.test_durations.darwin`，其他平台用 `tests/.test_durations`；2026-12-19 本机实测 130~153s，四片同跑真值下最慢片由旧表的 152s 降到 138s；串行约 443s，不放进 hook） |
 | 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
-| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——152 条 8 片并行实测约 20s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
+| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——153 条 8 片并行实测约 20s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
 
 ## 不可回退的决定
 

@@ -180,6 +180,32 @@ def _build_cli_engine(spec: dict[str, Any]) -> Any:
             if kwargs.get(key) not in (None, ""): args += _resolve(tmpl, query, n, allowed_env=_allowed, mode=mode, **kwargs)
         return _apply_url_kind(_parse_text_output(_run(cmd + args, timeout=timeout, engine_name=eng, env=build_child_env(eng, spec)), eng, output_format=output_format, n=n), spec)
     return _engine
+_ARXIV_SYNTAX_RE = re.compile(r'(?:\b(?:all|ti|au|abs|co|jr|cat|rn|id):|\b(?:AND|OR|ANDNOT)\b|")')
+_ARXIV_STOPWORDS = frozenset({
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+    "of", "for", "in", "on", "to", "and", "or", "with", "from", "by",
+    "at", "as", "it", "its", "you", "your", "all", "this", "that",
+    "these", "those", "into", "over", "under", "about", "what", "when",
+})
+def _format_arxiv_query(query: str) -> str:
+    """将自然语言查询编译为 arXiv Atom API 语法，避免裸多词退化为 OR 噪声。"""
+    q = (query or "").strip()
+    if not q: return ""
+    if _ARXIV_SYNTAX_RE.search(q) or not q.isascii(): return q
+    raw_tokens = [t.strip(".,;:!?()[]{}") for t in q.split()]
+    tokens = [t for t in raw_tokens if t]
+    if not tokens: return q
+    if len(tokens) >= 2:
+        without_platform = [t for t in tokens if t.casefold() != "arxiv"]
+        if len(without_platform) >= 2:
+            tokens = without_platform
+    if len(tokens) == 1: return f"all:{tokens[0]}"
+    stop_count = sum(1 for t in tokens if t.casefold() in _ARXIV_STOPWORDS)
+    if len(tokens) >= 3 and stop_count >= 2:
+        return f'all:"{" ".join(tokens)}"'
+    content = [t for t in tokens if t.casefold() not in _ARXIV_STOPWORDS][:8]
+    if not content: return f'all:"{" ".join(tokens)}"'
+    return " AND ".join(f"all:{t}" for t in content)
 def _build_http_engine(spec: dict[str, Any]) -> Any:
     url_template = spec.get("url", "")
     headers = spec.get("headers", {"Content-Type": "application/json"})
@@ -208,7 +234,8 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
             resolved_url = _resolve(url_template, query, n, allowed_env=_allowed, **kwargs)
             parts: list[str] = []
             if query_param:  # 空字符串表示该 API 不用查询参数名（仅 extra_params）
-                parts.append(f"{query_param}={up.quote(query)}")
+                q_val = _format_arxiv_query(query) if eng in ("arxiv", "local_arxiv") and query_param == "search_query" else query
+                parts.append(f"{query_param}={up.quote(q_val)}")
             if fmt and format_is_query_param: parts.append(f"format={up.quote(str(fmt))}")
             for k, v in extra_params.items():
                 if k in ("setlang", "hl", "lang", "uselang", "mkt"): v = _lang_param(k, query) or v

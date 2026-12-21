@@ -178,7 +178,7 @@ engines:
     type: xml
     enabled: true
     categories: [academic]
-    url: "http://export.arxiv.org/api/query"
+    url: "https://export.arxiv.org/api/query"
     query_param: search_query
     method: GET
     timeout: 15

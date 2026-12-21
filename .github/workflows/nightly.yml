@@ -101,10 +101,10 @@ jobs:
       # --strict：skipped（缺 key/被禁用/源改名）也算失败；否则门禁会在关键源
       # 消失时静默全绿。
       - name: T0 关键源必须交出解析结果（不只 HTTP 200）
-        run: python3 scripts/source_canary.py --tier T0 --strict --json
+        run: python3 scripts/source_canary.py --tier T0 --timeout 15 --strict --json
 
       - name: T1 自动路由源按日轮转探活
-        run: python3 scripts/source_canary.py --tier T1 --shards 7 --strict --json
+        run: python3 scripts/source_canary.py --tier T1 --shards 7 --timeout 15 --strict --json
 
   ledger:
     name: 账本（时延 / 结果率）

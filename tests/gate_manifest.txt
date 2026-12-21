@@ -26,6 +26,7 @@ tests/test_agent_yaml_and_schema.py
 tests/test_agents_routing.py
 tests/test_anchor_fastpath.py
 tests/test_argo_rank_gate.py
+tests/test_arxiv_query_format.py
 tests/test_badcase_ledger.py
 tests/test_boundary_contracts.py
 tests/test_breaker_and_attribution_arch.py
