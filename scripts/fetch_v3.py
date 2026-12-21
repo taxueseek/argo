@@ -930,7 +930,21 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             get_shared_cache().set_fetch(url, to_store, ttl=ttl)
         except Exception:
             pass
-    result["cached"] = False; return _strip_html_unless_needed(result, need_html)
+    result["cached"] = False
+    # 记账（供 `argo stats domains` 聚合）：与搜索同走 usage_log 管道，
+    # 脱敏失败拒写；只记成功抓取的域名与方法，不记正文、不记查询串参数值。
+    try:
+        from usage_log import emit as _emit_fetch_log
+        if result.get("success") and result.get("url"):
+            _emit_fetch_log("fetch", {
+                "url": result["url"],
+                "fetch_method": str(result.get("fetch_method") or ""),
+                "length": result.get("length", 0),
+                "cached": bool(result.get("cached")),
+            })
+    except (ImportError, OSError, ValueError, TypeError):
+        pass  # 记账失败不影响抓取结果（日志是旁路，不是主链路）
+    return _strip_html_unless_needed(result, need_html)
 
 def fetch_page_v3(url: str, max_chars: int = 3000,
                   timeout: int = 8, raw: bool = False) -> dict:

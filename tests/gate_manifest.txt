@@ -154,6 +154,7 @@ tests/test_state_literal_drift.py
 tests/test_state_machines_plan_b.py
 tests/test_state_registry.py
 tests/test_static_lint_gate.py
+tests/test_stats_domains.py
 tests/test_stop_gate_discriminative_1026.py
 tests/test_stub_targets.py
 tests/test_subprocess_encoding_gate.py
