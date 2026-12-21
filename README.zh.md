@@ -167,7 +167,7 @@ Argo 会在派发前识别查询的**域与语种**，直击一手垂直源并�
 
 ### Skill 入口与内部模块
 
-Argo 对外只暴露 **3 个正交 Skill**（`argo`、`argo-wide-research`、`local-seek`），其余能力收归 `sub-skills/` 内部管线或子命令：
+Argo 对外只暴露 **3 个职责不重叠的 Skill**（`argo`、`argo-wide-research`、`local-seek`），其余能力收归 `sub-skills/` 内部管线或子命令：
 
 | 模块 | 定位 | 核心能力 |
 | :--- | :--- | :--- |
@@ -237,7 +237,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 | 版本 | 核心更新 |
 | :--- | :--- |
-| **v2.29.0** | 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具面自明收口、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。 |
+| **v2.29.0** | 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具说明补齐与精简、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。 |
 | **v2.28.0** | 内置 `argo-rank` v2 排序与核验引擎、代码搜索、能力台账与引擎收口、DSH 插件与原生工具默认集优化，以及发布与版本一致性 |
 | **v2.27.0** | DSH 情报工作台与领域包大升级（适配 DSH 0.3.0-rc.2 与 CUA 协同）、`selectolax` 极速 HTML 解析 |
 | **v2.26.0** | 选源代数默认转正与冷启动探索、全车道声明式抓取与 Crawl4AI 云渲染、正文双轨与自适应爬取停机、Schema 驱动抽取、免登录 X |
@@ -285,7 +285,7 @@ v2.19.0 新增 Agent 紧凑 YAML 输出（`argo search --yaml`，实测体积再
 
 v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强：新增 `--agent` 单开关与 `--intent` 高层意图路由（`intent_router.py`）、统一专用抓取分发层（`fetch_dispatch.py` 覆盖微信、推文、arXiv 论文与 PDF）、`local-seek` 模块化精读（`--outline` 行跨度与 `--symbol-body` 符号直读）并直连 DSH 工作台（`local-inspect` 路径沙箱与 `note-study` 管道）、L2 变更感知增量选测（`affected_tests.py`）；完整吸纳社区贡献者 `@OMSociety` 4 项 PR（#52/#53/#54/#55：知乎指定回答精确抓取与 `--answer-offset` 续查、X 关键词核验选路与单帖 FxTwitter 补读、agent 档图片元数据保留、工作台状态锁目录修复；源 313→314）。
 
-### v2.29.0: 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具面自明收口、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。
+### v2.29.0: 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具说明补齐与精简、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。
 
 详见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 

@@ -706,7 +706,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         if isinstance(_trace, dict):
             _li = _trace.get("local_intent") or {}
             _li_txt = f"{_li.get('decision')}({_li.get('matched_signals')})" + (f"→{_li['cleaned_query']!r}" if _li.get("cleaned_query") else "") if _li else "none"
-            print(f"[自明追踪] stage={_trace.get('stage')} candidates={_trace.get('candidate_domains')} lang={_trace.get('effective_lang')} intents={_trace.get('intents')} local={_li_txt}", file=sys.stderr)
+            print(f"[选源详情] stage={_trace.get('stage')} candidates={_trace.get('candidate_domains')} lang={_trace.get('effective_lang')} intents={_trace.get('intents')} local={_li_txt}", file=sys.stderr)
         if decision_operators and decision_operators.get("dropped"): _o = decision_operators; print(f"[操作符] 剥离 {_o['dropped']} 排除词 {_o['exclude_terms']} " f"语言 {_o['langs']} 时间窗 {_o['after']}~{_o['before']}", file=sys.stderr)
         if search_query != original_query: print(f"[改写] {original_query} → {search_query}", file=sys.stderr)
     if cache is None:

@@ -218,7 +218,7 @@ def _main():
             names = available_engines(routable_only=args.routable_only)
             if _wanted: names = [n for n in names if n in set(_wanted)]
             _emit_json(names)
-            if not _wanted: print(f"[list-engines] 有实现的源 {len(names)} 个（routes 实际可用数）" "；总收录与每个不可用项的成因见 --list-engines --detail，" "逐条全量清单加 --all；paths --check 的 engines= 是总收录口径", file=sys.stderr)
+            if not _wanted: print(f"[list-engines] 有实现的源 {len(names)} 个（routes 实际可用数）" "；总收录与每个不可用项的成因见 --list-engines --detail，" "逐条全量清单加 --all；paths --check 的 engines= 是总收录数", file=sys.stderr)
         return
     if args.engine and args.engine != "auto":
         from engines import unknown_requested_engines
