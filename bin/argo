@@ -881,6 +881,7 @@ Usage:
   # 保留工作流（全部兼容，可与 search/fetch 管道衔接）
   argo note      {{study|explore|list}}  研究笔记归档（支持 `argo fetch ... --json | argo note study`）
   argo watch     {{add|check|list|remove}}  网页快照与变化监控
+  argo site      {{audit|revisit|list|show}} "url"  站点档案（审计即存档、复访廉价探测、只重测变化条目）
   argo job       "query"          招聘岗位多平台聚合
   argo cite      "doi" [doi...]   DOI → 引用条目（GB/T 7714 / APA / BibTeX）
   argo code      {{qa|doc|snippet}} "query"  代码搜索（--repo/--lang/--path/--library/--regex/--full 二跳）
@@ -928,6 +929,7 @@ Usage:
   argo template  {{--list|<id>}}  查询模板（命名检索模式，展开并执行；--add 追加词）
   argo answer    "query"          直答（Seltz 带引用合成答案，置信口径=引用计数）
   argo watch     {{add|check|list|remove}}  观察模式（网页快照与变化检测，cron 可用）
+  argo site      {{audit|revisit|list|show}} "url"  站点档案（审计即存档、复访廉价探测、只重测变化条目；与 watch 分工见 references/usage.md）
   argo job       "query"          招聘岗位多平台聚合（BOSS/猎聘/智联/前程无忧/597/今日招聘）
   argo preflight "url1 url2 ..."  批量 URL 预检（登录墙/已死/已归档分类，--probe 联网探测）
   argo cite "doi" [doi...]         DOI → 引用条目（GB/T 7714/顺序编码/APA/BibTeX，--style 可选）
@@ -1057,6 +1059,10 @@ def main():
         # CLI 与 MCP 能力面自此一一对应
         "answer":    ("answer.py",    ["--json"]),
         "watch":     ("watch.py",      []),
+        # site：站点档案（审计即存档、复访廉价探测，只重测变化条目）。
+        # 与 watch 的分工：watch 盯单页正文变化；site 盯站点级可达声明
+        # 并给出可复用的判定结论，两者同源 fetch_v3、不叠床架屋。
+        "site":      ("site_profile.py", []),
         # auth：浏览器登录态（A2，持久 profile）。login 开可见窗口扫码/登录一次，
         # 抓取链对已登录站点自动带会话；cookie 由 Chrome 自持加密，argo 不读取。
         # 不进 MCP 工具面：登录是用户的一次性交互动作，不是模型该调的工具。

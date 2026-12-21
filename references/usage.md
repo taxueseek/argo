@@ -35,7 +35,7 @@
 - [argo quota — 知乎开放平台当日额度](#argo-quota-知乎开放平台当日额度) — ```bash
 - [日志与反馈（本地使用日志 + stats 读出口）](#日志与反馈本地使用日志-stats-读出口) — ### 数据在哪、有什么
 
-## 命令总览（41 个，唯一事实=bin/argo 分发表）
+## 命令总览（42 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
@@ -58,6 +58,7 @@
 | `argo template` | 查询模板（命名检索模式，展开并转发给 search/x-search；`--list`/`--add`） |
 | `argo answer` | 直答（Seltz 带引用合成答案） |
 | `argo watch` | 网页变化监控（add/check/list/remove） |
+| `argo site` | 站点档案（audit 存档 / revisit 廉价复访 / list / show；与 watch 分工见「argo site」节） |
 | `argo auth` | 浏览器登录态（login/status/logout；登录墙站点抓取自动带会话） |
 | `argo grok` | Grok 会员 OAuth 登录态（login/status/logout；缺 `XAI_API_KEY` 时自动复用） |
 | `argo job` | 招聘多平台聚合 |
@@ -834,6 +835,19 @@ argo watch list                      # 看清单
 argo watch remove "url"              # 取消关注
 ```
 适合盯价格页/公告页/版本发布页。MCP 工具 `argo_watch` 的 action 参数与此一一对应。
+
+### argo site — 站点档案（审计即存档，复访只测变化）
+
+```bash
+argo site audit "https://example.com"    # 全量审计四端点并落盘档案
+argo site revisit "https://example.com"  # 复访：未过期只探测，未变套用旧结论
+argo site list                           # 看全部档案的新鲜度
+argo site show "https://example.com"    # 看一份档案全文
+```
+
+档案按站点存 `kind`「类型」、`checked_at`「实测时刻」、`expires_at`「到期时刻」与 `freshness`「新鲜度」，每条检查带 `verdict`「判定」、证据网址与实测时间。判定词四档：`ok` 正常、`missing` 实测不存在（404）、`wrong` 声明与实际不符、`unknown` 测不到就明说，不把失败伪装成缺失。复访未过期时只对首页与 `/llms.txt` 发探针比对哈希与最终网址，无变化直接套用旧结论，有变化只重测变化条目，其余保留原始实测时间；过期标 `stale` 且零请求，不返回假现况。
+
+与 `watch` 分工：`watch` 盯单页正文变化（快照哈希与块级差异），`site` 盯站点级可达声明并复用判定结论。同源 `fetch_v3` 抓取链，只读、不执行页面代码。本命令是 CLI 长尾能力，未进 MCP 工具面（同 `settings`／`paths` 的收口口径）。
 
 ### argo preflight — 批量 URL 预检
 

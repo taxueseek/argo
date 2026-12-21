@@ -52,9 +52,10 @@ _FIVE_RESULTS = [
 ]
 
 # 预算阈值：留 ~30% 余量，超了说明输出层在悄悄变胖
+# 2026-12-21 site 命令登记：7600→7800（新增一行路由 + 长尾清单补 site，实测 7676 B 留小余量）
 BUDGET_SOURCES_BYTES = 400
 BUDGET_CANDIDATES_BYTES = 6500
-BUDGET_SKILL_MD_BYTES = 7600
+BUDGET_SKILL_MD_BYTES = 7800
 
 # 子技能文档预算（触发即注入的部分）。
 # ego-search 实测 18.8 KB ≈ 6.2k token。2026-09-13 两轮治理：

@@ -34,7 +34,7 @@ triggers:
 
 > Not just found, but verified: every search reports an honest header (`outcome: ok|empty|partial|error`, `truncated: bool`); high-stakes questions mark `fetch_required`, results mark `fetch_suggested`, `--verify` fetches full text and back-fills evidence scores. Source catalog: `docs/ENGINE_CATALOG.md`.
 
-**DSH 原生优先**: 宿主已启用 `argo_search` / `argo_fetch` / `wide_research` 原生工具时，搜索、抓取与研究优先用原生工具（`intent` 等参数已对齐 CLI），不要用 bash 另起 `argo search`；CLI 仅用于无原生工具的长尾（pdf/screenshot/tweet/watch/argo-search/local-image/note/`--verify`）。详见 `references/operations.md`。
+**DSH 原生优先**: 宿主已启用 `argo_search` / `argo_fetch` / `wide_research` 原生工具时，搜索、抓取与研究优先用原生工具（`intent` 等参数已对齐 CLI），不要用 bash 另起 `argo search`；CLI 仅用于无原生工具的长尾（pdf/screenshot/tweet/watch/site/argo-search/local-image/note/`--verify`）。详见 `references/operations.md`。
 
 ## Quick Start
 
@@ -51,7 +51,7 @@ python3 scripts/research.py "complex question" --json  # Evidence pack (query ex
 
 By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Industry/multi-track work uses `argo-wide-research` (`--preset industry`); single-track work uses `argo research`. Archive conclusions with `argo note study|explore|list`.
 
-**Images / Multilingual**: see `references/usage.md`.
+**Images / Multilingual / Site profiles**: see `references/usage.md`.
 
 ## Core Commands
 
@@ -95,6 +95,7 @@ argo paper "1706.03762"  # Deep paper reading
 argo tweet "<x-url|id>"  # X post bundle (body + thread/quotes/retweets + media)
 argo answer "query" [--scope <corpus>]   # Direct answer (corpora: see usage.md)
 argo watch add|check|list|remove   # Watch mode (--json for cron)
+argo site audit|revisit|list|show <url>  # 站点档案（细节见 usage.md）
 argo argo-search status|search|fetch|merge  # Logged-in professional search (requires enable first; legacy alias: ego-search)
 ```
 
