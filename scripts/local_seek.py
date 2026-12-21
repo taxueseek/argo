@@ -233,7 +233,8 @@ def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False,
     mod = _load_seek_module(seek_py)
     if mod is None: return None
     argv = [query, "--json", "--max", str(max(max_n, 1)), "--path", target]
-    if exact: argv.append("--exact")
+    if exact or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", query.strip()):
+        argv.append("--exact")
     if mode == "structural": argv.append("--structural")
     elif mode == "multihop": argv.append("--multihop")
     text, rc = mod.run_query(argv, time_budget=time_budget)
