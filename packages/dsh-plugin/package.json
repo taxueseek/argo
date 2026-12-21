@@ -1,6 +1,6 @@
 {
   "name": "@taxueseek/argo-dsh",
-  "version": "2.29.0",
+  "version": "2.30.0",
   "description": "Argo 阿尔戈 — DSH 插件：全网/本机多源搜索与核验、双视图内嵌原生会话工作台、主题增量追踪、日报汇总、公司全量信息库与友商对比分析，零外部平台强绑定；同时提供原生工具、web_search seam 与 wide_research 编排。",
   "license": "Apache-2.0",
   "type": "module",

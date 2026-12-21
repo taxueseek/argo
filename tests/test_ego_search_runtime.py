@@ -64,14 +64,13 @@ def test_resolve_kaze_only_when_requested(monkeypatch):
 
 
 def test_kaze_js_value_unwraps_stringified_serp():
-    """Kaze js 结果形态回归：serp 提取返回 JSON 文本，被外层 stringify 包成引号转义行，
-    须解外层引号再由上层 _parse_jsonish 解内层（曾漏认致直搜静默 0 条）。"""
+    """Kaze v2 结果形态回归：### Result 段里若为双层 JSON 字符串或对象，须都能正确解包。"""
     inner = json.dumps([{"title": "t", "url": "https://a.com/x", "snippet": "s", "published_at": ""}])
-    text = '{"ok":true,"value":null}\n' + json.dumps(inner) + "\n"
-    v = ka._js_value(text)
-    assert isinstance(v, str)
-    assert json.loads(v)[0]["url"] == "https://a.com/x"
-    assert ka._js_value('{"ok":true,"value":null}\n{"title":"T"}\n') == {"title": "T"}
+    text = "### Result\n" + json.dumps(inner) + "\n\n### Page\n- URL: https://a.com/x\n"
+    v = ka._extract_result_json(text)
+    assert isinstance(v, list)
+    assert v[0]["url"] == "https://a.com/x"
+    assert ka._extract_result_json('### Result\n{"title":"T"}\n') == {"title": "T"}
 
 
 def test_search_empty_browse_falls_back_to_kaze(monkeypatch, capsys):

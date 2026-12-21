@@ -26,7 +26,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.29.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.30.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -250,6 +250,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 | 版本 | 核心更新 |
 | :--- | :--- |
+| **v2.30.0** | Kaze v2 登录态适配与提取修复、付费策略严格遵守、学术检索与路由精度全面升级、站点档案与 MCP 实测自检。 |
 | **v2.29.0** | 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具说明补齐与精简、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。 |
 | **v2.28.0** | 内置 `argo-rank` v2 排序与核验引擎、代码搜索、能力台账与引擎收口、DSH 插件与原生工具默认集优化，以及发布与版本一致性 |
 | **v2.27.0** | DSH 情报工作台与领域包大升级（适配 DSH 0.3.0-rc.2 与 CUA 协同）、`selectolax` 极速 HTML 解析 |
@@ -270,9 +271,11 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 | **v2.13.0** | 文档收口、22 台状态机单一真源、派发尾宽宽限 |
 
 <details>
-<summary>v2.29.0 版本摘要与当前能力</summary>
+<summary>v2.30.0 版本摘要与当前能力</summary>
 
-### 当前大致能力（v2.29.0）
+### 当前大致能力（v2.30.0）
+
+v2.30.0 完成 `argo-search` 的 Kaze v2 Playwright MCP 适配（单次调用完成导航/等待/提取/墙检，零副作用 socket 探测不静默拉起浏览器）并修复小红书与 B 站浏览器提取；`ARGO_PAID_SEARCH=off` 下新闻意图（CLI 与 MCP）正确回落免费新闻优先路由；学术检索补齐强标识解析、字段级核验、会议/期刊分级与引用速度，路由盲测总分 46% → 75%；新增 `argo site audit|revisit|list|show`、`argo stats domains`、`argo mcp test` 与 `argo mcp inject --dry-run`（感谢 @OMSociety，#87/#88/#91/#92）。
 
 v2.29.0 收紧结果质量与工具契约：噪声门按判别词加权而不是被年份泛词带偏，并覆盖英文与中文查询；`argo_fetch` 支持 PDF 选页与密码；MCP 工具补齐标注并以严格 Schema 拒绝未知参数；抓取完整保留表格、旧存档自动失联重抓；书目排序补权威度保底（18 条金标全满分）；仓库快门禁改为 8 片并行（实测由约 36.5 秒降至 19.8 秒）。
 
@@ -297,6 +300,10 @@ v2.20.0 零新增数据源，重心从能力扩张转向底层可用性与「如
 v2.19.0 新增 Agent 紧凑 YAML 输出（`argo search --yaml`，实测体积再降 39.8%–46.7% 且证据无损）与离线 `--schema` 自描述；升级本地代码检索，支持跨词搜连写符号（`ARGO_LOCAL_FTS=1`，0.55 ms Top-1 命中）、核心定义置顶、`--block` 一跳获取函数/章节边界（耗时降 47.5%）与语法级结构搜索（可选 `ast-grep`）；新增 `argo table` 只读 SQL 分析与 PDF 抽表联动及本地图片检索（`ARGO_LOCAL_IMAGE=1`）；修复全网热榜早停与霸屏问题，优化 DSH 插件细节并补充 `plugin-fast-adapt` 持续适配说明，同时升级跨平台启动与发版单源校验流程。
 
 v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强：新增 `--agent` 单开关与 `--intent` 高层意图路由（`intent_router.py`）、统一专用抓取分发层（`fetch_dispatch.py` 覆盖微信、推文、arXiv 论文与 PDF）、`local-seek` 模块化精读（`--outline` 行跨度与 `--symbol-body` 符号直读）并直连 DSH 工作台（`local-inspect` 路径沙箱与 `note-study` 管道）、L2 变更感知增量选测（`affected_tests.py`）；完整吸纳社区贡献者 `@OMSociety` 4 项 PR（#52/#53/#54/#55：知乎指定回答精确抓取与 `--answer-offset` 续查、X 关键词核验选路与单帖 FxTwitter 补读、agent 档图片元数据保留、工作台状态锁目录修复；源 313→314）。
+
+### v2.30.0: Kaze v2 登录态适配与提取修复、付费策略严格遵守、学术检索与路由精度全面升级、站点档案与 MCP 实测自检。
+
+详见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.29.0: 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具说明补齐与精简、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。
 

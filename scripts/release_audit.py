@@ -116,23 +116,28 @@ def check_notes_template_conformance(root: Path, ver: str) -> list[str]:
 _GITHUB_REF_RE = re.compile(r"\b(?:PR|Issue)\s*#(\d+)\b", re.I)
 _GITHUB_REPO = "taxueseek/argo"
 def _github_ref_authors(root: Path) -> dict[int, str]:
-    """读本地提交里引用的 Issue/PR 编号，经 gh 只读反查作者登录名。
+    """读本周期提交（上一 tag..HEAD）与未发布版本发布说明里引用的 Issue/PR 编号，经 gh 只读反查作者登录名。
 
     为什么必须查远端：外部反馈的署名只存在于 Issue/PR 本身，合入主线的
     提交作者是仓库维护者本人，纯本地扫描必然漏检（v2.28.0 与 v2.29.0
     两次只写条目号、漏写 @OMSociety 即此根因，见提交 c06aeb67/b6138da3）。
-    gh 不可用或无网络时返回空表——门禁随之跳过本层，不误红存量发版
-    （离线/浅检出环境与既有跨 tag 跳过口径一致）。
+    只查本周期而非 --all/全历史 notes，避免把过往版本已致谢的作者与机器人账号
+    在后续每版重复拦截。gh 不可用或无网络时返回空表。
     """
     import shutil
     if shutil.which("gh") is None: return {}
     refs: set[int] = set()
-    r = _git(root, "log", "--all", "--pretty=format:%B%x1e")
+    tag = _latest_tag(root)
+    rng = f"{tag}..HEAD" if tag else "HEAD"
+    r = _git(root, "log", rng, "--pretty=format:%B%x1e")
     if r.returncode == 0 and r.stdout.strip():
         for m in _GITHUB_REF_RE.finditer(r.stdout):
             refs.add(int(m.group(1)))
-    # 发布说明草稿里的引用同样算依据（致谢对象可能只在草稿出现）
+    tag_ver = _ver_tuple(tag.lstrip("v")) if tag else (0, 0, 0)
     for notes in sorted(root.glob("docs/RELEASE_NOTES_v*.md")):
+        m_ver = re.search(r"RELEASE_NOTES_v(\d+\.\d+\.\d+)\.md$", notes.name)
+        if m_ver and _ver_tuple(m_ver.group(1)) <= tag_ver:
+            continue
         for m in _GITHUB_REF_RE.finditer(notes.read_text(encoding="utf-8", errors="ignore")):
             refs.add(int(m.group(1)))
     authors: dict[int, str] = {}
@@ -141,14 +146,17 @@ def _github_ref_authors(root: Path) -> dict[int, str]:
             q = subprocess.run(["gh", kind, "view", str(num), "-R", _GITHUB_REPO, "--json", "author", "--jq", ".author.login"],
                                cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             if q.returncode == 0 and q.stdout.strip():
-                authors[num] = q.stdout.strip(); break
+                login = q.stdout.strip()
+                if not login.lower().startswith("app/") and not login.lower().endswith("[bot]"):
+                    authors[num] = login
+                break
     return authors
 def check_external_credits_in_notes(root: Path, ver: str) -> list[str]:
     """发版致谢门禁：新版本（> v2.19.0）若自上一 tag 存在外部贡献者，发布说明正文必须逐一致谢。
 
     贡献者来源两路合并对账，缺一不可：
     1. 本地 git 作者与 Co-authored-by/Reported-by（collect_external_credits）；
-    2. 提交与草稿里引用的 Issue/PR 编号经 gh 反查的远端作者——外部反馈
+    2. 本周期提交与当版草稿里引用的 Issue/PR 编号经 gh 反查的远端作者——外部反馈
        合入后署名只在远端，只扫本地必漏（近两版同根因漏署名）。
     任一路查得的人，正文（去注释）里缺其 @登录名即拦截发版。
     """
