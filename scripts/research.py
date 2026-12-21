@@ -833,7 +833,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
         if should_trace and _time.time() < _deadline:
             trace_subs = []
             for t_lang in assess.get("target_langs", ["en"])[:2]:
-                trace_subs.extend(build_cross_lingual_trace_queries(original_query, target_lang=t_lang))
+                trace_subs.extend(build_cross_lingual_trace_queries(original_query, target_lang=t_lang, domain=str(locals().get("domain") or "")))
             existing_queries = {sq["query"] for sq in sub_queries}; trace_subs = [sq for sq in trace_subs if sq["query"] not in existing_queries]
             if trace_subs:
                 _left_s = max(1.0, _deadline - _time.time())

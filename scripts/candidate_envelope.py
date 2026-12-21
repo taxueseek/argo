@@ -92,9 +92,25 @@ def build_coverage(engine_outcomes: list[dict[str, Any]] | None, max_results: in
     return out
 def _route_login_used(search_result: dict[str, Any], candidates: list[dict[str, Any]] | None = None) -> bool:
     return bool(search_result.get("login_state_used") is True or search_result.get("cache_eligible") is False or _login_state_of(search_result, str(search_result.get("engine") or "")) or any((c.get("access") or {}).get("login_state_used") for c in (candidates or [])))
+def _has_engagement_signal(search_result: dict[str, Any], candidates: list[dict[str, Any]] | None) -> bool:
+    """仅在社交域或候选实际携带互动指标时触发互动指标免责声明。"""
+    dom = str(search_result.get("domain") or "").lower()
+    if any(tok in dom for tok in ("social", "sentiment", "hot_trending", "community", "forum", "xiaohongshu", "reddit", "twitter", "weibo", "zhihu")):
+        return True
+    for c in candidates or []:
+        if not isinstance(c, dict):
+            continue
+        metrics = c.get("metrics")
+        if isinstance(metrics, dict) and any(v is not None for v in metrics.values()):
+            return True
+    return False
 def build_limitations(search_result: dict[str, Any], extra_limitations: list[str] | None = None, candidates: list[dict[str, Any]] | None = None) -> list[str]:
     """结果局限声明——agent 判断「这批结果能用到什么程度」的依据。"""
-    limitations = list(extra_limitations or []); limitations.append("Do not treat engagement metrics as factual correctness.")
+    limitations = list(extra_limitations or [])
+    if _has_engagement_signal(search_result, candidates):
+        limitations.append("Do not treat engagement metrics as factual correctness.")
+    else:
+        limitations.append("Search snippets are unverified excerpts; fetch primary sources before making high-stakes claims.")
     if search_result.get("early_stopped") \
             and not isinstance(search_result.get("funnel"), dict):
         limitations.append("early_stopped: later engines in combo may not have run.")

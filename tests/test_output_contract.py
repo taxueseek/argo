@@ -97,6 +97,7 @@ class TestLimitationsSingleSource(unittest.TestCase):
     def test_covers_every_known_signal(self):
         """每个触发条件都必须在声明里留下痕迹。"""
         search_result = {
+            "domain": "social",
             "early_stopped": True,
             "recovery": {"engine": "x"},
             "cached": True,
@@ -140,7 +141,7 @@ class TestLimitationsSingleSource(unittest.TestCase):
         """没有任何异常信号时，仍必须给出基线警告（不能返回空列表）。"""
         lim = candidate_envelope.build_limitations({})
         self.assertTrue(lim, "局限声明为空——agent 会以为结果无任何局限")
-        self.assertIn("engagement metrics", " ".join(lim))
+        self.assertIn("unverified excerpts", " ".join(lim))
 
     def test_attach_envelope_reuses_same_implementation(self):
         """envelope 路径与精简路径必须同一计算方式（防两处各写一份漂移）。"""

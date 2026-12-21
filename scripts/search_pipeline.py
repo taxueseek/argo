@@ -374,7 +374,9 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     fact_alignment: dict[str, Any] | None = _align_facts_safe(merged, mode, depth)
     number_conflict = detect_number_conflict(query, merged, mode, depth, _log); _tock(timing, "signals", _tk_signals)
     if on_progress: on_progress(Stage.MERGING, {"count": len(merged)})
-    funnel = build_funnel(len(engines), len({o.get("engine") for o in engine_outcomes if o.get("engine")} | set(raw_results) | _recovery_engines), sum(1 for items in raw_results.values() if isinstance(items, list) for it in items if isinstance(it, dict) and "error" not in it), _funnel_deduped, _funnel_filtered, len(merged), serp_dropped=_funnel_serp_dropped)
+    _raw_returned = sum(1 for items in raw_results.values() if isinstance(items, list) for it in items if isinstance(it, dict) and "error" not in it)
+    _funnel_returned = _raw_returned + int(_variant_recalled or 0) + int(locals().get("_title_recalled", 0) or 0)
+    funnel = build_funnel(len(engines), len({o.get("engine") for o in engine_outcomes if o.get("engine")} | set(raw_results) | _recovery_engines), _funnel_returned, _funnel_deduped, _funnel_filtered, len(merged), serp_dropped=_funnel_serp_dropped)
     result_payload = {"results": merged, "engines_used": list(raw_results.keys()), "engines": list(engines), "engines_combo": list(engines_combo), "route_reason": decision.get("reason"), "domain": domain, "engine_outcomes": engine_outcomes, "time_filtered": time_filtered, "time_filter_warning": time_filter_warning, "noise_dropped": _noise_dropped, "funnel": funnel}
     if _video_scope: result_payload.update(video_filtered=video_filtered, duration_filtered=duration_filtered, duration_unknown=duration_unknown)
     if _site_include or _site_exclude:

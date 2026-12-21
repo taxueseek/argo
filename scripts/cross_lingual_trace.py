@@ -22,21 +22,60 @@ def assess_cross_lingual_need(query: str, results: list[dict[str, Any]] | None, 
     if re.search(r"[\u3040-\u309f\u30a0-\u30ff]", query): target_langs = ["en", "zh"]
     elif re.search(r"(日企|日本|动漫|acg|丰田|索尼|任天堂)", query, re.I): target_langs = ["en", "ja"]
     return {"needed": bool(needed), "target_langs": target_langs, "is_tracing": bool(has_tracing_keyword or force_trace), "is_sparse": bool(is_sparse), "reasons": reasons, "high_auth_count": high_auth_count, "result_count": res_count}
+_IMPERATIVE_STOPWORDS = frozenset({
+    "what", "how", "why", "when", "where", "which", "who", "with", "that", "this",
+    "these", "those", "from", "into", "about", "identify", "find", "determine",
+    "list", "name", "describe", "explain", "given", "satisfies", "following",
+    "conditions", "condition", "all", "the", "and", "for", "are", "was", "were",
+    "been", "have", "has", "had", "same", "also", "early", "late", "mid",
+})
+_TECH_OR_ACADEMIC_DOMAINS = (
+    "academic", "tech", "code", "security", "package", "rfc", "ml_", "ai_",
+    "paper", "software", "developer", "engineering", "science",
+)
+_TECH_QUERY_HINTS = (
+    "paper", "rfc", "cve-", "github", "repo", "repository", "library", "framework",
+    "algorithm", "model", "transformer", "api", "sdk", "protocol", "benchmark",
+    "论文", "源码", "仓库", "规范", "协议", "框架", "算法", "模型",
+)
+def _is_tech_or_academic(query: str, domain: str = "") -> bool:
+    d_low = (domain or "").lower()
+    if d_low and any(tok in d_low for tok in _TECH_OR_ACADEMIC_DOMAINS):
+        return True
+    if d_low and d_low not in ("general", "general_search", "web", ""):
+        return False
+    q_low = (query or "").lower()
+    return any(h in q_low for h in _TECH_QUERY_HINTS)
 def _extract_core_entity(query: str) -> str:
     q = (query or "").strip()
     ascii_matches = re.findall(r"[A-Za-z0-9_\-\.\:\/]{3,}", q)
     if ascii_matches:
-        clean_terms = [m for m in ascii_matches if m.lower() not in ("what", "how", "why", "when", "with")]
-        if clean_terms: return " ".join(clean_terms[:3])
+        seen_t: set[str] = set()
+        clean_terms: list[str] = []
+        for m in ascii_matches:
+            key = m.lower().strip(".:,;")
+            if key in _IMPERATIVE_STOPWORDS or key in seen_t:
+                continue
+            seen_t.add(key)
+            clean_terms.append(m)
+            if len(clean_terms) >= 3:
+                break
+        if clean_terms: return " ".join(clean_terms)
     cleaned = re.sub(r"(如何|怎么|为什么|溯源|起源|出处|最初|源头|提出者|发明|的来历|是谁|什么时候|最新|评价)", " ", q).strip(); words = [w for w in re.split(r"\s+", cleaned) if len(w) >= 2]; return words[0] if words else q
-def build_cross_lingual_trace_queries(query: str, target_lang: str = "en", focus: str = "comprehensive") -> list[dict[str, str]]:
-    """生成分阶段跨语言长程溯源子查询。"""
+def build_cross_lingual_trace_queries(query: str, target_lang: str = "en", focus: str = "comprehensive", domain: str = "") -> list[dict[str, str]]:
+    """生成分阶段跨语言长程溯源子查询（按域区分技术/学术与通用事实核查模板）。"""
     entity = _extract_core_entity(query)
+    is_tech = _is_tech_or_academic(query, domain)
     subs: list[dict[str, str]] = []
     if target_lang == "en":
-        subs.append({"query": f"{entity} original paper first proposed inception origin", "intent": "原始论文/源头提出者与发布背景溯源", "strategy": "origin_trace", "lang": "en"})
-        subs.append({"query": f"{entity} official repository documentation specification RFC", "intent": "官方规范、权威仓库与技术标准追踪", "strategy": "primary_spec", "lang": "en"})
-        subs.append({"query": f"{entity} milestone evolution history benchmark analysis", "intent": "历史演进里程碑与事实交叉考证", "strategy": "cross_check", "lang": "en"})
+        if is_tech:
+            subs.append({"query": f"{entity} original paper first proposed inception origin", "intent": "原始论文/源头提出者与发布背景溯源", "strategy": "origin_trace", "lang": "en"})
+            subs.append({"query": f"{entity} official repository documentation specification RFC", "intent": "官方规范、权威仓库与技术标准追踪", "strategy": "primary_spec", "lang": "en"})
+            subs.append({"query": f"{entity} milestone evolution history benchmark analysis", "intent": "历史演进里程碑与事实交叉考证", "strategy": "cross_check", "lang": "en"})
+        else:
+            subs.append({"query": f"{entity} facts history overview", "intent": "通用事实背景与时间线核查", "strategy": "origin_trace", "lang": "en"})
+            subs.append({"query": f"{entity} wikipedia britannica official record", "intent": "百科与权威记录交叉印证", "strategy": "primary_spec", "lang": "en"})
+            subs.append({"query": f"{entity} primary source chronology", "intent": "一手来源与事件先后关系核对", "strategy": "cross_check", "lang": "en"})
     elif target_lang == "ja":
         subs.append({"query": f"{entity} 開発経緯 歴史 初出 仕様", "intent": "日文原始出处与开发历史溯源", "strategy": "origin_trace", "lang": "ja"})
         subs.append({"query": f"{entity} 公式ドキュメント 仕様書 論文", "intent": "日文官方规范与文档追踪", "strategy": "primary_spec", "lang": "ja"})

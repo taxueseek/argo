@@ -500,6 +500,21 @@ def score_domain(
     )
     return prio, sec_score, span_start, span_len
 
+_NARROW_VERTICAL_DOMAINS = frozenset({
+    "sports_search", "film_search", "geo_places", "music_search", "media_search",
+    "org_entity", "book_search", "weather_query", "stock_quote", "game_search",
+})
+_NUMBERED_COND_RE = re.compile(r"(?:^|\n)\s*\d+[\.\)]\s+")
+def _is_long_multi_condition_query(query: str) -> bool:
+    """判定是否为长篇多条件/多句自然语言查询（窄结构化垂直 API 无法处理）。"""
+    q = (query or "").strip()
+    if len(q) < 240:
+        return False
+    if len(_NUMBERED_COND_RE.findall(q)) >= 2:
+        return True
+    sentence_marks = len(re.findall(r"[\.?!。？！]", q))
+    return sentence_marks >= 3
+
 def match_domains(query: str, domains: list[dict[str, Any]] | None = None,
                   max_n: int = 3,
                   primary_lang: str | None = None,
@@ -512,9 +527,12 @@ def match_domains(query: str, domains: list[dict[str, Any]] | None = None,
     fired: list[tuple[float, int, dict[str, Any], float]] = []
     catch_all: dict[str, Any] | None = None
     non_zh = bool(primary_lang and primary_lang not in ("zh", "mixed", "other")); candidates = _get_candidate_domain_indices(query); q_len = max(len(query), 1); q_lower = query.lower(); total = len(compiled)
+    skip_narrow = _is_long_multi_condition_query(query)
     for idx, domain in enumerate(compiled):
         if not domain.get("patterns", []):
             catch_all = domain; continue
+        if skip_narrow and str(domain.get("name") or "") in _NARROW_VERTICAL_DOMAINS:
+            continue
         if non_zh and _is_zh_lang_gated(domain):
             continue
         if candidates is not None and idx not in candidates:
