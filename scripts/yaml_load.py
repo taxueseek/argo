@@ -394,8 +394,8 @@ def safe_loader() -> Any:
 def loads(text: str) -> Any:
     """解析 YAML 文本（安全 loader）。非 dict/list 的顶层结构按原样返回。"""
     yaml = _yaml()
-    # UTF-16 代理对转义在 libyaml/PyYAML 不同版本与平台上抛错不一致，直走 SafeLoader 严格对拍。
-    if _SURROGATE_ESC_RE.search(text):
+    # UTF-16 代理对转义与裸制表符在 libyaml/PyYAML 不同版本与平台上抛错不一致，直走 SafeLoader 严格对拍。
+    if _SURROGATE_ESC_RE.search(text) or "\t" in text:
         return yaml.load(text, Loader=yaml.SafeLoader)
     c_loader = getattr(yaml, "CSafeLoader", None)
     if c_loader is not None:

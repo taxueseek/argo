@@ -250,6 +250,8 @@ def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False,
 def _seek_query_subprocess(seek_py: str, query: str, target: str, max_n: int) -> dict[str, Any] | None:
     import subprocess as _sp
     cmd = [sys.executable, seek_py, query, "--json", "--max", str(max(max_n, 1)), "--path", target]
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", query.strip()):
+        cmd.append("--exact")
     try:
         r = _sp.run(
             cmd, capture_output=True, text=True,
