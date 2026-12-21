@@ -93,6 +93,25 @@
 - **取信**：Kaze `tab.read()` 返回的正文与 Browse `eval` 取数同源干净（GitHub 页两边 `textLen ≈35630` 一致），无额外取信优势；其站点命令（site_run bilibili search）返回结构化行（标题/作者/播放量/BV 号），在 bilibili 等浅层通知场景省往返，但覆盖面（7 站）远小于 Argo 的 26+11 平台，不作主通道。
 - **接入结论**：Kaze 不替代 Browse 作默认（体积/内存/observe token 均劣势），但作降级链中「空结果」一环显著正收益——各浏览器登录态互不互通，同一站点在 A 掉登录只是常态，B 仍登录即是真结果。已实现 `kaze_adapter.py`（复用 `serp_spec` 提取与墙检）并入 `search.py --runtime kaze`，`auto` 链为 browse → kaze → ego → webbridge（2026-12-19 二次实测：Ego 单路搜知乎 9 秒仍 0 条，故 Kaze 提至第二顺位），且搜索空结果不再判成功（见 `run_with_fallback._is_empty`）。后续若 Kaze 站点适配器扩展到知乎/小红书等深站，可再评估在 `dispatch` 层增 `site_run` 后端，不预先实现（奥卡姆剃刀）。
 
+- **Kaze v2 升级与 2026-12-21 复测（重大变化）**：Kaze BrowserMCP 已从旧版 16 工具（`open_tab`/`js`/`doctor`/`close_tab`/`session_finish`）重构为 **4 工具 Playwright MCP**（`browser_run_code`/`browser_snapshot`/`browser_tabs`/`browser_docs`）。旧版 `kaze_adapter.py` 因此全线报 `-32602 Tool open_tab not found`，且 `runtime.kaze_available()` 原先只查 `bridge.mjs` 存在性导致未开主进程时谎报 `available: true` 并静默触发冷启动 Electron。本次已完成三项根因修复：
+  1. `runtime.kaze_available()` 改为零副作用探测 `mcp.sock` Unix socket（绝不触发 `bridge.mjs` 冷启动 Electron；仅显式 `ARGO_SEARCH_KAZE_ALLOW_LAUNCH=1` 允许拉起）。
+  2. `kaze_adapter.py` 适配新版 4 工具（465 → 335 行），单次 `browser_run_code` 内完成 `page.goto` + `waitForSelector` + 提取 + 墙检，把 IPC 往返从 6–8 次压至 1 次。
+  3. `serp_spec.py` 修复两个提取真 bug：小红书 `link: 'a'` 命中空文本封面链接导致 22 条真笔记全部被丢弃（改为 `a.title, a[href*="/search_result/"]`）；Bilibili 标题抓成播放量/时长（增可选 `title` 选择器读 `.bili-video-card__info--tit`）。
+
+  修复后同题实测对照（2026-12-21，Browse 0.5.1 + Helium vs Kaze v2 Playwright MCP）：
+
+  | 场景 | Browse (Helium) | Kaze v2 (修复后) | 结论 |
+  |---|---|---|---|
+  | 知乎搜索 `Claude Code` | 2.29 s / 5 条 | 2.35 s / 5 条 | 持平（两边当日均已登录） |
+  | 小红书搜索 `AI编程` | 1.16 s / 0 条（`wall=登录后查看`） | **3.27 s / 5 条（真笔记+`xsec_token`）** | **Kaze 登录态胜出**；`--runtime auto` 无缝降级出真结果 |
+  | Bilibili `--no-direct` | 4.86 s / 5 条（修复后真标题） | **1.43 s / 5 条（修复后真标题）** | **Kaze 快 3.4×**（单次 Playwright REPL） |
+  | Bing 搜索 `Anthropic Claude` | 1.62 s / 4 条 | **0.52 s / 5 条** | **Kaze 快 3.1×** |
+  | GitHub 正文抓取 | **2.12 s / 4524 chars** | 2.75 s / 4653 chars | 正文一致，Browse 略快 |
+  | Snapshot 体量（GitHub / Bilibili） | **4036 / 3385 chars** | 24063 / 36795 chars（6–11×） | **Browse 省 83–91% token** |
+  | 边际常驻内存 RSS | **relay 14.8 MB**（复用 Helium 1202 MB） | **1765 MB（31 进程）** | **Browse 显著更轻** |
+
+  结论不变：**默认仍为 Browse**（边际内存与 snapshot token 压倒性优势）；**Kaze v2 作第二顺位降级**（单次 Playwright 调用最快、多浏览器登录态互补，且未启动时零副作用跳过不拉起 Electron）。
+
 ## 已知适配坑（迁移/维护时注意）
 
 - **browse eval 返回 JSON 字符串**（serp JS 返回 `JSON.stringify(...)`）：适配器须 `_parse_jsonish` 后再判类型，

@@ -88,8 +88,8 @@ SERP_EXTRACT_TEMPLATE = r"""(() => {
     sogou: { item: '.results .vrwrap, .vr-1', link: 'h3 a', snippet: '.str_info, .str-text' },
     github: { item: "[data-testid='results-list'] div, .repo-list li", link: 'a', snippet: 'p' },
     reddit: { item: 'shreddit-post, [data-testid="post-content"]', link: 'a', snippet: 'p' },
-    xiaohongshu: { item: '.note-item, section[data-sr-top]', link: 'a', snippet: '.title, p' },
-    bilibili: { item: '.bili-video-card', link: 'a', snippet: '.bili-video-card__info--rightTitle, .bili-video-card__info--desc' },
+    xiaohongshu: { item: '.note-item, section[data-sr-top]', link: 'a.title, a[href*="/search_result/"]', title: 'a.title, .title', snippet: '.author, .name, p' },
+    bilibili: { item: '.bili-video-card', link: '.bili-video-card__info--tit a, a[href*="/video/"]', title: '.bili-video-card__info--tit, .bili-video-card__info--rightTitle', snippet: '.bili-video-card__info--author, .bili-video-card__info--desc' },
     weibo: { item: '.card-wrap', link: 'a', snippet: '.txt, p' },
     x: { item: "article[data-testid='tweet']", link: 'a', snippet: "div[data-testid='tweetText']" },
     xueqiu: { item: '.status-list li, .timeline__item', link: 'a', snippet: 'p, .status-content' },
@@ -130,8 +130,10 @@ SERP_EXTRACT_TEMPLATE = r"""(() => {
   if (cfg) document.querySelectorAll(cfg.item).forEach(el => {
     const a = el.querySelector(cfg.link), anchor = a ? (a.tagName === 'A' ? a : a.closest('a')) : null;
     if (!anchor) return;
+    const tEl = cfg.title ? el.querySelector(cfg.title) : null;
+    const title = (tEl && (tEl.getAttribute('title') || tEl.innerText)) || a.getAttribute('title') || a.innerText || anchor.innerText;
     const p = el.querySelector(cfg.snippet);
-    push(a.innerText || anchor.innerText, anchor.href, p ? p.innerText : '', el.innerText || '');
+    push(title, anchor.href, p ? p.innerText : '', el.innerText || '');
   });
   if (!items.length) {
     // 通用假结果过滤：导航页签（当前搜索页同 host+path 加 type= 参数，如知乎综合/用户/论文、

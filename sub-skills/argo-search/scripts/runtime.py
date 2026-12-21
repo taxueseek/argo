@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """双运行时探测：ego lite（ego-browser）与 WebBridge（扩展桥）。"""
 from __future__ import annotations
-import json, os, shutil, subprocess, urllib.error, urllib.request
+import json, os, shutil, socket, subprocess, urllib.error, urllib.request
 from typing import Any, Literal
 try: from net_proxy import open_url as _open_url
 except ImportError: _open_url = urllib.request.urlopen  # type: ignore[assignment]
@@ -21,6 +21,7 @@ def env_opt(name: str, default: str = "") -> str:
 EGO_BIN = env_opt("EGO_BIN", "ego-browser")
 BROWSE_BIN = env_opt("BROWSE_BIN", "browse")
 KAZE_BRIDGE = env_opt("KAZE_BRIDGE", "~/Library/Application Support/Kite/browsermcp/bridge.mjs")
+KAZE_SOCKET = env_opt("KAZE_SOCKET", "")
 WEBBRIDGE_URL = env_opt("WEBBRIDGE_URL", "http://127.0.0.1:10086/command")
 WEBBRIDGE_START = os.path.expanduser(env_opt("WEBBRIDGE_START", "~/.kimi-webbridge/bin/kimi-webbridge"))
 PROBE_TIMEOUT = float(env_opt("PROBE_TIMEOUT", "3"))
@@ -43,16 +44,36 @@ def browse_available() -> dict[str, Any]:
                 "browsers": [{"id": b.get("id"), "name": b.get("name")} for b in (ext.get("browsers") or []) if isinstance(b, dict)],
                 "error": None if conn else "browser_not_connected", "next_step": st.get("nextStep")}
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as e: return {"available": False, "bin": BROWSE_BIN, "path": path, "error": str(e)}
-def kaze_available() -> dict[str, Any]:
-    """Kaze 探测只查 bridge 文件在不在（零副作用）；真正的 doctor 通断在 kaze_adapter.available()。
+def kaze_socket_path() -> str:
+    """推导 Kaze BrowserMCP Unix socket 路径（与 bridge.mjs 同目录的 mcp.sock）。"""
+    if KAZE_SOCKET:
+        return os.path.expanduser(KAZE_SOCKET)
+    return os.path.join(os.path.dirname(os.path.expanduser(KAZE_BRIDGE)), "mcp.sock")
 
-    resolve_runtime 的自动链需要同步快判，故此处不发 MCP 请求（避免探针拉起浏览器）。
-    """
+
+def kaze_available() -> dict[str, Any]:
+    """Kaze 零副作用快检：bridge 存在且 mcp.sock 可连接（绝不触发 bridge.mjs 冷启动 Electron）。"""
     bp = os.path.expanduser(KAZE_BRIDGE)
-    ok = os.path.isfile(bp)
-    return {"available": ok, "bin": KAZE_BRIDGE, "path": bp if ok else None,
-            "error": None if ok else "bridge_not_found",
-            "install_hint": "安装 Kaze 浏览器（dev.kite.browser）并保持其窗口打开，或设 ARGO_SEARCH_KAZE_BRIDGE 指向 bridge.mjs" if not ok else ""}
+    if not os.path.isfile(bp):
+        return {"available": False, "bin": KAZE_BRIDGE, "path": None, "error": "bridge_not_found",
+                "install_hint": "安装 Kaze 浏览器（dev.kite.browser）并保持其窗口打开，或设 ARGO_SEARCH_KAZE_BRIDGE 指向 bridge.mjs"}
+    sp = kaze_socket_path()
+    if not os.path.exists(sp):
+        return {"available": False, "bin": KAZE_BRIDGE, "path": bp, "socket": sp, "error": "kaze_not_running",
+                "install_hint": "Kaze 主进程未运行（mcp.sock 不存在）；打开 Kaze.app 后自动可用"}
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(0.3)
+        sock.connect(sp)
+        return {"available": True, "bin": KAZE_BRIDGE, "path": bp, "socket": sp, "error": None, "install_hint": ""}
+    except OSError as e:
+        return {"available": False, "bin": KAZE_BRIDGE, "path": bp, "socket": sp, "error": f"kaze_socket_error: {e}",
+                "install_hint": "Kaze mcp.sock 无法连接；确认 Kaze.app 正常运行"}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
 def webbridge_available(*, try_start: bool = False) -> dict[str, Any]:
     if try_start and (os.path.isfile(WEBBRIDGE_START) or shutil.which(WEBBRIDGE_START)):
         try: subprocess.run([WEBBRIDGE_START, "start"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
