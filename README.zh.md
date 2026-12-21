@@ -125,6 +125,19 @@ Argo 会在派发前识别查询的**域与语种**，直击一手垂直源并�
 
 ---
 
+## 公开评测基准（冒烟基线）
+
+Argo 内置零 LLM 评审、带镜像站防泄漏守卫的公开评测脚本（[`tools/eval/public_search_bench.py`](tools/eval/public_search_bench.py)），覆盖 **SimpleQA Verified**（英文）与 **Chinese-SimpleQA**（中文），完整口径与复现命令见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)：
+
+| 评测集 | N | 剔除泄漏 | Outcome | p50 / p95 | `gold_hit@1` | `gold_hit@10` | `ans_snip*@1` | `ans_snip*@10` |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| `simpleqa-verified` (EN) | 15 | 0 | `13 ok / 2 partial / 0 error` | 2.07s / 7.00s | 0.267 | 0.600 | 0.333 | 0.533 |
+| `chinese-simpleqa` (ZH) | 15 | 1 | `12 ok / 3 partial / 0 error` | 1.76s / 3.31s | 0.000 | 0.133 | 0.667 | 0.867 |
+
+> **口径说明（2026-12-21，`--mode auto -n 10`）**：`N=15` 为小样本冒烟基线，不可直接等同于全量 `N=463` 榜单的统计排名；`ans_snip*` 为标题+摘要的确定性词面子串代理，不等同于 LLM judge；英文首条命中率（`gold_hit@1=0.267`）是明确待优化项。`LoHoSearch` 等多轮长程推理评测集仅用作长题鲁棒性探针（路由防劫持与漏斗单调性），不作单轮准确率宣传。
+
+---
+
 ## 工作原理与证据核验
 
 <p align="center">

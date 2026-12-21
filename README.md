@@ -129,6 +129,19 @@ Argo classifies each query by **domain and language** before dispatching, hittin
 
 ---
 
+## Public Benchmarks (Smoke Baseline)
+
+Argo includes a zero-LLM-judge, leak-guarded evaluator ([`tools/eval/public_search_bench.py`](tools/eval/public_search_bench.py)) covering **SimpleQA Verified** (EN) and **Chinese-SimpleQA** (ZH), with a live baseline recorded in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
+
+| Benchmark | N | Leaks Dropped | Outcome | p50 / p95 | `gold_hit@1` | `gold_hit@10` | `ans_snip*@1` | `ans_snip*@10` |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| `simpleqa-verified` (EN) | 15 | 0 | `13 ok / 2 partial / 0 error` | 2.07s / 7.00s | 0.267 | 0.600 | 0.333 | 0.533 |
+| `chinese-simpleqa` (ZH) | 15 | 1 | `12 ok / 3 partial / 0 error` | 1.76s / 3.31s | 0.000 | 0.133 | 0.667 | 0.867 |
+
+> **Scope note (2026-12-21, `--mode auto -n 10`)**: `N=15` is a small smoke baseline, not a statistically significant ranking against full `N=463` leaderboards. `ans_snip*` is a strict lexical substring proxy (title + snippet), not an LLM judge. English top-1 precision (`gold_hit@1=0.267`) is a known optimization target. Multi-turn benchmarks such as `LoHoSearch` are used only as long-query robustness probes (routing & funnel invariants), not single-shot accuracy scores.
+
+---
+
 ## How It Works
 
 <p align="center">
