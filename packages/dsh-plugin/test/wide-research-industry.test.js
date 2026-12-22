@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,7 +28,7 @@ data = json.loads(sys.stdin.read())
 print(json.dumps({
     "tracks": build_industry_tracks(data["question"], data.get("maximum", 4)),
     "warnings": audit_industry_report(data.get("answer", ""), data.get("caveats") or [], data.get("unanswered") or []),
-    "html": render_html_report(data["question"], data.get("markdown", "")),
+    "html": render_html_report(data["question"], data.get("markdown", ""), base_dir=data.get("base_dir")),
 }, ensure_ascii=False))
 `], { cwd: ROOT, input: JSON.stringify(payload), encoding: 'utf8' })
   assert.equal(proc.status, 0, proc.stderr)
@@ -111,9 +111,48 @@ test('offline HTML matches the Python report and escapes script tags', async () 
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
 
   const dir = mkdtempSync(join(tmpdir(), 'argo-industry-'))
+  try {
+    const mdPath = join(dir, 'report.md')
+    const htmlPath = await persistHtmlReport(mdPath, question, HTML_MARKDOWN)
+    assert.equal(htmlPath, join(dir, 'report.html'))
+    assert.equal(readFileSync(htmlPath, 'utf8'), html)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('offline HTML inlines local images, blocks traversal/schemes, and matches Python byte-for-byte', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'argo-industry-img-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=', 'base64')
+  writeFileSync(join(dir, 'chart.png'), pngBytes)
+  const md = [
+    '## 图表与代码',
+    '1. 第一步 *斜体* 与 [链接](https://example.com)',
+    '2. 第二步 [S1]',
+    '',
+    '```js',
+    'const x = "<script>"',
+    '```',
+    '',
+    '![市场趋势](chart.png "图注标题")',
+    '*来源：公开年报 [S1]*',
+    '',
+    '![越界图](../secret.png)',
+    '![危险协议](javascript:alert(1))',
+    '',
+  ].join('\n')
+  const html = renderHtmlReport('图文研报', md, { baseDir: dir })
+  assert.equal(html, pythonPreset({ question: '图文研报', markdown: md, base_dir: dir }).html)
+  assert.match(html, /data:image\/png;base64,/)
+  assert.match(html, /class="fig-src"/)
+  assert.match(html, /outside_base_dir/)
+  assert.match(html, /blocked_scheme/)
+  assert.match(html, /<pre><code>const x = &quot;&lt;script&gt;&quot;<\/code><\/pre>/)
+  assert.match(html, /<ol><li>/)
+
   const mdPath = join(dir, 'report.md')
-  const htmlPath = await persistHtmlReport(mdPath, question, HTML_MARKDOWN)
-  assert.equal(htmlPath, join(dir, 'report.html'))
+  const htmlPath = await persistHtmlReport(mdPath, '图文研报', md)
   assert.equal(readFileSync(htmlPath, 'utf8'), html)
 })
 

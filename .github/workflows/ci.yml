@@ -192,6 +192,10 @@ jobs:
           python bin/argo search --list-engines > /dev/null
           test -d "$ARGO_STATE_DIR" || mkdir -p "$ARGO_STATE_DIR"
           touch "$ARGO_STATE_DIR/.probe" && rm "$ARGO_STATE_DIR/.probe"
+      - name: DSH 插件全量测试与 checkJs 类型检查（CI 兜底，防 pre-commit 暂存区为空时跳过）
+        run: |
+          node --test packages/dsh-plugin/test/*.test.js
+          npx --yes --package typescript@5.8.3 tsc -p packages/dsh-plugin/tsconfig.json --noEmit
 
   windows-fast:
     name: windows-fast（Windows 快门禁子集）

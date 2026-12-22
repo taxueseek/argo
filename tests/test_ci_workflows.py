@@ -274,3 +274,40 @@ def test_workflows_referenced_python_scripts_exist():
                 if not (ROOT / rel).is_file():
                     missing.append(f"{wf.name}:{lineno}: {rel}")
     assert not missing, f"workflow 引用了不存在的脚本: {missing}"
+
+
+def test_ci_runs_full_dsh_plugin_tests_and_typecheck():
+    """CI 必须无条件跑全量 DSH 插件 Node 测试与钉版 checkJs 类型检查。
+
+    根因（2026-12-22）：gates 复用 scripts/pre-commit，而后者靠 `git diff --cached`
+    条件触发 Node 测试——在 CI 里暂存区恒为空，导致 Ubuntu CI 对 250+ 条插件用例
+    覆盖率为 0（仅 windows-fast 抽跑 3 个文件）。fe41f3d8 升级 Python 侧离线 HTML
+    排版后，packages/dsh-plugin/test/wide-research-industry.test.js 在 HEAD 上已红
+    却被本地与 CI 全部绿灯放行。
+    """
+    import re
+    smoke = _load("ci.yml")["jobs"]["smoke"]
+    text = _steps_text(smoke)
+    assert "actions/setup-node" in text, "smoke 必须配置 Node 环境"
+    assert "node --test packages/dsh-plugin/test/*.test.js" in text, (
+        "CI smoke 必须显式运行全量 DSH 插件 Node 测试，不能依赖 pre-commit 的 staged 条件分支"
+    )
+    assert re.search(
+        r"typescript@\d+\.\d+\.\d+\s+tsc\s+-p\s+packages/dsh-plugin/tsconfig\.json\s+--noEmit",
+        text,
+    ), "CI smoke 必须用钉死版本的 TypeScript 运行 packages/dsh-plugin 的 checkJs 类型检查"
+
+
+def test_precommit_triggers_dsh_tests_on_shared_protocol_changes():
+    """本地 pre-commit 的 DSH 触发路径必须覆盖跨端共享协议源并联动 checkJs 检查。"""
+    text = (ROOT / "scripts" / "pre-commit").read_text(encoding="utf-8")
+    for path_token in (
+        "packages/dsh-plugin",
+        "bin/argo.js",
+        "contracts/host-slots.json",
+        "scripts/wide_research_presets.py",
+    ):
+        assert path_token in text, f"scripts/pre-commit 缺少跨端触发路径：{path_token}"
+    assert "tsc -p packages/dsh-plugin/tsconfig.json --noEmit" in text, (
+        "scripts/pre-commit 触发 DSH 检查时应联动 checkJs 类型检查"
+    )

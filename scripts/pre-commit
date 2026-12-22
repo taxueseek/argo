@@ -230,12 +230,15 @@ if [ -d sub-skills/argo-search/tests ] \
     "$PY" -m pytest -q -p no:cacheprovider sub-skills/argo-search/tests
 fi
 
-# DSH 插件 Node 测试（2026-11-21 方案 B 补盲）：含 workbench / concurrency /
-# client / index / diagnostics / config / size-gate；2026-12-14 改按改动触发
-# （插件目录、入口 bin/argo.js 或宿主槽位契约变化时才跑）。
+# DSH 插件 Node 测试与 checkJs 类型检查（2026-11-21 方案 B 补盲；2026-12-14 改按改动触发；
+# 2026-12-22 补入跨端 HTML 协议真源 scripts/wide_research_presets.py 与本地可选 tsc，
+# 防止只改 Python 侧排版时漏跑插件对拍测试）。
 if command -v node >/dev/null 2>&1 && [ -d packages/dsh-plugin/test ] \
-        && git diff --cached --name-only -- packages/dsh-plugin bin/argo.js contracts/host-slots.json | grep -q .; then
+        && git diff --cached --name-only -- packages/dsh-plugin bin/argo.js contracts/host-slots.json scripts/wide_research_presets.py | grep -q .; then
     node --test packages/dsh-plugin/test/*.test.js
+    if command -v tsc >/dev/null 2>&1; then
+        tsc -p packages/dsh-plugin/tsconfig.json --noEmit
+    fi
 fi
 
 # 高风险提交的检查清单提示（2026-11-10）：只警告不硬拦。
