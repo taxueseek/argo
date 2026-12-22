@@ -17,6 +17,7 @@
 | 改排序或融合 | `references/architecture.md` 的量化公式节 | `tools/eval/replay_eval.py --check` → `pytest tests/test_ranking_*.py` |
 | 改状态词表（25+ 台状态机） | `scripts/engine_states.py` 文件头 | `pytest tests/test_engine_states.py tests/test_state_registry.py tests/test_state_literal_drift.py` |
 | 改 SKILL.md / 常驻文档 | `references/operations.md` 工程纪律节 | `pytest tests/test_context_budget.py tests/test_usage_doc_gates.py` |
+| 研报配图 / 升级离线 HTML 呈现 | `references/research-visuals.md` + `scripts/wide_research_presets.py` | `pytest tests/test_wide_research.py` |
 | 改 MCP 工具面 | `scripts/mcp_tools.py`（单一真源）+ `references/operations.md` | `pytest tests/test_mcp_*.py` |
 | 改抓取链 | `references/usage.md` 的降级链节 | `pytest tests/test_fetch_*.py` |
 | 改发版或依赖 | `docs/RELEASING.md` + `pyproject.toml`（真源） | `pytest tests/test_release_*.py tests/test_dependency_source_gate.py` |

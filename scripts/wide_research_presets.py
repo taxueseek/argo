@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """wide_research_presets.py — 领域多轨预设（industry）、行研量化/证伪门禁与零依赖离线 HTML 研报渲染。"""
 from __future__ import annotations
-import html, re, time
+import base64, html, re, time
 from pathlib import Path
 from typing import Any
 VALID_PRESETS: tuple[str, ...] = ("industry", "tech", "academic", "general")
@@ -176,52 +176,153 @@ def audit_industry_report(answer: str, caveats: list[str], unanswered: list[str]
     has_quant_basis = bool(re.search(r"(?:口径|时间窗|假设|推算|估算|年报|统计局|出厂价|终端价|GMV|CAGR|营收|出货量|scope|assumption|estimate)", combined, re.I))
     if has_quant and not has_quant_basis: warnings.append({"id": "industry_missing_quant_basis", "detail": ("Industry report cites quantitative figures without stating measurement scope, " "time window, or separating verified facts from assumptions.")})
     return warnings
+_IMAGE_MIME_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
+_MAX_INLINE_IMAGE_BYTES = 16 * 1024 * 1024
+_IMG_LINE_RE = re.compile(r'^!\[([^\]]*)\]\(([^\s]+?)(?:\s+"([^"]*)")?\)$')
+_URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+_SOURCE_CAPTION_RE = re.compile(r"^\*([^*]+)\*$")
+
+
 def _inline_md_to_html(text: str) -> str:
-    escaped = html.escape(text, quote=True); escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped); escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    escaped = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', escaped)
+    escaped = html.escape(text, quote=True)
+    escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<!\!)\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', escaped)
     escaped = re.sub(r"\[(S\d+(?:\s*[,，-]\s*S?\d+)*)\]", r'<span class="cite">[\1]</span>', escaped)
     return escaped
-def render_html_report(question: str, markdown_text: str) -> str:
-    """零依赖把定稿 Markdown 研报渲染为带侧栏目录的单文件离线 HTML。"""
+
+
+def _resolve_inline_image(src: str, base_dir: Path | None) -> tuple[str | None, str | None]:
+    raw_src = (src or "").strip()
+    if not raw_src:
+        return None, "empty_src"
+    if raw_src.startswith(("https://", "http://")):
+        return raw_src, None
+    if _URL_SCHEME_RE.match(raw_src):
+        return None, "blocked_scheme"
+    if base_dir is None:
+        return None, "no_base_dir"
+    if raw_src.startswith(("/", "\\")) or Path(raw_src).is_absolute():
+        return None, "absolute_path_blocked"
+    base_root = Path(base_dir).resolve()
+    candidate = (base_root / raw_src).resolve()
+    try:
+        candidate.relative_to(base_root)
+    except ValueError:
+        return None, "outside_base_dir"
+    if not candidate.is_file():
+        return None, "missing_file"
+    mime = _IMAGE_MIME_TYPES.get(candidate.suffix.lower())
+    if not mime:
+        return None, "unsupported_type"
+    raw = candidate.read_bytes()
+    if len(raw) > _MAX_INLINE_IMAGE_BYTES:
+        return None, "too_large"
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{b64}", None
+
+
+def _render_figure_html(alt: str, src: str, source_note: str, base_dir: Path | None) -> str:
+    resolved_src, err = _resolve_inline_image(src, base_dir)
+    safe_alt = html.escape(alt or "", quote=True)
+    if err or not resolved_src:
+        label = html.escape(alt or Path(src).name or "image", quote=True)
+        return f'<figure class="figure-missing"><figcaption>图片未内联（{html.escape(err or "invalid", quote=True)}）：{label}</figcaption></figure>'
+    safe_src = html.escape(resolved_src, quote=True)
+    cap_parts: list[str] = []
+    if alt:
+        cap_parts.append(f'<span class="fig-title">{_inline_md_to_html(alt)}</span>')
+    if source_note:
+        cap_parts.append(f'<span class="fig-src">{_inline_md_to_html(source_note)}</span>')
+    caption_html = f'<figcaption>{"".join(cap_parts)}</figcaption>' if cap_parts else ""
+    return f'<figure><img src="{safe_src}" alt="{safe_alt}" loading="lazy">{caption_html}</figure>'
+
+
+def render_html_report(question: str, markdown_text: str, *, base_dir: str | Path | None = None) -> str:
+    """零依赖把定稿 Markdown 研报渲染为纯白减法排版、支持本地图片 base64 内联的单文件离线 HTML。"""
     lines = markdown_text.splitlines()
     body_parts: list[str] = []
     toc_items: list[tuple[int, str, str]] = []
-    in_list = False; in_table = False; h_idx = 0
+    in_list = False; in_table = False; in_code = False; code_lines: list[str] = []; h_idx = 0
+    resolved_base = Path(base_dir) if base_dir is not None else None
+
     def _close_blocks() -> None:
         nonlocal in_list, in_table
         if in_list: body_parts.append("</ul>"); in_list = False
         if in_table: body_parts.append("</tbody></table></div>"); in_table = False
-    for raw in lines:
+
+    idx = 0
+    total = len(lines)
+    while idx < total:
+        raw = lines[idx]
         stripped = raw.rstrip().strip()
-        if not stripped: _close_blocks(); continue
+        if in_code:
+            if stripped.startswith("```"):
+                body_parts.append(f'<pre><code>{html.escape(chr(10).join(code_lines), quote=True)}</code></pre>')
+                code_lines = []; in_code = False
+            else:
+                code_lines.append(raw)
+            idx += 1; continue
+        if stripped.startswith("```"):
+            _close_blocks(); in_code = True; code_lines = []; idx += 1; continue
+        if not stripped:
+            _close_blocks(); idx += 1; continue
+        im = _IMG_LINE_RE.match(stripped)
+        if im:
+            _close_blocks()
+            alt_text, img_src = im.group(1).strip(), im.group(2).strip()
+            source_note = ""
+            if idx + 1 < total:
+                next_stripped = lines[idx + 1].rstrip().strip()
+                sm = _SOURCE_CAPTION_RE.match(next_stripped)
+                if sm:
+                    source_note = sm.group(1).strip()
+                    idx += 1
+            body_parts.append(_render_figure_html(alt_text, img_src, source_note, resolved_base))
+            idx += 1; continue
         hm = re.match(r"^(#{1,4})\s+(.*)$", stripped)
         if hm:
             _close_blocks(); level = len(hm.group(1)); title = hm.group(2).strip(); h_idx += 1; anchor = f"sec-{h_idx}"
             if level in (2, 3): toc_items.append((level, anchor, title))
-            body_parts.append(f'<h{level} id="{anchor}">{_inline_md_to_html(title)}</h{level}>'); continue
+            body_parts.append(f'<h{level} id="{anchor}">{_inline_md_to_html(title)}</h{level}>'); idx += 1; continue
         if stripped.startswith("|") and stripped.endswith("|"):
             if in_list: body_parts.append("</ul>"); in_list = False
             cells = [c.strip() for c in stripped.strip("|").split("|")]
-            if all(re.match(r"^:?-{2,}:?$", c) for c in cells): continue
-            if not in_table: in_table = True; body_parts.append('<div class="table-wrap"><table><thead><tr>'); body_parts.extend(f"<th>{_inline_md_to_html(c)}</th>" for c in cells); body_parts.append("</tr></thead><tbody>")
+            if all(re.match(r"^:?-{2,}:?$", c) for c in cells): idx += 1; continue
+            if not in_table:
+                in_table = True
+                body_parts.append('<div class="table-wrap"><table><thead><tr>')
+                body_parts.extend(f"<th>{_inline_md_to_html(c)}</th>" for c in cells)
+                body_parts.append("</tr></thead><tbody>")
             else:
                 body_parts.append("<tr>" + "".join(f"<td>{_inline_md_to_html(c)}</td>" for c in cells) + "</tr>")
-            continue
+            idx += 1; continue
         if in_table: _close_blocks()
         lm = re.match(r"^[-*]\s+(.*)$", stripped)
         if lm:
             if not in_list: body_parts.append("<ul>"); in_list = True
-            body_parts.append(f"<li>{_inline_md_to_html(lm.group(1))}</li>"); continue
+            body_parts.append(f"<li>{_inline_md_to_html(lm.group(1))}</li>"); idx += 1; continue
         if in_list: body_parts.append("</ul>"); in_list = False
-        if stripped.startswith(">"): body_parts.append(f"<blockquote>{_inline_md_to_html(stripped.lstrip('>').strip())}</blockquote>")
+        if stripped.startswith(">"):
+            body_parts.append(f"<blockquote>{_inline_md_to_html(stripped.lstrip('>').strip())}</blockquote>")
         else:
             body_parts.append(f"<p>{_inline_md_to_html(stripped)}</p>")
+        idx += 1
+    if in_code:
+        body_parts.append(f'<pre><code>{html.escape(chr(10).join(code_lines), quote=True)}</code></pre>')
     _close_blocks()
     toc_html = "".join(
         f'<a class="toc-l{lvl}" href="#{anc}">{html.escape(title)}</a>'
         for lvl, anc, title in toc_items
     )
-    empty_toc = '<span style="font-size:12px;color:#9ca3af">无章节目录</span>'
+    empty_toc = '<span class="toc-empty">无章节目录</span>'
     toc_block = toc_html or empty_toc; body_html = "".join(body_parts); doc_title = html.escape(question or "Wide Research Report")
     return (
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
@@ -229,27 +330,45 @@ def render_html_report(question: str, markdown_text: str) -> str:
         f"<title>{doc_title}</title>"
         "<style>"
         "body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Segoe UI',sans-serif;"
-        "color:#1f2937;background:#f8fafc;line-height:1.7}"
-        ".layout{display:grid;grid-template-columns:240px 1fr;max-width:1200px;margin:0 auto;min-height:100vh}"
-        "aside{background:#fff;border-right:1px solid #e5e7eb;padding:20px 16px;position:sticky;top:0;height:100vh;overflow:auto}"
-        "aside h2{font-size:13px;text-transform:uppercase;color:#6b7280;margin:0 0 12px}"
-        "aside a{display:block;text-decoration:none;color:#374151;font-size:13px;padding:4px 6px;border-radius:4px}"
-        "aside a:hover{background:#eff6ff;color:#1d4ed8}"
-        "aside a.toc-l3{padding-left:18px;font-size:12px;color:#6b7280}"
-        "main{padding:32px 44px;background:#fff;max-width:900px}"
-        "h1{font-size:26px;margin-top:0;border-bottom:2px solid #e5e7eb;padding-bottom:10px}"
-        "h2{font-size:20px;margin-top:28px;color:#111827}"
-        "h3{font-size:16px;margin-top:20px;color:#1f2937}"
-        "blockquote{margin:12px 0;padding:10px 14px;border-left:3px solid #2563eb;background:#eff6ff;color:#1e3a8a}"
-        ".cite{font-size:12px;color:#1d4ed8;background:#dbeafe;padding:1px 5px;border-radius:4px;font-weight:600}"
-        ".table-wrap{overflow-x:auto;margin:14px 0}"
-        "table{width:100%;border-collapse:collapse;font-size:14px}"
-        "th,td{border:1px solid #e5e7eb;padding:8px 10px;text-align:left}"
-        "th{background:#f3f4f6;font-weight:600}"
-        "code{background:#f3f4f6;padding:1px 4px;border-radius:3px;font-size:90%}"
-        "@media(max-width:860px){.layout{grid-template-columns:1fr}aside{position:static;height:auto;border-right:none;border-bottom:1px solid #e5e7eb}main{padding:20px}}"
+        "color:#111111;background:#ffffff;font-size:15px;line-height:1.72}"
+        ".layout{display:grid;grid-template-columns:232px minmax(0,1fr);max-width:1160px;margin:0 auto;min-height:100vh}"
+        "aside{background:#ffffff;border-right:1px solid #d8dce0;padding:28px 18px;position:sticky;top:0;height:100vh;overflow:auto;box-sizing:border-box}"
+        "aside h2{font-size:13px;font-weight:600;color:#575b5f;margin:0 0 12px;letter-spacing:0}"
+        "aside a{display:block;text-decoration:none;color:#111111;font-size:13px;padding:4px 6px;border-radius:3px}"
+        "aside a:hover{color:#1d4ed8;background:#f5f5f7}"
+        "aside a.toc-l3{padding-left:16px;font-size:13px;color:#575b5f}"
+        ".toc-empty{font-size:13px;color:#575b5f}"
+        "main{padding:36px 48px 56px;background:#ffffff;min-width:0}"
+        "main p,main ul,main blockquote{max-width:65ch}"
+        "h1{font-size:26px;line-height:1.25;letter-spacing:-0.02em;margin:0 0 18px;padding-bottom:12px;border-bottom:1px solid #d8dce0;color:#111111}"
+        "h2{font-size:20px;line-height:1.35;letter-spacing:-0.01em;margin:32px 0 12px;color:#111111}"
+        "h3{font-size:15px;font-weight:600;line-height:1.45;margin:22px 0 8px;color:#111111}"
+        "p{margin:0 0 14px}ul{margin:0 0 16px;padding-left:20px}li{margin:4px 0}"
+        "a{color:#1d4ed8;text-underline-offset:2px}"
+        "blockquote{margin:16px 0;padding:4px 0 4px 14px;border-left:2px solid #1d4ed8;color:#575b5f;background:transparent}"
+        ".cite{font-size:13px;color:#1d4ed8;font-weight:500;font-variant-numeric:tabular-nums}"
+        ".table-wrap{overflow-x:auto;margin:18px 0}"
+        "table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}"
+        "th,td{border-bottom:1px solid #d8dce0;padding:8px 10px;text-align:left;vertical-align:top}"
+        "th{font-weight:600;color:#111111;border-bottom:1px solid #111111;background:transparent}"
+        "code{background:#f5f5f7;padding:1px 4px;border-radius:3px;font-size:90%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}"
+        "pre{margin:16px 0;padding:12px 14px;background:#f5f5f7;border:1px solid #d8dce0;border-radius:4px;overflow-x:auto;font-size:13px;line-height:1.55}"
+        "pre code{background:transparent;padding:0;font-size:100%}"
+        "figure{margin:24px 0;padding:0;background:#ffffff}"
+        "figure img{display:block;max-width:100%;height:auto;margin:0 auto}"
+        "figcaption{margin-top:8px;font-size:13px;color:#575b5f;display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-between}"
+        ".fig-title{color:#111111;font-weight:500}.fig-src{color:#575b5f;font-style:italic}"
+        ".figure-missing{padding:10px 12px;border:1px dashed #d8dce0;color:#575b5f;font-size:13px}"
+        "@media(max-width:860px){.layout{grid-template-columns:1fr}aside{position:static;height:auto;border-right:none;border-bottom:1px solid #d8dce0;padding:18px 20px}main{padding:24px 20px}}"
+        "@media print{aside{display:none}.layout{display:block}main{padding:0}}"
         '</style></head><body><div class="layout">'
         f"<aside><h2>目录</h2>{toc_block}</aside>"
         f"<main>{body_html}</main></div></body></html>"
     )
-def persist_html_report(md_path: str, question: str, markdown_text: str) -> str: target = Path(md_path).with_suffix(".html"); target.write_text(render_html_report(question, markdown_text), encoding="utf-8"); return str(target)
+
+
+def persist_html_report(md_path: str, question: str, markdown_text: str) -> str:
+    md_file = Path(md_path)
+    target = md_file.with_suffix(".html")
+    target.write_text(render_html_report(question, markdown_text, base_dir=md_file.parent), encoding="utf-8")
+    return str(target)

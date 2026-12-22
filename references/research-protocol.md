@@ -235,3 +235,7 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 - 并行取证后不做集中综合
 - 把 dossier 的 `key_findings` 直接当研究报告交付
 - 另开第二套「深度研究」入口
+
+## 可选视觉化交付
+
+定稿研报需要配图与图文单文件离线 HTML 时，按需读取 `references/research-visuals.md`（仅绘制通过 `quality_gate_results` 核验的证据，表格保持原生，`--write-html` 自动内联 `visuals/` 下本地图片）。

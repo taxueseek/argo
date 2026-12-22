@@ -649,6 +649,84 @@ class TestCli(unittest.TestCase):
             self.assertNotIn("<script>alert(1)</script>", html_text)
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_text)
 
+    def test_render_html_report_subtractive_typography_and_code_fence(self):
+        from wide_research_presets import render_html_report
+
+        md = (
+            "## 关键指标\n"
+            "| 指标 | 数值 |\n"
+            "| --- | --- |\n"
+            "| 增速 | +18.5% [S1] |\n\n"
+            "```python\n"
+            "# not a heading\n"
+            "x = '<script>bad()</script>'\n"
+            "```\n"
+        )
+        html_text = render_html_report("减法排版测试", md)
+        self.assertIn("background:#ffffff", html_text.lower())
+        self.assertIn("tabular-nums", html_text)
+        self.assertIn("65ch", html_text)
+        self.assertNotIn("text-transform:uppercase", html_text.lower())
+        self.assertIn("<pre><code>", html_text)
+        self.assertIn("# not a heading", html_text)
+        self.assertNotIn("<h1>not a heading</h1>", html_text)
+        self.assertNotIn("<script>bad()</script>", html_text)
+        self.assertIn("&lt;script&gt;bad()&lt;/script&gt;", html_text)
+
+    def test_persist_html_report_inlines_local_png_and_svg_with_caption(self):
+        import base64
+        from wide_research_presets import persist_html_report
+
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII="
+        )
+        svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="10" height="10"/></svg>'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vdir = root / "visuals"
+            vdir.mkdir()
+            (vdir / "01_chart.png").write_bytes(png_bytes)
+            (vdir / "02_flow.svg").write_bytes(svg_bytes)
+            md = (
+                "## 核心图表\n\n"
+                "![营收增速对比](visuals/01_chart.png)\n"
+                "*Sources: [S1], [S2]*\n\n"
+                "![架构流向](visuals/02_flow.svg)\n"
+            )
+            md_path = root / "report.md"
+            md_path.write_text(md, encoding="utf-8")
+            html_path = persist_html_report(str(md_path), "图文测试", md)
+            html_text = Path(html_path).read_text(encoding="utf-8")
+            expected_png_b64 = base64.b64encode(png_bytes).decode("ascii")
+            expected_svg_b64 = base64.b64encode(svg_bytes).decode("ascii")
+            self.assertIn(f'src="data:image/png;base64,{expected_png_b64}"', html_text)
+            self.assertIn(f'src="data:image/svg+xml;base64,{expected_svg_b64}"', html_text)
+            self.assertNotIn("<svg ", html_text)
+            self.assertIn("<figure>", html_text)
+            self.assertIn("<figcaption>", html_text)
+            self.assertIn("营收增速对比", html_text)
+            self.assertIn('<span class="cite">[S1]</span>', html_text)
+
+    def test_render_html_report_blocks_path_traversal_absolute_and_js_scheme(self):
+        from wide_research_presets import render_html_report
+
+        with tempfile.TemporaryDirectory() as parent:
+            parent_dir = Path(parent)
+            (parent_dir / "secret.png").write_bytes(b"\x89PNG\r\n\x1a\nSECRET")
+            report_dir = parent_dir / "run"
+            report_dir.mkdir()
+            md = (
+                "![越界](../secret.png)\n\n"
+                "![绝对](/etc/hosts)\n\n"
+                "![脚本](javascript:alert(1))\n\n"
+                "![缺失](visuals/missing.png)\n"
+            )
+            html_text = render_html_report("安全测试", md, base_dir=report_dir)
+            self.assertNotIn("data:image/", html_text)
+            self.assertNotIn("javascript:alert(1)", html_text)
+            self.assertNotIn(str(parent_dir), html_text)
+            self.assertGreaterEqual(html_text.count('class="figure-missing"'), 4)
+
     def test_run_wide_research_presets_and_cache(self) -> None:
         import os
         from unittest import mock

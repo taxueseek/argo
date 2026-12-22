@@ -29,3 +29,5 @@ trackId / summary / findings[] / sources[{title,url,source_type,claim,excerpt,co
 ```
 
 综合报告按主题组织，结构固定：`Executive summary`（2 句 + cap）→ 主题正文（`[S1]` 行内引用）→ `Unresolved`（冲突与未答问题）→ `Evidence ledger` → `Execution warnings`。
+
+需要为定稿研报配图并交付图文离线 HTML 时，按需读 `references/research-visuals.md`（`--write-html` 自动将 `visuals/` 相对路径图片 base64 内联至单文件 `report.html`）。
