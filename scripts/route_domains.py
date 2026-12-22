@@ -561,15 +561,10 @@ def score_domain(
     )
     return prio, sec_score, span_start, span_len
 
-_NARROW_VERTICAL_DOMAINS = frozenset({
-    "sports_search", "film_search", "geo_places", "media_search",
-    "org_entity", "book_search", "weather_query", "stock_query", "game_search",
-    "us_stock", "us_fundamentals", "crypto_search", "fx_query", "fund_query",
-    "astro_space", "outbreak_health", "species_search", "protein_search",
-    "chem_search", "art_museum", "anime_encyclopedia", "air_quality",
-    "aviation_weather", "dictionary_search", "financial_news", "fact_check",
-    "global_event", "social", "image_search", "vehicle_data", "transport_rt",
-    "meme_slang", "modal_card",
+# 长多条件自然语言查询保留的通用兜底域：不维护易漂移的手写垂直域黑名单，
+# 凡带 patterns 且非通用兜底的专题/垂直域一律让位给通用检索池。
+_LONG_QUERY_GENERAL_DOMAINS = frozenset({
+    "general_search", "chinese_general", "local_general", "local_chinese",
 })
 _NUMBERED_COND_RE = re.compile(r"(?:^|\n)\s*(?:\d+[\.\)、]|[（(]\d+[）)])\s*")
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
@@ -583,6 +578,11 @@ def _is_long_multi_condition_query(query: str) -> bool:
         return True
     sentence_marks = len(re.findall(r"[\.?!。？！]", q))
     return sentence_marks >= 3
+
+def _skip_domain_for_long_query(domain: dict[str, Any]) -> bool:
+    """长多条件查询是否跳过该域：仅保留无 patterns 的 catch-all 与通用兜底域。"""
+    name = str(domain.get("name") or "")
+    return bool(domain.get("patterns")) and name not in _LONG_QUERY_GENERAL_DOMAINS
 
 def match_domains(query: str, domains: list[dict[str, Any]] | None = None,
                   max_n: int = 3,
@@ -600,7 +600,7 @@ def match_domains(query: str, domains: list[dict[str, Any]] | None = None,
     for idx, domain in enumerate(compiled):
         if not domain.get("patterns", []):
             catch_all = domain; continue
-        if skip_narrow and str(domain.get("name") or "") in _NARROW_VERTICAL_DOMAINS:
+        if skip_narrow and _skip_domain_for_long_query(domain):
             continue
         if non_zh and _is_zh_lang_gated(domain):
             continue

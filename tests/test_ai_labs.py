@@ -138,6 +138,23 @@ class TestRegistration(unittest.TestCase):
             self.assertNotIn("ai_labs", combo,
                              f"ai_labs 不应出现在域 {d.get('name')} 的 combo 里")
 
+    def test_pattern_seed_does_not_match_available_substring(self) -> None:
+        """ai_labs 模式种子须带拉丁词界：available 不得误撞 ailab，真 AI lab/品牌公告仍须命中。"""
+        from route_policy import pattern_seed_engines
+        specs = get_engines()
+        self.assertNotIn(
+            "ai_labs",
+            pattern_seed_engines("Is the book release available on Kindle?", "general_search", set(), specs),
+        )
+        self.assertIn(
+            "ai_labs",
+            pattern_seed_engines("OpenAI blog release announcement", "general_search", set(), specs),
+        )
+        self.assertIn(
+            "ai_labs",
+            pattern_seed_engines("AI lab research announcement", "general_search", set(), specs),
+        )
+
 
 class TestFilterSemantics(unittest.TestCase):
     """filter 语义（离线打桩，同 test_feed_engine 口径）"""

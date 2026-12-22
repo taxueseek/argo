@@ -518,19 +518,17 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
         secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
         _entity_type = "publication"
-    from route_domains import _is_long_multi_condition_query, _NARROW_VERTICAL_DOMAINS
+    from route_domains import _is_long_multi_condition_query
     _narrow_skipped = (not academic_pipe) and _is_long_multi_condition_query(query)
     semantic_rescue: dict[str, Any] | None = None
     _is_catchall_domain = domain is None or domain.get("name") == "chinese_general" or not domain.get("patterns")
-    if not academic_pipe and _is_catchall_domain:
+    if not academic_pipe and not _narrow_skipped and _is_catchall_domain:
         try:
             from semantic_classifier import classify_daily_domain
         except ImportError:
             classify_daily_domain = None  # type: ignore
         if classify_daily_domain is not None:
             _vetoed_doms = vetoed_domain_names(query, domains_cfg)
-            if _narrow_skipped:
-                _vetoed_doms.update(_NARROW_VERTICAL_DOMAINS)
             # 口语对比/通用咨询句若已出现比较词，禁止语义兜底把其拉回学术或单点模型目录
             if features.get("has_compare"):
                 _vetoed_doms.update({"academic", "ai_model"})
@@ -555,7 +553,8 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
                     }
     hard_domain = bool(domain and domain.get("patterns") and domain.get("name") != "chinese_general"); tfidf_best = None; tfidf_best_score = 0.0
     tfidf_scores: list = []
-    skip_tfidf = academic_pipe or (mode == "fast" and hard_domain)
+    # 长多条件查询同步抑制 TF-IDF，防止域守卫让位后又被窄垂直源（musicbrainz/imdb/opensky 等）抢领队
+    skip_tfidf = academic_pipe or _narrow_skipped or (mode == "fast" and hard_domain)
     if not skip_tfidf:
         try:
             _semantic_route = sys.modules[__name__].semantic_route

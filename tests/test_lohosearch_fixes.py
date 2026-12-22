@@ -57,21 +57,24 @@ class TestLongQueryRoutingGuard(unittest.TestCase):
         self.assertIsNotNone(film)
         self.assertEqual(film.get("name"), "film_search")
 
-    def test_narrow_vertical_domains_all_exist_in_config(self):
-        """_NARROW_VERTICAL_DOMAINS 中每个域名必须真实存在于 config.yaml，防止写错名失效。"""
-        from config import load_config
-        declared = {d.get("name") for d in (load_config().get("domains") or []) if isinstance(d, dict)}
-        missing = sorted(rd._NARROW_VERTICAL_DOMAINS - declared)
-        self.assertEqual(missing, [], f"_NARROW_VERTICAL_DOMAINS 含不存在的域名: {missing}")
-
-    def test_long_multi_condition_skips_expanded_domains_and_sets_route_trace(self):
-        """扩展后的窄垂直域（含 stock_query/fact_check/astro_space/outbreak_health/social）与中文长多条件题均须跳过并写入 route_trace。"""
+    def test_long_multi_condition_skips_all_non_general_domains_tfidf_and_semantic_rescue(self):
+        """长多条件题由域声明自推导跳过所有非通用域，并抑制 TF-IDF 与语义兜底抢领队，确保落回 web_general。"""
+        from engine_families import family_of
+        from engines import get_engines
         from route import route_query
+
+        specs = get_engines()
         en_riddle = (
             "What is the neighborhood that fulfills all of the following criteria?\n\n"
             "1. It is adjacent to a historic stock exchange building opened in the 1920s near a public transit hub.\n"
             "2. During a 1998 public health outbreak investigation, a local clinic inside this district published a report.\n"
             "3. How many bridges connect this district to the opposite riverbank according to the 2010 municipal survey?"
+        )
+        en_music_tfidf_riddle = (
+            "Identify the album that satisfies all of the following conditions:\n\n"
+            "1. It features drumming by a session musician who recorded a soundtrack album released in 1984.\n"
+            "2. Its lead single peaked on a European chart in the autumn of 1986 and appeared in a documentary film.\n"
+            "3. The producer of this record also collaborated with a jazz band in Stockholm in 1979."
         )
         zh_riddle = (
             "请找出满足以下所有条件的历史建筑：\n"
@@ -79,15 +82,23 @@ class TestLongQueryRoutingGuard(unittest.TestCase):
             "2. 它在某部纪录片中被重点提及，且其设计师曾获得多项国际建筑奖项。\n"
             "3. 请问该建筑最早正式挂牌对外开放是在哪一年？"
         )
-        for q in (en_riddle, zh_riddle):
+        for q, want_dom in (
+            (en_riddle, "general_search"),
+            (en_music_tfidf_riddle, "general_search"),
+            (zh_riddle, "chinese_general"),
+        ):
             self.assertTrue(rd._is_long_multi_condition_query(q), f"应识别为长多条件查询: {q[:40]}")
             dec = route_query(q)
-            self.assertNotIn(
-                dec.get("domain"),
-                {"stock_query", "outbreak_health", "fact_check", "geo_places", "sports_search", "film_search", "art_museum"},
-                f"长多条件题不得被窄域劫持: {dec.get('domain')}",
+            self.assertEqual(dec.get("domain"), want_dom, f"长多条件题应落回 {want_dom}，实得 {dec.get('domain')}")
+            lead = dec.get("engine") or ""
+            self.assertEqual(
+                family_of(lead, specs.get(lead)),
+                "web_general",
+                f"长多条件题领队必须属于 web_general，实得 {lead} ({family_of(lead, specs.get(lead))})",
             )
             trace = dec.get("route_trace") or {}
+            self.assertNotEqual(trace.get("stage"), "tfidf", f"长多条件题不得由 TF-IDF 抢领队: {trace}")
+            self.assertNotIn("semantic_rescue", trace, f"长多条件题不得被语义兜底拉回垂直域: {trace}")
             self.assertTrue(trace.get("narrow_domains_skipped"), f"route_trace 应自明记录 narrow_domains_skipped: {trace}")
         short_dec = route_query("Inception 2010 imdb rating")
         self.assertFalse((short_dec.get("route_trace") or {}).get("narrow_domains_skipped"))
@@ -108,11 +119,34 @@ class TestCrossLingualTraceDomainTemplates(unittest.TestCase):
         self.assertIn("original paper", joined)
         self.assertIn("official repository", joined)
 
-    def test_extract_core_entity_strips_identify_framing(self):
+    def test_profile_key_ai_is_recognized_and_everyday_words_do_not_trigger_tech_template(self):
+        self.assertTrue(clt._is_tech_or_academic("大模型最新进展", domain="ai"))
+        self.assertTrue(clt._is_tech_or_academic("效率工具对比", domain="tool"))
+        self.assertFalse(clt._is_tech_or_academic("A newspaper role model visited the public library in the capital", domain=""))
+        self.assertFalse(clt._is_tech_or_academic("Rapid capital growth in a historic fashion model agency", domain=""))
+
+    def test_extract_core_entity_strips_identify_and_riddle_boilerplate(self):
         ent = clt._extract_core_entity(HORSE_RIDDLE)
         self.assertNotIn("identify", ent.lower())
         self.assertNotIn("satisfies", ent.lower())
         self.assertTrue(len(ent.strip()) > 0)
+
+        riddle = (
+            "Based on the clues below, determine the locality:\n\n"
+            "1. It is located near Mount Fuji in Shizuoka Prefecture.\n"
+            "2. The local railway station opened in 1934."
+        )
+        ent2 = clt._extract_core_entity(riddle)
+        for bad in ("based", "clues", "below", "determine", "locality"):
+            self.assertNotIn(bad, ent2.lower(), f"不应把题干套话 {bad!r} 当成核心实体: {ent2!r}")
+        self.assertTrue(
+            "Mount Fuji" in ent2 or "Shizuoka" in ent2,
+            f"应优先提取真实专有名词而非套话: {ent2!r}",
+        )
+
+    def test_research_passes_profile_key_to_cross_lingual_trace(self):
+        src = (ROOT / "scripts" / "research.py").read_text(encoding="utf-8")
+        self.assertNotIn('locals().get("domain")', src, "research.py 不得再传恒为空串的 locals().get('domain')")
 
 
 class TestLimitationsEngagementBoilerplate(unittest.TestCase):

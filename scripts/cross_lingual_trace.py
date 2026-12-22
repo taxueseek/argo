@@ -23,44 +23,130 @@ def assess_cross_lingual_need(query: str, results: list[dict[str, Any]] | None, 
     elif re.search(r"(日企|日本|动漫|acg|丰田|索尼|任天堂)", query, re.I): target_langs = ["en", "ja"]
     return {"needed": bool(needed), "target_langs": target_langs, "is_tracing": bool(has_tracing_keyword or force_trace), "is_sparse": bool(is_sparse), "reasons": reasons, "high_auth_count": high_auth_count, "result_count": res_count}
 _IMPERATIVE_STOPWORDS = frozenset({
-    "what", "how", "why", "when", "where", "which", "who", "with", "that", "this",
-    "these", "those", "from", "into", "about", "identify", "find", "determine",
-    "list", "name", "describe", "explain", "given", "satisfies", "following",
-    "conditions", "condition", "all", "the", "and", "for", "are", "was", "were",
-    "been", "have", "has", "had", "same", "also", "early", "late", "mid",
+    "what", "how", "why", "when", "where", "which", "who", "whom", "whose", "with",
+    "that", "this", "these", "those", "from", "into", "about", "after", "before",
+    "during", "between", "around", "since", "until", "while", "through", "under",
+    "over", "above", "below", "near", "within", "without", "among", "against",
+    "identify", "find", "determine", "list", "name", "describe", "explain", "given",
+    "consider", "figure", "out", "select", "choose", "specify", "locate", "guess",
+    "satisfies", "satisfy", "following", "conditions", "condition", "criteria",
+    "criterion", "clues", "clue", "facts", "fact", "statements", "statement",
+    "based", "pertain", "pertains", "refer", "refers", "described", "matches",
+    "match", "fulfills", "fulfill", "meets", "meet", "fits", "fit", "points", "point",
+    "all", "the", "and", "for", "are", "was", "were", "been", "have", "has", "had",
+    "not", "but", "can", "could", "would", "should", "may", "might", "must", "will",
+    "same", "also", "early", "late", "mid", "each", "every", "some", "any", "both",
+    "there", "here", "they", "them", "their", "its", "his", "her", "she", "him",
+    "one", "two", "three", "four", "five", "first", "second", "third", "last", "next",
+    "later", "earlier", "other", "another", "only", "most", "more", "many", "much",
+    "such", "very", "just", "even", "still", "well", "then", "than", "once", "twice",
+    "true", "false", "particular", "unique", "certain", "specific", "several",
+    "various", "different", "similar", "known", "named", "called", "born", "died",
+    "founded", "established", "created", "built", "opened", "closed", "released",
+    "published", "featured", "features", "includes", "included", "contains",
+    "appears", "appeared", "starred", "won", "served", "located", "adjacent",
+    "person", "people", "entity", "object", "item", "thing", "place", "locality",
+    "question", "answer", "form", "type", "kind", "part", "year", "years", "time",
+    "century", "decade", "title", "album", "film", "movie", "book", "song", "horse",
+    "suburb", "town", "city", "village", "district", "municipality", "commune",
+    "neighborhood", "character", "taxon", "species", "award", "ceremony", "event",
+    "building", "road", "river", "mountain", "island", "band", "group", "club",
+    "company", "business", "organization", "agency", "festival", "school", "college",
+    "university", "museum", "library", "station", "church", "park", "bridge",
 })
-_TECH_OR_ACADEMIC_DOMAINS = (
+_TECH_EXACT_DOMAINS = frozenset({
+    "ai", "ml", "tech", "tool", "academic", "code", "security", "package", "rfc",
+    "paper", "software", "developer", "engineering", "science",
+})
+_TECH_DOMAIN_SUBSTRS = (
     "academic", "tech", "code", "security", "package", "rfc", "ml_", "ai_",
     "paper", "software", "developer", "engineering", "science",
 )
-_TECH_QUERY_HINTS = (
-    "paper", "rfc", "cve-", "github", "repo", "repository", "library", "framework",
-    "algorithm", "model", "transformer", "api", "sdk", "protocol", "benchmark",
-    "论文", "源码", "仓库", "规范", "协议", "框架", "算法", "模型",
+_TECH_QUERY_RE = re.compile(
+    r"(?i)(?:"
+    r"\b(?:arxiv|biorxiv|medrxiv|openreview|preprint|rfc\s*\d+|cve-\d{4}-\d+|"
+    r"github|gitlab|pypi|npm|cargo|docker|kubernetes|pytorch|tensorflow|"
+    r"transformer|llm|rag|cuda|compiler|kernel|sdk|graphql|grpc|oauth|"
+    r"research\s+paper|academic\s+paper|white\s*paper|scientific\s+paper|"
+    r"language\s+model|neural\s+network|machine\s+learning|deep\s+learning|"
+    r"software\s+(?:library|framework|architecture)|"
+    r"open[- ]source\s+(?:repo|repository|library|framework)|"
+    r"api\s+(?:spec|reference|endpoint|docs?|documentation|key)|rest\s+api|"
+    r"benchmark\s+(?:suite|dataset|results?)|"
+    r"algorithm(?:ic)?\s+(?:complexity|design|optimization)|network\s+protocol)\b"
+    r"|(?:论文|源码|开源仓库|技术规范|通信协议|开发框架|深度学习|大模型|算法原理|基准测试)"
+    r")"
 )
+_QUOTED_ENTITY_RE = re.compile(r'"([^"\n]{2,60})"|《([^》\n]{2,40})》|「([^」\n]{2,40})」')
+_PROPER_PHRASE_RE = re.compile(r"\b[A-Z][A-Za-z0-9\-']{1,}(?:\s+(?:of|de|du|la|le|van|von|the)?\s*[A-Z][A-Za-z0-9\-']{1,}){0,3}\b")
+_SENTENCE_START_RE = re.compile(r"(?:^|[\.\?!\n:]\s*|\b\d+[\.\)]\s+)$")
+
+
 def _is_tech_or_academic(query: str, domain: str = "") -> bool:
-    d_low = (domain or "").lower()
-    if d_low and any(tok in d_low for tok in _TECH_OR_ACADEMIC_DOMAINS):
+    d_low = (domain or "").strip().lower()
+    if d_low in _TECH_EXACT_DOMAINS or (d_low and any(tok in d_low for tok in _TECH_DOMAIN_SUBSTRS)):
         return True
     if d_low and d_low not in ("general", "general_search", "web", ""):
         return False
-    q_low = (query or "").lower()
-    return any(h in q_low for h in _TECH_QUERY_HINTS)
+    return bool(_TECH_QUERY_RE.search(query or ""))
+
+
+def _is_clean_phrase(phrase: str) -> bool:
+    toks = [t.strip(".,;:!?()[]'\"") for t in phrase.split() if t.strip(".,;:!?()[]'\"")]
+    if not toks:
+        return False
+    return any(t.lower() not in _IMPERATIVE_STOPWORDS and len(t) >= 2 for t in toks)
+
+
 def _extract_core_entity(query: str) -> str:
     q = (query or "").strip()
+    if not q:
+        return ""
+    # 1. 优先取引号/书名号内的显式专名
+    for qm in _QUOTED_ENTITY_RE.finditer(q):
+        cand = next((g for g in qm.groups() if g), "").strip()
+        if cand and _is_clean_phrase(cand):
+            return cand
+    # 2. 次优取句中专有名词短语（跳过句首/编号首词，防抽到 Based/Consider/Identify）
+    proper_hits: list[str] = []
+    seen_p: set[str] = set()
+    for pm in _PROPER_PHRASE_RE.finditer(q):
+        phrase = pm.group(0).strip()
+        prefix = q[:pm.start()]
+        is_sent_start = not prefix or bool(_SENTENCE_START_RE.search(prefix))
+        words = phrase.split()
+        # 句首单个普通词（如 "Based" / "Consider"）跳过；句首多词专名（如 "Mount Fuji"）需首词非停用词
+        if is_sent_start and (len(words) == 1 or words[0].lower() in _IMPERATIVE_STOPWORDS):
+            continue
+        # 过滤纯占位符（如 "Film A" / "Event B" / "Horse C"）
+        if len(words) == 2 and words[0].lower() in _IMPERATIVE_STOPWORDS and len(words[1]) == 1:
+            continue
+        if not _is_clean_phrase(phrase):
+            continue
+        key = phrase.lower()
+        if key not in seen_p:
+            seen_p.add(key)
+            proper_hits.append(phrase)
+            if len(proper_hits) >= 2:
+                break
+    if proper_hits:
+        return " ".join(proper_hits)
+    # 3. 兜底取非停用词内容词（剥除标点与编号）
     ascii_matches = re.findall(r"[A-Za-z0-9_\-\.\:\/]{3,}", q)
     if ascii_matches:
         seen_t: set[str] = set()
         clean_terms: list[str] = []
         for m in ascii_matches:
-            key = m.lower().strip(".:,;")
-            if key in _IMPERATIVE_STOPWORDS or key in seen_t:
+            tok = m.strip(".,;:!?()[]'\"")
+            key = tok.lower()
+            if len(key) < 3 or key in _IMPERATIVE_STOPWORDS or key in seen_t or key.isdigit():
                 continue
             seen_t.add(key)
-            clean_terms.append(m)
+            clean_terms.append(tok)
             if len(clean_terms) >= 3:
                 break
-        if clean_terms: return " ".join(clean_terms)
+        if clean_terms:
+            return " ".join(clean_terms)
     cleaned = re.sub(r"(如何|怎么|为什么|溯源|起源|出处|最初|源头|提出者|发明|的来历|是谁|什么时候|最新|评价)", " ", q).strip(); words = [w for w in re.split(r"\s+", cleaned) if len(w) >= 2]; return words[0] if words else q
 def build_cross_lingual_trace_queries(query: str, target_lang: str = "en", focus: str = "comprehensive", domain: str = "") -> list[dict[str, str]]:
     """生成分阶段跨语言长程溯源子查询（按域区分技术/学术与通用事实核查模板）。"""

@@ -288,6 +288,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "changes since: 2024",
+   "domain": "general_search",
+   "kind": "tfidf",
+   "expect": null,
+   "forbid": "social",
+   "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
    "query": "deep dive 架构 实践",
    "domain": "tech_deep",
    "kind": "regex",
@@ -320,6 +328,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "from:elonmusk Starship",
+   "domain": "social",
+   "kind": "regex",
+   "expect": "social",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "gene therapy market size 2026",
    "domain": "general_search",
    "kind": "tfidf",
@@ -342,6 +358,14 @@
    "expect": "scholar_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "guide from: official docs",
+   "domain": "english_tech",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "social",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "hello world",
@@ -374,6 +398,14 @@
    "expect": null,
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "how to: install python",
+   "domain": "english_tech",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "social",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "huggingface 预训练模型 开源模型",
@@ -496,6 +528,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "refer to: section 3",
+   "domain": "general_search",
+   "kind": "tfidf",
+   "expect": null,
+   "forbid": "social",
+   "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
    "query": "requests pypi",
    "domain": "package_search",
    "kind": "regex",
@@ -510,6 +550,14 @@
    "expect": "chinese_tech_deep",
    "forbid": null,
    "src": "LEGITIMATE_ROUTES"
+  },
+  {
+   "query": "sent via: email",
+   "domain": "general_search",
+   "kind": "tfidf",
+   "expect": null,
+   "forbid": "social",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "settlement 结算 周期",
@@ -534,6 +582,14 @@
    "expect": "game_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "subreddit:python asyncio",
+   "domain": "social",
+   "kind": "regex",
+   "expect": "social",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
   },
   {
    "query": "supreme court 判例 precedent",
@@ -566,6 +622,14 @@
    "expect": "v2ex_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "valid until: december",
+   "domain": "general_search",
+   "kind": "tfidf",
+   "expect": null,
+   "forbid": "social",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "weather Tokyo",

@@ -169,7 +169,7 @@ _PATTERN_SEED_RULES: tuple[dict[str, Any], ...] = (
     },
     {
         "engine": "ai_labs",
-        "match": re.compile(r"(?i)(?:openai|deepmind|anthropic|huggingface|meta\s*ai|apple\s*ml|google\s*ai|ai\s*lab)"),
+        "match": re.compile(r"(?i)(?<![a-z0-9])(?:openai|deepmind|anthropic|huggingface|meta\s+ai|apple\s+ml|google\s+ai|ai\s+labs?)(?![a-z0-9])"),
         "requires": re.compile(r"(?i)(?:博客|blog|公告|发布|研究|论文|模型|release|announcement|research)"),
     },
     {

@@ -2268,7 +2268,10 @@ domains:
   - match: '(?i)(小红书|抖音|推特|twitter|reddit|b站|bilibili|微博|评论|帖子|热门|trending|viral|public opinion|public sentiment|market sentiment|舆论|舆情|种草|拔草|用户体验|口碑|社区讨论|社区评价|(?<![A-Za-z0-9])X(?![A-Za-z0-9])\s*(?:上|平台)|\bTwitter\s+上)'
     unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术)|\b(?:github|gitlab|huggingface|pypi|npm|crates)\s+trending\b)'
   - (?i)(xhs|douyin|tweet|retweet|up主|博主|粉丝|点赞|转发|收藏)
-  - (?i)(from\s*:|to\s*:|subreddit\s*:|lang\s*:|filter\s*:images|min_faves\s*:|min_retweets\s*:|since\s*:|until\s*:|nitter\b|via\s*:)
+  # 2026-12-22：收紧平台搜索操作符语法（冒号前禁空格、冒号后须紧跟非空值），
+  # 避免普通英文标点冒号（how to: / refer to: / guide from: / sent via: /
+  # changes since: / valid until:）被误拉进 social 域。
+  - (?i)(?:(?<![A-Za-z0-9_])(?:from|to|subreddit|lang|min_faves|min_retweets|since|until|via):[^\s]+|(?<![A-Za-z0-9_])filter:images\b|\bnitter\b)
   primary: zhihu
 
 # 引擎声明已迁移到 engines/specs/*.yaml（每引擎一文件，唯一声明源）。

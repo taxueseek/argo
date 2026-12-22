@@ -122,6 +122,21 @@ def _fusion_rrf(lists: list[list[dict[str, Any]]], *, lang: str | None, profile:
     if profile is None:
         return rrf_merge(lists, lang=lang)
     return rrf_merge(lists, lang=lang, caliber_weights=profile.caliber_weights)
+def _is_narrow_pool_skip(decision: dict[str, Any] | None, domain: str | None) -> bool:
+    """窄池契约唯一真源：噪声门兜底与恢复链共用，避免两处判据漂移。
+
+    academic_pipe、带 entity_type 的学术/临床试验域、显式声明的窄意图
+    （news/social/calc/image-reverse）或显式 narrow_pool 跳过通用兜底与恢复链。
+    """
+    dec = decision or {}
+    return bool(
+        dec.get("academic_pipe")
+        or (domain in ("academic", "clinical_trials") and dec.get("entity_type"))
+        or dec.get("declared_domain") in ("news", "social", "calc", "image-reverse")
+        or dec.get("narrow_pool")
+    )
+
+
 def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     """融合后加工：13 个阶段，顺序即契约（过滤 → 去重 → 软排 → 精排 → 标注）。"""
     engine_search = hooks.engine_search; available_engines = hooks.available_engines; query = req.query; decision = req.decision; engines = req.engines; engines_combo = req.engines_combo; domain = req.domain; mode = req.mode
@@ -152,10 +167,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except Exception as _e:  # 噪声门是质量增强，失败不得拖垮主流程
         import logging as _lg
         _lg.getLogger("unified_search.search").debug(f"噪声门跳过: {_e}")
-    _declared_domain = (decision or {}).get("declared_domain") or domain
-    _narrow_pool_skip = bool((decision or {}).get("academic_pipe")) \
-        or _declared_domain in ("news", "social", "calc", "image-reverse") \
-        or bool((decision or {}).get("narrow_pool"))
+    _narrow_pool_skip = _is_narrow_pool_skip(decision, domain)
     if not clean_lists and _noise_dropped and not _narrow_pool_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         try:
             _fb = _fallback_candidates(already=set(raw_results.keys()), available=set(available_engines()), breaker=breaker, mode=mode)
@@ -273,14 +285,8 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except OPT_IMPORT + SHAPE_BENIGN:
         _echo_triggered = False
     _url_extract_only = bool(engines) and set(engines) <= URL_INPUT_ENGINES
-    # 窄池契约（方案甲泛化，学术在先）：恢复链会按通用池补位，与源池收窄自相矛盾。
-    # academic_pipe、声明意图为窄意图（news/social/calc/image-reverse）或显式 narrow_pool
-    # 的请求整体跳过恢复链，空结果诚实交付；其余域恢复只许在声明 combo 内换引擎
-    # （由 route 收窄后的 engines_fallback 强制，见 route.py 域分支）。
-    _narrow_pool_skip = bool((decision or {}).get("academic_pipe")) \
-        or domain in ("academic", "clinical_trials") and bool((decision or {}).get("entity_type")) \
-        or (decision or {}).get("declared_domain") in ("news", "social", "calc", "image-reverse") \
-        or bool((decision or {}).get("narrow_pool"))
+    # 窄池契约（复用上方单一 _narrow_pool_skip 真源）：恢复链按通用池补位，与源池收窄互斥。
+    _recovered_returned = 0
     if (not merged or _echo_triggered) and not _video_scope and not _url_extract_only and not _narrow_pool_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
@@ -315,7 +321,15 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             tried_engines=set(raw_results.keys()) | {o.get("engine") for o in engine_outcomes if isinstance(o, dict) and o.get("engine")},
             tried_query=req.retrieval_query,
         )
-        if _rec_info: recovery_info = _rec_info
+        if _rec_info:
+            recovery_info = _rec_info
+            # 恢复链召回结果不写入 raw_results，须同步刷新漏斗快照，保证单调性
+            # returned >= deduped >= filtered >= kept，避免 funnel_collapse 误报在 deduped 归零。
+            _recovered_returned = len(merged)
+            if _recovered_returned > _funnel_deduped:
+                _funnel_deduped = _recovered_returned
+            if _recovered_returned > _funnel_filtered:
+                _funnel_filtered = _recovered_returned
     quota_batch.flush(); _tock(timing, "recovery", _tk_recovery); _tk_rerank = _tick(timing); local_rerank_on = env_flag("ARGO_LOCAL_RERANK"); reranker_status = engine_states.RERANK_SKIPPED_SHORT; rank_method = "none"
     if mode == "fast" or depth == "fast" or domain == "hot_trending": reranker_status = engine_states.RERANK_SKIPPED_FAST
     elif merged and len(merged) > 1:
@@ -375,14 +389,17 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     number_conflict = detect_number_conflict(query, merged, mode, depth, _log); _tock(timing, "signals", _tk_signals)
     if on_progress: on_progress(Stage.MERGING, {"count": len(merged)})
     _raw_returned = sum(1 for items in raw_results.values() if isinstance(items, list) for it in items if isinstance(it, dict) and "error" not in it)
-    _funnel_returned = _raw_returned + int(_variant_recalled or 0) + int(locals().get("_title_recalled", 0) or 0)
+    _funnel_returned = max(
+        _raw_returned + int(_variant_recalled or 0) + int(_title_recalled or 0) + _recovered_returned,
+        _funnel_deduped, _funnel_filtered, len(merged),
+    )
     funnel = build_funnel(len(engines), len({o.get("engine") for o in engine_outcomes if o.get("engine")} | set(raw_results) | _recovery_engines), _funnel_returned, _funnel_deduped, _funnel_filtered, len(merged), serp_dropped=_funnel_serp_dropped)
     result_payload = {"results": merged, "engines_used": list(raw_results.keys()), "engines": list(engines), "engines_combo": list(engines_combo), "route_reason": decision.get("reason"), "domain": domain, "engine_outcomes": engine_outcomes, "time_filtered": time_filtered, "time_filter_warning": time_filter_warning, "noise_dropped": _noise_dropped, "funnel": funnel}
     if _video_scope: result_payload.update(video_filtered=video_filtered, duration_filtered=duration_filtered, duration_unknown=duration_unknown)
     if _site_include or _site_exclude:
         result_payload["site_filter"] = {"sites": _site_include, "exclude_sites": _site_exclude}
         result_payload["site_filtered"] = site_filtered
-    result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped, title_recalled=locals().get("_title_recalled", 0))  # 观测补账：均不在漏斗 returned 口径内
+    result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped, title_recalled=_title_recalled)  # 观测补账：变体/标题补召已计入漏斗 returned，此处留存分项明细
     if _syndication_folded > 0:
         result_payload["syndication_folded"] = _syndication_folded
     return replace(run, merged=merged, minhash_removed=minhash_removed, image_dup_removed=image_dup_removed, image_dropped=image_dropped, excluded_count=excluded_count, time_filtered=time_filtered, time_filter_warning=time_filter_warning, recovery_info=recovery_info, rank_method=rank_method, reranker_status=reranker_status, local_rerank_on=local_rerank_on, fact_alignment=fact_alignment, number_conflict=number_conflict, noise_dropped=_noise_dropped, funnel=funnel, result_payload=result_payload)

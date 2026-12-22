@@ -343,3 +343,41 @@ def test_funnel_called_counts_recovery_engines(backend):
     assert out["funnel"]["called"] == len(invoked), (
         f"called={out['funnel']['called']} 与实际发起调用的引擎数 "
         f"{len(invoked)} 不一致（invoked={sorted(invoked)}）")
+
+
+def test_funnel_monotonicity_after_recovery_and_no_false_collapse(backend):
+    """主波归零靠恢复链救回时，漏斗必须同步刷新满足 returned >= deduped >= filtered >= kept，
+    不得因 deduped/filtered 停留在恢复前 0 值而误报 funnel_collapse。"""
+    from cache import SearchCache
+    from engines import available_engines
+
+    avail = set(available_engines())
+    real = [e for e in ("anysearch", "octen", "local_bing", "bocha", "byted") if e in avail][:2]
+    assert real, "本机没有可用通用引擎，本用例无法构造 L3 恢复"
+    backend.docs = {eng: [_doc(eng, f"r{i}") for i in range(6)] for eng in real}
+    dec = _decision(["empty_a", "empty_b"])
+    dec["domain"] = "macro_data"
+    dec["engines_fallback"] = real
+    out = search.execute_search(f"漏斗恢复单调性-{time.time_ns()}", dec, 4, 20,
+                                "fast", SearchCache(), True)
+    f = out["funnel"]
+    assert out["count"] == 4, f"恢复链未召回（calls={backend.calls}, funnel={f}）"
+    assert f["returned"] >= f["deduped"] >= f["filtered"] >= f["kept"] == 4, (
+        f"恢复后漏斗违反单调性: {f}"
+    )
+    assert search.funnel_collapse(f) is None, f"恢复成功却误报塌陷: {f}"
+
+
+def test_narrow_pool_skip_single_source_of_truth():
+    """_is_narrow_pool_skip 须单点定义并被两处门禁复用，避免判据漂移。"""
+    import search_pipeline as sp
+    src = Path(__file__).resolve().parent.parent / "scripts" / "search_pipeline.py"
+    text = src.read_text(encoding="utf-8")
+    assert text.count("_narrow_pool_skip =") == 1, "search_pipeline.py 中 _narrow_pool_skip 不得重复定义两份"
+    assert 'locals().get("_title_recalled"' not in text, "多余的 locals().get('_title_recalled') 应清理"
+    assert sp._is_narrow_pool_skip({"academic_pipe": True}, "academic") is True
+    assert sp._is_narrow_pool_skip({"entity_type": "publication"}, "academic") is True
+    assert sp._is_narrow_pool_skip({"declared_domain": "social"}, "social") is True
+    assert sp._is_narrow_pool_skip({"narrow_pool": True}, "general_search") is True
+    assert sp._is_narrow_pool_skip({}, "social") is False
+    assert sp._is_narrow_pool_skip({}, "general_search") is False

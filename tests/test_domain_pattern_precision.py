@@ -90,6 +90,13 @@ SUBSTRING_ACCIDENTS = [
     ("中国中医科学院望京医院是在哪一年正式挂牌成立的？", "geo_places"),
     ("狐惑病最早出现在哪本医学著作中？", "geo_places"),
     ("杨月楼奇案发生在哪一年？", "geo_places"),
+    # 2026-12-22 social 操作符冒号误吸：普通英文标点冒号不得拉进 social
+    ("how to: install python", "social"),
+    ("refer to: section 3", "social"),
+    ("guide from: official docs", "social"),
+    ("sent via: email", "social"),
+    ("changes since: 2024", "social"),
+    ("valid until: december", "social"),
 ]
 
 
@@ -212,6 +219,9 @@ LEGITIMATE_ROUTES = [
     ("BERT 微调 论文", "academic"),
     ("查 DOI 10.1038", "academic"),
     ("BERT attention mechanism", "academic"),
+    # 2026-12-22 social 操作符收紧对照面：真实搜索操作符仍须命中 social
+    ("from:elonmusk Starship", "social"),
+    ("subreddit:python asyncio", "social"),
 ]
 
 
