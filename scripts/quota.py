@@ -475,14 +475,21 @@ def get_quota_manager() -> QuotaManager:
     if _manager is None: _manager = QuotaManager()
     return _manager
 if __name__ == "__main__":
-    import sys
+    import argparse
+    from cli_io import ensure_utf8_stdio
+    ensure_utf8_stdio()
+    parser = argparse.ArgumentParser(description="查看引擎配额或清除远端耗尽标记")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("stats", help="输出配额统计 JSON")
+    reset = commands.add_parser("reset", help="充值后清除远端耗尽标记")
+    reset.add_argument("engine", help="引擎名，如 deepseek_search")
+    args = parser.parse_args()
     mgr = get_quota_manager()
-    if len(sys.argv) > 1 and sys.argv[1] == "stats": print(dumps(mgr.get_stats()))
-    elif len(sys.argv) > 2 and sys.argv[1] == "reset":
-        ok = mgr.clear_remote_exhausted(sys.argv[2])
-        print(f"{'✅ 已清除' if ok else 'ℹ️ 无标记'}: {sys.argv[2]}")
+    if args.command == "stats":
+        print(dumps(mgr.get_stats()))
     else:
-        print("用法: python3 quota.py stats | python3 quota.py reset <engine>")
+        ok = mgr.clear_remote_exhausted(args.engine)
+        print(f"{'✅ 已清除' if ok else 'ℹ️ 无标记'}: {args.engine}")
 class _QuotaBatch:
     """一次搜索的配额记账收集器（累积 → 一次性写入文件）。"""
     def __init__(self) -> None: self._entries: list[tuple[str, bool]] = []
