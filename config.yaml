@@ -928,6 +928,11 @@ domains:
   # 共享量词条目），否则本条会用无宏的 unless 把量测/预测/学位义项重新放回来（SimpleQA
   # 实测 bachelor's/master's/law degree 与 pyrometer degrees 8/8 误判）。德语的
   # `Temperatur` 与法语 `température` 同理（`Temperatur` 是 `temperature` 的非词界子串）。
+  # 印尼语裸 cuaca 单独成条（2026-12-22 实测）：此前多语言条只有 prakiraan\s+cuaca
+  # 双词形，裸「cuaca Jakarta hari ini」整串落 general_search（实测天气引擎单跑本可
+  # 回答）；cuaca 在印尼语只有天气义（无量词歧义），与中文第一条同口径收裸词。
+  - match: '(?i)(\bcuaca\b)'
+    unless: '(?i)(ประชุม|ทำงาน|เดินทาง|งาน|会议|出行|工作)'
   - match: '(?i)(\bweather\b|\bdeg\s*[cf]\b|météo|prévision|prévisions|tiempo|pronóstico|previsión|Wetter|Vorhersage|previsão\s+do\s+tempo|thời\s+tiết|dự\s+báo|prakiraan\s+cuaca|погод\w*|прогноз\s+погоды|الطقس|توقعات|درجات\s+الحرارة|מזג\s+אוויר|תחזית|טמפרטורה|อากาศ|พยากรณ์|อุณหภูมิ|počasí|předpověď|teplota|srázky|hava\s+durumu|hava\s+tahmini|tahmin|yağış|sıcaklık)'
     unless: '(?i)(ประชุม|ทำงาน|เดินทาง|งาน|会议|出行|工作)'
   early_stop_min_results: 1

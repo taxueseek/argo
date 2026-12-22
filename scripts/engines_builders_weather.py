@@ -7,7 +7,7 @@ from engines_base import safe_search, rank_score
 from engines_http import http_json as _http_json
 logger = logging.getLogger("unified_search.engines")
 _GEO_COORD_RE = re.compile(r"-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?")
-_GEO_NOISE_RE = re.compile(r"(天气|气温|温度|多少度|预报|怎么样|如何|下雨|降水|雪|晴|阴|" r"今[天日晚]|明[天日晚]|后[天日]|昨[天日]|现在|实时|当前|查询|" r"的|了|呢|吗|\?|？|，|,|。|\s|" r"(?i:\b(?:weather|forecast|temperature)\s+in\b)|" r"(?i:\b(?:weather|forecast|temperature|degrees?)\b))+")
+_GEO_NOISE_RE = re.compile(r"(天气|气温|温度|多少度|预报|怎么样|如何|下雨|降水|雪|晴|阴|" r"今[天日晚]|明[天日晚]|后[天日]|昨[天日]|现在|实时|当前|查询|" r"的|了|呢|吗|\?|？|，|,|。|\s|" r"(?i:\b(?:weather|forecast|temperature)\s+in\b)|" r"(?i:\b(?:weather|forecast|temperature|degrees?)\b)|" r"(?i:\b(?:cuaca|prakiraan|hari\s+ini|besok|sekarang)\b)|" r"(?:อากาศ|พยากรณ์|อุณหภูมิ|วันนี้|พรุ่งนี้)|" r"(?i:\b(?:thời\s+tiết|hôm\s+nay|ngày\s+mai)\b))+")
 _FORECAST_SPAN_RE = re.compile(r"(?:未来|接下来|今后)?\s*(\d{1,2})\s*天")
 _FORECAST_DEFAULT_DAYS = 3
 def forecast_span(query: str) -> int:
@@ -82,12 +82,18 @@ def build_open_meteo_aq_engine(spec: dict[str, Any]) -> Any:
         where = f"{label} · {country}".strip(" ·")
         return [{"title": f"{where} 空气质量", "url": f"https://open-meteo.com/en/docs/air-quality-api?latitude={lat}&longitude={lon}", "snippet": " · ".join(parts)[:300], "published_at": str(cur.get("time") or "")[:10], "source": "open_meteo_aq", "score": rank_score(0.7, 0)}][:max(1, int(n or 1))]
     return _engine
+def _geocode_lang_for(place_q: str) -> str:
+    """按地名词形选地理编码语言：泰语地名只认 th 语言包（实测 zh/en 查「กรุงเทพ」恒空，
+    th 命中「กรุงเทพมหานคร」；印尼语地名 zh/en 均可）。其余回落 zh/en 既有口径。"""
+    if any("\u0e00" <= c <= "\u0e7f" for c in place_q or ""):
+        return "th"
+    return "zh" if any("\u4e00" <= c <= "\u9fff" for c in place_q or "") else "en"
 def build_open_meteo_engine(spec: dict[str, Any]) -> Any:
     """Open-Meteo 全球天气（geocoding + current + daily forecast，免认证）。"""
     timeout = spec.get("timeout", 12)
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        to = _timeout or timeout; forecast_days = forecast_span(query); place_q = geo_core(query); lang = "zh" if any("\u4e00" <= c <= "\u9fff" for c in place_q) else "en"
+        to = _timeout or timeout; forecast_days = forecast_span(query); place_q = geo_core(query); lang = _geocode_lang_for(place_q)
         try:
             geo = _http_json(f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(place_q)}&count=3&language={lang}", to, engine=spec.get("_name", ""))
         except Exception as e:

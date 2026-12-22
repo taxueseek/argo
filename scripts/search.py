@@ -315,7 +315,45 @@ def _anchor_fastpath(original_query, *, engine, local_first, video_only, grok, f
         return None
     if anchor is None: return None
     mode_kind = str(anchor.get("resolve_mode") or "")
-    if mode_kind == "disambiguate": return None  # 纯数字/裸代码多义：不单义拦截
+    if mode_kind == "disambiguate":
+        # 纯数字多义消歧（禁单义拦截的落地）：候选含 ashare 时先探行情一手源，
+        # 命中即并列回显（行情行 + 其余候选待消歧注记），未命中回 None 交原管线。
+        # 不据此直达 PMID——Europe PMC 对任意长数字串恒回论文（实测 600519/070000
+        # 均命中无关论文），纯数字的学术判读只认显式 academic 意图（见 detect_anchor）。
+        _cands = anchor.get("candidates") or []
+        if any(str(c.get("kind") or "") == "ashare" for c in _cands if isinstance(c, dict)):
+            _digits = str(anchor.get("canonical") or "")
+            try:
+                _raw = engine_search(_digits, "sina_quote", n=2, timeout=8, depth="fast", mode=mode)
+            except Exception:
+                _raw = []
+            _hits = [r for r in (_raw or []) if isinstance(r, dict) and "error" not in r]
+            if _hits:
+                _row = dict(_hits[0]); _row.setdefault("anchor", anchor)
+                _row.setdefault("entity_type", "quote")
+                _others = [str(c.get("kind") or "") for c in _cands if isinstance(c, dict) and str(c.get("kind") or "") != "ashare"]
+                _note = f"纯数字 {_digits} 多义候选已并列：行情源命中（ashare）；" + (f"其余候选 {('/'.join(_others))} 未探（任意长数字串在学术库恒回无关论文，不据此直达）；如需按 PMID 查用 --intent academic" if _others else "如需按 PMID 查用 --intent academic")
+                return {
+                    "query": original_query, "engine": "anchor_resolve", "engines": [],
+                    "engines_combo": [], "engines_used": ["sina_quote"],
+                    "cached": False, "domain": "stock_query",
+                    "elapsed_ms": 0, "results": [_row], "count": 1,
+                    "errors": [], "engine_outcomes": [], "wasted_engine_ms": 0,
+                    "early_stopped": False, "mode": mode, "depth": depth,
+                    "status": "completed", "input_kind": kind, "execution_tier": tier,
+                    "requires_confirmation": False, "schema_version": "1.0",
+                    "candidates": [], "coverage": [],
+                    "funnel": {"routed": 1, "called": 1, "returned": 1, "deduped": 1, "filtered": 1, "kept": 1},
+                    "anchor_resolve": {"kind": "numeric_code", "canonical": _digits, "resolve_mode": "disambiguate",
+                                       "status": "resolved", "engine_hint": "sina_quote", "object_url": str(_row.get("url") or ""),
+                                       "candidates": _cands},
+                    "route_trace": {"stage": "anchor_fastpath", "primary_domain": "stock_query", "candidate_domains": [], "anchor_kind": "numeric_code", "resolve_mode": "disambiguate"},
+                    "outcome": "ok", "truncated": False, "limitations": [_note],
+                    "fetch_required": False,
+                    "evidence_loop": {"high_consequence_domain": None, "suggested": [], "verified_count": 0, "pending_count": 0},
+                    "login_hint": {"needs_login": False, "reason": ""},
+                }
+        return None  # 其余多义（裸代码/无 ashare 候选）：不拦截，交原管线
     import logging as _logging
     _logging.getLogger("unified_search").debug(f"anchor fastpath: {anchor.get('kind')}:{anchor.get('canonical')}")
     started = time.monotonic()
@@ -329,6 +367,7 @@ def _anchor_fastpath(original_query, *, engine, local_first, video_only, grok, f
     domain_name = {"cve": "security_search", "ghsa": "security_search",
                    "patent": "patent_search", "isbn": "book_search",
                    "lei": "company_search", "coordinate": "geo_places",
+                   "nct": "clinical_trials", "doi": "academic",
                    "calc": "calc"}.get(kind_name, "anchor")
     if mode_kind == "compute":
         try:
@@ -350,10 +389,47 @@ def _anchor_fastpath(original_query, *, engine, local_first, video_only, grok, f
                  "snippet": f"坐标锚：{canon}（经纬度对象页，逆地理地名请查 OSM 标注）",
                  "source": "anchor_object", "score": 1.0,
                  "entity_type": "coordinate", "anchor": anchor}]
+    elif mode_kind == "direct" and kind_name == "doi":
+        # 句中单 DOI 锚：走学术字段核验路（整串 DOI 已由 identifier 快路径在先拦截，
+        # 本分支只处理「请核查…10.xxxx/… 是否真实」类含句查询）。解析成功回本体行，
+        # 查无诚实零结果，绝不以关键词仿题冒充本体（实测仿题恒占首位）。
+        try:
+            from identifier import resolve_identifier as _resolve_id
+            _rec = _resolve_id("doi", canon)
+        except Exception as _de:
+            _rec = None; errors = [f"doi_resolve: {type(_de).__name__}: {str(_de)[:120]}"]
+        if _rec:
+            rows = [{"title": str(_rec.get("title") or canon), "url": str(_rec.get("url") or obj_url),
+                     "snippet": str((_rec.get("abstract") or _rec.get("snippet") or ""))[:600],
+                     "source": str(_rec.get("source") or "identifier_resolve"), "score": 1.0,
+                     "entity_type": "publication", "anchor": anchor, "doi": canon}]
+            outcome_status = "ok"
+        else:
+            rows = []; outcome_status = "error"
+            if not errors:
+                errors = [f"doi_resolve: 未查到 {canon}（权威源无此记录）"]
     elif mode_kind == "direct":
         # 一手源按号直查：只跑 hint 引擎一跳，命中回显本体；查无诚实零结果，
         # 对象 URL 仍回显（标注待人工核验），不以关键词噪声冒充。
+        # NCT 锚例外：clinicaltrials 引擎是关键词检索而非按号直查（实测伪造号回近邻
+        # 试验），故 NCT 改走 ClinicalTrials.gov 按号 API（identifier._resolve_nct 同源），
+        # 查无即诚实 not_found，与整串 NCT 的 identifier 快路径同口径。
         fetched: list[dict[str, Any]] = []
+        if kind_name == "nct":
+            try:
+                from identifier import resolve_identifier as _resolve_nct_id
+                _nrec = _resolve_nct_id("nct", canon)
+            except Exception as _ne:
+                _nrec = None; errors = [f"clinicaltrials: {type(_ne).__name__}: {str(_ne)[:120]}"]
+            if _nrec:
+                fetched = [{"title": str(_nrec.get("title") or canon), "url": str(_nrec.get("url") or obj_url),
+                            "snippet": (f"登记号 {canon} · 状态 {_nrec.get('status') or _nrec.get('overall_status') or ''} · 申办方 {_nrec.get('sponsor') or ''}").strip(" ·"),
+                            "source": "clinicaltrials_gov", "score": 1.0, "nct_id": canon}]
+                hint = "clinicaltrials"
+            else:
+                fetched = []
+                if not errors:
+                    errors = [f"clinicaltrials: 未查到 {canon}（注册库无此试验号）"]
         if hint:
             try:
                 # 专利号一手源按号本体查（实测带种类码 B1 查无、去码命中本体）
@@ -377,7 +453,7 @@ def _anchor_fastpath(original_query, *, engine, local_first, video_only, grok, f
                 r.setdefault("anchor", anchor)
                 r.setdefault("entity_type", {"cve": "vulnerability", "ghsa": "vulnerability",
                                               "patent": "patent", "isbn": "book",
-                                              "lei": "company"}.get(kind_name, "record"))
+                                              "lei": "company", "nct": "trial"}.get(kind_name, "record"))
                 rows.append(r)
             outcome_status = "ok"
         else:
@@ -662,7 +738,42 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         logging.getLogger("unified_search").debug(f"plan 分流跳过: {type(e).__name__}")
     _id_fastpath = _identifier_fastpath(original_query, engine=engine, local_first=local_first, video_only=video_only, grok=grok, force_search=force_search, input_kind=input_kind, n=n, mode=mode, depth=depth, tier=tier, kind=kind, cache=cache, timing=timing, envelope=envelope)
     if _id_fastpath is not None: return _id_fastpath
+    # 显式 --intent calc 优先本地求值：归一为算式才拦截（普通中文句回 None 走原管线），
+    # 避免缺 wolfram 密钥时降级成网页问答冒充计算（诚实缺口：算不出就明说，不搜偏题）。
+    _calc_intent_anchor = None
+    if declared_intent == "calc" and str(engine or "").strip() in ("", "auto") and not (local_first or video_only or grok or force_search):
+        try:
+            from anchors import normalize_chinese_calc as _norm_zh_calc
+            _calc_intent_anchor = _norm_zh_calc(original_query)
+        except Exception:
+            _calc_intent_anchor = None
     _anchor_out = _anchor_fastpath(original_query, engine=engine, local_first=local_first, video_only=video_only, grok=grok, force_search=force_search, input_kind=input_kind, n=n, mode=mode, depth=depth, tier=tier, kind=kind, timing=timing, envelope=envelope, intent=("academic" if academic_pipe else None))
+    if _anchor_out is None and _calc_intent_anchor is not None:
+        # intent=calc 但整串未被锚层判为算式（如含空格中文句已由 detect_anchor 覆盖时不至此）：
+        # 此处仅兜底归一成功的式子，直接合成计算行，避免绕回 wolfram 缺密钥降级。
+        try:
+            _val = _eval_calc_expression(_calc_intent_anchor, )
+            _pretty = f"{_val:.10g}"
+            _anchor_out = {
+                "query": original_query, "engine": "anchor_resolve", "engines": [],
+                "engines_combo": [], "engines_used": ["anchor_calc"],
+                "cached": False, "domain": "calc", "elapsed_ms": 0,
+                "results": [{"title": f"{original_query} = {_pretty}", "url": _anchor_object_url({"kind": "calc", "value": original_query}),
+                             "snippet": f"本地安全求值（AST 白名单）：{original_query} = {_pretty}（--intent calc 本地直算，未降级网页搜索）",
+                             "source": "anchor_calc", "score": 1.0, "entity_type": "calculation", "answer": _pretty}],
+                "count": 1, "errors": [], "engine_outcomes": [], "wasted_engine_ms": 0,
+                "early_stopped": False, "mode": mode, "depth": depth, "status": "completed",
+                "input_kind": kind, "execution_tier": tier, "requires_confirmation": False,
+                "schema_version": "1.0", "candidates": [], "coverage": [],
+                "funnel": {"routed": 1, "called": 1, "returned": 1, "deduped": 1, "filtered": 1, "kept": 1},
+                "anchor_resolve": {"kind": "calc", "canonical": _calc_intent_anchor, "resolve_mode": "compute", "status": "resolved", "engine_hint": "wolframalpha", "object_url": _anchor_object_url({"kind": "calc", "value": original_query})},
+                "route_trace": {"stage": "anchor_fastpath", "primary_domain": "calc", "candidate_domains": [], "anchor_kind": "calc", "resolve_mode": "compute"},
+                "outcome": "ok", "truncated": False, "limitations": [], "fetch_required": False,
+                "evidence_loop": {"high_consequence_domain": None, "suggested": [], "verified_count": 0, "pending_count": 0},
+                "login_hint": {"needs_login": False, "reason": ""},
+            }
+        except Exception:
+            _anchor_out = None
     if _anchor_out is not None: return _anchor_out
     if (engine == "auto" and not local_first and not re.search(r"\w", original_query)):
         out = {

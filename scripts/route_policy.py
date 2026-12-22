@@ -109,6 +109,22 @@ def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], q
         elif is_foreign_macro_query(query) and "worldbank" in engines_combo:
             engines_combo = ["worldbank"] + [e for e in engines_combo if e != "worldbank"]
         if "nbs_stats" in engines_combo and ("中国" in query or "china" in query.lower()): engines_combo = ["nbs_stats"] + [e for e in engines_combo if e != "nbs_stats"]
+    if domain.get("name") == "weather_query":
+        # 天气域语言领队（2026-12-22 实测后收口）：非中文查询不得由中文源 byted/qweather
+        # 领队——实测泰语「อากาศ กรุงเทพ」组合 [byted, weather, weather_cn] 无全球源
+        # open_meteo，交付层只能回落网页噪声；英文「weather in bangkok」同病。
+        # 反之中文查询保持既有顺序（open_meteo 已在中文路由前置，本规则不动中文）。
+        # 判据用查询脚本而非 primary_lang：泰语共享天气触发词的 unless 曾让
+        # 「อากาศ กรุงเทพ」primary_lang=thai 却仍走中文组合，故以脚本存在性为准。
+        _has_cjk = any("\u4e00" <= ch <= "\u9fff" or "぀" <= ch <= "ヿ" or "가" <= ch <= "힯" for ch in query)
+        _has_thai = any("\u0e00" <= ch <= "\u0e7f" for ch in query)
+        _is_foreign_weather = _has_thai or (not _has_cjk and re.search(r"(?i)\b(weather|forecast|temperature|degrees?|cuaca|prakiraan|météo|tiempo|Wetter|thời tiết)\b|อากาศ|พยากรณ์|อุณหภูมิ", query))
+        if _is_foreign_weather:
+            # open_meteo 可能已在 _get_engines_combo 的自适应准入被挤出（泰语分 0.236
+            # < 0.3 阈值，实测组合只剩 [qweather, byted, weather]）：外语天气必须保住
+            # 全球源，否则领队规则无源可提。仅当声明组合含 open_meteo 且已启用时补回前置。
+            if "open_meteo" in (domain.get("engines_combo") or []) and "open_meteo" in enabled:
+                engines_combo = ["open_meteo"] + [e for e in engines_combo if e != "open_meteo"]
     return engines_combo
 def resolve_pure_combo_fallback(domain: dict[str, Any]) -> list[str]:
     """pure_combo 域（如 modal_card）缺可用引擎时保留声明组合，避免误入通用兜底。"""

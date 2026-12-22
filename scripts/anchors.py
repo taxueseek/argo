@@ -32,6 +32,8 @@ from typing import Any
 # 带字母前缀的强形态：整串匹配（允许句中抽取时用 finditer 版本）。
 _RE_CVE = re.compile(r"(CVE-\d{4}-\d{4,7})", re.I)
 _RE_GHSA = re.compile(r"(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})", re.I)
+_RE_NCT = re.compile(r"(NCT\d{8})", re.I)
+_RE_DOI_INLINE = re.compile(r"((?:doi:\s*)?(?:https?://(?:dx\.)?doi\.org/)?10\.\d{4,9}/[^\s\"'<>]+)", re.I)
 _RE_ISBN13 = re.compile(r"\b(97[89]\d{10})\b")
 _RE_ISBN13_DASH = re.compile(r"\b(97[89](?:-\d+){2,4})\b")
 _RE_ISBN10 = re.compile(r"\b(\d{9}[\dXx])\b")
@@ -91,6 +93,15 @@ def _coord_valid(a: str, b: str) -> bool:
     return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
 
 
+def _clean_doi_value(raw: str) -> str:
+    """句中 DOI 清洗：去 doi:/doi.org 前缀与尾随标点并小写（与 identifier.canonical_doi 同口径，句中版不依赖整串清洗）。"""
+    s = str(raw or "").strip().strip("\"'“”")
+    while s and s[-1] in ".,;:!?":
+        s = s[:-1]
+    s = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", s, flags=re.I)
+    return s.rstrip(". ").casefold()
+
+
 def _desc(kind: str, value: str, canonical: str, mode: str,
           engine_hint: str = "", span: tuple[int, int] | None = None,
           extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -112,6 +123,7 @@ _STRONG_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("patent", _RE_PATENT_CN, "google_patents"),
     ("patent", _RE_PATENT_EPWO, "google_patents"),
     ("lei", _RE_LEI, "gleif"),
+    ("nct", _RE_NCT, "clinicaltrials"),
 )
 
 
@@ -139,6 +151,16 @@ def find_strong_anchors(text: str) -> list[dict[str, Any]]:
     for kind, pat, hint in _STRONG_PATTERNS:
         for m in pat.finditer(s):
             _add(kind, m, hint)
+    for m in _RE_DOI_INLINE.finditer(s):
+        # 句中 DOI 须带前缀或带期刊路径斜杠才算锚：裸 `10.xxxx/…` 已经是强形态；
+        # 尾随标点由 _clean_doi_value 剥除，避免句号吞入 canonical。
+        canon = _clean_doi_value(m.group(1))
+        if canon and "/" in canon:
+            val = m.group(1)
+            key = ("doi", canon.upper())
+            if key not in seen:
+                seen.add(key)
+                out.append(_desc("doi", val, canon, "direct", "", (m.start(1), m.end(1))))
     for m in _RE_ISBN13_DASH.finditer(s):
         if m.group(1).count("-") >= 2:
             _add("isbn", m, "open_library", re.sub(r"\D", "", m.group(1)))
@@ -190,11 +212,55 @@ _CALC_FNS = {"sqrt": math.sqrt, "log": math.log10, "ln": math.log,
              "e": math.e}
 
 
+def normalize_chinese_calc(text: str) -> str | None:
+    """中文算式归一：把「根号2加对数10等于多少」这类中文说法转回可求值式子。
+
+    只认窄口径：数学词（根号/平方根/对数/自然对数）+ 数字 + 加减乘除词 +
+    等于多少收尾，整体归一后必须通过 is_calc_expression 才返回，否则 None。
+    普通中文查询（「根号是什么」无数字、「对数函数怎么求导」）不命中。
+    """
+    s = str(text or "").strip()
+    if not s or len(s) > 120 or not re.search(r"\d", s):
+        return None
+    if not re.search(r"(根号|平方根|对数|自然对数)", s):
+        return None
+    if not re.search(r"(等于多少|等于几|=|？|\?)\s*$", s):
+        # 无收尾问号时仍可归一，但须含明确运算词，避免把「对数表 10」误当算式；
+        # 这里要求至少出现一个二元运算词（加/减/乘/除/根号后接数字已由上覆盖）。
+        if not re.search(r"(加|减|乘|除以|除号)", s):
+            return None
+    t = s
+    t = re.sub(r"等于多少|等于几|[？?]\s*$", "", t).strip()
+    t = t.replace("自然对数", "ln").replace("对数", "log")
+    t = re.sub(r"(平方根|根号)\s*(\d+(?:\.\d+)?)", r"sqrt(\2)", t)
+    # 「对数10」归一为 log(10)：无括号的函数名紧跟数字会被 AST 读成 log10 常量，须先补括号。
+    # 不能用 \b 或负向字母断言：中文字符本身是 \w 且数字紧贴 log 时断言不成立，
+    # 故改用「函数名后直接跟数字」的前瞻补开括号，再在运算词替换后补闭括号配平。
+    t = re.sub(r"(log|ln|sqrt|sin|cos|tan|abs)\s*(?=\d)", r"\1(", t)
+    t = t.replace("加", "+").replace("减", "-")
+    t = re.sub(r"乘以|乘", "*", t)
+    t = re.sub(r"除以|除号", "/", t)
+    t = t.replace("等于", "=").replace(" ", "")
+    if "=" in t:
+        t = t.split("=")[0]
+    t = t.replace("，", ",").replace("。", "")
+    # 补开括号后须配平闭括号：按「函数名(数字」逐个补 `)`，已有 `)` 的不重复补。
+    _open = t.count("(") - t.count(")")
+    if _open > 0:
+        t = t + ")" * _open
+    if is_calc_expression(t):
+        return t
+    return None
+
+
 def eval_calc_expression(expr: str) -> float:
     """安全求值算术表达式（AST 白名单，禁 eval）：仅允许 +-*/%、括号、
     一元负号、sqrt/log/ln/sin/cos/tan/pow/abs 函数与 pi/π 常量。
     任何越界节点抛 ValueError，由调用方诚实降级（禁静默冒充计算）。"""
     s = str(expr or "").replace("×", "*").replace("÷", "/").replace("，", ",")
+    _zh = normalize_chinese_calc(s) if any("一" <= c <= "鿿" for c in s) else None
+    if _zh is not None:
+        s = _zh
     s = re.sub(r"√\s*(\d+(?:\.\d+)?)", r"sqrt(\1)", s)
     s = s.replace("^", "**")
     try:
@@ -276,6 +342,16 @@ def detect_anchor(text: Any, *, intent: str | None = None) -> dict[str, Any] | N
         if m and _coord_valid(m.group(1), m.group(2)):
             return _desc("coordinate", s, f"{m.group(1)},{m.group(2)}", "object",
                          "local_openstreetmap")
+        # 中文算式（根号2加对数10等于多少）：归一成功才算锚，普通中文句不触发。
+        _zh_calc = normalize_chinese_calc(s)
+        if _zh_calc is not None:
+            return _desc("calc", s, _zh_calc, "compute", "wolframalpha")
+        # 句中单强锚收口（NCT/DOI）：整串含恰一个强形态且其余为短语境词时直达，
+        # 让「NCTxxxx 临床试验」「请核查 DOI 是否真实」回到核验路而非通用冒充；
+        # 多锚句仍回 None 交正常管线多路召回（避免单锚截胡多问句）。
+        _strong = find_strong_anchors(s)
+        if len(_strong) == 1 and _strong[0]["kind"] in ("nct", "doi"):
+            return _strong[0]
         return None
     s_clean = s.strip("\"'“”")
     # 强形态（前缀自证）：CVE/GHSA/专利/LEI——其余 ISBN 须校验位或连字符。
@@ -296,6 +372,9 @@ def detect_anchor(text: Any, *, intent: str | None = None) -> dict[str, Any] | N
         return _desc("coordinate", s_clean, s_clean, "object", "local_openstreetmap")
     if is_calc_expression(s_clean):
         return _desc("calc", s_clean, s_clean, "compute", "wolframalpha")
+    _zh_calc2 = normalize_chinese_calc(s_clean)
+    if _zh_calc2 is not None:
+        return _desc("calc", s_clean, _zh_calc2, "compute", "wolframalpha")
     md = _RE_DIGITS.fullmatch(s_clean)
     if md:
         digits = md.group(1)
@@ -341,6 +420,10 @@ def anchor_object_url(anchor: dict[str, Any]) -> str:
         return f"https://openlibrary.org/isbn/{canon}"
     if kind == "lei":
         return f"https://search.gleif.org/#/record/{canon}"
+    if kind == "nct":
+        return f"https://clinicaltrials.gov/study/{canon.upper()}"
+    if kind == "doi":
+        return f"https://doi.org/{canon}"
     if kind == "coordinate":
         lat, _, lon = canon.partition(",")
         return f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=14/{lat}/{lon}"
@@ -351,5 +434,5 @@ def anchor_object_url(anchor: dict[str, Any]) -> str:
 
 __all__ = [
     "detect_anchor", "find_strong_anchors", "is_calc_expression",
-    "eval_calc_expression", "anchor_object_url",
+    "eval_calc_expression", "anchor_object_url", "normalize_chinese_calc",
 ]

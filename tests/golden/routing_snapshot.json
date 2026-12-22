@@ -296,6 +296,14 @@
    "src": "SUBSTRING_ACCIDENTS"
   },
   {
+   "query": "cuaca Jakarta hari ini",
+   "domain": "weather_query",
+   "kind": "regex",
+   "expect": "weather_query",
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
    "query": "deep dive 架构 实践",
    "domain": "tech_deep",
    "kind": "regex",
@@ -683,7 +691,7 @@
    "query": "อากาศ กรุงเทพ",
    "domain": "weather_query",
    "kind": "regex",
-   "expect": null,
+   "expect": "weather_query",
    "forbid": null,
    "src": "ROUTE_MATRIX"
   },

@@ -24,6 +24,7 @@ tests/test_academic_profile.py
 tests/test_affected_tests_gate.py
 tests/test_agent_yaml_and_schema.py
 tests/test_agents_routing.py
+tests/test_anchor_disambiguate_and_calc.py
 tests/test_anchor_fastpath.py
 tests/test_argo_rank_gate.py
 tests/test_arxiv_query_format.py
@@ -75,6 +76,7 @@ tests/test_extract_schema.py
 tests/test_feed_engine.py
 tests/test_fetch_contract_gate.py
 tests/test_fetch_dual_track_and_crawl_adaptive.py
+tests/test_fetch_ego_backend_gate.py
 tests/test_fetch_zhihu_answer.py
 tests/test_finance_geo_exemption.py
 tests/test_followup_fixes.py
@@ -172,6 +174,7 @@ tests/test_usage_log_eval_isolation_gate.py
 tests/test_usage_log_skip_separation.py
 tests/test_usage_privacy_gate.py
 tests/test_variant_recall.py
+tests/test_weather_foreign_lead_gate.py
 tests/test_weather_semantic_split.py
 tests/test_x_nitter.py
 tests/test_zhihu_answer_body.py

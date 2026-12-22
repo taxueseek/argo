@@ -108,6 +108,7 @@ def search_decision(
     mode: str = "auto",
     min_results: int | None = None,
     query: str = "",
+    domain: str | None = None,
 ) -> StopDecision:
     """搜索足量判据委托 query_signals，保持原有质量门槛。"""
     goods = [r for r in results if isinstance(r, dict) and "error" not in r]
@@ -115,6 +116,6 @@ def search_decision(
         return _continue(CONTINUE_NO_RESULTS)
     from query_signals import results_sufficient
 
-    if results_sufficient(goods, mode=mode, min_results=min_results, query=query):
+    if results_sufficient(goods, mode=mode, min_results=min_results, query=query, domain=domain):
         return _stop(STOP_SUFFICIENT)
     return _continue(CONTINUE_INSUFFICIENT)

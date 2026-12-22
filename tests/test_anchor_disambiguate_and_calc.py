@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""test_anchor_disambiguate_and_calc.py — 纯数字消歧探针、中文算式与显式 calc 意图的回归门（离线）。
+
+背景（2026-12-22 实测）：纯数字股票代码（600519）走 disambiguate 后回 None 交原管线，
+管线却返回空（error/count=0），用户拿不到行情也拿不到消歧说明；中文算式
+「根号2加对数10等于多少」与显式 --intent calc 在缺 wolfram 密钥时降级成网页搜索。
+
+本门钉住：
+- detect_anchor 对 600519 仍为 disambiguate 且候选含 ashare（禁单义不变）；
+- _anchor_fastpath 对 600519 探 sina_quote 命中后并列回显（禁单义探针落地），
+  未命中回 None 交管线（不吞）；
+- 中文算式归一与求值 + 普通中文句不触发；
+- 显式 --intent calc 的中文算式在 wolfram 缺失时仍本地直算（经 super_search 集成）。
+
+回退验证要求：把 _anchor_fastpath 的 disambiguate 分支改回直接 return None、
+把 normalize_chinese_calc 置空，本文件相关用例必红（见 COMMIT_STANDARD 回退测试要求）。
+引擎调用全部打桩，不打网络。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+import search as _search  # noqa: E402
+from anchors import detect_anchor, eval_calc_expression, normalize_chinese_calc  # noqa: E402
+
+_KW = dict(engine="auto", local_first=False, video_only=False, grok=False,
+           force_search=False, input_kind="auto", n=5, mode="auto",
+           depth="fast", tier="daily", kind="keyword", timing=None,
+           envelope=False)
+
+
+def _fake_quote_row(code: str = "600519"):
+    return [{"title": "贵州茅台 1530.000 ↑+1.94%",
+             "url": "https://finance.sina.com.cn/realstock/company/sh600519/nc.shtml",
+             "snippet": "现价 1530.000 | 涨跌 +29.07 (+1.94%)",
+             "source": "sina_quote", "score": 0.9}]
+
+
+def test_pure_digits_still_disambiguate_not_single():
+    a = detect_anchor("600519")
+    assert a["kind"] == "numeric_code" and a["resolve_mode"] == "disambiguate"
+    kinds = [c["kind"] for c in a["candidates"]]
+    assert "ashare" in kinds and "pmid" in kinds
+    assert detect_anchor("2024") is None
+
+
+def test_ashare_probe_hit_returns_parallel_row():
+    with patch.object(_search, "engine_search", return_value=_fake_quote_row()) as m:
+        out = _search._anchor_fastpath("600519", **_KW)
+    assert out is not None
+    assert out["domain"] == "stock_query" and out["count"] == 1 and out["outcome"] == "ok"
+    assert out["results"][0]["source"] == "sina_quote"
+    assert out["anchor_resolve"]["resolve_mode"] == "disambiguate"
+    assert "pmid" in " ".join(out["limitations"])
+    m.assert_called_once()
+
+
+def test_ashare_probe_miss_falls_back_to_pipeline():
+    with patch.object(_search, "engine_search", return_value=[]):
+        out = _search._anchor_fastpath("600519", **_KW)
+    assert out is None  # 未命中交原管线，不吞、不冒充
+
+
+def test_non_ashare_digits_not_probed():
+    # 无 ashare 候选的长数字串（时间戳形态）不得探行情，直接回管线。
+    with patch.object(_search, "engine_search") as m:
+        out = _search._anchor_fastpath("1700000000", **_KW)
+    assert out is None
+    m.assert_not_called()
+
+
+def test_chinese_calc_normalize_and_eval():
+    assert normalize_chinese_calc("根号2加对数10等于多少") == "sqrt(2)+log(10)"
+    assert abs(eval_calc_expression("根号2加对数10等于多少") - 2.414213562373095) < 1e-9
+    assert normalize_chinese_calc("根号16等于多少") == "sqrt(16)"
+    assert abs(eval_calc_expression("自然对数2等于多少") - 0.6931471805599453) < 1e-9
+
+
+def test_chinese_calc_false_positives_rejected():
+    assert normalize_chinese_calc("根号是什么") is None
+    assert normalize_chinese_calc("对数函数怎么求导") is None
+    assert normalize_chinese_calc("logistic regression") is None
+    assert detect_anchor("根号是什么") is None
+
+
+def test_chinese_calc_anchor_fastpath():
+    out = _search._anchor_fastpath("根号2加对数10等于多少", **_KW)
+    assert out is not None and out["domain"] == "calc" and out["count"] == 1
+    assert "2.414213562" in out["results"][0]["title"]
+
+
+def test_explicit_calc_intent_local_compute_without_wolfram():
+    # wolfram 缺密钥时 --intent calc 仍须本地直算，不得降级网页问答（集成口径：
+    # 经 super_search 走 declared_intent 分支；此处直接验归一+求值组合，CLI 层
+    # 由 test_intent_and_agent_cli 的 calc 路由契约互补）。
+    expr = normalize_chinese_calc("根号2加对数10等于多少")
+    assert expr is not None
+    assert round(eval_calc_expression(expr), 4) == 2.4142

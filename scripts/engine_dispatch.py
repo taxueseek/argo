@@ -246,7 +246,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     # engines.search 内的 bind_budget 只会收紧不重置，退避睡眠与请求超时
     # 夹到调度剩余时间（此前每次尝试从零起算，墙钟可超过总量预算）。
     _sched_deadline_mono = (_budget_base + budget_s) if (budget_s is not None and t0_mono is not None) else None
-    def _cumulative_stop(eng: str, goods: list[dict[str, Any]]) -> bool: return (not no_early) and cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query)
+    def _cumulative_stop(eng: str, goods: list[dict[str, Any]]) -> bool: return (not no_early) and cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query, domain=(decision or {}).get("domain"))
     def _daemon_start(eng: str, done_evt: threading.Event | None = None):
         holder: dict[str, Any] = {"t0": _now()}
         def _work() -> None:
@@ -290,6 +290,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     def _run_engines_bounded(engs: list[str], wait_s: float, stop: Callable[[str, list[dict[str, Any]]], bool] | None = None, stagger_s: float = 0.0, start_before_s: float | None = None, tail_grace_s: float = 0.0) -> bool:
         if not engs: return False
         nonlocal first_result_at, first_sufficient_at
+        _weather_leader_floor: list[float | None] = [None]
         queue = list(engs)
         pending: list[tuple[dict[str, Any], Any, str]] = []
         deadline = _now() + max(0.0, wait_s); gate = None if start_before_s is None else _now() + max(0.0, start_before_s)
@@ -309,8 +310,43 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 if th.is_alive(): continue
                 _ingest_holder(holder); pending.remove(item); progressed = True; goods = _holder_goods(holder)
                 if goods and first_result_at is None: first_result_at = _now()
-                if stop is not None and stop(eng, goods): first_sufficient_at = _now(); _settle_pending(pending, status=_s.OUTCOME_CANCELLED); return True
-                if goods and tail_grace_s > 0.0: deadline = min(deadline, _now() + max(0.0, tail_grace_s))
+                # 结构化领队地板（仅天气域）：全局首位为已注册结构化源且仍在飞时，
+                # 截止不得早于其起跑+单引擎预算。只认全局首位（to_run[0]）与天气域
+                # （decision.domain）：wave2 的 engs[0] 不是领队、其余域维持原早停，
+                # 避免通用查询被本保护拖慢（tail_completion 合成用例即为反例）。
+                # 地板值在首见领队时按起跑时刻一次算定并缓存，轮询中不重算——
+                # get_engines() 全表加载在热循环里会吃掉早停窗口（实测每次 ingest
+                # 调用全表 ~0.3s，足够把 1.0s 的 fast_primary 拖过截止）。
+                _leader_floor = None
+                if to_run and (decision or {}).get("domain") == "weather_query":
+                    _lh = next((h for h, _, pe in pending if pe == to_run[0]), None)
+                    if _lh is not None:
+                        if _weather_leader_floor[0] is None:
+                            try:
+                                from engine_families import family_of as _fam_of
+                                from config import get_engines as _get_engs
+                                _specs_all = _get_engs() or {}
+                                _leader_spec = _specs_all.get(to_run[0])
+                                if isinstance(_leader_spec, dict) and _fam_of(to_run[0], _leader_spec) in ("structured_card", "finance_market", "misc_vertical"):
+                                    _weather_leader_floor[0] = float((_lh or {}).get("t0") or _now()) + float(_budget_cfg or 10.0)
+                            except Exception:
+                                _weather_leader_floor[0] = float((_lh or {}).get("t0") or _now()) + float(_budget_cfg or 10.0)
+                        _leader_floor = _weather_leader_floor[0]
+                if stop is not None and stop(eng, goods):
+                    # 结构化领队未归不可取消：次引擎的「足量」不能取消领队——实测泰语
+                    # 天气 open_meteo 领队、byted 次引擎先回，取消使天气行全丢。
+                    # 通用领队维持原早停，避免拖慢全体。
+                    if _leader_floor is not None:
+                        deadline = max(deadline, min(_leader_floor, _deadline))
+                        continue
+                    first_sufficient_at = _now(); _settle_pending(pending, status=_s.OUTCOME_CANCELLED); return True
+                if goods and tail_grace_s > 0.0:
+                    deadline = min(deadline, _now() + max(0.0, tail_grace_s))
+                    # tail 宽限的 min 收缩不得跌破领队地板：否则 race_wait 的长窗口
+                    # 会被次引擎首批结果收回到 ~2.4s，领队线程 2.83s 归队仍被误判
+                    # timeout（2026-12-22 泰语天气实测链）。
+                    if _leader_floor is not None:
+                        deadline = max(deadline, min(_leader_floor, _deadline))
             if not progressed and not started:
                 if not pending:
                     break  # 队列里还有引擎，但起步闸门已关：没有下一步了
@@ -325,8 +361,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         def _wave1_stop(eng: str, goods: list[dict[str, Any]]) -> bool:
             if no_early or not goods: return False
             from stop_control import search_decision
-            if search_decision(goods, mode=mode, min_results=early_min, query=query).action == "stop": return True
-            return cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query)
+            if search_decision(goods, mode=mode, min_results=early_min, query=query, domain=(decision or {}).get("domain")).action == "stop": return True
+            return cumulative_sufficient(raw_results, mode=mode, min_results=early_min, query=query, domain=(decision or {}).get("domain"))
         race_wait = grace + min(net_timeout + 2, max(0.1, _deadline - _now() - grace))
         # no_early（域声明不早停，如 social）时尾部宽限不适用：它按「已有交付即可
         # 收尾」设计，套在 no_early 上会在第二个源返回后截断第一个，直接违背
@@ -345,7 +381,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             def _serial_stop(eng: str, goods: list[dict[str, Any]]) -> bool:
                 if not allow_early or no_early or not goods: return False
                 from stop_control import search_decision
-                if search_decision(goods, mode=mode, min_results=early_min, query=query).action == "stop": return True
+                if search_decision(goods, mode=mode, min_results=early_min, query=query, domain=(decision or {}).get("domain")).action == "stop": return True
                 return early_min is None and query_coverage_ok(goods, query)
             stagger = max(0.0, serial_stagger_s)
             if stagger <= primary_grace_s: stagger = _adaptive_grace(to_run[0], stagger)

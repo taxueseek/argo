@@ -59,14 +59,14 @@ def apply_query_rewrite(query: str) -> tuple[str, dict | None]:
         import logging
         logging.getLogger("unified_search").debug(f"查询改写跳过: {type(e).__name__}")
     return query, None
-def results_sufficient(results: list[dict[str, Any]], mode: str = "auto", min_results: int | None = None, query: str = "") -> bool: return _sufficient_internal(results, mode, min_results, query)
-def cumulative_sufficient(raw_results: dict[str, list[dict[str, Any]]], mode: str = "auto", min_results: int | None = None, query: str = "") -> bool:
+def results_sufficient(results: list[dict[str, Any]], mode: str = "auto", min_results: int | None = None, query: str = "", *, domain: str | None = None) -> bool: return _sufficient_internal(results, mode, min_results, query, domain=domain)
+def cumulative_sufficient(raw_results: dict[str, list[dict[str, Any]]], mode: str = "auto", min_results: int | None = None, query: str = "", *, domain: str | None = None) -> bool:
     """跨引擎累计结果是否已够（wave-2 提前终止判定）。"""
     merged: list[dict[str, Any]] = []
     for res in raw_results.values():
         if not res: continue
         merged.extend(r for r in res if isinstance(r, dict) and "error" not in r)
-    return _sufficient_internal(merged, mode, min_results, query)
+    return _sufficient_internal(merged, mode, min_results, query, domain=domain)
 def is_query_echo(results: list[dict[str, Any]], query: str) -> bool:
     """这批结果是否是「查询词回声」——上游把整句当单词去查，返回查询中"""
     if not query or not query.strip() or not results: return False
@@ -155,7 +155,7 @@ def _authority_level_of(r: dict[str, Any]) -> int | None:
             continue
         if 0 <= level <= 4: return level
     return None
-def _sufficient_internal(results: list[dict[str, Any]], mode: str, min_results: int | None, query: str = "") -> bool:
+def _sufficient_internal(results: list[dict[str, Any]], mode: str, min_results: int | None, query: str = "", *, domain: str | None = None) -> bool:
     try:
         from serp_guard import drop_shell_urls as _drop_shells
     except ImportError:
@@ -172,7 +172,22 @@ def _sufficient_internal(results: list[dict[str, Any]], mode: str, min_results: 
             need = max(1, int(min_results))
         except (TypeError, ValueError):
             need = 1
-        need_snip = 1 if need <= 2 else max(2, need - 1); ok = len(goods) >= need and with_snippet >= min(need_snip, len(goods)); return ok and (len(goods) > need or score_clarity_ok(goods))
+        need_snip = 1 if need <= 2 else max(2, need - 1); ok = len(goods) >= need and with_snippet >= min(need_snip, len(goods))
+        if not ok:
+            return False
+        if len(goods) > need or score_clarity_ok(goods):
+            # 计数达标且分数不平坦仍须过词面覆盖，但只拦「多条零交集网页行」：
+            # 实测泰语天气查询中 byted 的 3 条英文网页行零泰语词交集却在
+            # min_results=1 下触发早停、把领队 open_meteo 取消掉，结构化天气行
+            # 反而拿不到。结构化/答案型源（worldbank 等数值行）词面天然零交集，
+            # 单条不得拦（既有契约 test_min_results_answer_type_untouched）；
+            # 故仅当 ≥3 条且覆盖判负时拒停，继续等下一引擎。仅限 weather_query：
+            # 其余域的 min_results 契约是纯计数（合成行/结构化数值行天然零词面
+            # 交集，全量回归 test_tail_completion 即为反例），不得在此加覆盖关。
+            if domain == "weather_query" and len(goods) >= 3 and query and query.strip() and not query_coverage_ok(goods, query):
+                return False
+            return True
+        return False
     threshold = 2 if mode == "fast" else 3
     if authority_max is not None and authority_max >= 3: need = max(2, threshold - 1); return (len(goods) >= need and with_snippet >= 1 and query_coverage_ok(goods, query))
     ok = len(goods) >= threshold and with_snippet >= (1 if mode == "fast" else 2); strict = authority_max in (None, 0)

@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 190 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 191 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -210,7 +210,7 @@
 | `ARGO_MCP_TOOLS` | tools/list 注入范围（CORE 4 个正交集/all/逗号名单） | server 层接管；DSH 面板可配（同时决定原生工具是否优先复用 MCP 连接） |
 | `ARGO_PROBE_HEADERS_JSON` | 自定义源探测请求头 JSON（DSH 插件经子进程环境传入，避免密钥进入 argv） | 仅由插件 `custom-sources` 写入；不用手配 |
 
-### 抓取降级链分级开关（15）
+### 抓取降级链分级开关（16）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -226,6 +226,7 @@
 | `ARGO_FETCH_MOBILE` | 移动端端点与移动 UA 降级直取车道 | 默认自动降级开启；=0 关闭 |
 | `ARGO_FETCH_PARALLEL` | 多车道并发竞速抓取优化 | 默认自动降级开启；=0 关闭 |
 | `ARGO_FETCH_TINYFISH` | TinyFish 原生直连提取与动态渲染车道 | 配置 key 后默认开启；=0 关闭 |
+| `ARGO_FETCH_BROWSER` | 浏览器档后端选择：`=ego` 走 ego-browser 任务空间只读抓取（显式加长 goto 超时）；其余值（含未设）走 Chrome CDP。登录态 profile 与 actions 交互恒走 CDP | 默认 CDP；`=ego` 启用（需本机装 ego-browser）。daemon 已运行时改此变量须先 `argo daemon stop` 重启（环境在 daemon 启动时冻结） |
 | `ARGO_JINA_API_KEY` | Jina Reader 密钥（配置后走 Key 档 500 RPM；缺失时降级为免 Key 匿名档，可能因 IP 信誉被拒） | 可选；写入 `~/.config/argo/env` |
 | `ARGO_AUTH_FETCH`（别名 `ARGO_FETCH_AUTH`） | 登录态车道（站点有 argo auth profile 时跳过匿名链直进 Chromium） | 默认开启；=0 关闭。不影响 auth 子命令本身 |
 | `ARGO_TRAFILATURA_FALLBACK` | 正文提取兜底（主路返回空正文时用 trafilatura 救畸形页；整替换实测丢契约故不替换） | 默认开；=0 关闭。未装 trafilatura 时自动跳过 |

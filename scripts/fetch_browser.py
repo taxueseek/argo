@@ -4,7 +4,17 @@ from __future__ import annotations
 import engine_states
 def _fail(url: str, error: str) -> dict: return {"url": url, "content": "", "html": "", "title": "", "length": 0, "success": False, "error": error, "fetch_method": engine_states.FETCH_BROWSER}
 def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0, actions: list[dict] | None = None, auth_profile: str | None = None) -> dict:
-    """使用 Chrome CDP 驱动抓取（支持页面交互）。"""
+    """使用浏览器驱动抓取（支持页面交互）。后端由 ARGO_FETCH_BROWSER 选择：
+    =ego 时走 ego 任务空间只读后端（无登录态、无交互）；其余走 Chrome CDP。
+    登录态 profile 恒走 CDP（ego 无 profile 隔离契约，不冒充登录态）。"""
+    if not actions and not auth_profile:
+        try:
+            from fetch_ego import ego_enabled, ego_fetch
+            if ego_enabled():
+                return ego_fetch(url, max_chars, timeout=timeout, actions=actions)
+        except (ImportError, OSError, RuntimeError) as _ego_err:
+            import logging as _logging
+            _logging.getLogger("unified_search").debug(f"ego 后端不可用回落 CDP: {type(_ego_err).__name__}")
     try:
         from chrome_cdp import ChromeCDP
     except ImportError:

@@ -72,4 +72,8 @@ def test_fastpath_gating():
     assert _search._anchor_fastpath("sqrt(2)+log(10)", **{**_KW, "engine": "wolframalpha"}) is None
     assert _search._anchor_fastpath("sqrt(2)+log(10)", **{**_KW, "local_first": True}) is None
     assert _search._anchor_fastpath("今天有什么新闻", **_KW) is None
-    assert _search._anchor_fastpath("600519", **_KW) is None  # 多义不拦截
+    # 纯数字多义禁单义不变，但 ashare 候选现在先探行情一手源（2026-12-22）：
+    # 探针未命中（打桩空返）回 None 交管线，命中则并列回显（见
+    # test_anchor_disambiguate_and_calc 的探针用例）。此处断言门控不因探针放宽。
+    with patch.object(_search, "engine_search", return_value=[]):
+        assert _search._anchor_fastpath("600519", **_KW) is None

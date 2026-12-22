@@ -31,7 +31,7 @@ _WEATHER_EN_ZH = {
     "light freezing rain": "冻雨", "moderate or heavy freezing rain": "强冻雨",
     "patchy freezing drizzle nearby": "局部冻毛毛雨", "freezing drizzle": "冻毛毛雨",
 }
-_WEATHER_WORDS = re.compile(r"(天气|气温|温度|多少度|预报|怎么样|如何|下雨|降水|雪|晴|今[天日晚]|明[天日晚]|后[天日]|昨[天日]|" r"当前|现在|实时|weather|forecast|temperature|today|tonight|tomorrow|now|current)", re.IGNORECASE)
+_WEATHER_WORDS = re.compile(r"(天气|气温|温度|多少度|预报|怎么样|如何|下雨|降水|雪|晴|今[天日晚]|明[天日晚]|后[天日]|昨[天日]|" r"当前|现在|实时|weather|forecast|temperature|today|tonight|tomorrow|now|current|" r"cuaca|prakiraan|hari\s+ini|besok|sekarang|อากาศ|พยากรณ์|อุณหภูมิ|วันนี้|thời\s+tiết|hôm\s+nay)", re.IGNORECASE)
 def _parse_location(args: list[str]) -> str:
     if len(args) >= 2:
         try:
