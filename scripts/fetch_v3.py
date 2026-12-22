@@ -843,14 +843,14 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         if not gated and not need_html: _tried_mem_lane, result = _lane_planner.try_remembered_lane(host, _mem_specs, budget_left=_budget_left, default_is_winner=_is_clean_win)
         if result is None:
             if gated:
-                result = _mobile_http_fetch(url, max_chars, timeout)
+                result = _mobile_http_fetch(url, max_chars, _level_timeout(timeout))
                 if result.get("success") and not _needs_browser(result):
                     result["ua_profile"] = "mobile"; _identity_remember_mobile(host)
             else:
-                result = _http_fetch(url, max_chars, timeout, allow_markdown=not need_html)
+                result = _http_fetch(url, max_chars, _level_timeout(timeout), allow_markdown=not need_html)
             if (result is not None and not gated and not need_html
-                    and _md_variant_enabled() and _md_variant_wanted(result)):
-                md = _md_variant_fetch(url, max_chars, timeout)
+                    and _md_variant_enabled() and _md_variant_wanted(result) and _budget_left() > 0):
+                md = _md_variant_fetch(url, max_chars, _level_timeout(timeout))
                 if md is not None:
                     md["md_variant"] = True; md["http_fallback"] = True; result = md
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):

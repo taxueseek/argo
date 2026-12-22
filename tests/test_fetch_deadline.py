@@ -160,6 +160,52 @@ def _recorder(asked, method, delay=0.0):
     return fn
 
 
+@pytest.mark.parametrize("mobile", [False, True])
+def test_first_request_respects_deadline(chain_env, monkeypatch, mobile):
+    monkeypatch.setenv("ARGO_FETCH_MOBILE", "1" if mobile else "0")
+    monkeypatch.setattr(fetch_v3, "_mobile_first_host", lambda url: mobile)
+    asked = []
+
+    def first(url, max_chars, timeout, **kwargs):
+        asked.append(timeout)
+        return _result("http", "body" * 100)
+
+    monkeypatch.setattr(fetch_v3, "_mobile_http_fetch" if mobile else "_http_fetch", first)
+    fetch_v3.fetch_v3(_URL, timeout=15, deadline_s=2, skip_cache=True)
+    assert len(asked) == 1 and 0 < asked[0] <= 2
+
+
+@pytest.mark.parametrize("url, delay, deadline, expected", [
+    (_URL, 2, 2, []),
+    ("https://example.com/", 1.9, 2, [("https://example.com/llms.txt", 1.0)]),
+    (_URL, 0, 0, [(_URL + ".md", 5.0)]),
+])
+def test_md_probe_uses_remaining_budget(chain_env, monkeypatch, url, delay, deadline, expected):
+    import http_client
+    monkeypatch.setenv("ARGO_FETCH_MD_VARIANT", "1")
+    monkeypatch.setenv("ARGO_FETCH_MOBILE", "0")
+    probes = []
+
+    def first(*args, **kwargs):
+        sleep(delay)
+        return _result("http", "body" * 100)
+
+    class Probe:
+        def __init__(self, timeout, **kwargs):
+            self.timeout = timeout
+
+        def get(self, target, **kwargs):
+            probes.append((target, self.timeout))
+            return {"status": 404}
+
+    monkeypatch.setattr(fetch_v3, "_http_fetch", first)
+    monkeypatch.setattr(http_client, "HttpClient", Probe)
+    out = fetch_v3.fetch_v3(url, timeout=15, deadline_s=deadline, skip_cache=True)
+    assert probes == expected
+    assert out["success"] and out["content"] == "body" * 100
+    assert bool(out.get("deadline_exhausted")) == (0 < deadline <= delay)
+
+
 def test_every_downgrade_level_is_clamped_by_budget(chain_env, monkeypatch):
     """每一级的 timeout 都必须受剩余预算夹紧（2026-09-19 修复）。
 
