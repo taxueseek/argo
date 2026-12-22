@@ -173,6 +173,28 @@ COVERAGE_COVERED = "COVERED"
 COVERAGE_PARTIAL = "PARTIAL"
 COVERAGE_NOT_COVERED = "NOT_COVERED"
 COVERAGE_STATUSES = frozenset({COVERAGE_COVERED, COVERAGE_PARTIAL, COVERAGE_NOT_COVERED})
+# 覆盖**原因码**（2026-12-22）：三态 status 说不出「为什么没覆盖」，而两种
+# NOT_COVERED 的后续动作相反（无结果要换源扩查询，无一手要 --verify 抓原文）。
+# status × reason_code 构成 MECE 二分：
+#   COVERED      ← TWO_PLUS_PRIMARY
+#   PARTIAL      ← SINGLE_PRIMARY
+#   NOT_COVERED  ← NO_RESULTS | NO_PRIMARY
+COVERAGE_REASON_NO_RESULTS = "no_results"
+COVERAGE_REASON_NO_PRIMARY = "no_primary"
+COVERAGE_REASON_SINGLE_PRIMARY = "single_primary"
+COVERAGE_REASON_TWO_PLUS_PRIMARY = "two_plus_primary"
+COVERAGE_REASONS = frozenset({
+    COVERAGE_REASON_NO_RESULTS,
+    COVERAGE_REASON_NO_PRIMARY,
+    COVERAGE_REASON_SINGLE_PRIMARY,
+    COVERAGE_REASON_TWO_PLUS_PRIMARY,
+})
+# 覆盖状态 → 唯一允许的原因码（机械对拍用：改 status 判定不改原因码即红）
+COVERAGE_STATUS_TO_REASON = {
+    COVERAGE_COVERED: COVERAGE_REASON_TWO_PLUS_PRIMARY,
+    COVERAGE_PARTIAL: COVERAGE_REASON_SINGLE_PRIMARY,
+    COVERAGE_NOT_COVERED: COVERAGE_REASON_NO_PRIMARY,
+}
 CACHE_LEVEL_L1 = "L1"
 CACHE_LEVEL_L2 = "L2"
 CACHE_LEVEL_UNKNOWN = "L?"
@@ -264,6 +286,7 @@ register_state_machine("numeric", states=NUMERIC_VERDICTS, description="数值�
 register_state_machine("citation_verdict", states=CITATION_VERDICTS, description="书目核验：verified / mismatch / not_found / manual_needed")
 register_state_machine("citation_field", states=CITATION_FIELD_STATES, description="书目字段比对：match / mismatch / missing / uncheckable")
 register_state_machine("coverage", states=COVERAGE_STATUSES, description="取证覆盖：COVERED / PARTIAL / NOT_COVERED")
+register_state_machine("coverage_reason", states=COVERAGE_REASONS, description="取证覆盖原因码：no_results / no_primary / single_primary / two_plus_primary")
 register_state_machine("cache", states=CACHE_LEVELS, description="缓存层级：L1 / L2 / L?")
 register_state_machine("verification", states=VERIFICATION_STATUSES, description="候选核验：candidate / opened")
 register_state_machine("watch", states=WATCH_CHANGE_TYPES, description="观察模式变更：none / noise / substantive / unknown")

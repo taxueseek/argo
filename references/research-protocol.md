@@ -205,7 +205,7 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 | id | 失败条件 | 结论上限 |
 |---|---|---|
 | `no_sources` | 可用 URL 为 0 | low |
-| `uncovered_dimensions` | 有工作包/扩词维度 `NOT_COVERED` | low |
+| `uncovered_dimensions` | 有工作包/扩词维度 `NOT_COVERED`（带 `reasons` 与 `next_evidence_action`） | low |
 | `fetch_required_unverified` | 高后果且未 `--verify` / 无 verify 记录 | low |
 | `fact_conflicts` | `fact_alignment` 检出未处理冲突 | medium |
 | `no_primary_sources` | 有 source_grades 但零一手命中 | medium |
@@ -215,8 +215,18 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 | `comparison_needs_counter` | 问句像比较但未声明类型，也没有后置反证包 | medium |
 | `numeric_needs_numverify` | 数字问题还没有 `numverify` | medium |
 | `only_retellings` | 停止原因为只剩转述 | medium |
+| `single_engine_collapse` | 整包来源只落在 1 个引擎（`source_distribution` 只有 1 个键） | medium |
 
 过不了就降级，不要编造覆盖。topic profile 里的 `quality_gates` 字符串仍给 Agent 做判断稿自检，不替代本表。
+
+`uncovered_dimensions` 与 `coverage_map` 都带 `reason_code`，两种 NOT_COVERED 的下一步相反：
+
+| reason_code | 含义 | 下一步 |
+|---|---|---|
+| `no_results` | 该维度一条结果都没有 | 换源或扩写查询词后重跑该维度 |
+| `no_primary` | 有结果但全是转述或聚合页 | 对候选 URL 执行 `argo fetch` / `--verify`，或改用一手源 |
+| `single_primary` | 仅一簇一手来源 | 再找一家不同主机的一手来源交叉印证 |
+| `two_plus_primary` | 两个及以上独立一手来源 | —（已达标） |
 
 ## 禁止
 

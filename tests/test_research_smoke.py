@@ -403,4 +403,8 @@ class TestResearchCliArgparse:
         bs_by_dim = {b["dimension"]: b["reason"] for b in dossier["blind_spots"]}
         assert bs_by_dim["gateway"].startswith("失败（")
         assert fake_key not in bs_by_dim["gateway"]
-        assert bs_by_dim["proxy"] == "无结果"
+        # 2026-12-22：零结果维度的表述由「无结果」改为带原因码的完整句
+        # （「无结果」与「有结果但无一手」必须区分，见 test_coverage_reason_gate）。
+        assert bs_by_dim["proxy"] == "该维度一条结果都没有"
+        proxy_spot = next(b for b in dossier["blind_spots"] if b["dimension"] == "proxy")
+        assert proxy_spot["code"] == "no_results"

@@ -71,11 +71,90 @@ def _primary_cluster_count(results: list[dict[str, Any]], source_grades: dict[st
     except Exception:
         return len({canonical_url(str(r.get("url"))) for r in usable})
 
+
+# 每个原因码一句「为什么」+ 一条可执行动作。词表收口在这里，blind_spots 与
+# quality_gate_results 的失败项共用同一份，避免两处各写一句、各自漂移。
+COVERAGE_REASON_DETAIL: dict[str, tuple[str, str]] = {
+    engine_states.COVERAGE_REASON_NO_RESULTS: (
+        "该维度一条结果都没有",
+        "换源或扩写查询词后重跑该维度",
+    ),
+    engine_states.COVERAGE_REASON_NO_PRIMARY: (
+        "有结果但全部是转述或聚合页，无一手来源",
+        "对候选 URL 执行 argo fetch / --verify 抓取原文，或改用一手源（论文/监管/标准）",
+    ),
+    engine_states.COVERAGE_REASON_SINGLE_PRIMARY: (
+        "仅一簇一手来源，尚无第二个独立出处交叉印证",
+        "再找一家不同主机的一手来源，或 argo fetch 核验现有这一簇",
+    ),
+    engine_states.COVERAGE_REASON_TWO_PLUS_PRIMARY: (
+        "两个及以上独立一手来源",
+        "",
+    ),
+}
+
+
+def coverage_reason_detail(reason_code: str) -> tuple[str, str]:
+    """原因码 → (一句为什么, 下一步动作)。未知码 fail-closed 返回空动作。"""
+    return COVERAGE_REASON_DETAIL.get(reason_code, ("", ""))
+
+
+def blind_spot_of(cm: dict[str, Any]) -> dict[str, Any]:
+    """把一条 coverage_map 条目转成 blind_spot，reason 必须与成因一致。
+
+    2026-12-22 实测缺陷：有 4 条转述结果、零一手的维度被写成「无结果」，
+    读者会误判为检索失败。现在按 reason_code 分档表述，并保留 error 维度
+    的「失败（…）」前缀（PR #59 的契约，test_research_smoke 有锁）。
+    """
+    code = str(cm.get("reason_code") or "")
+    why, _action = coverage_reason_detail(code)
+    if cm.get("error"):
+        return {"dimension": cm.get("dimension", ""), "code": code,
+                "status": cm.get("status", ""), "reason": f"失败（{cm['error']}）"}
+    if cm.get("status") == engine_states.COVERAGE_PARTIAL and int(cm.get("engine_count") or 0) <= 1:
+        engines = "、".join(str(e) for e in (cm.get("engines") or [])) or "单引擎"
+        return {"dimension": cm.get("dimension", ""), "code": code,
+                "status": cm.get("status", ""),
+                "reason": f"{why}（结果全部来自 {engines}）"}
+    return {"dimension": cm.get("dimension", ""), "code": code,
+            "status": cm.get("status", ""), "reason": why or "未覆盖"}
+
+
+def coverage_reason(
+    sr: dict[str, Any], source_grades: dict[str, Any] | None = None
+) -> str:
+    """覆盖原因码（2026-12-22）：说清「为什么是这个 status」。
+
+    三态 status 只说结论，不说成因，而两种 NOT_COVERED 的下一步动作相反：
+
+        no_results   一条结果都没有 → 换源/扩查询
+        no_primary   有结果但全是转述或聚合页 → `--verify` 抓原文
+
+    MECE 判据（与 coverage_status 逐值对拍，由 tests/test_coverage_reason_gate.py
+    与 test_state_registry.py 双向锁）：
+
+        COVERED      ← two_plus_primary
+        PARTIAL      ← single_primary
+        NOT_COVERED  ← no_results | no_primary（按「有无结果行」二分）
+    """
+    results = sr.get("results") or []
+    clusters = _primary_cluster_count(results, source_grades)
+    if clusters >= _COVERAGE_OK_MIN:
+        return engine_states.COVERAGE_REASON_TWO_PLUS_PRIMARY
+    if clusters >= _COVERAGE_PARTIAL_MIN:
+        return engine_states.COVERAGE_REASON_SINGLE_PRIMARY
+    if not results:
+        return engine_states.COVERAGE_REASON_NO_RESULTS
+    return engine_states.COVERAGE_REASON_NO_PRIMARY
+
+
 def coverage_status(sr: dict[str, Any], source_grades: dict[str, Any] | None = None) -> str:
     """覆盖三档：独立一手簇数 ≥2 → COVERED，=1 → PARTIAL，0 → NOT_COVERED。
 
     与停止口径同源（两个不同一手即停），条数不再是判据；协议明文「链接条数
-    不是停止条件」就此与实现对齐。此前以结果条数 ≥3 判 COVERED。"""
+    不是停止条件」就此与实现对齐。此前以结果条数 ≥3 判 COVERED。
+
+    本函数只判 status；成因见 `coverage_reason`（两者必须对拍，改一处要改两处）。"""
     results = sr.get("results") or []
     clusters = _primary_cluster_count(results, source_grades)
     if clusters >= _COVERAGE_OK_MIN: return engine_states.COVERAGE_COVERED
@@ -136,7 +215,7 @@ def _build_source_leads(sub_results: list[dict[str, Any]], source_grades: dict[s
     for sr in sub_results:
         results = sr.get("results") or []
         if not results:
-            records.append({"claim": sr.get("intent", ""), "evidence_tier": "unknown", "verification_method": "no_results", "result": "unverifiable", "reason": "no_results"})
+            records.append({"claim": sr.get("intent", ""), "evidence_tier": "unknown", "verification_method": engine_states.COVERAGE_REASON_NO_RESULTS, "result": "unverifiable", "reason": engine_states.COVERAGE_REASON_NO_RESULTS})
             continue
         for best in results[:3]:
             url = best.get("url") or ""; source = best.get("source") or ""
@@ -219,7 +298,7 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
     for sr in sub_results:
         results = sr.get("results") or []; engines = {r.get("source") for r in results if r.get("source")}
         if not isinstance(results, list): results = []
-        cm_item: dict[str, Any] = {"dimension": sr.get("intent", ""), "sub_query": sr.get("sub_query") or sr.get("query") or "", "status": coverage_status(sr, source_grades), "result_count": len(results), "primary_clusters": _primary_cluster_count(results, source_grades), "engine_count": len(engines), "package_id": sr.get("package_id")}
+        cm_item: dict[str, Any] = {"dimension": sr.get("intent", ""), "sub_query": sr.get("sub_query") or sr.get("query") or "", "status": coverage_status(sr, source_grades), "reason_code": coverage_reason(sr, source_grades), "result_count": len(results), "primary_clusters": _primary_cluster_count(results, source_grades), "engine_count": len(engines), "engines": sorted(str(e) for e in engines), "package_id": sr.get("package_id")}
         raw_err = sr.get("error")
         if raw_err:
             err_txt = " ".join(str(raw_err).split())
@@ -230,8 +309,7 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
                 pass
             cm_item["error"] = err_txt[:80]
         coverage_map.append(cm_item)
-    blind_spots = [{"dimension": cm["dimension"], "reason": f"失败（{cm['error']}）" if cm.get("error") else "无结果"} for cm in coverage_map if cm["status"] == engine_states.COVERAGE_NOT_COVERED]
-    blind_spots += [{"dimension": cm["dimension"], "reason": "单来源覆盖"} for cm in coverage_map if cm["status"] == engine_states.COVERAGE_PARTIAL and cm["engine_count"] <= 1]
+    blind_spots = [blind_spot_of(cm) for cm in coverage_map if cm["status"] != engine_states.COVERAGE_COVERED]
     if not blind_spots and coverage_map: blind_spots.append({"dimension": "全局", "reason": "无显式未覆盖维度"})
     source_leads = _build_source_leads(sub_results, source_grades); cross_verification = _build_cross_verification(merged, query, sub_results); fact_alignment = None
     if align_facts is not None:

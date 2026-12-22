@@ -881,8 +881,29 @@ domains:
   # （只留「天气预报」）会丢掉最自然的「北京天气」，「未来一周」这类预报词
   # 永远列不全（2026-09-19 实测，让位表方案就是这样把「上海天气 未来一周」
   # 误让位的）。
-  - match: '(?i)(天气|气温|温度|预报|下雨|降水|多少度|weather|forecast)'
+  #
+  # 2026-12-22 按 MECE 拆成两条，治「量词义项」这一族（修复前实测 13/13 误判）：
+  #
+  #   ① 气象专用词（天气/气温/预报/下雨/降水/多少度/weather/天気/날씨…）
+  #      没有第二个常用义项，只挂气候议题否决。
+  #   ② 量词共享词（温度/temperature/forecast/预报）另有「量测」与「商业预测」
+  #      两个义项，故这一条**额外**挂 @technical_measure 与 @business_forecast：
+  #        - room temperature ionic conductivity（室温离子电导率）
+  #        - temperature coefficient of resistance（电阻温度系数）
+  #        - critical temperature superconductor（临界温度超导体）
+  #        - sales forecast q4 / earnings forecast 2026（商业预测）
+  #      修复前这些全部锁死天气引擎组合（qweather/byted/weather_cn/weather/
+  #      open_meteo，无通用源 + early_stop_min_results: 1 首条命中即早停），
+  #      返回「当前 30°C」这类无关结果。
+  #   拆分而不是把两个宏挂到旧那条上，是为了让「气象专用词」不被量测/预测
+  #   否决误伤（「tokyo weather forecast」仍须命中天气）。
+  #   机械门禁：tests/test_weather_semantic_split.py（双向：误判消失 + 真查询
+  #   不受误伤）。
+  - match: '(?i)(天气|气温|预报|下雨|降水|多少度|weather|天気|予報|날씨|예보)'
     unless: '(?i)(气候变化|极端天气|全球变暖|天气趋势|天气研究|天气影响|天气对)'
+  - match: '(?i)(温度|forecast|temperature|予報|기온)'
+    unless: ['@technical_measure', '@business_forecast',
+             '(?i)(气候变化|极端天气|全球变暖|天气趋势|天气研究|天气影响|天气对)']
   # 日韩天气触发词（修复「東京の天気」「서울 날씨」漏召）
   - (?i)(天気|気温|予報|何度)
   # 裸「雨/雪」在中文里大量作为构词成分出现（雪原、雪松、电动车…），
@@ -902,7 +923,13 @@ domains:
   # （实测「วันนี้อากาศดีมาก เรามีประชุมที่กรุงเทพ」=「今天天气很好，我们在曼谷
   # 开会」被误判天气域）。否决词收「会议/出行/工作」等语境词——与中文用
   # 「气候变化/极端天气」否决气候议题是同一手法：裸词让位，明确意图词保留。
-  - match: '(?i)(\bweather\b|\bforecast\b|\btemperature\b|\bdegrees?\b|météo|prévision|prévisions|tiempo|pronóstico|previsión|Wetter|Vorhersage|Temperatur|previsão\s+do\s+tempo|thời\s+tiết|dự\s+báo|prakiraan\s+cuaca|погод\w*|прогноз\s+погоды|температур\w*|الطقس|توقعات|درجات\s+الحرارة|מזג\s+אוויר|תחזית|טמפרטורה|อากาศ|พยากรณ์|อุณหภูมิ|počasí|předpověď|teplota|srázky|hava\s+durumu|hava\s+tahmini|tahmin|yağış|sıcaklık)'
+  #
+  # 2026-12-22：`temperature` 与 `forecast` 从本条移出（移到中文那条的共享
+  # 量词条目），否则本条会用无宏的 unless 把量测/预测义项重新放回来。德语的
+  # `Temperatur` 与法语 `température` 同理（`Temperatur` 是 `temperature` 的
+  # 非词界子串，`room temperature` 里的 `temperatur` 会先命中它）。保留的
+  # `degrees?` 与 `degC/degF` 只表计量不表义项，不受影响。
+  - match: '(?i)(\bweather\b|\bdegrees?\b|\bdeg\s*[cf]\b|météo|prévision|prévisions|tiempo|pronóstico|previsión|Wetter|Vorhersage|previsão\s+do\s+tempo|thời\s+tiết|dự\s+báo|prakiraan\s+cuaca|погод\w*|прогноз\s+погоды|الطقس|توقعات|درجات\s+الحرارة|מזג\s+אוויר|תחזית|טמפרטורה|อากาศ|พยากรณ์|อุณหภูมิ|počasí|předpověď|teplota|srázky|hava\s+durumu|hava\s+tahmini|tahmin|yağış|sıcaklık)'
     unless: '(?i)(ประชุม|ทำงาน|เดินทาง|งาน|会议|出行|工作)'
   early_stop_min_results: 1
   primary: qweather

@@ -6,6 +6,7 @@ from collections import Counter
 from typing import Any
 from urllib.parse import urlparse
 import engine_states
+from research_dossier import coverage_reason_detail
 def _host_of(url: str) -> str:
     if not url: return ""
     try:
@@ -48,7 +49,29 @@ def evaluate_dossier_gates(dossier: dict[str, Any]) -> dict[str, Any]:
     sources = dossier.get("sources") or dossier.get("citations") or []; url_count = sum(1 for s in sources if isinstance(s, dict) and s.get("url"))
     if url_count == 0: failures.append({"id": "no_sources", "detail": "可用 URL 为 0"})
     uncovered = [cm for cm in (dossier.get("coverage_map") or []) if isinstance(cm, dict) and cm.get("status") == engine_states.COVERAGE_NOT_COVERED]
-    if uncovered: failures.append({"id": "uncovered_dimensions", "detail": "、".join(str(cm.get("dimension") or cm.get("sub_query") or "?") for cm in uncovered[:8]), "count": len(uncovered)})
+    if uncovered:
+        # 2026-12-22：失败项必须说清「为什么没覆盖」并给出可执行动作。三态 status
+        # 只有结论，而 no_results 与 no_primary 的下一步相反（前者换源扩查询，
+        # 后者抓原文），只给维度名会让 Agent 只能猜。
+        reasons = {
+            str(cm.get("dimension") or cm.get("sub_query") or "?"):
+                str(cm.get("reason_code") or "no_primary")
+            for cm in uncovered
+        }
+        actions: list[str] = []
+        for cm in uncovered:
+            code = str(cm.get("reason_code") or "no_primary")
+            _why, action = coverage_reason_detail(code)
+            if action and action not in actions:
+                actions.append(action)
+        failures.append({
+            "id": "uncovered_dimensions",
+            "detail": "、".join(str(cm.get("dimension") or cm.get("sub_query") or "?")
+                                for cm in uncovered[:8]),
+            "count": len(uncovered),
+            "reasons": reasons,
+            "next_evidence_action": "；".join(actions),
+        })
     fetch_required = bool(dossier.get("fetch_required")); verify_report = dossier.get("verify") or {}
     verified = bool(verify_report.get("verified")) if isinstance(verify_report, dict) \
         else bool(verify_report)
@@ -58,6 +81,23 @@ def evaluate_dossier_gates(dossier: dict[str, Any]) -> dict[str, Any]:
     if conflicts: warnings.append({"id": "fact_conflicts", "detail": f"{len(conflicts)} 组事实冲突未校准", "count": len(conflicts)})
     diversity = _check_source_diversity(sources)
     if diversity["triggered"]: warnings.append({"id": "low_source_diversity", "detail": (f"单一域名 {diversity['max_host']} 占比 " f"{diversity['max_share']:.0%}，来源多样性不足"), "max_host": diversity["max_host"], "max_share": diversity["max_share"]})
+    # 单引擎塌缩（2026-12-22）：检索只落在 1 个引擎上时，`gaps` 里只有一句
+    # 「来源多样性不足」，而 gaps 不进 quality_gate_results——只看 gate 的消费方
+    # 完全看不到检索塌缩这一「结论为什么不可信」的直接原因。
+    #
+    # 判据是**整包口径**（`source_distribution` 的引擎数），不是逐维度：单维度
+    # 只走一个引擎是正常的（比如指定了 priority_sources 的包），而整包只有一个
+    # 引擎说明这次取证没有任何第二视角。与 low_source_diversity 的区别：那条判
+    # 域名占比（同域多篇），本条判引擎数（换引擎能不能拿到别的视角）。
+    _dist = dossier.get("source_distribution") or {}
+    if isinstance(_dist, dict) and len(_dist) == 1:
+        _only = next(iter(_dist))
+        warnings.append({
+            "id": "single_engine_collapse",
+            "detail": f"整包来源只有 1 个引擎（{_only}），无第二视角可交叉印证",
+            "engines": [_only],
+            "engine_count": 1,
+        })
     freshness = _check_freshness(sources)
     if freshness["triggered"]: warnings.append({"id": "stale_content_heavy", "detail": (f"过时内容占比 {freshness['stale_ratio']:.0%}" f"（{freshness['stale_count']} 条），时效性不足"), "stale_ratio": freshness["stale_ratio"], "stale_count": freshness["stale_count"]})
     consistency = _check_fact_consistency(dossier)

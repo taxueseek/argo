@@ -391,9 +391,10 @@ python3 scripts/research.py "查询" --work-packages '[{"id":"d","question":"定
 - 无工作包：`query_expansion`（扩词，不是问题树）
 - `key_findings`：各维度检索头条，不是结论
 - `citations` / `sources`：按 canonical URL 去跟踪参数去重
-- `coverage_map`：COVERED/PARTIAL/NOT_COVERED
+- `coverage_map`：`status` 三态（COVERED/PARTIAL/NOT_COVERED）+ `reason_code` 说清成因（`two_plus_primary` / `single_primary` / `no_primary` / `no_results`）+ `primary_clusters` / `engine_count` / `engines`。`no_results`（一条结果都没有，换源扩查询）与 `no_primary`（有结果但全转述，`argo fetch` 抓原文）的下一步相反，必须读 `reason_code` 而不是只读 `status`
 - `source_leads`（兼 `verification_records`）：SERP snippet 一律 `unverified_snippet`，有 URL 也不算核实
-- `blind_spots`：未覆盖或单来源维度
+- `blind_spots`：未覆盖维度（`code` + 完整原因句）与单来源维度
+- `quality_gate_results.warnings` 含 `single_engine_collapse`：整包来源只落在 1 个引擎（无第二视角可交叉印证）
 - Verify：`corroboration_level`、`cross_score`、`conflicts`、`unverified_count`
 - `fact_alignment`（auto/deep 且结果 ≥3）：`fact_conflicts` / `fact_corroborated`
 - `--budget N`：超限标记 `budget.exhausted=true`

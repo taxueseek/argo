@@ -27,17 +27,18 @@ import badcase_causes  # noqa: E402, F401 - 自注册 root_cause 状态机
 
 
 class TestRegistryCompleteness:
-    """注册表必须覆盖全部 28 台状态机。"""
+    """注册表必须覆盖全部 29 台状态机。"""
 
-    # 期望的 28 台状态机名（与 engine_states.py 注册表一一对应；
+    # 期望的 29 台状态机名（与 engine_states.py 注册表一一对应；
     # 原 §18 probe 已随 health_probe 模块退役，2026-11-14；
-    # citation_verdict / citation_field 于方案甲新增）
+    # citation_verdict / citation_field 于方案甲新增；
+    # coverage_reason 于 2026-12-22 新增：覆盖结论要说清「为什么没覆盖」）
     EXPECTED_MACHINES = frozenset({
         "breaker", "config", "env", "admission", "health",
         "outcome", "failure", "fetch_method", "retry",
         "engine_detail", "daemon", "reranker", "plan",
         "batch_probe", "batch_probe_verdict", "numeric",
-        "coverage", "cache", "verification",
+        "coverage", "coverage_reason", "cache", "verification",
         "watch", "envelope", "recovery_level", "conclusion_cap",
         "validation", "root_cause", "browser_page_auth",
         "citation_verdict", "citation_field",

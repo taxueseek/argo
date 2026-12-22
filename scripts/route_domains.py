@@ -248,6 +248,40 @@ _UNLESS_MACROS: dict[str, str] = {
         r"(?:github|gitlab|stackoverflow|npm|pip|cargo)\s+(?:repo|package)(?:\s+(?:本地|镜像|免\s?key|local|mirror))|"
         r"(?:本地|镜像)\s+(?:github|gitlab|stackoverflow|npm|pip|cargo))"
     ),
+    # 「温度 / temperature / forecast」的量词义项（2026-12-22）。
+    #
+    # 这三个裸词除气象义项外还有两个高频义项，命中即锁死 weather_query 的
+    # 纯天气引擎组合（无通用源，early_stop_min_results: 1 会在首条命中后早停）。
+    # 此前四轮修天气误判都是往一条 unless 里加语境词，覆盖不了「量词义项」
+    # 这个开放类；这里收敛成两个语义宏，与气象义项构成 MECE 三分：
+    #
+    #   气象义项（保留）  → 实况/预报/降水/气温
+    #   量测义项（让位）  → 温度系数、临界温度、室温、熔点沸点、电导率、softmax 温度
+    #   预测义项（让位）  → 营收/销量/利润 forecast（财经预测，非天气）
+    #
+    # 宏只判「另一个义项是否成立」，不判「是不是天气」——因此不会误伤
+    # 「北京 温度」「tokyo weather forecast」这类真天气查询。
+    "@technical_measure": (
+        r"(?i)(?:"
+        r"temperature\s+coefficient|coef(?:ficient)?\s+(?:of|for)\s+temperature|"
+        r"thermal\s+(?:expansion|conductivity|diffusivity)|"
+        r"room\s+temperature|critical\s+temperature|"
+        r"melting\s+point|boiling\s+point|glass\s+transition|curie\s+temperature|"
+        r"superconduct\w*|semiconductor\w*|ionic\s+conductivity|"
+        r"softmax|logits?|pytorch|tensorflow|"
+        r"温度系数|临界温度|室温|熔点|沸点|软化点|玻璃化温度|居里温度|相变温度|"
+        r"超导(?:体|材料|现象)?|半导体|离子电导率|热膨胀|导热系数|迁移率"
+        r"|系数)"  # 「硫化物 温度 系数」这类词序打散的量测问法
+    ),
+    "@business_forecast": (
+        r"(?i)(?:"
+        r"earnings\s+forecast|sales\s+forecast|revenue\s+forecast|profit\s+forecast|"
+        r"(?:revenue|sales|earnings|profit)\s+outlook|"
+        r"forecast\s+(?:q[1-4]|quarter|revenue|sales|earnings)|"
+        r"营收\s*预测|收入\s*预测|利润\s*预测|业绩\s*预测|销量\s*预测|"
+        r"出货\s*预测|需求\s*预测|市场\s*预测"
+        r")"
+    ),
     "@question_direction": (
         r"(?i)(?:"
         r"哪些\s*(?:方面|方向|环节|阶段|层面|角度|维度|范畴|情况|情形|领域|侧面|部分|问题|类型|种类)"
@@ -272,7 +306,13 @@ def platform_native_engine(query: str) -> str | None:
     return None
 
 def _expand_unless_macros(raw: str) -> str:
-    """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。"""
+    """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。
+
+    宏体一律带 `(?i)` 前缀：`replace` 后残留的 `(?i)` 只有位于**组首**才是
+    合法的行内标志，拼进 `A|B|(?i)C` 会在 `C` 处报错，而 `_try_compile` 对
+    编译失败是静默丢规则（该域永久失能）。故此处统一把宏体的 `(?i)` 剥掉，
+    由调用方负责给整串加标志。
+    """
     if "@" not in raw:
         return raw
     if raw in _UNLESS_MACROS:
@@ -281,12 +321,19 @@ def _expand_unless_macros(raw: str) -> str:
     for name, body in _UNLESS_MACROS.items():
         if name in out:
             inner = body[4:] if body.startswith("(?i)") else body
+            # 宏体自身可能是 `(?:...)` 或裸组，统一包一层，避免拼接后
+            # 运算符优先级把相邻分支吃掉（如 `X@macro|Y` → `X(?:...)|Y`）。
             out = out.replace(name, f"(?:{inner})")
     return out
 
 
 def _split_pattern_entry(entry: Any) -> tuple[Any, Any]:
-    """触发词条目的两种形态：字符串，或 `{match, unless}`（unless 支持 @宏名 展开）。"""
+    """触发词条目的两种形态：字符串，或 `{match, unless}`（unless 支持 @宏名 展开）。
+
+    `unless` 可为字符串或字符串数组（数组按「或」合并）。合并时所有分段先
+    剥掉各自的 `(?i)`，再由整串统一加一次标志——分段内的 `(?i)` 会破坏
+    `A|B` 的组首规则（见 `_expand_unless_macros` 的说明）。
+    """
     if isinstance(entry, dict):
         unless = entry.get("unless")
         if isinstance(unless, list):
@@ -295,11 +342,14 @@ def _split_pattern_entry(entry: Any) -> tuple[Any, Any]:
                 if isinstance(item, str) and item:
                     parts.append(_expand_unless_macros(item))
             if parts:
-                merged = parts[0]
-                for p in parts[1:]:
+                bodies: list[str] = []
+                for p in parts:
                     if p.startswith("(?i)"):
                         p = p[4:]
-                    merged += "|" + p
+                    if p.startswith("(?:") and p.endswith(")"):
+                        p = p[3:-1]
+                    bodies.append(p)
+                merged = "(?i)(?:" + "|".join(bodies) + ")"
                 unless = merged
             else:
                 unless = None
