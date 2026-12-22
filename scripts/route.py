@@ -156,6 +156,7 @@ class _RouteCtx:
     tfidf_best_score: float
     tfidf_scores: list
     done: Callable[..., dict[str, Any]]
+    narrow_domains_skipped: bool = False
 def _build_route_trace(
     query: str,
     *,
@@ -165,6 +166,7 @@ def _build_route_trace(
     features: dict[str, Any] | None,
     demoted_primary: str | None = None,
     semantic_rescue: dict[str, Any] | None = None,
+    narrow_domains_skipped: bool = False,
 ) -> dict[str, Any]:
     """构造紧凑、确定性、可审计的自明路由追踪对象。"""
     feats = features or {}
@@ -176,6 +178,8 @@ def _build_route_trace(
         "effective_lang": str(feats.get("effective_lang") or feats.get("primary_lang") or ""),
         "intents": list(feats.get("intents") or []),
     }
+    if narrow_domains_skipped:
+        trace["narrow_domains_skipped"] = True
     if demoted_primary:
         trace["demoted_primary"] = demoted_primary
     if semantic_rescue:
@@ -303,6 +307,7 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
             features=features,
             demoted_primary=_demoted,
             semantic_rescue=semantic_rescue,
+            narrow_domains_skipped=bool(getattr(ctx, "narrow_domains_skipped", False)),
         ),
     )
 def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
@@ -347,6 +352,7 @@ def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
             candidate_domains=[],
             features=features,
             demoted_primary=_demoted,
+            narrow_domains_skipped=bool(getattr(ctx, "narrow_domains_skipped", False)),
         ),
     )
 def _route_academic(ctx: _RouteCtx, domain: dict[str, Any], entity_type: str) -> dict[str, Any]:
@@ -439,7 +445,7 @@ def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
     fallback_combo = _apply_engine_policy(fallback_combo, mode=mode, depth=depth, context=context, engines_boost=engines_boost, enabled=enabled, must_keep=must_keep_fb)
     fallback_combo = breaker_filter(fallback_combo, enabled, empty=("anysearch",)); fallback_combo, _demoted = promote_executable_primary(fallback_combo, enabled=enabled)
     low = tfidf_scores and all(s[1] < TFIDF_MIN_SCORE for s in tfidf_scores); reason = (f"TF-IDF 低分回退通用引擎 → {_engine_display(fallback_combo[0])}" if low else f"无匹配域，回退 {_engine_display(fallback_combo[0])}")
-    return _done(engine=fallback_combo[0], engines=fallback_combo, engines_combo=fallback_combo, engines_fallback=[], reason=reason, confidence=0.35 if low else 0.3, features=features, domain="general_search", parallel=False if mode == "fast" else len(fallback_combo) > 1, tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best else [], mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None), route_trace=_build_route_trace(query, stage="fallback", domain="general_search", candidate_domains=[], features=features, demoted_primary=_demoted))
+    return _done(engine=fallback_combo[0], engines=fallback_combo, engines_combo=fallback_combo, engines_fallback=[], reason=reason, confidence=0.35 if low else 0.3, features=features, domain="general_search", parallel=False if mode == "fast" else len(fallback_combo) > 1, tfidf_scores=[{"engine": n, "score": s} for n, s, _ in tfidf_scores] if tfidf_best else [], mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, None), route_trace=_build_route_trace(query, stage="fallback", domain="general_search", candidate_domains=[], features=features, demoted_primary=_demoted, narrow_domains_skipped=bool(getattr(ctx, "narrow_domains_skipped", False))))
 def route_query(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None, academic_pipe: bool = False) -> dict[str, Any]:
     """路由决策主函数（一次请求共享同一份选源状态快照）。
 
@@ -512,6 +518,8 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         _domain_hits = match_domains(query, domains_cfg, primary_lang=features.get("primary_lang"), intents=features.get("intents")); domain = _domain_hits[0] if _domain_hits else None
         secondary = _domain_hits[1:] if len(_domain_hits) > 1 else []
         _entity_type = "publication"
+    from route_domains import _is_long_multi_condition_query, _NARROW_VERTICAL_DOMAINS
+    _narrow_skipped = (not academic_pipe) and _is_long_multi_condition_query(query)
     semantic_rescue: dict[str, Any] | None = None
     _is_catchall_domain = domain is None or domain.get("name") == "chinese_general" or not domain.get("patterns")
     if not academic_pipe and _is_catchall_domain:
@@ -521,6 +529,8 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
             classify_daily_domain = None  # type: ignore
         if classify_daily_domain is not None:
             _vetoed_doms = vetoed_domain_names(query, domains_cfg)
+            if _narrow_skipped:
+                _vetoed_doms.update(_NARROW_VERTICAL_DOMAINS)
             # 口语对比/通用咨询句若已出现比较词，禁止语义兜底把其拉回学术或单点模型目录
             if features.get("has_compare"):
                 _vetoed_doms.update({"academic", "ai_model"})
@@ -562,7 +572,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
         except Exception as e:
             import logging
             logging.getLogger("unified_search.route").debug(f"TF-IDF 路由跳过: {type(e).__name__}")
-    ctx = _RouteCtx(query=query, features=features, enabled=enabled, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_engines=lang_engines, tfidf_best=tfidf_best, tfidf_best_score=tfidf_best_score, tfidf_scores=tfidf_scores, done=_done)
+    ctx = _RouteCtx(query=query, features=features, enabled=enabled, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_engines=lang_engines, tfidf_best=tfidf_best, tfidf_best_score=tfidf_best_score, tfidf_scores=tfidf_scores, done=_done, narrow_domains_skipped=_narrow_skipped)
     if academic_pipe:
         return _route_academic(ctx, domain or {}, _entity_type)
     if domain: return _route_by_domain(ctx, domain, secondary, semantic_rescue=semantic_rescue)

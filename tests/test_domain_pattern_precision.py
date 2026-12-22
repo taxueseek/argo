@@ -81,6 +81,15 @@ SUBSTRING_ACCIDENTS = [
     # 专用数据域的子串误吸（2026-12-09）
     ("空气净化器 怎么选", "air_quality"),
     ("参考文献格式 怎么写", "citation_graph"),
+    # 2026-12-22 SimpleQA / Chinese-SimpleQA 实测回归：
+    # academic 短词 BERT/DOI 缺拉丁词界（Gilbert/Robert 撞 bert，Psalidopodoidea 撞 doi）；
+    # geo_places 裸「在哪」吸进时间/文献量词（在哪一年/在哪本医学著作）。
+    ("How many children did Gilbert Hani and Mary Hani have?", "academic"),
+    ("Who was Robert J. Mrazek's first wife?", "academic"),
+    ("Which infraorder in the animal kingdom does the superfamily Psalidopodoidea belong to?", "academic"),
+    ("中国中医科学院望京医院是在哪一年正式挂牌成立的？", "geo_places"),
+    ("狐惑病最早出现在哪本医学著作中？", "geo_places"),
+    ("杨月楼奇案发生在哪一年？", "geo_places"),
 ]
 
 
@@ -199,7 +208,21 @@ LEGITIMATE_ROUTES = [
     ("财联社 快讯", "cls_telegraph_search"),
     # #34 对照面：商业意图词不该连坐生信查询
     ("PD-1 蛋白 结构域 序列", "protein_search"),
+    # 2026-12-22 academic 拉丁词界修复对照面：真学术 BERT/DOI 查询不受误伤
+    ("BERT 微调 论文", "academic"),
+    ("查 DOI 10.1038", "academic"),
+    ("BERT attention mechanism", "academic"),
 ]
+
+
+def test_fact_check_combo_includes_global_web_engines_ahead_of_byted():
+    """fact_check 域须包含全球通用引擎且排在中文 byted 之前，防止英文问答被单源 byted 锁死。"""
+    from config import load_config
+    fc = next(d for d in (load_config().get("domains") or []) if isinstance(d, dict) and d.get("name") == "fact_check")
+    combo = list(fc.get("engines_combo") or [])
+    assert fc.get("primary") == "wikipedia"
+    assert "anysearch" in combo, f"fact_check 缺少全球通用源 anysearch: {combo}"
+    assert combo.index("anysearch") < combo.index("byted"), f"fact_check 中 anysearch 应排在 byted 之前: {combo}"
 
 
 def test_substring_accidents_do_not_hijack():

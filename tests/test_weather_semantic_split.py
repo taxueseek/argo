@@ -160,3 +160,39 @@ def test_both_macros_are_declared_and_attached():
     assert "forecast" in unless and "预测" in unless, (
         "@business_forecast 展开后缺判据词（商业预测义项会再次误判）"
     )
+
+
+ACADEMIC_DEGREE_QUERIES = [
+    "From which Boston University did pharmacist George F. Archambault earn a law degree?",
+    "In which university did Vujica Lazović defend his master's degree in 1994?",
+    "What is the name of the campus where she completed her bachelor's degree?",
+    "From which Louisiana university did Manuel Esquivel earn his B.S. degree?",
+    "Le Chatelier's thermoelectric pyrometer degrees calibration",
+]
+
+
+@pytest.mark.parametrize("query", ACADEMIC_DEGREE_QUERIES)
+def test_degree_non_weather_senses_do_not_hijack_weather(query):
+    """学位/量测语境下的 degree(s) 不得锁进天气域（SimpleQA 实测 8/8 误判）。"""
+    assert _domain(query) != "weather_query", (
+        f"{query!r} 仍命中 weather_query：degree 的学位/量测义项未让位"
+    )
+
+
+@pytest.mark.parametrize("query", [
+    "30 degrees in tokyo",
+    "how many degrees in Beijing tomorrow",
+])
+def test_weather_degrees_queries_still_route(query):
+    """真气象度数查询仍须命中 weather_query。"""
+    assert _domain(query) == "weather_query"
+
+
+def test_unless_list_merge_preserves_group_boundaries():
+    """unless 列表合并不得盲剥外层 `(?:...)` 导致括号失衡或分支优先级被篡改。"""
+    from route_domains import _split_pattern_entry
+    _m, unless = _split_pattern_entry({"match": "foo", "unless": ["(?:^a)x(?:b$)", "^z$"]})
+    comp = re.compile(unless)
+    assert comp.search("axb") is not None
+    assert comp.search("z") is not None
+    assert comp.search("axz") is None

@@ -129,6 +129,49 @@ class TestSiteProfile(unittest.TestCase):
         self.assertEqual(r["source"], "audited")
         self.assertEqual(r["requests"], len(sp.ALWAYS_CHECKS))
 
+    def test_revisit_probe_failure_preserves_old_checks_and_marks_unknown(self):
+        """探针失败不等于变化：不得覆写旧结论、不得续期、必须标 freshness=unknown。"""
+        sp.audit_site("https://ex.com", fetch=FakeFetch(BASE))
+        before = sp.cmd_show("https://ex.com")["profile"]
+        fail_table = {
+            "/": {"success": False, "content": "", "error": "connection timeout", "url": "https://ex.com/"},
+            "/llms.txt": {"success": False, "content": "", "error": "HTTP 503", "url": "https://ex.com/llms.txt"},
+        }
+        r = sp.revisit_site("https://ex.com", fetch=FakeFetch(fail_table))
+        self.assertEqual(r["freshness"], sp.UNKNOWN)
+        self.assertEqual(r["rechecked"], [])
+        self.assertEqual(set(r.get("failed_probes") or []), {"/", "/llms.txt"})
+        after = sp.cmd_show("https://ex.com")["profile"]
+        self.assertEqual(after["expires_at"], before["expires_at"])
+        self.assertEqual(
+            {c["endpoint"]: c["verdict"] for c in after["checks"]},
+            {c["endpoint"]: c["verdict"] for c in before["checks"]},
+        )
+
+    def test_wrong_verdict_for_html_robots_and_sitemap(self):
+        """robots.txt / sitemap.xml 返回 HTML 200 假页时必须判 wrong（声明在但不可用）。"""
+        table = dict(BASE)
+        table["/robots.txt"] = _ok("<!doctype html><html><body>404 page</body></html>", "https://ex.com/robots.txt")
+        table["/sitemap.xml"] = _ok("<html><body>Not an xml sitemap</body></html>", "https://ex.com/sitemap.xml")
+        profile = sp.audit_site("https://ex.com", fetch=FakeFetch(table))
+        verdicts = {c["endpoint"]: c["verdict"] for c in profile["checks"]}
+        self.assertEqual(verdicts["/robots.txt"], sp.VERDICT_WRONG)
+        self.assertEqual(verdicts["/sitemap.xml"], sp.VERDICT_WRONG)
+
+    def test_norm_origin_case_insensitive_and_default_port(self):
+        sp.audit_site("HTTPS://Ex.COM:443/path", fetch=FakeFetch(BASE))
+        shown = sp.cmd_show("https://ex.com")
+        self.assertEqual(shown["status"], "completed")
+        self.assertEqual(shown["profile"]["site"], "https://ex.com")
+
+    def test_revisit_refreshes_kind_when_root_recovers(self):
+        down = dict(BASE)
+        down["/"] = {"success": False, "content": "", "error": "connection timeout", "url": "https://ex.com/"}
+        p1 = sp.audit_site("https://ex.com", fetch=FakeFetch(down))
+        self.assertEqual(p1["kind"], "unknown")
+        r2 = sp.revisit_site("https://ex.com", fetch=FakeFetch(BASE))
+        self.assertEqual(r2["profile"]["kind"], "static-content")
+
 
 if __name__ == "__main__":
     unittest.main()

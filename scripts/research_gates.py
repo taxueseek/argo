@@ -53,14 +53,24 @@ def evaluate_dossier_gates(dossier: dict[str, Any]) -> dict[str, Any]:
         # 2026-12-22：失败项必须说清「为什么没覆盖」并给出可执行动作。三态 status
         # 只有结论，而 no_results 与 no_primary 的下一步相反（前者换源扩查询，
         # 后者抓原文），只给维度名会让 Agent 只能猜。
-        reasons = {
-            str(cm.get("dimension") or cm.get("sub_query") or "?"):
-                str(cm.get("reason_code") or "no_primary")
-            for cm in uncovered
-        }
+        def _infer_reason_code(cm: dict[str, Any]) -> str:
+            explicit = str(cm.get("reason_code") or "")
+            if explicit:
+                return explicit
+            if int(cm.get("result_count") or 0) == 0:
+                return engine_states.COVERAGE_REASON_NO_RESULTS
+            return engine_states.COVERAGE_REASON_NO_PRIMARY
+
+        reasons: dict[str, str] = {}
         actions: list[str] = []
-        for cm in uncovered:
-            code = str(cm.get("reason_code") or "no_primary")
+        for idx_cm, cm in enumerate(uncovered, 1):
+            base_key = str(cm.get("dimension") or cm.get("sub_query") or "?")
+            key = base_key
+            if key in reasons:
+                sub_q = str(cm.get("sub_query") or "").strip()
+                key = f"{base_key} ({sub_q})" if sub_q and f"{base_key} ({sub_q})" not in reasons else f"{base_key}#{idx_cm}"
+            code = _infer_reason_code(cm)
+            reasons[key] = code
             _why, action = coverage_reason_detail(code)
             if action and action not in actions:
                 actions.append(action)

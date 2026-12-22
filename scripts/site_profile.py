@@ -100,7 +100,14 @@ def _content_hash(text: str) -> str:
 
 def _origin(url: str) -> str:
     u = urlparse(url if "://" in url else "https://" + url)
-    return f"{u.scheme}://{u.netloc}"
+    scheme = (u.scheme or "https").lower()
+    host = (u.hostname or "").lower()
+    port = u.port
+    if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
+        netloc = f"{host}:{port}"
+    else:
+        netloc = host or (u.netloc or "").lower()
+    return f"{scheme}://{netloc}"
 
 
 def _norm_origin(url: str) -> str:
@@ -125,22 +132,34 @@ def _probe(fetch, url: str) -> dict:
         "length": len(content),
         "title": str(r.get("title") or "")[:200],
         "method": str(r.get("fetch_method") or ""),
+        "sample": content[:512],
         "error": str(r.get("error") or "")[:200],
     }
 
 
+_HTML_DOC_RE = re.compile(r"(?i)^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b)")
+_ROBOTS_DIRECTIVE_RE = re.compile(r"(?im)^\s*(?:user-agent|disallow|allow|sitemap|crawl-delay)\s*:")
+_SITEMAP_MARKER_RE = re.compile(r"(?i)<(?:urlset|sitemapindex)\b|^https?://", re.M)
+
+
 def _verdict_for(path: str, probe: dict, origin: str) -> tuple[str, str]:
-    """由探测结果给出判定与理由。测不到 → unknown；实测不存在 → missing。"""
+    """由探测结果给出判定与理由。测不到 → unknown；实测不存在 → missing；声明无效 → wrong。"""
     if not probe.get("ok"):
         err = (probe.get("error") or "").lower()
         if any(k in err for k in ("404", "not found", "no such")):
             return VERDICT_MISSING, "端点返回 404，实测不存在"
         return VERDICT_UNKNOWN, f"探测失败（{probe.get('error') or '无响应'}），现况未知"
+    sample = str(probe.get("sample") or "")
     if path == "/" and probe.get("final_url", "").rstrip("/") != origin:
         return VERDICT_OK, f"可达，最终网址 {probe['final_url']}"
     if path == "/robots.txt":
-        # 有正文即有政策；解析不出任何分组记为 wrong（声明在但不可用）。
+        if _HTML_DOC_RE.search(sample) or not _ROBOTS_DIRECTIVE_RE.search(sample):
+            return VERDICT_WRONG, "端点返回 200 但不含有效 robots 指令（疑似 HTML 错误页或空声明）"
         return VERDICT_OK, "已获取爬虫政策正文"
+    if path == "/sitemap.xml":
+        if _HTML_DOC_RE.search(sample) or not _SITEMAP_MARKER_RE.search(sample):
+            return VERDICT_WRONG, "端点返回 200 但非有效站点地图格式"
+        return VERDICT_OK, "已获取站点地图正文"
     return VERDICT_OK, "端点可达且有正文"
 
 
@@ -229,27 +248,38 @@ def revisit_site(url: str, fetch=None) -> dict:
                 "requests": 0}
 
     probes_now = _probe_now(origin, fetch)
-    changed_paths = []
+    changed_paths: list[str] = []
+    failed_probes: list[str] = []
     for path in PROBE_PATHS:
         old = (profile.get("probes") or {}).get(path) or {}
         new = probes_now[path]
         if not new.get("ok"):
-            # 探测失败不等于变化：标 unknown 并保留旧结论，不误判 changed。
-            changed_paths.append(path) if old.get("hash") else None
+            err = (new.get("error") or "").lower()
+            if any(k in err for k in ("404", "not found", "no such")):
+                # 实测 404：仅当旧档案曾存在正文时才算真实变化（移除）
+                if old.get("hash"):
+                    changed_paths.append(path)
+                continue
+            # 探测失败不等于变化：标 unknown 并保留旧结论，不误判 changed、不续期。
+            failed_probes.append(path)
             continue
         if new.get("hash") != old.get("hash") or \
            new.get("final_url", "").rstrip("/") != (old.get("final_url") or "").rstrip("/"):
             changed_paths.append(path)
 
     if not changed_paths:
-        profile = dict(profile, freshness=FRESH, last_probe_at=_iso(now))
+        freshness = UNKNOWN if failed_probes else FRESH
+        profile = dict(profile, freshness=freshness, last_probe_at=_iso(now))
         data["sites"][origin] = profile
         _save(data)
-        return {"profile": profile, "freshness": FRESH, "source": "profile",
-                "rechecked": [], "reused": [c["endpoint"] for c in profile["checks"]],
-                "requests": len(PROBE_PATHS)}
+        out = {"profile": profile, "freshness": freshness, "source": "profile",
+               "rechecked": [], "reused": [c["endpoint"] for c in profile["checks"]],
+               "requests": len(PROBE_PATHS)}
+        if failed_probes:
+            out["failed_probes"] = failed_probes
+        return out
 
-    # 只重测变化条目；未变化条目原样保留（连同原始实测时间）。
+    # 只重测确认变化的条目；未变化或探针失败条目原样保留（连同原始实测时间）。
     # 注意：必须把重测结果写回列表，现地更新的副本不写回会丢更新。
     rechecked, reused = [], []
     new_checks = []
@@ -270,14 +300,21 @@ def revisit_site(url: str, fetch=None) -> dict:
             new_checks.append(c)
             reused.append(ep)
     profile["checks"] = new_checks
-    profile["freshness"] = FRESH
+    profile["kind"] = _classify_kind(new_checks)
     profile["checked_at"] = _iso(now)
-    profile["expires_at"] = _iso(now + timedelta(days=TTL_DAYS))
+    if failed_probes:
+        profile["freshness"] = UNKNOWN
+    else:
+        profile["freshness"] = FRESH
+        profile["expires_at"] = _iso(now + timedelta(days=TTL_DAYS))
     data["sites"][origin] = profile
     _save(data)
-    return {"profile": profile, "freshness": FRESH, "source": "profile",
-            "rechecked": rechecked, "reused": reused,
-            "requests": len(PROBE_PATHS) + max(0, len(rechecked) - len(changed_paths))}
+    out = {"profile": profile, "freshness": profile["freshness"], "source": "profile",
+           "rechecked": rechecked, "reused": reused,
+           "requests": len(PROBE_PATHS) + max(0, len(rechecked) - len(changed_paths))}
+    if failed_probes:
+        out["failed_probes"] = failed_probes
+    return out
 
 
 def cmd_audit(url: str) -> dict:

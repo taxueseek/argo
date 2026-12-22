@@ -57,6 +57,41 @@ class TestLongQueryRoutingGuard(unittest.TestCase):
         self.assertIsNotNone(film)
         self.assertEqual(film.get("name"), "film_search")
 
+    def test_narrow_vertical_domains_all_exist_in_config(self):
+        """_NARROW_VERTICAL_DOMAINS 中每个域名必须真实存在于 config.yaml，防止写错名失效。"""
+        from config import load_config
+        declared = {d.get("name") for d in (load_config().get("domains") or []) if isinstance(d, dict)}
+        missing = sorted(rd._NARROW_VERTICAL_DOMAINS - declared)
+        self.assertEqual(missing, [], f"_NARROW_VERTICAL_DOMAINS 含不存在的域名: {missing}")
+
+    def test_long_multi_condition_skips_expanded_domains_and_sets_route_trace(self):
+        """扩展后的窄垂直域（含 stock_query/fact_check/astro_space/outbreak_health/social）与中文长多条件题均须跳过并写入 route_trace。"""
+        from route import route_query
+        en_riddle = (
+            "What is the neighborhood that fulfills all of the following criteria?\n\n"
+            "1. It is adjacent to a historic stock exchange building opened in the 1920s near a public transit hub.\n"
+            "2. During a 1998 public health outbreak investigation, a local clinic inside this district published a report.\n"
+            "3. How many bridges connect this district to the opposite riverbank according to the 2010 municipal survey?"
+        )
+        zh_riddle = (
+            "请找出满足以下所有条件的历史建筑：\n"
+            "1. 该建筑位于某省会城市老城区，建于二十世纪三十年代，曾举办过国际艺术展与体育赛事开幕活动。\n"
+            "2. 它在某部纪录片中被重点提及，且其设计师曾获得多项国际建筑奖项。\n"
+            "3. 请问该建筑最早正式挂牌对外开放是在哪一年？"
+        )
+        for q in (en_riddle, zh_riddle):
+            self.assertTrue(rd._is_long_multi_condition_query(q), f"应识别为长多条件查询: {q[:40]}")
+            dec = route_query(q)
+            self.assertNotIn(
+                dec.get("domain"),
+                {"stock_query", "outbreak_health", "fact_check", "geo_places", "sports_search", "film_search", "art_museum"},
+                f"长多条件题不得被窄域劫持: {dec.get('domain')}",
+            )
+            trace = dec.get("route_trace") or {}
+            self.assertTrue(trace.get("narrow_domains_skipped"), f"route_trace 应自明记录 narrow_domains_skipped: {trace}")
+        short_dec = route_query("Inception 2010 imdb rating")
+        self.assertFalse((short_dec.get("route_trace") or {}).get("narrow_domains_skipped"))
+
 
 class TestCrossLingualTraceDomainTemplates(unittest.TestCase):
     def test_non_tech_riddle_does_not_get_paper_or_rfc_templates(self):

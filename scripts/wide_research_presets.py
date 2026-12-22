@@ -194,6 +194,7 @@ def _inline_md_to_html(text: str) -> str:
     escaped = html.escape(text, quote=True)
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", escaped)
     escaped = re.sub(r"(?<!\!)\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', escaped)
     escaped = re.sub(r"\[(S\d+(?:\s*[,，-]\s*S?\d+)*)\]", r'<span class="cite">[\1]</span>', escaped)
     return escaped
@@ -229,20 +230,21 @@ def _resolve_inline_image(src: str, base_dir: Path | None) -> tuple[str | None, 
     return f"data:{mime};base64,{b64}", None
 
 
-def _render_figure_html(alt: str, src: str, source_note: str, base_dir: Path | None) -> str:
+def _render_figure_html(alt: str, src: str, source_note: str, base_dir: Path | None, title: str = "") -> str:
     resolved_src, err = _resolve_inline_image(src, base_dir)
     safe_alt = html.escape(alt or "", quote=True)
     if err or not resolved_src:
         label = html.escape(alt or Path(src).name or "image", quote=True)
         return f'<figure class="figure-missing"><figcaption>图片未内联（{html.escape(err or "invalid", quote=True)}）：{label}</figcaption></figure>'
     safe_src = html.escape(resolved_src, quote=True)
+    title_attr = f' title="{html.escape(title, quote=True)}"' if title else ""
     cap_parts: list[str] = []
     if alt:
         cap_parts.append(f'<span class="fig-title">{_inline_md_to_html(alt)}</span>')
     if source_note:
         cap_parts.append(f'<span class="fig-src">{_inline_md_to_html(source_note)}</span>')
     caption_html = f'<figcaption>{"".join(cap_parts)}</figcaption>' if cap_parts else ""
-    return f'<figure><img src="{safe_src}" alt="{safe_alt}" loading="lazy">{caption_html}</figure>'
+    return f'<figure><img src="{safe_src}" alt="{safe_alt}"{title_attr} loading="lazy">{caption_html}</figure>'
 
 
 def render_html_report(question: str, markdown_text: str, *, base_dir: str | Path | None = None) -> str:
@@ -250,12 +252,13 @@ def render_html_report(question: str, markdown_text: str, *, base_dir: str | Pat
     lines = markdown_text.splitlines()
     body_parts: list[str] = []
     toc_items: list[tuple[int, str, str]] = []
-    in_list = False; in_table = False; in_code = False; code_lines: list[str] = []; h_idx = 0
+    in_list = False; in_ol = False; in_table = False; in_code = False; code_lines: list[str] = []; h_idx = 0
     resolved_base = Path(base_dir) if base_dir is not None else None
 
     def _close_blocks() -> None:
-        nonlocal in_list, in_table
+        nonlocal in_list, in_ol, in_table
         if in_list: body_parts.append("</ul>"); in_list = False
+        if in_ol: body_parts.append("</ol>"); in_ol = False
         if in_table: body_parts.append("</tbody></table></div>"); in_table = False
 
     idx = 0
@@ -277,7 +280,7 @@ def render_html_report(question: str, markdown_text: str, *, base_dir: str | Pat
         im = _IMG_LINE_RE.match(stripped)
         if im:
             _close_blocks()
-            alt_text, img_src = im.group(1).strip(), im.group(2).strip()
+            alt_text, img_src, img_title = im.group(1).strip(), im.group(2).strip(), (im.group(3) or "").strip()
             source_note = ""
             if idx + 1 < total:
                 next_stripped = lines[idx + 1].rstrip().strip()
@@ -285,7 +288,7 @@ def render_html_report(question: str, markdown_text: str, *, base_dir: str | Pat
                 if sm:
                     source_note = sm.group(1).strip()
                     idx += 1
-            body_parts.append(_render_figure_html(alt_text, img_src, source_note, resolved_base))
+            body_parts.append(_render_figure_html(alt_text, img_src, source_note, resolved_base, title=img_title))
             idx += 1; continue
         hm = re.match(r"^(#{1,4})\s+(.*)$", stripped)
         if hm:
@@ -294,6 +297,7 @@ def render_html_report(question: str, markdown_text: str, *, base_dir: str | Pat
             body_parts.append(f'<h{level} id="{anchor}">{_inline_md_to_html(title)}</h{level}>'); idx += 1; continue
         if stripped.startswith("|") and stripped.endswith("|"):
             if in_list: body_parts.append("</ul>"); in_list = False
+            if in_ol: body_parts.append("</ol>"); in_ol = False
             cells = [c.strip() for c in stripped.strip("|").split("|")]
             if all(re.match(r"^:?-{2,}:?$", c) for c in cells): idx += 1; continue
             if not in_table:
@@ -307,9 +311,16 @@ def render_html_report(question: str, markdown_text: str, *, base_dir: str | Pat
         if in_table: _close_blocks()
         lm = re.match(r"^[-*]\s+(.*)$", stripped)
         if lm:
+            if in_ol: body_parts.append("</ol>"); in_ol = False
             if not in_list: body_parts.append("<ul>"); in_list = True
             body_parts.append(f"<li>{_inline_md_to_html(lm.group(1))}</li>"); idx += 1; continue
+        om = re.match(r"^\d+\.\s+(.*)$", stripped)
+        if om:
+            if in_list: body_parts.append("</ul>"); in_list = False
+            if not in_ol: body_parts.append("<ol>"); in_ol = True
+            body_parts.append(f"<li>{_inline_md_to_html(om.group(1))}</li>"); idx += 1; continue
         if in_list: body_parts.append("</ul>"); in_list = False
+        if in_ol: body_parts.append("</ol>"); in_ol = False
         if stripped.startswith(">"):
             body_parts.append(f"<blockquote>{_inline_md_to_html(stripped.lstrip('>').strip())}</blockquote>")
         else:
@@ -339,11 +350,11 @@ def render_html_report(question: str, markdown_text: str, *, base_dir: str | Pat
         "aside a.toc-l3{padding-left:16px;font-size:13px;color:#575b5f}"
         ".toc-empty{font-size:13px;color:#575b5f}"
         "main{padding:36px 48px 56px;background:#ffffff;min-width:0}"
-        "main p,main ul,main blockquote{max-width:65ch}"
+        "main p,main ul,main ol,main blockquote{max-width:65ch}"
         "h1{font-size:26px;line-height:1.25;letter-spacing:-0.02em;margin:0 0 18px;padding-bottom:12px;border-bottom:1px solid #d8dce0;color:#111111}"
         "h2{font-size:20px;line-height:1.35;letter-spacing:-0.01em;margin:32px 0 12px;color:#111111}"
         "h3{font-size:15px;font-weight:600;line-height:1.45;margin:22px 0 8px;color:#111111}"
-        "p{margin:0 0 14px}ul{margin:0 0 16px;padding-left:20px}li{margin:4px 0}"
+        "p{margin:0 0 14px}ul,ol{margin:0 0 16px;padding-left:20px}li{margin:4px 0}"
         "a{color:#1d4ed8;text-underline-offset:2px}"
         "blockquote{margin:16px 0;padding:4px 0 4px 14px;border-left:2px solid #1d4ed8;color:#575b5f;background:transparent}"
         ".cite{font-size:13px;color:#1d4ed8;font-weight:500;font-variant-numeric:tabular-nums}"

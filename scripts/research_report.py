@@ -62,16 +62,14 @@ def print_deep_report(report: dict):
     if budget_info and budget_info.get("exhausted"):
         print(f"## 预算提示")
         print(f"  工具预算 {budget_info.get('limit')} 已用尽，本报告为最佳部分答案；未覆盖维度见知识缺口/盲区。"); print()
-    gaps = report.get("gaps") or []
-    if gaps:
-        print("## 知识缺口 / 盲区")
-        for g in gaps[:8]: print(f"  - {g}")
-        print()
     qgr = report.get("quality_gate_results") or {}
     if qgr:
         print("## 取证门禁")
         status = "通过" if qgr.get("passed") else "未通过"; print(f"  {status} | 结论上限：{qgr.get('conclusion_cap', '')}")
-        for item in (qgr.get("failures") or []): print(f"  ✗ {item.get('id')}: {item.get('detail', '')}")
+        for item in (qgr.get("failures") or []):
+            print(f"  ✗ {item.get('id')}: {item.get('detail', '')}")
+            if item.get("next_evidence_action"):
+                print(f"    下一步：{item['next_evidence_action']}")
         for item in (qgr.get("warnings") or []): print(f"  ⚠ {item.get('id')}: {item.get('detail', '')}")
         print()
     gates = report.get("quality_gates") or []

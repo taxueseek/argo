@@ -272,3 +272,43 @@ class TestStatusReasonAreOneSource:
                 assert why and action == ""
             else:
                 assert why and action, f"{code} 缺原因句或下一步动作"
+
+
+class TestGateAndReportSelfClarity:
+    """2026-12-22 审计补漏：旧 dossier 零结果回落、同名维度消歧与报告去重动作展示。"""
+
+    def test_legacy_uncovered_zero_results_falls_back_to_no_results(self):
+        legacy_dossier = {
+            "sources": [{"url": "https://example.org/a", "engine": "anysearch"}],
+            "coverage_map": [
+                {"dimension": "历史维度", "sub_query": "q1", "status": st.COVERAGE_NOT_COVERED, "result_count": 0},
+            ],
+            "source_distribution": {"anysearch": 1, "wikipedia": 1},
+        }
+        out = evaluate_dossier_gates(legacy_dossier)
+        failure = next(f for f in out["failures"] if f["id"] == "uncovered_dimensions")
+        assert failure["reasons"]["历史维度"] == st.COVERAGE_REASON_NO_RESULTS
+        assert "换源" in failure["next_evidence_action"]
+
+    def test_duplicate_dimension_names_do_not_overwrite_in_reasons(self):
+        d = _dossier([_sub("成本", []), {**_sub("成本", [_retelling(1)]), "sub_query": "成本 二手"}])
+        out = evaluate_dossier_gates(d)
+        failure = next(f for f in out["failures"] if f["id"] == "uncovered_dimensions")
+        assert len(failure["reasons"]) == 2
+        assert set(failure["reasons"].values()) == {
+            st.COVERAGE_REASON_NO_RESULTS,
+            st.COVERAGE_REASON_NO_PRIMARY,
+        }
+        assert "换源" in failure["next_evidence_action"]
+        assert "fetch" in failure["next_evidence_action"]
+
+    def test_print_deep_report_shows_next_action_and_single_gaps_section(self, capsys):
+        import research_report
+        d = _dossier([_sub("A", [_retelling(1), _retelling(2)])])
+        d["gaps"] = ["缺口一条"]
+        d["quality_gate_results"] = evaluate_dossier_gates(d)
+        d["conclusion_cap"] = d["quality_gate_results"]["conclusion_cap"]
+        research_report.print_deep_report(d)
+        out = capsys.readouterr().out
+        assert out.count("缺口一条") == 1, "gaps 不得重复打印两次"
+        assert "下一步" in out and "fetch" in out, "取证门禁应展示失败项的 next_evidence_action"

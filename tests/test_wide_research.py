@@ -727,6 +727,22 @@ class TestCli(unittest.TestCase):
             self.assertNotIn(str(parent_dir), html_text)
             self.assertGreaterEqual(html_text.count('class="figure-missing"'), 4)
 
+    def test_render_html_report_supports_ordered_list_italic_and_image_title(self):
+        from wide_research_presets import render_html_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chart.png").write_bytes(b"\x89PNG\r\n\x1a\nOK")
+            md = (
+                "## 步骤\n\n"
+                "1. 第一步 *斜体强调* 与 **加粗** 及 snake_case_var\n"
+                "2. 第二步\n\n"
+                '![图1](chart.png "年度增速对比")\n'
+            )
+            html_text = render_html_report("排版补全测试", md, base_dir=root)
+            self.assertIn("<ol><li>第一步 <em>斜体强调</em> 与 <strong>加粗</strong> 及 snake_case_var</li><li>第二步</li></ol>", html_text)
+            self.assertIn('title="年度增速对比"', html_text)
+
     def test_run_wide_research_presets_and_cache(self) -> None:
         import os
         from unittest import mock

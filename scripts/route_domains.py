@@ -268,6 +268,7 @@ _UNLESS_MACROS: dict[str, str] = {
         r"room\s+temperature|critical\s+temperature|"
         r"melting\s+point|boiling\s+point|glass\s+transition|curie\s+temperature|"
         r"superconduct\w*|semiconductor\w*|ionic\s+conductivity|"
+        r"pyrometer\w*|thermometer\w*|thermocouple\w*|"
         r"softmax|logits?|pytorch|tensorflow|"
         r"温度系数|临界温度|室温|熔点|沸点|软化点|玻璃化温度|居里温度|相变温度|"
         r"超导(?:体|材料|现象)?|半导体|离子电导率|热膨胀|导热系数|迁移率"
@@ -282,11 +283,23 @@ _UNLESS_MACROS: dict[str, str] = {
         r"出货\s*预测|需求\s*预测|市场\s*预测"
         r")"
     ),
+    "@academic_degree": (
+        r"(?i)(?:"
+        r"\b(?:bachelor'?s?|master'?s?|doctoral|doctorate|phd|ph\.?d\.?|m\.?d\.?|j\.?d\.?|"
+        r"m\.?b\.?a\.?|b\.?a\.?|b\.?s\.?|m\.?a\.?|m\.?s\.?|ll\.?b\.?|ll\.?m\.?|"
+        r"law|medical|honorary|college|university|undergraduate|graduate|academic|associate'?s?)\b"
+        r"|\b(?:earn(?:ed|ing)?|receiv(?:ed?|ing)|complet(?:ed?|ing)|defend(?:ed|ing)?|"
+        r"award(?:ed|ing)|confer(?:red|ring)?|obtain(?:ed|ing)?|pursu(?:ed?|ing)|study(?:ing)?)\b.{0,28}\bdegrees?\b"
+        r"|\bdegrees?\s+of\s+(?:freedom|separation|polynomial|curvature|kinship|murder|burns?|accuracy|precision|difficulty|confidence)\b"
+        r"|\b(?:right|acute|obtuse|reflex|straight|interior|exterior|azimuth|latitude|longitude|angle|polygon|triangle|circle|arc)\b"
+        r")"
+    ),
     "@question_direction": (
         r"(?i)(?:"
         r"哪些\s*(?:方面|方向|环节|阶段|层面|角度|维度|范畴|情况|情形|领域|侧面|部分|问题|类型|种类)"
         r"|哪\s*(?:个|种|类)(?!\s*(?:省|市|县|区|国|州|洲|村|镇|乡|岛|岛屿|国家|城市|地区|地方|省份|自治区|街道|半岛|山脉|河流|湖泊|海洋|海湾|海峡|高原|盆地|沙漠|峡谷|瀑布|火山|冰川|经纬度|海拔))"
         r"|哪\s*(?:方面|方向|环节|阶段|层面|角度|维度|范畴|情况|情形|领域|侧面|立场|切入点|突破口|着力点|着眼点|落脚点)"
+        r"|在哪\s*一?\s*(?:年|月|日|天|季|周|世纪|年代|时期|时代|阶段|次|届|期|集|部|本|篇|首|章|回|卷|场|轮|战|局|赛)"
         r"|在哪\s*(?:里|儿)?\s*(?:买|卖|修|换|看|查|找|问|订|约|申请|办理|"
         r"下载|安装|设置|修改|改|加|删|调|更新|升级|充值|退款|投诉|联系|报名|预约|搜索|打开|关闭|切换|恢复|重置|备份|导入|导出|同步|分享|发布|"
         r"上传|保存|退出|登录|注册)"
@@ -346,9 +359,7 @@ def _split_pattern_entry(entry: Any) -> tuple[Any, Any]:
                 for p in parts:
                     if p.startswith("(?i)"):
                         p = p[4:]
-                    if p.startswith("(?:") and p.endswith(")"):
-                        p = p[3:-1]
-                    bodies.append(p)
+                    bodies.append(f"(?:{p})")
                 merged = "(?i)(?:" + "|".join(bodies) + ")"
                 unless = merged
             else:
@@ -551,14 +562,22 @@ def score_domain(
     return prio, sec_score, span_start, span_len
 
 _NARROW_VERTICAL_DOMAINS = frozenset({
-    "sports_search", "film_search", "geo_places", "music_search", "media_search",
-    "org_entity", "book_search", "weather_query", "stock_quote", "game_search",
+    "sports_search", "film_search", "geo_places", "media_search",
+    "org_entity", "book_search", "weather_query", "stock_query", "game_search",
+    "us_stock", "us_fundamentals", "crypto_search", "fx_query", "fund_query",
+    "astro_space", "outbreak_health", "species_search", "protein_search",
+    "chem_search", "art_museum", "anime_encyclopedia", "air_quality",
+    "aviation_weather", "dictionary_search", "financial_news", "fact_check",
+    "global_event", "social", "image_search", "vehicle_data", "transport_rt",
+    "meme_slang", "modal_card",
 })
-_NUMBERED_COND_RE = re.compile(r"(?:^|\n)\s*\d+[\.\)]\s+")
+_NUMBERED_COND_RE = re.compile(r"(?:^|\n)\s*(?:\d+[\.\)、]|[（(]\d+[）)])\s*")
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 def _is_long_multi_condition_query(query: str) -> bool:
     """判定是否为长篇多条件/多句自然语言查询（窄结构化垂直 API 无法处理）。"""
     q = (query or "").strip()
-    if len(q) < 240:
+    min_len = 100 if len(_CJK_CHAR_RE.findall(q)) >= 40 else 240
+    if len(q) < min_len:
         return False
     if len(_NUMBERED_COND_RE.findall(q)) >= 2:
         return True

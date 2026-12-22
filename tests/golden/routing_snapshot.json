@@ -32,6 +32,22 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "BERT attention mechanism",
+   "domain": "academic",
+   "kind": "regex",
+   "expect": "academic",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
+   "query": "BERT 微调 论文",
+   "domain": "academic",
+   "kind": "regex",
+   "expect": "academic",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "BRCA1 基因检测 医保报销 价格",
    "domain": "chinese_general",
    "kind": "regex",
@@ -78,6 +94,14 @@
    "expect": null,
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "How many children did Gilbert Hani and Mary Hani have?",
+   "domain": "fact_check",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "academic",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "Inception movie director",
@@ -198,6 +222,22 @@
    "expect": "macro_data",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "Which infraorder in the animal kingdom does the superfamily Psalidopodoidea belong to?",
+   "domain": "general_search",
+   "kind": "tfidf",
+   "expect": null,
+   "forbid": "academic",
+   "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
+   "query": "Who was Robert J. Mrazek's first wife?",
+   "domain": "general_search",
+   "kind": "tfidf",
+   "expect": null,
+   "forbid": "academic",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "World Cup 2022 winner",
@@ -680,6 +720,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "中国中医科学院望京医院是在哪一年正式挂牌成立的？",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "geo_places",
+   "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
    "query": "中文 编程 算法 架构 深度对比",
    "domain": "chinese_tech_deep",
    "kind": "regex",
@@ -1120,6 +1168,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "杨月楼奇案发生在哪一年？",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "geo_places",
+   "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
    "query": "杭州亚运会 场馆",
    "domain": "sports_search",
    "kind": "regex",
@@ -1158,6 +1214,14 @@
    "expect": "weather_query",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "查 DOI 10.1038",
+   "domain": "academic",
+   "kind": "regex",
+   "expect": "academic",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
   },
   {
    "query": "梅西 俱乐部",
@@ -1262,6 +1326,14 @@
    "expect": "species_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "狐惑病最早出现在哪本医学著作中？",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": "geo_places",
+   "src": "SUBSTRING_ACCIDENTS"
   },
   {
    "query": "电影 主演 是谁",

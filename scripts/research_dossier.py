@@ -298,7 +298,15 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
     for sr in sub_results:
         results = sr.get("results") or []; engines = {r.get("source") for r in results if r.get("source")}
         if not isinstance(results, list): results = []
-        cm_item: dict[str, Any] = {"dimension": sr.get("intent", ""), "sub_query": sr.get("sub_query") or sr.get("query") or "", "status": coverage_status(sr, source_grades), "reason_code": coverage_reason(sr, source_grades), "result_count": len(results), "primary_clusters": _primary_cluster_count(results, source_grades), "engine_count": len(engines), "engines": sorted(str(e) for e in engines), "package_id": sr.get("package_id")}
+        clusters = _primary_cluster_count(results, source_grades)
+        if clusters >= _COVERAGE_OK_MIN:
+            cm_status, cm_reason = engine_states.COVERAGE_COVERED, engine_states.COVERAGE_REASON_TWO_PLUS_PRIMARY
+        elif clusters >= _COVERAGE_PARTIAL_MIN:
+            cm_status, cm_reason = engine_states.COVERAGE_PARTIAL, engine_states.COVERAGE_REASON_SINGLE_PRIMARY
+        else:
+            cm_status = engine_states.COVERAGE_NOT_COVERED
+            cm_reason = engine_states.COVERAGE_REASON_NO_RESULTS if not results else engine_states.COVERAGE_REASON_NO_PRIMARY
+        cm_item: dict[str, Any] = {"dimension": sr.get("intent", ""), "sub_query": sr.get("sub_query") or sr.get("query") or "", "status": cm_status, "reason_code": cm_reason, "result_count": len(results), "primary_clusters": clusters, "engine_count": len(engines), "engines": sorted(str(e) for e in engines), "package_id": sr.get("package_id")}
         raw_err = sr.get("error")
         if raw_err:
             err_txt = " ".join(str(raw_err).split())
