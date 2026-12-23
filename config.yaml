@@ -902,8 +902,14 @@ domains:
   - match: '(?i)(天气|气温|预报|下雨|降水|多少度|weather|天気|予報|날씨|예보)'
     unless: '(?i)(气候变化|极端天气|全球变暖|天气趋势|天气研究|天气影响|天气对)'
   - match: '(?i)(温度|forecast|temperature|\bdegrees?\b|予報|기온)'
-    unless: ['@technical_measure', '@business_forecast', '@academic_degree',
-             '(?i)(气候变化|极端天气|全球变暖|天气趋势|天气研究|天气影响|天气对)']
+    # 用 block 序列而非多行 flow：自研快路 yaml_load 不支持跨行 `[...]`
+    # （_FastYamlFallback），会让整份 config 掉回 PyYAML 慢路；block 写法
+    # fast/safe 两解析器产出同一个 list，unless 宏展开语义不变。
+    unless:
+      - '@technical_measure'
+      - '@business_forecast'
+      - '@academic_degree'
+      - '(?i)(气候变化|极端天气|全球变暖|天气趋势|天气研究|天气影响|天气对)'
   # 日韩天气触发词（修复「東京の天気」「서울 날씨」漏召）
   - (?i)(天気|気温|予報|何度)
   # 裸「雨/雪」在中文里大量作为构词成分出现（雪原、雪松、电动车…），
