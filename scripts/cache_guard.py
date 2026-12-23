@@ -9,18 +9,21 @@ class DegradedCacheRejected(ValueError):
     """退化结果（低相关/查询词回声）禁止写入公共 SearchCache。"""
 class FailedStateCacheRejected(ValueError):
     """配置/状态类失败（缺密钥/熔断/鉴权/配额）且无有效结果：不写负缓存。"""
-_STATE_FAIL_STATUSES = frozenset({engine_states.OUTCOME_SKIPPED_MISSING_ENV, engine_states.OUTCOME_SKIPPED_CIRCUIT_OPEN, engine_states.OUTCOME_AUTH_FAILED, engine_states.OUTCOME_QUOTA_EXHAUSTED, engine_states.OUTCOME_SKIPPED_QUOTA})
+_STATE_FAIL_STATUSES = frozenset({engine_states.OUTCOME_SKIPPED_MISSING_ENV, engine_states.OUTCOME_SKIPPED_CIRCUIT_OPEN, engine_states.OUTCOME_AUTH_FAILED, engine_states.OUTCOME_QUOTA_EXHAUSTED, engine_states.OUTCOME_SKIPPED_QUOTA, engine_states.OUTCOME_SKIPPED_BUDGET})
 _QUOTA_ERROR_KEYWORDS = ("quota", "10406", "insufficient balance", "insufficient funds", "enough money", "余额不足", "额度不足", "配额耗尽")
 _MISSING_ENV_DETAIL_KEYWORDS = ("未设置", "api_key", "api key", "apikey", "环境变量")
 def is_state_failure_outcome(outcome: Any) -> bool:
     """单引擎结局是否「配置/状态类失败」（可修复，不该负缓存或记入学习器失败）。"""
     if not isinstance(outcome, dict): return False
+    if outcome.get("non_engine_fault"): return True
     status = str(outcome.get("status") or "")
     if status in _STATE_FAIL_STATUSES: return True
     if status == engine_states.OUTCOME_ERROR: detail = str(outcome.get("detail") or "").lower(); return any(k in detail for k in _MISSING_ENV_DETAIL_KEYWORDS)
     return False
 def should_record_adaptive(outcome: dict[str, Any] | None, res: list[dict[str, Any]]) -> bool:
     """单引擎结局是否应记入 adaptive 学习器（跳过早停弃置与配额/鉴权/缺密钥等状态类故障）。"""
+    from engine_failure import non_engine_fault
+    if non_engine_fault(outcome=outcome, res=res): return False
     st = str((outcome or {}).get("status") or "")
     if st.startswith((engine_states.OUTCOME_CANCELLED, engine_states.OUTCOME_SKIPPED_PREFIX)) \
             or is_state_failure_outcome(outcome):

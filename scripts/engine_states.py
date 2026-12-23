@@ -79,8 +79,10 @@ FAILURE_QUOTA_EXHAUSTED = "quota_exhausted"
 FAILURE_BLOCKED = "blocked"
 FAILURE_UPSTREAM = "upstream"
 FAILURE_NETWORK = "network"
+FAILURE_QUERY_LIMIT = "query_limit"
+FAILURE_LOCAL_BUDGET = "local_budget"
 FAILURE_UNKNOWN = "unknown"
-FAILURE_CATEGORIES = frozenset({FAILURE_DEPENDENCY, FAILURE_AUTH, FAILURE_RATE_LIMITED, FAILURE_QUOTA_EXHAUSTED, FAILURE_BLOCKED, FAILURE_UPSTREAM, FAILURE_NETWORK, FAILURE_UNKNOWN})
+FAILURE_CATEGORIES = frozenset({FAILURE_DEPENDENCY, FAILURE_AUTH, FAILURE_RATE_LIMITED, FAILURE_QUOTA_EXHAUSTED, FAILURE_BLOCKED, FAILURE_UPSTREAM, FAILURE_NETWORK, FAILURE_QUERY_LIMIT, FAILURE_LOCAL_BUDGET, FAILURE_UNKNOWN})
 CATEGORY_TO_OUTCOME = {FAILURE_AUTH: OUTCOME_AUTH_FAILED, FAILURE_RATE_LIMITED: OUTCOME_RATE_LIMITED, FAILURE_QUOTA_EXHAUSTED: OUTCOME_QUOTA_EXHAUSTED, FAILURE_BLOCKED: OUTCOME_BLOCKED, FAILURE_DEPENDENCY: OUTCOME_ERROR, FAILURE_UPSTREAM: OUTCOME_ERROR, FAILURE_NETWORK: OUTCOME_ERROR, FAILURE_UNKNOWN: OUTCOME_ERROR}
 RETRYABLE = "retryable"
 NON_RETRYABLE = "non_retryable"
@@ -274,7 +276,7 @@ register_state_machine(
     routable=frozenset({OUTCOME_OK, OUTCOME_OK_CACHED, OUTCOME_PARTIAL}),
     description="调用结局：ok / partial / no-results / timeout / error / skipped-* / cancelled",
 )
-register_state_machine("failure", states=FAILURE_CATEGORIES, description="失败归因：dependency / auth / rate_limited / quota_exhausted / blocked / upstream / network / unknown")
+register_state_machine("failure", states=FAILURE_CATEGORIES, description="失败归因：dependency / auth / rate_limited / quota_exhausted / blocked / upstream / network / query_limit / local_budget / unknown")
 register_state_machine("fetch_method", states=FETCH_METHODS, description="抓取降级链：http / tls_spoof / jina / wayback / browser / ...")
 register_state_machine("retry", states=frozenset({RETRYABLE, NON_RETRYABLE}), description="重试判据：retryable / non_retryable")
 register_state_machine("engine_detail", states=ENGINE_DETAIL_STATUSES, routable=frozenset({ENGINE_STATUS_READY}), description="引擎清单展示态：ready / unknown / disabled / env_filtered / missing_key / ...")

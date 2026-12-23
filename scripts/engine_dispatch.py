@@ -219,10 +219,18 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 _attr = None
         goods = normalized["items"]; quota_batch.add(eng, bool(goods))
         if outcome["status"] == _s.OUTCOME_QUOTA_EXHAUSTED: note_quota_exhausted(eng, outcome.get("detail") or "")
+        # 非引擎健康故障（查询超长 query_limit、本机调度预算耗尽 local_budget）不驱动熔断，
+        # 不写负缓存/公共缓存，仍写 last_attribution 保留诊断自明性（见 engine_failure.non_engine_fault）。
+        from engine_failure import non_engine_fault, _ACTIONS as _FAIL_ACTIONS
+        _non_fault = non_engine_fault(_note, outcome, res)
+        if _non_fault:
+            outcome["non_engine_fault"] = _non_fault
+            _reason = str((_note or {}).get("reason") or "") or ("budget-exhausted" if _non_fault == _s.FAILURE_LOCAL_BUDGET else "query-limit")
+            _attr = {"category": _non_fault, "reason": _reason, "evidence": str(outcome.get("detail") or (_note or {}).get("detail") or "")[:200], "action": _FAIL_ACTIONS.get(_non_fault, ""), "confidence": "high", "engine_id": eng}
         if breaker is not None:
             st = outcome["status"]
             if st in _CONTRIBUTING_STATUS: breaker.record_success(eng); breaker.clear_negative(query, eng)
-            elif st == _s.OUTCOME_QUOTA_EXHAUSTED: breaker.record_note(eng, _attr)
+            elif st == _s.OUTCOME_QUOTA_EXHAUSTED or _non_fault: breaker.record_note(eng, _attr)
             elif st != _s.OUTCOME_SKIPPED_QUOTA:
                 breaker.record_failure(eng, kind=_BREAKER_FAIL_KIND.get(st, _s.BREAKER_KIND_ERROR), attribution=_attr, query=retrieval_query)
                 if not is_state_failure_outcome(outcome): breaker.set_negative(query, eng, status=st)

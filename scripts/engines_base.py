@@ -298,7 +298,9 @@ def _http_get_raw(url: str, headers: dict, timeout: float, engine: str = "?", tl
             return None
         except Exception as e:
             _get_logger().warning(f"HTTP 引擎失败(HttpClient): {type(e).__name__} {e}")
-            note_failure(engine, _st.FAILURE_NETWORK, "exception", f"{type(e).__name__}: {e}")
+            from engine_failure import classify as _classify_exc, LOCAL_BUDGET as _LOCAL_BUDGET_CAT
+            _cat = _LOCAL_BUDGET_CAT if _classify_exc(error=e)["category"] == _LOCAL_BUDGET_CAT else _st.FAILURE_NETWORK
+            note_failure(engine, _cat, "exception", f"{type(e).__name__}: {e}")
             return None
     import http.client  # except 元组求值需要；走到这里 urlopen 已加载过，零成本
     try:

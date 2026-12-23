@@ -226,7 +226,7 @@
 | `ARGO_FETCH_MOBILE` | 移动端端点与移动 UA 降级直取车道 | 默认自动降级开启；=0 关闭 |
 | `ARGO_FETCH_PARALLEL` | 多车道并发竞速抓取优化 | 默认自动降级开启；=0 关闭 |
 | `ARGO_FETCH_TINYFISH` | TinyFish 原生直连提取与动态渲染车道 | 配置 key 后默认开启；=0 关闭 |
-| `ARGO_FETCH_BROWSER` | 浏览器档后端选择：`=ego` 走 ego-browser 任务空间只读抓取（显式加长 goto 超时）；其余值（含未设）走 Chrome CDP。登录态 profile 与 actions 交互恒走 CDP | 默认 CDP；`=ego` 启用（需本机装 ego-browser）。daemon 已运行时改此变量须先 `argo daemon stop` 重启（环境在 daemon 启动时冻结） |
+| `ARGO_FETCH_BROWSER` | 浏览器档后端选择：`=ego` 走 ego-browser 任务空间只读抓取（常规路径显式加长 goto 至 ≥30s，上层 <15s 紧预算时紧贴预算）；其余值（含未设）走 Chrome CDP。登录态 profile 与 actions 交互恒走 CDP | 默认 CDP；`=ego` 启用（需本机装 ego-browser）。daemon 已运行时改此变量须先 `argo daemon stop` 重启（环境在 daemon 启动时冻结） |
 | `ARGO_JINA_API_KEY` | Jina Reader 密钥（配置后走 Key 档 500 RPM；缺失时降级为免 Key 匿名档，可能因 IP 信誉被拒） | 可选；写入 `~/.config/argo/env` |
 | `ARGO_AUTH_FETCH`（别名 `ARGO_FETCH_AUTH`） | 登录态车道（站点有 argo auth profile 时跳过匿名链直进 Chromium） | 默认开启；=0 关闭。不影响 auth 子命令本身 |
 | `ARGO_TRAFILATURA_FALLBACK` | 正文提取兜底（主路返回空正文时用 trafilatura 救畸形页；整替换实测丢契约故不替换） | 默认开；=0 关闭。未装 trafilatura 时自动跳过 |
