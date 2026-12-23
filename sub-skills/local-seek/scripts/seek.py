@@ -569,7 +569,9 @@ def grep_search(grep_exe, patterns, path, excludes, exts, context, count, max_re
         counts.sort(key=lambda t: (-t[1], t[0]))
         return counts[:max_results], None
     candidates = ((m.group(1), int(m.group(2)), truncate(m.group(3))) for line in proc.stdout.splitlines() if (m := re.match(r"^(.*?):(\d+):(.*)$", line)) and _in_time_window(m.group(1), since_ts, until_ts))
-    return heapq.nsmallest(max_results, candidates, key=lambda t: (t[0], t[1], t[2])), None
+    # 与 rg_search 同款收尾：有界池 → 基准序 → BM25F 重排 → 噪声地板。
+    # 此前直接按 (路径,行号) 取前 N，定义行会被调用行在字典序上挤掉（快门禁同款故障）。
+    return _finish_content(candidates, raw_query, context, count, fixed, path, max_results, drop_noise=True), None
 def mdfind_search(query, path, max_results, timeout=None, since_ts=None, until_ts=None):
     timeout = _RUN_DEFAULT_TIMEOUT_S if timeout is None else timeout; cmd = ["mdfind"]
     if path and str(path) != ".": cmd += ["-onlyin", str(Path(path).expanduser())]
@@ -760,12 +762,12 @@ def _run_grep_fallback(args, patterns, fixed, path, excludes, exts, max_results,
         return None, "本机无 rg 与 grep 可用（纯 Python 保底亦无匹配），请安装 ripgrep", ""
     mode = "fast"
     if not args.exact and len(patterns) > 1:
-        results, err = grep_search(grep_exe, [args.query], path, excludes, exts, args.context, args.count, max_results, is_literal(args.query), dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
+        results, err = grep_search(grep_exe, [args.query], path, excludes, exts, args.context, args.count, max_results, is_literal(args.query), raw_query=args.query, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
         if not results and not err:
-            results, err = grep_search(grep_exe, patterns, path, excludes, exts, args.context, args.count, max_results, fixed, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
+            results, err = grep_search(grep_exe, patterns, path, excludes, exts, args.context, args.count, max_results, fixed, raw_query=args.query, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
             if results: mode += "+扩展"
     else:
-        results, err = grep_search(grep_exe, patterns, path, excludes, exts, args.context, args.count, max_results, fixed, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
+        results, err = grep_search(grep_exe, patterns, path, excludes, exts, args.context, args.count, max_results, fixed, raw_query=args.query, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
     return results, err, mode
 def run_query(argv=None, time_budget=None) -> tuple[str, int]:
     """执行一次 seek 查询，返回 (输出文本, 退出码)。"""

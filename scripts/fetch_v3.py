@@ -279,11 +279,12 @@ def _md_variant_fetch(url: str, max_chars: int = 8000,
     candidates = _ai_variant_candidates(url)
     if not candidates:
         return None
+    _t0 = clock()
     for probe_url, kind in candidates:
+        if (_left := timeout - (clock() - _t0)) <= 0: break
         try:
             from http_client import HttpClient
-            client = HttpClient(timeout=min(timeout, 5.0), max_retries=0,
-                                jitter=False)
+            client = HttpClient(timeout=min(_left, 5.0), max_retries=0, jitter=False)
             resp = client.get(probe_url, extra_headers={
                 "User-Agent": "argo-fetch-v3/1.0 (+local-research; md-variant)",
                 "Accept": "text/markdown, text/plain;q=0.9, */*;q=0.8",
@@ -731,20 +732,24 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             }, need_html)
     except ImportError:
         pass
+    if deadline_s is None:
+        try:
+            deadline_s = float(os.environ.get("ARGO_FETCH_DEADLINE_S", "60") or 60)
+        except ValueError:
+            deadline_s = 60.0
+    _t_fetch0 = clock()
+    def _early_timeout(requested: float) -> float:
+        """前置分发与 robots 探测的 timeout：受同一总预算约束（关闭预算时原样）。"""
+        return requested if deadline_s <= 0 else min(requested, max(deadline_s - (clock() - _t_fetch0), 1.0))
     from zhihu_answer_fetch import fetch_answer, match_answer
     if answer_offset is not None or (not need_html and not actions and match_answer(url)):
-        if deadline_s is None:
-            try:
-                deadline_s = float(os.environ.get("ARGO_FETCH_DEADLINE_S", "60") or 60)
-            except ValueError:
-                deadline_s = 60.0
         return fetch_answer(url, offset=answer_offset, max_chars=max_chars, timeout=timeout,
                             deadline_s=deadline_s, browser=force_browser or use_browser_fallback)
     url = _optimize_url(url)
     if not need_html and not actions and not force_browser:
         try:
             from video_fetch import fetch_video
-            _video = fetch_video(url, max_chars=max_chars, timeout=timeout)
+            _video = fetch_video(url, max_chars=max_chars, timeout=_early_timeout(timeout))
         except Exception:
             _video = None
         if _video is not None:
@@ -756,7 +761,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             _video["content_ok"] = bool(_declared_ok); _video["page_type"] = "video"; _video["source_type"] = "video"; _video["cached"] = False; return _strip_html_unless_needed(_video, need_html)
     if not need_html and not actions and not force_browser:
         from fetch_dispatch import dispatch_specialized_fetch
-        _spec = dispatch_specialized_fetch(url, max_chars=max_chars, timeout=timeout)
+        _spec = dispatch_specialized_fetch(url, max_chars=max_chars, timeout=_early_timeout(timeout))
         if _spec is not None:
             if _spec.get("success"):
                 try:
@@ -799,7 +804,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             pass
     try:
         from robots_guard import robots_blocked
-        if robots_blocked(url, timeout=min(timeout, 5.0)):
+        if robots_blocked(url, timeout=min(_early_timeout(timeout), 5.0)):
             result = _make_result(url, "", 0, engine_states.FETCH_ROBOTS_BLOCKED, ok=False,
                                   error="robots.txt 禁止抓取")
             result = _assess_quality(result); result["cached"] = False; return _strip_html_unless_needed(result, need_html)
@@ -807,15 +812,10 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         pass
     # X Article 已由 dispatch 前置分发（classify=x_article），此处仅保留兜底：正常路径不会到这里。
     if force_browser:
-        result = _browser_fetch(url, max_chars, timeout=15.0, actions=actions,
+        result = _browser_fetch(url, max_chars, timeout=_early_timeout(15.0), actions=actions,
                                 auth_profile=auth_profile)
     else:
-        if deadline_s is None:
-            try:
-                deadline_s = float(os.environ.get("ARGO_FETCH_DEADLINE_S", "60") or 60)
-            except ValueError:
-                deadline_s = 60.0
-        t_chain0 = clock()
+        t_chain0 = _t_fetch0
         deadline_hit = {"flag": False}
         def _budget_left() -> float:
             """剩余降级预算；耗尽时置标记并返回 -1（调用方停止升级）。"""
@@ -843,14 +843,14 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         if not gated and not need_html: _tried_mem_lane, result = _lane_planner.try_remembered_lane(host, _mem_specs, budget_left=_budget_left, default_is_winner=_is_clean_win)
         if result is None:
             if gated:
-                result = _mobile_http_fetch(url, max_chars, timeout)
+                result = _mobile_http_fetch(url, max_chars, _level_timeout(timeout))
                 if result.get("success") and not _needs_browser(result):
                     result["ua_profile"] = "mobile"; _identity_remember_mobile(host)
             else:
-                result = _http_fetch(url, max_chars, timeout, allow_markdown=not need_html)
+                result = _http_fetch(url, max_chars, _level_timeout(timeout), allow_markdown=not need_html)
             if (result is not None and not gated and not need_html
-                    and _md_variant_enabled() and _md_variant_wanted(result)):
-                md = _md_variant_fetch(url, max_chars, timeout)
+                    and _md_variant_enabled() and _md_variant_wanted(result) and _budget_left() > 0):
+                md = _md_variant_fetch(url, max_chars, _level_timeout(timeout))
                 if md is not None:
                     md["md_variant"] = True; md["http_fallback"] = True; result = md
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):

@@ -7,6 +7,7 @@ ARGO_HOME = os.path.dirname(SCRIPTS_DIR)
 if SCRIPTS_DIR not in sys.path: sys.path.insert(0, SCRIPTS_DIR)
 from pathlib import Path  # noqa: E402
 from argo_paths import _replace_with_retry, state_path, state_root  # noqa: E402
+from cli_io import ensure_utf8_stdio  # noqa: E402
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
 SOCK_NAME = "daemon.sock"
 PID_NAME = "daemon.pid"
@@ -793,6 +794,7 @@ def _status(args: argparse.Namespace) -> int:
         else: print(f"argo daemon 未运行（socket={_sock_path()}）")
     return 0
 def _cli() -> int:
+    ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
     ap = argparse.ArgumentParser(description="argo 常驻 daemon（消 CLI 每次调用的启动+import 固定成本）"); sub = ap.add_subparsers(dest="cmd", required=True); p_start = sub.add_parser("start", help="启动 daemon（默认后台化）")
     p_start.add_argument("--foreground", action="store_true", help="前台运行（调试用）"); p_start.add_argument("--detached-log", action="store_true", help=argparse.SUPPRESS)
     p_start.add_argument("--idle-exit", type=float, default=1800.0, help="空闲 N 秒后自杀退出；0=常驻不退（默认 1800）")

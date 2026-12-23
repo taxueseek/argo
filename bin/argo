@@ -978,6 +978,13 @@ def _pin_stdio():
     except Exception:
         # 纯加固：拿不到实现就按原样跑，不影响任何子命令
         pass
+    # 子进程（execv / subprocess / daemon 拉起）继承同一套 UTF-8 环境：
+    # 各子命令脚本直接被调用时不一定调用 ensure_utf8_stdio()，统一在入口钉环境变量，
+    # 避免每个脚本各加一遍。reconfigure 只管本进程，这个变量管子进程，两者不重复。
+    if not os.environ.get("PYTHONUTF8"):
+        os.environ["PYTHONUTF8"] = "1"
+    if not os.environ.get("PYTHONIOENCODING"):
+        os.environ["PYTHONIOENCODING"] = "utf-8"
 
 
 def main():

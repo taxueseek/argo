@@ -37,6 +37,7 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
+from cli_io import ensure_utf8_stdio
 from net_proxy import open_url
 
 XAI_OAUTH_ISSUER = "https://auth.x.ai"
@@ -416,10 +417,17 @@ def _status_payload() -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
     args = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in args
     args = [a for a in args if a != "--json"]
     cmd = args[0] if args else "status"
+    if cmd in ("-h", "--help", "help"):
+        print("usage: argo grok [login|status|logout] [--json] [--no-browser]")
+        print("  login    设备/环回授权（PKCE），令牌落盘")
+        print("  status   只读检查登录态（默认）")
+        print("  logout   删除本地令牌")
+        return 0
 
     if cmd == "login":
         try:

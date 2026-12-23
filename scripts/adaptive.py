@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Optional
-from cli_io import dumps
+from cli_io import dumps, ensure_utf8_stdio
 
 def _state_dir() -> Path:
     """状态目录（惰性派生，支持 ARGO_STATE_DIR 覆盖）。"""
@@ -280,6 +280,9 @@ def get_learner() -> AdaptiveLearner:
     return _learner
 if __name__ == "__main__":
     import sys
+    ensure_utf8_stdio()
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("用法: python3 adaptive.py stats|rank"); sys.exit(0)
     learner = get_learner()
     if len(sys.argv) > 1 and sys.argv[1] == "stats":
         print(dumps(learner.get_stats()))
@@ -288,4 +291,4 @@ if __name__ == "__main__":
         for engine, score in ranking:
             print(f"{engine:<15} {score:.4f}")
     else:
-        print("用法: python3 adaptive.py stats|rank")
+        print("用法: python3 adaptive.py stats|rank"); sys.exit(1)

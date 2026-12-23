@@ -2,7 +2,7 @@
 """zhihu_quota.py — 知乎开放平台额度查询（官方 `/api/v1/quota`）。"""
 from __future__ import annotations
 import argparse, json, time, urllib.request
-from cli_io import dumps
+from cli_io import dumps, ensure_utf8_stdio
 from engine_env import get_env
 from engines_http import UA
 from engines_base import http_open
@@ -67,6 +67,7 @@ def _sync_quota_marks(items: list[dict]) -> None:
         else:
             qm.clear_remote_exhausted(str(eng), include_shared=False)
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
     ap = argparse.ArgumentParser(prog="argo quota", description="知乎开放平台当日额度（官方 API）"); ap.add_argument("--json", action="store_true"); ap.add_argument("--refresh", action="store_true")
     args = ap.parse_args(argv); out = fetch_quota(refresh=args.refresh)
     if args.json: print(dumps(out)); return 0 if out.get("ok") else 1
