@@ -3,15 +3,22 @@
 from __future__ import annotations
 import engine_states
 def _fail(url: str, error: str) -> dict: return {"url": url, "content": "", "html": "", "title": "", "length": 0, "success": False, "error": error, "fetch_method": engine_states.FETCH_BROWSER}
-def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0, actions: list[dict] | None = None, auth_profile: str | None = None) -> dict:
+def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0, actions: list[dict] | None = None,
+                  auth_profile: str | None = None, hard_deadline_s: float | None = None) -> dict:
     """使用浏览器驱动抓取（支持页面交互）。后端由 ARGO_FETCH_BROWSER 选择：
     =ego 时走 ego 任务空间只读后端（无登录态、无交互）；其余走 Chrome CDP。
-    登录态 profile 恒走 CDP（ego 无 profile 隔离契约，不冒充登录态）。"""
+    登录态 profile 恒走 CDP（ego 无 profile 隔离契约，不冒充登录态）。
+
+    hard_deadline_s：fetch_v3 降级链的剩余总墙钟预算（秒），仅 ego 后端需要——
+    ego 会把请求级 15s 在慢路径放大到 goto30/proc50，需用剩余总预算硬收口子进程；
+    CDP 不放大超时（navigate 直接用已被 _level_timeout 夹过的 timeout），无需此参数。
+    """
     if not actions and not auth_profile:
         try:
             from fetch_ego import ego_enabled, ego_fetch
             if ego_enabled():
-                return ego_fetch(url, max_chars, timeout=timeout, actions=actions)
+                return ego_fetch(url, max_chars, timeout=timeout, actions=actions,
+                                 hard_deadline_s=hard_deadline_s)
         except (ImportError, OSError, RuntimeError) as _ego_err:
             import logging as _logging
             _logging.getLogger("unified_search").debug(f"ego 后端不可用回落 CDP: {type(_ego_err).__name__}")
@@ -26,7 +33,9 @@ def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0, action
         if auth_profile: err += "（登录态 profile 启动失败：关掉占用它的 Chrome，或 argo auth logout 后重登）"
         return _fail(url, err)
     try:
-        cdp.navigate(url, wait_until="networkidle")
+        # 穿透收口：此前不传 timeout 走 navigate 默认 10s + 会话 15s，紧预算下整单超限；
+        # 现把上层预算夹进导航等待（至少留 2s 可操作窗，与 ego 紧预算口径一致）。
+        cdp.navigate(url, wait_until="networkidle", timeout=max(float(timeout or 15.0), 2.0))
         if actions: cdp.execute_actions(actions)
         html = cdp.get_html(); text = cdp.get_text(); title = cdp.get_title(); final_url = cdp.get_url() or url
         from fulltext_store import slice_text

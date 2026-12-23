@@ -25,11 +25,12 @@ def _guard_xml(text: str) -> str:
     head = text[:4096].lower()
     if "<!doctype" in head or "<!entity" in head: raise ValueError("XML 含 DOCTYPE/ENTITY 声明，已拒绝解析")
     return text
-def fetch_meta(arxiv_id: str) -> dict[str, Any]:
+def fetch_meta(arxiv_id: str, timeout: float = _TIMEOUT_META) -> dict[str, Any]:
     """arXiv Atom API 取单篇元数据（标题/作者/摘要/日期/分类/PDF 链接）。"""
     url = (f"https://export.arxiv.org/api/query?id_list={arxiv_id}" f"&max_results=1")
     req = urllib.request.Request(url, headers={"User-Agent": "argo-paper/1.0"})
-    with open_url(req, timeout=_TIMEOUT_META) as resp: text = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+    # timeout 由上层总预算传入（fetch 分发层）；默认 20s 保持直调口径不变。
+    with open_url(req, timeout=max(float(timeout or _TIMEOUT_META), 2.0)) as resp: text = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
     root = ET.fromstring(_guard_xml(text))
     ns = {"a": "http://www.w3.org/2005/Atom", "ar": "http://arxiv.org/schemas/atom"}
     entry = root.find("a:entry", ns)

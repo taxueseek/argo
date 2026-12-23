@@ -86,6 +86,12 @@ def quality_breakdown(content: str, html: str = "") -> dict:
     return {"total": round(min(1.0, max(0.0, score + bonus)), 2), "version": QUALITY_FORMULA_VERSION, "terms": {k: round(v, 3) for k, v in terms.items()}, "bonus": round(bonus, 3), "inputs": {"chars": len(content), "word_count": word_count, "cjk_chars": cjk_chars, "text_density": round(text_density, 3), "has_structure": has_structure, "html": bool(html)}, "drag": drag if score + bonus < 0.85 else None}
 def _compute_quality(content: str, html: str) -> float: return quality_breakdown(content, html)["total"]
 def guard_empty_unknown_result(result: dict[str, Any]) -> dict[str, Any]:
-    """修正「成功但零正文 + page_type 未识别」的假成功（如二进制页被当 HTML 抓回）。"""
-    if (result.get("success") and not (result.get("content") or "").strip() and result.get("page_type") in (None, "", "unknown")): result["success"] = False; result["error"] = result.get("error") or ("抓取成功但正文为空（URL 可能指向二进制文件或需专用解析器）")
+    """修正「成功但零正文」的假成功（如二进制页被当 HTML 抓回、空壳页被识别为 article）。
+
+    2026-12-24 收口：此前只翻 page_type=unknown 的空正文，已识别类型（article 等）
+    的空正文仍以 success=True 交付空内容，下游赢家判据只看 success 即误判。
+    空正文对用户一律无价值，故不论 page_type 是否已知都翻为显式失败；
+    有正文的结果不受影响（误伤面为零）。
+    """
+    if result.get("success") and not (result.get("content") or "").strip(): result["success"] = False; result["error"] = result.get("error") or ("抓取成功但正文为空（URL 可能指向二进制文件或需专用解析器）")
     return result

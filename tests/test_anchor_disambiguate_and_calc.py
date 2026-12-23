@@ -80,6 +80,25 @@ def test_chinese_calc_normalize_and_eval():
     assert abs(eval_calc_expression("自然对数2等于多少") - 0.6931471805599453) < 1e-9
 
 
+def test_chinese_calc_structural_expansion_20261224():
+    """结构判据扩面（2026-12-24）：无根号/对数词的口语算式同样归一，归一后仍过白名单。"""
+    assert normalize_chinese_calc("3除以2等于多少") == "3/2"
+    assert abs(eval_calc_expression("3除以2等于多少") - 1.5) < 1e-9
+    assert normalize_chinese_calc("二的五次方是多少") == "2**5"
+    assert abs(eval_calc_expression("二的五次方是多少") - 32.0) < 1e-9
+    assert normalize_chinese_calc("十五乘以四等于多少") == "15*4"
+    assert abs(eval_calc_expression("十五乘以四等于多少") - 60.0) < 1e-9
+    assert normalize_chinese_calc("ln2等于多少") == "ln(2)"
+    assert abs(eval_calc_expression("ln2等于多少") - 0.6931471805599453) < 1e-9
+    # 锚点层同样放行（整串口语算式不再落 fact_check 网页域）
+    for q in ("3除以2等于多少", "二的五次方是多少"):
+        a = detect_anchor(q)
+        assert a is not None and a["kind"] == "calc", q
+    # 普通中文句不误伤
+    assert normalize_chinese_calc("北京今天天气怎么样") is None
+    assert normalize_chinese_calc("根号是什么") is None
+
+
 def test_chinese_calc_false_positives_rejected():
     assert normalize_chinese_calc("根号是什么") is None
     assert normalize_chinese_calc("对数函数怎么求导") is None

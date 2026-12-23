@@ -453,3 +453,43 @@ def test_deep_and_wide_semantic_fallback_with_general_defense():
     w_gen = wrp.explain_preset_detection("欧洲四天工作制试点国家的真实效果与反对声音")
     assert w_gen["preset"] == "general"
 
+
+def test_foreign_weather_lead_engine_20261224():
+    """外语天气领队对齐（2026-12-24）：俄/阿拉伯/韩语查询 combo 首位须为 open_meteo。
+
+    此前域触发词已认 погода/الطقس/날씨，但领队规则名单未跟，combo[0] 是中文源
+    byted/weather_cn。中文天气保持既有顺序不受影响。
+    """
+    import route as route_mod
+
+    for q in ("погода в Москве", "الطقس في القاهرة", "서울 날씨"):
+        r = route_mod.route_query(q)
+        assert r is not None and r.get("domain") == "weather_query", (q, r)
+        assert r["engines_combo"] and r["engines_combo"][0] == "open_meteo", (q, r["engines_combo"])
+    r_zh = route_mod.route_query("北京今天天气怎么样")
+    assert r_zh is not None and r_zh["engines_combo"][0] == "open_meteo"
+
+
+def test_single_paragraph_multi_condition_long_query_20261224():
+    """单段多条件长查询（2026-12-24）：无编号的单段多条件题不再被窄域劫持。
+
+    此前守卫只认编号列表与三句末标点，英文长句落 media_search、中文长问落 stock_query。
+    短的纯垂直查询（电影评分/股票代码）保持垂直域不变。
+    """
+    import route as route_mod
+
+    en_q = ("Find albums released between 1990 and 1999 that satisfy all of the "
+            "following conditions: the artist is a solo musician, the album sold "
+            "over one million copies worldwide, and the album was recorded in a "
+            "professional studio.")
+    r = route_mod.route_query(en_q)
+    assert r is not None and r.get("domain") == "general_search", (r or {}).get("domain")
+
+    zh_q = "找出同时满足以下三个条件的公司：主营业务为新能源汽车零部件，近三年营收增长率超过百分之二十，且市值排名进入行业前十。"
+    r2 = route_mod.route_query(zh_q)
+    assert r2 is not None and r2.get("domain") == "chinese_general", (r2 or {}).get("domain")
+
+    # 短垂直查询不受守卫影响
+    assert route_mod.route_query("Inception 2010 imdb rating")["domain"] == "film_search"
+    assert route_mod.route_query("茅台 股票代码")["domain"] == "stock_query"
+

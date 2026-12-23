@@ -169,7 +169,7 @@ def _ocr_pdf_pages(body: bytes, page_nums: list[int], password: str | None = Non
             text = ""
         page_texts.append(f"--- Page {n} ---\n\n{text.strip()}")
     pdf.close(); content = "\n\n".join(page_texts); return content, not truncated
-def extract_pdf(url_or_path: str, pages: str | None = None, password: str | None = None, force_ocr: bool = False, use_cache: bool = True) -> dict[str, Any]:
+def extract_pdf(url_or_path: str, pages: str | None = None, password: str | None = None, force_ocr: bool = False, use_cache: bool = True, timeout: float = 30.0) -> dict[str, Any]:
     """提取 PDF 内容为结构化 Markdown（带自动 OCR 修复 + 分节大纲 + 提取缓存）。"""
     is_url = url_or_path.startswith(("http://", "https://"))
     cache_key = (_pdf_cache_key(url_or_path, pages, password, force_ocr) if is_url else ""); cache = _cache() if (is_url and use_cache) else None
@@ -177,7 +177,8 @@ def extract_pdf(url_or_path: str, pages: str | None = None, password: str | None
         hit = cache.get_fetch(cache_key)
         if isinstance(hit, dict) and hit.get("content_ok"): hit["_cached"] = True; return hit
     if is_url:
-        with open_url(url_or_path, timeout=30) as resp: body = resp.read()
+        # timeout 由上层总预算传入（fetch 分发层）；默认 30s 保持 CLI 直调口径不变。
+        with open_url(url_or_path, timeout=max(float(timeout or 30.0), 2.0)) as resp: body = resp.read()
     else:
         with open(url_or_path, "rb") as f: body = f.read()
     if not body or not body[:5].startswith(b"%PDF"): return {"error": "不是有效的 PDF 文件（缺少 %PDF 头）", "content_ok": False}

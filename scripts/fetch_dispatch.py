@@ -66,13 +66,13 @@ def _dispatch_x_article(url: str, max_chars: int, timeout: float) -> dict[str, A
     if res and res.get("success"):
         res["dispatch_handler"] = "x_article"; return res
     return _explicit_fail(url, "x_article", engine_states.FETCH_X_ARTICLE, "X Article 提取失败（无正文块或接口不可用）")
-def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
+def _dispatch_paper(url: str, max_chars: int, timeout: float = 15.0) -> dict[str, Any] | None:
     m = _ARXIV_ABS_RE.match(url.strip())
     if not m: return None
     arxiv_id = m.group(1)
     try:
         import paper as paper_mod
-        meta = paper_mod.fetch_meta(paper_mod.normalize_arxiv_id(arxiv_id))
+        meta = paper_mod.fetch_meta(paper_mod.normalize_arxiv_id(arxiv_id), timeout=timeout)
         if not meta or not meta.get("title"):
             detail = str((meta or {}).get("error") or "无标题") if isinstance(meta, dict) else "空响应"
             return _explicit_fail(url, "paper", engine_states.FETCH_HTTP, f"论文元数据不可用: {detail}")
@@ -90,10 +90,10 @@ def _dispatch_paper(url: str, max_chars: int) -> dict[str, Any] | None:
         return finalize_delivery(url, {"url": url, "title": str(meta["title"]), "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_HTTP, "author": authors, "publish_time": str(meta.get("published") or ""), "dispatch_handler": "paper"}, max_chars)
     except Exception as exc:
         return _explicit_fail(url, "paper", engine_states.FETCH_HTTP, f"论文元数据异常: {type(exc).__name__}: {exc}")
-def _dispatch_pdf(url: str, max_chars: int) -> dict[str, Any] | None:
+def _dispatch_pdf(url: str, max_chars: int, timeout: float = 15.0) -> dict[str, Any] | None:
     try:
         from pdf_extract import extract_pdf
-        res = extract_pdf(url)
+        res = extract_pdf(url, timeout=timeout)
         if not res: return _explicit_fail(url, "pdf", engine_states.FETCH_PDF_FAILED, "PDF 提取返回空")
         # extract_pdf 真实合同：成功不带 success 键，以 error 缺失且 content_ok（或有正文）判定；页数字段为 page_count。
         full_text = str(res.get("content") or "")
@@ -110,8 +110,8 @@ def dispatch_specialized_fetch(url: str, *, max_chars: int = 8000, timeout: floa
     if kind == "wechat": return _dispatch_wechat(url, max_chars)
     if kind == "x_article": return _dispatch_x_article(url, max_chars, timeout)
     if kind == "tweet": return _dispatch_tweet(url, max_chars, timeout)
-    if kind == "paper": return _dispatch_paper(url, max_chars)
-    if kind == "pdf": return _dispatch_pdf(url, max_chars)
+    if kind == "paper": return _dispatch_paper(url, max_chars, timeout)
+    if kind == "pdf": return _dispatch_pdf(url, max_chars, timeout)
     return None
 def fetch_pages_parallel(urls: list[str], max_chars: int = 3000, timeout: int = 8, max_workers: int = 3) -> list[dict[str, Any]]:
     """并行抓取多个页面（复用 fetch_v3 降级链与 SSRF 防护）。总时限 timeout+3 秒，到点未完成的页面以失败结果占位返回。"""

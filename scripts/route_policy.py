@@ -116,9 +116,13 @@ def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], q
         # 反之中文查询保持既有顺序（open_meteo 已在中文路由前置，本规则不动中文）。
         # 判据用查询脚本而非 primary_lang：泰语共享天气触发词的 unless 曾让
         # 「อากาศ กรุงเทพ」primary_lang=thai 却仍走中文组合，故以脚本存在性为准。
-        _has_cjk = any("\u4e00" <= ch <= "\u9fff" or "぀" <= ch <= "ヿ" or "가" <= ch <= "힯" for ch in query)
+        # 中文脚本判据只认汉字与日文假名；Hangul（韩语）退出 CJK 集合，否则韩语天气
+        # 查询被 _has_cjk 挡住、领队仍是中文源 weather_cn（2026-12-24 收口）。
+        _has_cjk = any("\u4e00" <= ch <= "\u9fff" or "぀" <= ch <= "ヿ" for ch in query)
         _has_thai = any("\u0e00" <= ch <= "\u0e7f" for ch in query)
-        _is_foreign_weather = _has_thai or (not _has_cjk and re.search(r"(?i)\b(weather|forecast|temperature|degrees?|cuaca|prakiraan|météo|tiempo|Wetter|thời tiết)\b|อากาศ|พยากรณ์|อุณหภูมิ", query))
+        # 外语天气触发词与 weather_query 域声明（config.yaml）同源，避免名单再次漂移：
+        # 含俄语 погода/прогноз、阿拉伯语 الطقس/توقعات、韩语 날씨/예보 等域已认的说法。
+        _is_foreign_weather = _has_thai or (not _has_cjk and re.search(r"(?i)\b(weather|forecast|temperature|degrees?|cuaca|prakiraan|météo|prévision|tiempo|pronóstico|Wetter|Vorhersage|thời\s*tiết|dự\s*báo)\b|อากาศ|พยากรณ์|อุณหภูมิ|погод\w*|прогноз|الطقس|توقعات|درجات|מזג|תחזית|날씨|예보|기온|몇\s*도|天気|予報|気温|hava\s*(?:durumu|tahmini)|počasí|předpověď", query))
         if _is_foreign_weather:
             # open_meteo 可能已在 _get_engines_combo 的自适应准入被挤出（泰语分 0.236
             # < 0.3 阈值，实测组合只剩 [qweather, byted, weather]）：外语天气必须保住

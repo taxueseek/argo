@@ -60,11 +60,19 @@ def _opener(req, timeout: float = 20.0, engine: str = "contextdev"):
     return open_url(req, timeout=timeout)
 
 
-def fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict:
-    """Context.dev 云端抓取（JS 渲染 + 代理升级）；失败返回 success=False 供主链降级。"""
-    # 云端含渲染/代理升级阶梯，实测重页 1.6~12.5s；下限 20s 防误杀，
-    # 上限 45s 与主链默认 deadline（ARGO_FETCH_DEADLINE_S=60）留出降级余量。
-    req_timeout = min(max(float(timeout or 8.0), 20.0), 45.0)
+def fetch(url: str, max_chars: int = 8000, timeout: float | None = None) -> dict:
+    """Context.dev 云端抓取（JS 渲染 + 代理升级）；失败返回 success=False 供主链降级。
+
+    timeout=None 表示直调未传参：走常规下限 20s（实测重页 1.6~12.5s，上限 45s
+    与主链默认 deadline 留出降级余量）；上层显式传入剩余预算时紧贴传入值
+    （至少 2s 可操作窗），不再被下限穿透总预算——与 fetch_ego 紧预算口径同根
+    （2026-12-24 收口，此前只修了 ego）。
+    """
+    if timeout is None:
+        req_timeout = 20.0
+    else:
+        _t = float(timeout)
+        req_timeout = max(_t, 2.0) if _t < 15.0 else min(max(_t, 20.0), 45.0)
     try:
         data = contextdev.scrape(url, timeout=req_timeout, opener=_opener)
     except contextdev.ContextDevError as e:

@@ -212,25 +212,69 @@ _CALC_FNS = {"sqrt": math.sqrt, "log": math.log10, "ln": math.log,
              "e": math.e}
 
 
-def normalize_chinese_calc(text: str) -> str | None:
-    """中文算式归一：把「根号2加对数10等于多少」这类中文说法转回可求值式子。
+# 中文数字读法窄口径：单个汉字数字（0-9）与「十/百」组合（十五、二十三中 ≤99 的读法）。
+# 只服务算式归一，不做通用中文数字解析器，避免把普通中文句误吞进计算路。
+_CN_NUM_CHARS = "零一二三四五六七八九"
+_CN_DIGIT_VAL = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+def _cn_number_token(tok: str) -> int | None:
+    """把单个汉字数字或两位读法（十五/二十三）转整数，越界返回 None。"""
+    if len(tok) == 1:
+        return _CN_DIGIT_VAL.get(tok)
+    if set(tok) <= set(_CN_DIGIT_VAL) | {"十"} and "十" in tok:
+        if tok == "十":
+            return 10
+        if len(tok) == 2 and tok[0] == "十":
+            return 10 + _CN_DIGIT_VAL.get(tok[1], -1)
+        if len(tok) == 2 and tok[1] == "十":
+            return _CN_DIGIT_VAL.get(tok[0], -1) * 10 if tok[0] in _CN_DIGIT_VAL else None
+        if len(tok) == 3 and tok[1] == "十":
+            a, b = _CN_DIGIT_VAL.get(tok[0]), _CN_DIGIT_VAL.get(tok[2])
+            if a is not None and b is not None:
+                return a * 10 + b
+    return None
 
-    只认窄口径：数学词（根号/平方根/对数/自然对数）+ 数字 + 加减乘除词 +
-    等于多少收尾，整体归一后必须通过 is_calc_expression 才返回，否则 None。
-    普通中文查询（「根号是什么」无数字、「对数函数怎么求导」）不命中。
+
+def normalize_chinese_calc(text: str) -> str | None:
+    """中文算式归一：把「根号2加对数10等于多少」「3除以2等于多少」这类中文说法转回可求值式子。
+
+    结构判据（2026-12-24 由四词白名单扩面）：含数字（阿拉伯或窄口径中文读法）
+    + 二元运算词（加/减/乘/除以/乘以）或次方结构，归一后必须通过
+    is_calc_expression 白名单才返回，否则 None。
+    普通中文查询（「根号是什么」无数字、「对数函数怎么求导」无运算词收尾）不命中。
     """
     s = str(text or "").strip()
-    if not s or len(s) > 120 or not re.search(r"\d", s):
+    if not s or len(s) > 120:
         return None
-    if not re.search(r"(根号|平方根|对数|自然对数)", s):
+    _has_cn_num = bool(re.search(rf"[{_CN_NUM_CHARS}]", s))
+    if not re.search(r"\d", s) and not _has_cn_num:
         return None
-    if not re.search(r"(等于多少|等于几|=|？|\?)\s*$", s):
+    _has_op_word = bool(re.search(r"(加|减|乘以|乘|除以|除号)", s))
+    _has_pow = bool(re.search(rf"(?:\d+|[{_CN_NUM_CHARS}十]+)的(?:\d+|[{_CN_NUM_CHARS}十]+)次方", s))
+    if not _has_op_word and not _has_pow and not re.search(r"(根号|平方根|对数|自然对数)", s):
+        # 无中文运算结构时只认 ASCII 函数式（如 ln2等于多少）：剥收尾后须为
+        # 「数学函数名紧跟数字」形态，补括号归一后过白名单才放行（裸 ln2 过不了
+        # is_calc_expression 的 \b 数学词检查，故在此先补括号）。
+        _stripped = re.sub(r"(等于多少|等于几|是多少|多少)\s*[？?]?$", "", s).strip()
+        if not re.fullmatch(r"(?:sqrt|log|ln|sin|cos|tan|abs)\s*\(?\s*-?\d+(?:\.\d+)?\s*\)?", _stripped):
+            return None
+    if not re.search(r"(等于多少|等于几|是多少|多少|=|？|\?)\s*$", s):
         # 无收尾问号时仍可归一，但须含明确运算词，避免把「对数表 10」误当算式；
         # 这里要求至少出现一个二元运算词（加/减/乘/除/根号后接数字已由上覆盖）。
-        if not re.search(r"(加|减|乘|除以|除号)", s):
+        if not _has_op_word:
             return None
     t = s
-    t = re.sub(r"等于多少|等于几|[？?]\s*$", "", t).strip()
+    t = re.sub(r"(等于多少|等于几|是多少|多少)\s*[？?]?$", "", t).strip()
+    t = re.sub(r"[？?]\s*$", "", t).strip()
+    # 中文读法先归一：「二的五次方」→ 2**5；二元运算两侧的单个汉字数字/两位数读法转阿拉伯。
+    def _pow_sub(m: re.Match[str]) -> str:
+        a = m.group(1) if m.group(1).isdigit() else _cn_number_token(m.group(1))
+        b = m.group(2) if m.group(2).isdigit() else _cn_number_token(m.group(2))
+        return f"{a}**{b}" if a is not None and b is not None else m.group(0)
+    t = re.sub(rf"(\d+|[{_CN_NUM_CHARS}十]+)的(\d+|[{_CN_NUM_CHARS}十]+)次方", _pow_sub, t)
+    def _cn_num_sub(m: re.Match[str]) -> str:
+        v = _cn_number_token(m.group(1))
+        return str(v) if v is not None else m.group(0)
+    t = re.sub(rf"(?<![\d{_CN_NUM_CHARS}十])([{_CN_NUM_CHARS}]十[{_CN_NUM_CHARS}]?|十[{_CN_NUM_CHARS}]|[{_CN_NUM_CHARS}]十|[{_CN_NUM_CHARS}])(?![\d{_CN_NUM_CHARS}十])", _cn_num_sub, t)
     t = t.replace("自然对数", "ln").replace("对数", "log")
     t = re.sub(r"(平方根|根号)\s*(\d+(?:\.\d+)?)", r"sqrt(\2)", t)
     # 「对数10」归一为 log(10)：无括号的函数名紧跟数字会被 AST 读成 log10 常量，须先补括号。

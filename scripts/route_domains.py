@@ -568,14 +568,22 @@ _LONG_QUERY_GENERAL_DOMAINS = frozenset({
 })
 _NUMBERED_COND_RE = re.compile(r"(?:^|\n)\s*(?:\d+[\.\)、]|[（(]\d+[）)])\s*")
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+# 单段多条件标记词：无编号、无句末标点堆叠时靠显式条件信号判定（2026-12-24 收口）。
+# 此前守卫只认编号列表与 ≥3 句末标点，单段多条件长句仍被窄域劫持
+# （实测英文 222 字 album 题落 media_search、中文 58 字公司题落 stock_query）。
+_MULTI_COND_MARKER_RE = re.compile(
+    r"(?i)\b(satisf(?:y|ies|ying)|fulfill(?:s|ed)?|all of the following|meeting all (?:of )?(?:the )?following)\b"
+    r"|同时满足|满足以下|满足下列|满足如下|以下(?:三个|三项|数个|几个)?条件|下列条件")
 def _is_long_multi_condition_query(query: str) -> bool:
     """判定是否为长篇多条件/多句自然语言查询（窄结构化垂直 API 无法处理）。"""
     q = (query or "").strip()
     min_len = 100 if len(_CJK_CHAR_RE.findall(q)) >= 40 else 240
+    if len(_NUMBERED_COND_RE.findall(q)) >= 2 and len(q) >= 40:
+        return True
+    if len(_MULTI_COND_MARKER_RE.findall(q)) >= 1 and len(q) >= 40:
+        return True
     if len(q) < min_len:
         return False
-    if len(_NUMBERED_COND_RE.findall(q)) >= 2:
-        return True
     sentence_marks = len(re.findall(r"[\.?!。？！]", q))
     return sentence_marks >= 3
 

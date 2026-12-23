@@ -56,7 +56,7 @@ def test_dispatch_paper_and_pdf_and_fallback(monkeypatch):
     monkeypatch.setattr(
         paper_mod,
         "fetch_meta",
-        lambda aid: {
+        lambda aid, **_kw: {
             "arxiv_id": aid,
             "title": "Attention Is All You Need",
             "authors": ["Vaswani", "Shazeer"],
@@ -76,7 +76,7 @@ def test_dispatch_paper_and_pdf_and_fallback(monkeypatch):
     monkeypatch.setattr(
         pdf_extract,
         "extract_pdf",
-        lambda _url: {"success": True, "title": "Spec", "content": "PDF body text", "pages": 3},
+        lambda _url, **_kw: {"success": True, "title": "Spec", "content": "PDF body text", "pages": 3},
     )
     res_pdf = fetch_dispatch.dispatch_specialized_fetch("https://example.org/spec.pdf")
     assert res_pdf is not None
@@ -91,7 +91,7 @@ def test_dispatch_paper_and_pdf_and_fallback(monkeypatch):
     # 只按 HTTP 状态码报 success → 调用方拿到 `success=True, length=0`。
     # 依赖缺失（pdfplumber/PyMuPDF 属可选 extras）与 URL 抓取失败都在此列。
     monkeypatch.setattr(pdf_extract, "extract_pdf",
-                        lambda _url: {"success": False, "error": "boom"})
+                        lambda _url, **_kw: {"success": False, "error": "boom"})
     res_bad = fetch_dispatch.dispatch_specialized_fetch("https://example.org/bad.pdf")
     assert res_bad is not None
     assert res_bad["success"] is False
@@ -100,13 +100,13 @@ def test_dispatch_paper_and_pdf_and_fallback(monkeypatch):
 
     # PDF 提取成功但正文为空（如扫描件）同样显式失败，不回落通用 HTML 链
     monkeypatch.setattr(pdf_extract, "extract_pdf",
-                        lambda _url: {"success": True, "title": "Scan", "content": "   "})
+                        lambda _url, **_kw: {"success": True, "title": "Scan", "content": "   "})
     res_empty = fetch_dispatch.dispatch_specialized_fetch("https://example.org/scan.pdf")
     assert res_empty is not None and res_empty["success"] is False
     assert "为空" in res_empty["error"]
 
     # PDF 提取抛出异常同样显式失败（不返回 None 落回 HTML 链空跑）
-    def _boom(_url):
+    def _boom(_url, **_kw):
         raise RuntimeError("corrupt pdf header")
 
     monkeypatch.setattr(pdf_extract, "extract_pdf", _boom)
@@ -148,11 +148,12 @@ def test_guard_empty_unknown_result_lives_in_fetch_quality():
     })
     assert bad["success"] is False and "正文为空" in bad["error"]
 
-    # page_type 已识别（article）即使正文为空也不强翻
+    # page_type 已识别（article）正文为空同样翻失败（2026-12-24 收口：空正文一律显式失败，
+    # 此前「已识别不强翻」会把空壳页以成功交付，下游赢家判据只看 success 即误判）
     typed = fetch_quality.guard_empty_unknown_result({
         "success": True, "content": "", "page_type": "article",
     })
-    assert typed["success"] is True
+    assert typed["success"] is False and "正文为空" in typed["error"]
 
     # 正常有正文的结果保持原样
     ok = fetch_quality.guard_empty_unknown_result({

@@ -342,3 +342,87 @@ def test_disabled_deadline_does_not_shrink_timeouts(chain_env, monkeypatch):
     got = {n: t for n, t in asked}
     assert got.get("wayback", 0) > 1.0, f"wayback 被压成 {got.get('wayback')}s"
     assert got.get("browser", 0) > 1.0, f"browser 被压成 {got.get('browser')}s"
+
+
+def test_cloud_lanes_respect_tight_budget_20261224(monkeypatch):
+    """云车道内部口径：紧预算（<15s）不再被 20s/30s 下限抬高（2026-12-24 收口）。
+
+    ego 车道此前已同型修复，但 crawl4ai/contextdev 只在 fetch_v3 边界层夹紧、
+    车道内部又用 min(max(timeout, 下限)) 把紧预算抬回 30s/20s，总墙钟击穿。
+    此处断言的是车道实际发出的请求 timeout（以 open_url 捕获为准）。
+    """
+    import fetch_crawl4ai
+    import fetch_contextdev
+
+    captured = {}
+
+    def fake_open(req, timeout=None, **kw):
+        captured["crawl4ai"] = timeout
+        raise SystemExit(timeout)
+
+    monkeypatch.setattr(fetch_crawl4ai, "open_url", fake_open)
+    monkeypatch.setenv("CRAWL4AI_API_KEY", "sk-test")
+    try:
+        fetch_crawl4ai.fetch("https://example.com/x", timeout=1.0)
+    except SystemExit:
+        pass
+    assert captured.get("crawl4ai") is not None and captured["crawl4ai"] <= 2.0, (
+        f"crawl4ai 紧预算被下限穿透: {captured.get('crawl4ai')}")
+
+    def fake_scrape(url, timeout=None, opener=None):
+        captured["contextdev"] = timeout
+        raise fetch_contextdev.contextdev.ContextDevError("stop")
+
+    monkeypatch.setattr(fetch_contextdev.contextdev, "scrape", fake_scrape)
+    r = fetch_contextdev.fetch("https://example.com/x", timeout=1.0)
+    assert r["success"] is False
+    assert captured.get("contextdev") is not None and captured["contextdev"] <= 2.0, (
+        f"contextdev 紧预算被下限穿透: {captured.get('contextdev')}")
+
+    # 直调默认（timeout=None）仍走常规下限 30s 防误杀；显式常规预算（>=15s）保留下限口径
+    try:
+        fetch_crawl4ai.fetch("https://example.com/x")
+    except SystemExit:
+        pass
+    assert captured.get("crawl4ai") == 30.0
+    try:
+        fetch_crawl4ai.fetch("https://example.com/x", timeout=20.0)
+    except SystemExit:
+        pass
+    assert captured.get("crawl4ai") == 30.0
+
+
+def test_cdp_browser_lane_forwards_timeout_20261224(monkeypatch):
+    """CDP 浏览器档转发 timeout（2026-12-24 收口）：此前 navigate 不传 timeout 走默认 10s。"""
+    import fetch_browser
+
+    seen = {}
+
+    class FakeCDP:
+        def __init__(self, *a, **kw):
+            pass
+
+        def navigate(self, url, wait_until=None, timeout=None):
+            seen["timeout"] = timeout
+
+        def get_html(self):
+            return "<html><body>hi</body></html>"
+
+        def get_text(self):
+            return "hello world"
+
+        def get_title(self):
+            return "t"
+
+        def get_url(self):
+            return "https://example.com/x"
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr("chrome_cdp.ChromeCDP", FakeCDP)
+    monkeypatch.setenv("ARGO_FETCH_BROWSER", "")
+    out = fetch_browser.browser_fetch("https://example.com/x", timeout=1.0)
+    assert seen.get("timeout") is not None and seen["timeout"] <= 2.0, (
+        f"CDP navigate 未收到紧预算: {seen.get('timeout')}")
+    assert out["success"] is True

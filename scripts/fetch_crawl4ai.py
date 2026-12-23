@@ -70,14 +70,21 @@ def _failure_message(body: str) -> str:
     return "crawl4ai empty response"
 
 
-def fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict:
-    """Crawl4AI 云端抓取（支持 JS 渲染；失败返回 success=False 供主链降级）。"""
+def fetch(url: str, max_chars: int = 8000, timeout: float | None = None) -> dict:
+    """Crawl4AI 云端抓取（支持 JS 渲染；失败返回 success=False 供主链降级）。
+
+    timeout=None 表示直调未传参：走常规下限 30s（冷启动约 8s、上游拒绝可达 40s+）；
+    上层（fetch_v3）显式传入剩余预算时紧贴传入值（至少 2s 可操作窗），不再被 30s
+    下限穿透总预算——与 fetch_ego 紧预算口径同根（2026-12-24 收口，此前只修了 ego）。
+    """
     api_key = _api_key()
     if not api_key:
         return _result(url, success=False, error="CRAWL4AI_API_KEY not configured")
-    # 云端含浏览器渲染阶梯，实测冷启动约 8s、上游拒绝可达 40s+；下限 30s 防误杀，
-    # 上限 60s 与主链默认 deadline（ARGO_FETCH_DEADLINE_S=60）对齐，不无限占用预算
-    req_timeout = min(max(float(timeout or 8.0), 30.0), 60.0)
+    if timeout is None:
+        req_timeout = 30.0
+    else:
+        _t = float(timeout)
+        req_timeout = max(_t, 2.0) if _t < 15.0 else min(max(_t, 30.0), 60.0)
     body = json.dumps({"url": url}).encode("utf-8")
     req = urllib.request.Request(
         _ENDPOINT, data=body,
