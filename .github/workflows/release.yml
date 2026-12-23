@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   LANG: C.UTF-8
@@ -42,6 +43,21 @@ jobs:
         run: |
           .venv/bin/python scripts/release.py check
           .venv/bin/python -m pytest -q tests/test_release_script.py tests/test_release_consistency.py
+
+      # v2.30.0 实证：tag 切在 main CI 已红的 commit（f3ae2140）上，Linux CI 能抓出
+      # CSafeLoader 对拍与无 rg 保底检索失败，本地 macOS 抓不到。推 tag 发版前先确认
+      # 该 commit 在 main 上且最新一次 ci workflow 全绿；workflow_dispatch 人工补发不拦。
+      - name: Gate tag on green main CI
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::tag 指向的 commit $GITHUB_SHA 不在 origin/main 上，拒绝发版"
+            exit 1
+          fi
+          .venv/bin/python scripts/release.py ci-gate --sha "$GITHUB_SHA" --timeout 600 --interval 15
 
       - name: Run pre-commit gates verification
         run: |

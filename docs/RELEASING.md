@@ -33,7 +33,8 @@ mcp-publisher validate && mcp-publisher publish
 - 其余版本面：`uv.lock` 可编辑包版本、子技能 `SKILL.md` 版本与标题、`references/usage.md` / `references/architecture.md` 标题
 - package.json 的 files 白名单补新发布说明；缺发布说明时生成带 `<!-- release-todo -->` 的骨架
 - `check`：release_check（结构）+ 内容清单 + `gen_engine_catalog.py --check`（目录计数）+ `gen_readme_art.py --check`（对外证据图）
-- `publish`：全量 pytest → commit → tag → push main/tag → npm 发双包 → 轮询 registry 与 GitHub Release
+- `publish`：全量 pytest → commit → push main → 等该 commit 的 `ci` workflow 全绿 → tag → push tag → npm 发双包 → 轮询 registry 与 GitHub Release
+- 手工推 tag 兜底：`release.yml` 在 `push` 触发时对 tag 指向 commit 强制校验「在 `origin/main` 上且最新一次 `ci` run 全绿」（`scripts/release.py ci-gate`），CI 红或未跑完不发 Release、不发 npm（`workflow_dispatch` 人工补发历史 tag 不拦）
 
 不管（要判断）：
 

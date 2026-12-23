@@ -314,3 +314,113 @@ def test_five_language_readmes_keep_agent_positioning_highlights(tmp_path):
     hits = release_audit.check_readme_positioning_highlights(tmp_path, "2.20.0", ("README.md",))
     assert len(hits) == 1
     assert "小豆/XiaoDou" in hits[0] and "Grok bot" in hits[0] and "local-seek" in hits[0]
+
+
+def test_ci_gate_waits_for_pending_then_returns_on_success(monkeypatch):
+    """先 queued 后 success：轮询等待直至该 commit 最新一次 CI 成功。"""
+    seq = [
+        [{"databaseId": 10, "status": "in_progress", "conclusion": ""}],
+        [{"databaseId": 10, "status": "completed", "conclusion": "success"}],
+    ]
+    monkeypatch.setattr(release, "_ci_runs_for_sha", lambda root, sha, workflow="ci.yml": seq.pop(0))
+    release.wait_ci_green(Path("."), "a" * 40, timeout=10, interval=0.1, sleeper=lambda _s: None)
+
+
+def test_ci_gate_rejects_failed_ci():
+    """复现 v2.30.0 形态：commit 的 main CI 为 failure 时直接拒绝，不依赖本地 macOS 测试。"""
+    run = [{"databaseId": 50827367842, "status": "completed", "conclusion": "failure"}]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(release, "_ci_runs_for_sha", lambda root, sha, workflow="ci.yml": run)
+        with pytest.raises(release.ReleaseError, match="拒绝切 tag 发版"):
+            release.wait_ci_green(Path("."), "f3ae2140", timeout=10, sleeper=lambda _s: None)
+
+
+def test_ci_gate_uses_latest_run_and_fails_closed_on_timeout_or_gh_error(monkeypatch):
+    """重跑取 databaseId 最大一条（旧绿新红不放过）；无 run 超时与 gh 失败均 fail-closed。"""
+    orig_query = release._ci_runs_for_sha
+    runs = [
+        {"databaseId": 20, "status": "completed", "conclusion": "success"},
+        {"databaseId": 21, "status": "completed", "conclusion": "failure"},
+    ]
+    monkeypatch.setattr(release, "_ci_runs_for_sha", lambda root, sha, workflow="ci.yml": runs)
+    with pytest.raises(release.ReleaseError):
+        release.wait_ci_green(Path("."), "b" * 40, timeout=1, sleeper=lambda _s: None)
+
+    clock = [0.0]
+    def _sleep(s):
+        clock[0] += s
+    monkeypatch.setattr(release, "_ci_runs_for_sha", lambda root, sha, workflow="ci.yml": [])
+    monkeypatch.setattr(release.time, "monotonic", lambda: clock[0])
+    with pytest.raises(release.ReleaseError, match="超时"):
+        release.wait_ci_green(Path("."), "c" * 40, timeout=5, interval=2, sleeper=_sleep)
+
+    import subprocess as sp
+    monkeypatch.setattr(release, "_ci_runs_for_sha", orig_query)
+    monkeypatch.setattr(release.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(release.subprocess, "run",
+                        lambda *a, **k: sp.CompletedProcess(a[0], 1, "", "HTTP 401"))
+    with pytest.raises(release.ReleaseError, match="gh run list"):
+        release.wait_ci_green(Path("."), "d" * 40, timeout=1, sleeper=lambda _s: None)
+
+
+def test_publish_pushes_tag_only_after_ci_green(tmp_path, monkeypatch):
+    """publish 调用顺序必须是 push main → wait_ci_green(HEAD) → tag → push tag；CI 红时无 tag。"""
+    import subprocess as sp
+
+    def _run_publish(fail_ci=False):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            args = list(cmd)
+            if args[0] == "gh":
+                run_obj = "failure" if fail_ci else "success"
+                out = json.dumps([{"databaseId": 99, "status": "completed", "conclusion": run_obj}])
+                return sp.CompletedProcess(cmd, 0, out, "")
+            key = " ".join(args[:3]) if args[:1] == ["git"] else " ".join(args[:1])
+            if args[:1] == ["git"]:
+                calls.append(args[1:])
+            if args[1:3] == ["rev-parse", "HEAD"]:
+                return sp.CompletedProcess(cmd, 0, "f" * 40 + "\n", "")
+            if args[1:3] == ["rev-parse", "-q"]:
+                return sp.CompletedProcess(cmd, 1, "", "")  # tag 不存在
+            return sp.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(release, "check", lambda root: [])
+        monkeypatch.setattr(release, "_is_git_repo", lambda root: True)
+        monkeypatch.setattr(release.subprocess, "run", fake_run)
+        monkeypatch.setattr(release, "_npm_publish", lambda *a, **k: None)
+        monkeypatch.setattr(release, "_wait_npm", lambda *a, **k: True)
+        monkeypatch.setattr(release, "_wait_release", lambda *a, **k: "https://example.com")
+        err = None
+        try:
+            release.publish(tmp_path, "2.31.0", yes=True, skip_tests=True, skip_npm=True, dry=False, ci_wait=10)
+        except release.ReleaseError as exc:
+            err = str(exc)
+        return calls, err
+
+    monkeypatch.setattr(release, "current_version", lambda root: "2.31.0")
+    calls, err = _run_publish(fail_ci=True)
+    assert err and "拒绝切 tag 发版" in err
+    assert ["push", "origin", "main"] in calls
+    assert not any(c[:2] == ["tag"] or c[:3] == ["push", "origin", "v2.31.0"] for c in calls)
+
+    calls, err = _run_publish(fail_ci=False)
+    assert err is None
+    push_main_idx = calls.index(["push", "origin", "main"])
+    tag_idx = calls.index(["tag", "v2.31.0"])
+    push_tag_idx = calls.index(["push", "origin", "v2.31.0"])
+    assert push_main_idx < tag_idx < push_tag_idx
+
+
+def test_release_workflow_gates_tag_push_on_green_ci():
+    import yaml_load
+
+    wf = yaml_load.loads((release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+    steps = wf["jobs"]["publish-release"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    gate_idx = names.index("Gate tag on green main CI")
+    build_idx = names.index("Build release assets")
+    assert gate_idx < build_idx
+    step = steps[gate_idx]
+    assert "ci-gate" in step["run"] and "GITHUB_SHA" in step["run"]
+    assert wf["permissions"]["actions"] == "read"

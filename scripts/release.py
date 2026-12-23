@@ -177,12 +177,52 @@ def _wait_release(ver: str, timeout: int) -> str:
         if r.returncode == 0: data = json.loads(r.stdout); assets = ", ".join(a["name"] for a in data.get("assets", [])); return f"{data.get('url', '')}（资产：{assets}）"
         time.sleep(10)
     return ""
-def publish(root: Path, new: str, yes: bool = False, skip_tests: bool = False, skip_npm: bool = False, wait: int = 300, dry: bool = False) -> None:
+def _ci_runs_for_sha(root: Path, sha: str, workflow: str = "ci.yml") -> list[dict]:
+    """查询该 commit 的 CI workflow runs（按 databaseId 升序返回；查询失败抛 ReleaseError）。"""
+    r = subprocess.run(
+        ["gh", "run", "list", "--workflow", workflow, "--commit", sha,
+         "--json", "databaseId,status,conclusion,headBranch,event", "--limit", "20"],
+        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+    )
+    if r.returncode != 0:
+        raise ReleaseError(f"查询 GitHub CI 状态失败（gh run list）：{(r.stderr or r.stdout).strip()[:200]}")
+    try:
+        runs = json.loads(r.stdout or "[]")
+    except ValueError as e:
+        raise ReleaseError(f"GitHub CI 返回非 JSON：{(r.stdout or '')[:120]}") from e
+    return sorted((x for x in runs if isinstance(x, dict) and "databaseId" in x), key=lambda x: int(x["databaseId"]))
+
+
+def wait_ci_green(root: Path, sha: str, timeout: float = 900, interval: float = 15.0, sleeper=time.sleep) -> None:
+    """等待指定 commit 的最新一次 CI 运行全绿；CI 红、无 CI 记录超时一律抛 ReleaseError。
+
+    判据取 databaseId 最大的一条 run（重跑后最新一次覆盖旧失败），防「旧绿新红」误放行。
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        runs = _ci_runs_for_sha(root, sha)
+        if runs:
+            latest = runs[-1]
+            status = str(latest.get("status") or "")
+            concl = str(latest.get("conclusion") or "")
+            if status == "completed":
+                if concl == "success":
+                    print(f"  - CI 已绿：commit {sha[:12]} run {latest['databaseId']}")
+                    return
+                raise ReleaseError(f"commit {sha[:12]} 的 CI 未通过（conclusion={concl or '?'}，run {latest['databaseId']}），拒绝切 tag 发版")
+        else:
+            status = "尚未触发"
+        if time.monotonic() >= deadline:
+            raise ReleaseError(f"等待 commit {sha[:12]} 的 CI 全绿超时（{int(timeout)}s，当前状态：{status}），未打 tag")
+        sleeper(interval)
+
+
+def publish(root: Path, new: str, yes: bool = False, skip_tests: bool = False, skip_npm: bool = False, wait: int = 300, dry: bool = False, ci_wait: float = 900) -> None:
     ver = current_version(root)
     if ver != new: raise ReleaseError(f"仓库当前是 {ver}，与要发布的 {new} 不一致——先 bump")
     problems = check(root)
     if problems: raise ReleaseError("校验未过：\n  - " + "\n  - ".join(problems))
-    plan = ["pytest 全量" if not skip_tests else "pytest 跳过", f"git commit + tag v{ver} + push main/tag", "npm publish argo-search + @taxueseek/argo-dsh" if not skip_npm else "npm 跳过", f"轮询 registry 与 GitHub Release（最多 {wait}s）"]
+    plan = ["pytest 全量" if not skip_tests else "pytest 跳过", f"git commit + push main → 等该 commit CI 全绿 → tag v{ver} + push tag", "npm publish argo-search + @taxueseek/argo-dsh" if not skip_npm else "npm 跳过", f"轮询 registry 与 GitHub Release（最多 {wait}s）"]
     if dry: print("dry-run，将执行：\n  - " + "\n  - ".join(plan)); return
     if not yes: raise ReleaseError("发布是对外动作，确认后加 --yes 重跑：\n  - " + "\n  - ".join(plan))
     if not skip_tests:
@@ -194,13 +234,17 @@ def publish(root: Path, new: str, yes: bool = False, skip_tests: bool = False, s
             msg = f"docs(release): v{ver} 发布说明 + 版本号与五语 README 统一 {ver}"
             r = _git(root, "commit", "-m", msg)
             if r.returncode != 0: raise ReleaseError(f"git commit 失败：{r.stderr.strip()}")
+        r = _git(root, "push", "origin", "main")
+        if r.returncode != 0: raise ReleaseError(f"git push origin main 失败：{r.stderr.strip()}")
+        # 先推 main 并等真实 Linux CI 绿再推 tag：本地 macOS 无 CSafeLoader/有 rg，测不出 Linux 独有红（v2.30.0 实证）
+        sha = _git(root, "rev-parse", "HEAD").stdout.strip()
+        wait_ci_green(root, sha, timeout=ci_wait)
         if _git(root, "rev-parse", "-q", "--verify", f"refs/tags/v{ver}").returncode != 0:
             r = _git(root, "tag", f"v{ver}")
             if r.returncode != 0: raise ReleaseError(f"git tag 失败：{r.stderr.strip()}")
-        for args in (("push", "origin", "main"), ("push", "origin", f"v{ver}")):
-            r = _git(root, *args)
-            if r.returncode != 0: raise ReleaseError(f"git {args[0]} {args[-1]} 失败：{r.stderr.strip()}")
-        print(f"  - 已推送 main 与 tag v{ver}")
+        r = _git(root, "push", "origin", f"v{ver}")
+        if r.returncode != 0: raise ReleaseError(f"git push origin v{ver} 失败：{r.stderr.strip()}")
+        print(f"  - 已在 CI 全绿后推送 tag v{ver}")
     if not skip_npm: _npm_publish(root, ".", "argo-search", ver, []); _npm_publish(root, "packages/dsh-plugin", "@taxueseek/argo-dsh", ver, ["--access", "public"]); _wait_npm("argo-search", ver, wait); _wait_npm("@taxueseek/argo-dsh", ver, wait)
     release = _wait_release(ver, wait)
     print(f"  - GitHub Release: {release or '未在等待时间内出现（看 Actions 的 release 工作流）'}")
@@ -209,8 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Argo 发版一条链"); sub = ap.add_subparsers(dest="cmd", required=True); b = sub.add_parser("bump", help="改版本号（含发布说明骨架）"); b.add_argument("version"); b.add_argument("--dry-run", action="store_true")
     b.add_argument("--force-branch", action="store_true"); b.add_argument("--no-git-checks", action="store_true", help=argparse.SUPPRESS); c = sub.add_parser("check", help="结构 + 内容 + 脱敏红线 + 目录计数校验")
     c.add_argument("--json", action="store_true", dest="json_output", help="输出统一结构化审计报告（含覆盖度与门禁状态）"); s = sub.add_parser("sync", help="从 RELEASE_NOTES 单源派生更新 CHANGELOG 与五语 README"); s.add_argument("--dry-run", action="store_true")
-    p = sub.add_parser("publish", help="测试 → 提交 → 打标签 → 发 npm → 轮询核验"); p.add_argument("version"); p.add_argument("--yes", action="store_true", help="确认对外发布"); p.add_argument("--skip-tests", action="store_true")
-    p.add_argument("--skip-npm", action="store_true"); p.add_argument("--wait", type=int, default=300); p.add_argument("--dry-run", action="store_true"); args = ap.parse_args(argv)
+    p = sub.add_parser("publish", help="测试 → 推 main → 等 CI 绿 → 打标签 → 发 npm → 轮询核验"); p.add_argument("version"); p.add_argument("--yes", action="store_true", help="确认对外发布"); p.add_argument("--skip-tests", action="store_true")
+    p.add_argument("--skip-npm", action="store_true"); p.add_argument("--wait", type=int, default=300); p.add_argument("--ci-wait", type=int, default=900); p.add_argument("--dry-run", action="store_true")
+    g = sub.add_parser("ci-gate", help="校验指定 commit 的最新 CI 全绿（release.yml 推 tag 前拦截）"); g.add_argument("--sha", required=True); g.add_argument("--timeout", type=float, default=600); g.add_argument("--interval", type=float, default=15.0); args = ap.parse_args(argv)
     try:
         if args.cmd == "bump":
             for line in bump(ROOT, args.version, args.dry_run, args.force_branch, not args.no_git_checks): print(f"  - {line}")
@@ -233,8 +278,11 @@ def main(argv: list[str] | None = None) -> int:
             ver = current_version(ROOT)
             for line in release_audit.sync_from_release_notes(ROOT, ver, README_LANGS, dry=args.dry_run): print(f"  - {line}")
             if args.dry_run: print("dry-run，未写入")
+        elif args.cmd == "ci-gate":
+            wait_ci_green(ROOT, args.sha, timeout=args.timeout, interval=args.interval)
+            print(f"ci-gate: {args.sha[:12]} CI 全绿")
         else:
-            publish(ROOT, args.version, args.yes, args.skip_tests, args.skip_npm, args.wait, args.dry_run)
+            publish(ROOT, args.version, args.yes, args.skip_tests, args.skip_npm, args.wait, args.dry_run, args.ci_wait)
     except ReleaseError as e:
         print(f"release.py: {e}", file=sys.stderr)
         return 1
