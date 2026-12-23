@@ -160,6 +160,122 @@ def _recorder(asked, method, delay=0.0):
     return fn
 
 
+@pytest.mark.parametrize("mobile", [False, True])
+def test_first_request_respects_deadline(chain_env, monkeypatch, mobile):
+    monkeypatch.setenv("ARGO_FETCH_MOBILE", "1" if mobile else "0")
+    monkeypatch.setattr(fetch_v3, "_mobile_first_host", lambda url: mobile)
+    asked = []
+
+    def first(url, max_chars, timeout, **kwargs):
+        asked.append(timeout)
+        return _result("http", "body" * 100)
+
+    monkeypatch.setattr(fetch_v3, "_mobile_http_fetch" if mobile else "_http_fetch", first)
+    fetch_v3.fetch_v3(_URL, timeout=15, deadline_s=2, skip_cache=True)
+    assert len(asked) == 1 and 0 < asked[0] <= 2
+
+
+@pytest.mark.parametrize("url, delay, deadline, expected", [
+    (_URL, 2, 2, []),
+    ("https://example.com/", 1.9, 2, [("https://example.com/llms.txt", 1.0)]),
+    (_URL, 0, 0, [(_URL + ".md", 5.0)]),
+])
+def test_md_probe_uses_remaining_budget(chain_env, monkeypatch, url, delay, deadline, expected):
+    import http_client
+    monkeypatch.setenv("ARGO_FETCH_MD_VARIANT", "1")
+    monkeypatch.setenv("ARGO_FETCH_MOBILE", "0")
+    probes = []
+
+    def first(*args, **kwargs):
+        sleep(delay)
+        return _result("http", "body" * 100)
+
+    class Probe:
+        def __init__(self, timeout, **kwargs):
+            self.timeout = timeout
+
+        def get(self, target, **kwargs):
+            probes.append((target, self.timeout))
+            return {"status": 404}
+
+    monkeypatch.setattr(fetch_v3, "_http_fetch", first)
+    monkeypatch.setattr(http_client, "HttpClient", Probe)
+    out = fetch_v3.fetch_v3(url, timeout=15, deadline_s=deadline, skip_cache=True)
+    assert probes == expected
+    assert out["success"] and out["content"] == "body" * 100
+    assert bool(out.get("deadline_exhausted")) == (0 < deadline <= delay)
+
+
+def test_md_variant_second_candidate_uses_remaining_budget(chain_env, monkeypatch):
+    """根路径同时有 .md 与 llms.txt 两个候选时，第二个候选不能再拿满 5 秒。"""
+    import http_client
+    monkeypatch.setenv("ARGO_FETCH_MD_VARIANT", "1")
+    monkeypatch.setenv("ARGO_FETCH_MOBILE", "0")
+    probes = []
+
+    def first(*args, **kwargs):
+        sleep(1.0)
+        return _result("http", "body" * 100)
+
+    class Probe:
+        def __init__(self, timeout, **kwargs):
+            self.timeout = timeout
+
+        def get(self, target, **kwargs):
+            probes.append((target, self.timeout))
+            sleep(1.5)
+            return {"status": 404}
+
+    monkeypatch.setattr(fetch_v3, "_http_fetch", first)
+    monkeypatch.setattr(http_client, "HttpClient", Probe)
+    monkeypatch.setattr(fetch_v3, "_ai_variant_candidates",
+                        lambda url: [("https://example.com/page.md", "md"),
+                                     ("https://example.com/llms.txt", "llms")])
+    fetch_v3.fetch_v3(_URL, timeout=15, deadline_s=4, skip_cache=True)
+    assert probes == [("https://example.com/page.md", 3.0),
+                      ("https://example.com/llms.txt", 1.5)]
+
+
+def test_early_dispatch_and_robots_respect_deadline(chain_env, monkeypatch):
+    """前置分发（specialized / video）与 robots 探测也受总预算约束。"""
+    monkeypatch.setenv("ARGO_FETCH_DEADLINE_S", "2.0")
+    asked = {}
+
+    def _robots(url, timeout=5.0):
+        asked["robots"] = timeout
+        sleep(1.9)
+        return False
+
+    import robots_guard
+    monkeypatch.setattr(robots_guard, "robots_blocked", _robots)
+    import fetch_dispatch
+
+    def _spec(url, max_chars=8000, timeout=15.0):
+        asked["spec"] = timeout
+        sleep(1.9)
+        return None
+
+    monkeypatch.setattr(fetch_dispatch, "dispatch_specialized_fetch", _spec)
+    import video_fetch
+
+    def _video(url, max_chars=8000, timeout=8.0):
+        asked["video"] = timeout
+        return None
+
+    monkeypatch.setattr(video_fetch, "fetch_video", _video)
+
+    def first(*args, **kwargs):
+        asked["http"] = kwargs.get("timeout", args[2] if len(args) > 2 else None)
+        return _result("http", "body" * 100)
+
+    monkeypatch.setattr(fetch_v3, "_http_fetch", first)
+    fetch_v3.fetch_v3(_URL, timeout=15, skip_cache=True)
+    assert asked["video"] == 2.0
+    assert asked["spec"] == 2.0
+    assert asked["robots"] == 1.0  # clamp(2.0-1.9→1.0 下限) 后 min(…,5.0)
+    assert asked["http"] is not None and asked["http"] <= 1.0
+
+
 def test_every_downgrade_level_is_clamped_by_budget(chain_env, monkeypatch):
     """每一级的 timeout 都必须受剩余预算夹紧（2026-09-19 修复）。
 

@@ -2,7 +2,7 @@
 """budget_cli.py — `argo budget`：按引擎的月度预算读写口。"""
 from __future__ import annotations
 import argparse, sys, budget
-from cli_io import dumps
+from cli_io import dumps, ensure_utf8_stdio
 def _cmd_list(args: argparse.Namespace) -> int:
     items = budget.load_budgets()
     try:
@@ -29,6 +29,7 @@ def _cmd_set(args: argparse.Namespace) -> int:
     return 0
 def _cmd_unset(args: argparse.Namespace) -> int: ok = budget.unset_budget(args.engine); print(("已删除 " if ok else "未找到 ") + args.engine); return 0 if ok else 1
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_stdio()  # 入口第一件事：钉住 stdout/stderr 编码（见 cli_io）
     ap = argparse.ArgumentParser(prog="argo budget", description="按引擎的月度预算（原生币种）"); sub = ap.add_subparsers(dest="cmd", required=True); p_list = sub.add_parser("list", help="列出预算与本月已用"); p_list.add_argument("--json", action="store_true")
     p_list.set_defaults(func=_cmd_list); p_set = sub.add_parser("set", help="设置某引擎预算"); p_set.add_argument("engine"); p_set.add_argument("amount", type=float); p_set.add_argument("--currency", default="CNY")
     p_set.add_argument("--period", default="month", choices=["day", "month"]); p_set.set_defaults(func=_cmd_set); p_unset = sub.add_parser("unset", help="删除某引擎预算"); p_unset.add_argument("engine")

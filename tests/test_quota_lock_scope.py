@@ -129,9 +129,10 @@ class TestQuotaBatchFlushDoesNotLoseEntries(unittest.TestCase):
         batch.add("eng_b", False)
         self.assertEqual(len(batch._entries), 2)
 
-        # 把状态文件挪到一个不可写的父目录下：file_lock 与 atomic_write_json
-        # 都会真的失败，且不依赖任何 mock 的执行时序。
-        q.QUOTA_STATE_PATH = Path("/nonexistent-ar-go/quota.json")
+        # 普通文件不能充当父目录，即使测试进程有权在盘根创建目录也会写入失败。
+        blocker = self._d / "not-a-directory"
+        blocker.touch()
+        q.QUOTA_STATE_PATH = blocker / "quota.json"
         batch.flush()
 
         self.assertEqual(

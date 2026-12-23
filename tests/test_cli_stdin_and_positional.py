@@ -52,6 +52,67 @@ def _evidence(*args, entry=ROOT / "bin" / "argo", **kwargs):
                           capture_output=True, encoding="utf-8", timeout=30, **kwargs)
 
 
+def _quota(*args):
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / "quota.py"), *args],
+        env={**os.environ, "PYTHONIOENCODING": "gbk"},
+        capture_output=True, timeout=30,
+    )
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_quota_reset_piped_output_matches_state(tmp_path, marked):
+    state = tmp_path / "state" / "quota.json"
+    state.parent.mkdir(exist_ok=True)
+    record = {"used": 7}
+    if marked:
+        record["remote_exhausted"] = {"until": 4102444800}
+    state.write_text(json.dumps({"deepseek_search": record}), encoding="utf-8")
+    result = _quota("reset", "deepseek_search")
+    assert result.returncode == 0, result.stderr
+    output = result.stdout.decode("utf-8")
+    assert ("已清除" if marked else "无标记") in output
+    assert "deepseek_search" in output
+    assert json.loads(state.read_bytes())["deepseek_search"] == {"used": 7}
+
+
+def test_quota_reset_help_does_not_reset_an_engine(tmp_path):
+    result = _quota("reset", "--help")
+    assert result.returncode == 0, result.stderr
+    assert "engine" in result.stdout.decode("utf-8")
+    assert not (tmp_path / "state" / "quota.json").exists()
+
+
+def _script_ascii(script, *args):
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / script), *args],
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+        capture_output=True, timeout=30,
+    )
+
+
+@pytest.mark.parametrize("script,args", [
+    ("budget_cli.py", ["--help"]),
+    ("budget_cli.py", ["list"]),
+    ("zhihu_quota.py", ["--help"]),
+    ("stats_cli.py", ["--help"]),
+    ("adaptive.py", ["--help"]),
+    ("adaptive.py", ["stats"]),
+    ("grok_auth.py", ["--help"]),
+])
+def test_direct_script_entries_survive_ascii_pipe(script, args):
+    """直接以脚本方式调用的入口，在 ASCII 管道下不得因中文说明崩溃。"""
+    result = _script_ascii(script, *args)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert b"UnicodeEncodeError" not in result.stderr
+
+
+def test_grok_help_exits_zero_without_touching_auth():
+    result = _script_ascii("grok_auth.py", "--help")
+    assert result.returncode == 0
+    assert b"login" in result.stdout
+
+
 class TestStdinPredicate:
     def test_false_for_devnull(self):
         """/dev/null 不是 tty，但也没有数据——旧判据在这里判错。"""

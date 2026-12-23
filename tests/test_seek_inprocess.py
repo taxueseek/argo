@@ -271,3 +271,20 @@ def test_local_seek_adapter_swallows_narrow_whitelist_miss(monkeypatch):
         str(SEEK), ["whatever"]) is None
 
 
+def test_grep_fallback_reranks_definition_rows(tmp_path):
+    """grep 保底路径必须与 rg 路径同款收尾：定义行不能被字典序靠前的调用行挤掉。"""
+    seek = _seek_module()
+    (tmp_path / "aaa_caller.py").write_text(
+        "from route import target_fn\nx = target_fn()\ny = target_fn()\n", encoding="utf-8")
+    (tmp_path / "zzz_def.py").write_text(
+        "def target_fn():\n    return 1\n", encoding="utf-8")
+    args = types.SimpleNamespace(
+        exact=True, context=0, count=False, dot=False, symbol=False,
+        query="target_fn")
+    results, err, _mode = seek._run_grep_fallback(
+        args, ["target_fn"], True, tmp_path, [], [], 1, timeout=10.0)
+    assert not err
+    assert results, "grep 保底路径没有返回命中"
+    assert "zzz_def.py" in str(results[0][0])
+
+

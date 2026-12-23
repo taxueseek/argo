@@ -5,13 +5,16 @@
 
 ## Unreleased
 
-**定位**：Windows 验证闭环与原子写收敛——历史四类 Windows 问题在 PR 阶段拦截，不再等外部真机。
+**定位**：Windows 验证闭环与原子写收敛、抓取总预算与管道编码收口、本机检索差距模式对齐——外部反馈在本地复现后同类一并修复，不再逐个等真机。
 
 **关键变更**：
 - **Windows 快门禁进 CI**：新增 `windows-fast` 作业（`windows-latest`），只跑平台语义快文件（路径/编码/MCP 命令行解析/启动器探测/原子写）与 DSH 启动器单测；此前三个工作流全是 `ubuntu-latest`，#64/#66/#67/#68 全靠外部真机发现。
 - **原子写唯一真源补重试**：`argo_paths._replace_with_retry` 统一处理 Windows `WinError 5`（目标被读者句柄占用时 `os.replace` 抛 `PermissionError`），`budget`、`daemon`、ego-search、`local_seek` 兜底、`engine_registry` 兜底、`local_image`、`seek_trigram` 与外部引擎落盘全部收敛，持续失败原样抛出。
 - **Daemon 状态说清冷路径**：Windows 不自动拉起 daemon，`argo daemon status` 返回 `autostart: disabled_on_windows` 并在文本输出明示走冷路径；手动 `start` 的 detached 路径不变。
 - **install.ps1 跳过 Store 假桩**：依次真探活 `py -3`、`python`、`python3`（要求版本返回 1），不再用 `Get-Command python` 当存在性判据。
+- **抓取总预算贯穿全链（#95）**：首个桌面与移动 HTTP 请求按剩余预算计算超时，预算耗尽后不再探测 Markdown 变体且保留已取得正文；前置视频提取、专用分发（tweet、X Article 等）、`robots.txt` 探测与强制浏览器路径同样按同一总预算（自函数入口起算）传参；变体多候选按剩余时间逐个递减。`deadline_s=0` 关闭语义、单级 1 秒下限、变体 5 秒上限不变。
+- **管道编码与参数解析统一（#94）**：`quota.py` 入口复用 `cli_io.ensure_utf8_stdio()`，GBK 管道下清除成功与无标记均以 0 退出；先解析参数再初始化，`reset --help` 只显示帮助。`budget`、`zhihu_quota`、`stats`、`adaptive`、`grok`、`daemon` 直接调用时一并统一编码与帮助处理，`bin/argo` 向子进程与守护进程注入 `PYTHONUTF8` 与 `PYTHONIOENCODING`。
+- **本机检索三条保底路径对齐**：`grep` 保底路径此前未把原始查询传给内容收尾、直接按路径与行号取前三条（快门禁既存失败根因），现与 `rg` 路径同款走有界池、基准序、BM25F 重排与噪声地板；`rg`、`grep`、纯 Python 三条路径行为一致，修复既存失败用例。
 
 **默认关闭开关**：无新增开关，既有环境变量与默认值不变。
 
