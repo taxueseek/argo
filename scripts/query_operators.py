@@ -178,9 +178,14 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if date: out["date"] = date
         return out
     if eng in ("keenable", "keenable_free"):
-        # Keenable 的 site 是单值且原生生效（含子域）；多站点用 query 内 site: 运算符，
-        # 与官方「one site per `site` param」契约一致，避免把列表塞进单值参数被 400。
-        if sites: out["site"] = sites[0]
+        # Keenable 的 site 是单值且原生生效（含子域）；多站点只能写进 query 的
+        # `site:a OR site:b`（官方「one site per site param」+ 查询内 OR 运算符）。
+        # 只取 sites[0] 会让其余站点静默丢失——实测多站点 OR 只召回第一个站点。
+        # 这里直接改写 query，因为本函数返回值会 update 进请求体，query 也在其中。
+        if len(sites) > 1:
+            out["query"] = f"{query} " + " OR ".join(f"site:{s}" for s in sites)
+        elif sites:
+            out["site"] = sites[0]
         if excl_sites: out["exclude_domains"] = excl_sites
         if after: out["published_after"] = after
         if before: out["published_before"] = before

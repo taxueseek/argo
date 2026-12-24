@@ -356,8 +356,10 @@ class TestCountryAndProviderPushdown(unittest.TestCase):
             "keenable", "Kubernetes",
             operators={"sites": ["kubernetes.io", "github.com"]},
         )
-        self.assertEqual(multi["site"], "kubernetes.io")
-        self.assertIsInstance(multi["site"], str)
+        # 多站点：不能只取第一个（其余站点会静默丢失），必须写进 query 的 OR 运算符
+        self.assertNotIn("site", multi)
+        self.assertIn("site:kubernetes.io OR site:github.com", multi["query"])
+        self.assertTrue(multi["query"].startswith("Kubernetes "))
 
         self.assertEqual(
             compile_provider_params("keenable", "no operators", operators={}), {}
