@@ -3,13 +3,14 @@
 from __future__ import annotations
 from typing import Callable
 from except_sets import IO_BENIGN, SHAPE_BENIGN  # 收窄词汇表（2026-11-13 裸吞收口）
-GENERAL_PRIORS: dict[str, float] = {"yuanbao": 1.00, "tavily_free": 0.98, "parallel_free": 0.96, "firecrawl": 0.90, "contextdev": 0.88, "anysearch": 0.86, "deepseek_search": 0.84, "uapi": 0.72, "local_bing": 0.62, "local_baidu": 0.10, "wikipedia": 0.10, "octen": 0.92}
+GENERAL_PRIORS: dict[str, float] = {"yuanbao": 1.00, "tavily_free": 0.98, "parallel_free": 0.96, "keenable_free": 0.94, "firecrawl": 0.90, "contextdev": 0.88, "anysearch": 0.86, "deepseek_search": 0.84, "uapi": 0.72, "local_bing": 0.62, "local_baidu": 0.10, "wikipedia": 0.10, "octen": 0.92}
 DEFAULT_PRIOR = 0.50
 PAID_GENERAL_CANDIDATES = frozenset({"deepseek_search"})
 GENERAL_COVERAGE: dict[str, float] = {
     "yuanbao": 5.0,        # 5 条，但全是中文长摘要（见 GENERAL_BYTES 与语言门）
     "tavily_free": 2.0,    # 2 条：匿名通道交付薄，不能当领队
     "parallel_free": 5.0,
+    "keenable_free": 5.0,
     "contextdev": 5.0,     # 配 Key 时每结果最多 600 字符 highlights；免 Key 10 条
     "anysearch": 5.0,
     "deepseek_search": 5.0,

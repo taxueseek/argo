@@ -249,3 +249,60 @@ def test_general_free_fallback_orders_keenable_before_weaker_free_sources():
     assert chain.index("keenable_free") < chain.index("tavily_free")
     assert chain.index("tavily_free") < chain.index("contextdev")
     assert chain.index("contextdev") < chain.index("parallel_free")
+
+
+def test_youtube_oembed_failure_falls_back_to_keenable(monkeypatch):
+    import fetch_early
+    import video_fetch
+
+    yt_url = "https://youtube.com/watch?v=k5Fh-UgTuCo"
+    monkeypatch.setenv("ARGO_FETCH_KEENABLE", "1")
+    monkeypatch.setattr(video_fetch, "fetch_video", lambda u, max_chars=8000, timeout=8.0: {
+        "url": u, "title": "", "content": "", "html": "", "length": 0,
+        "success": False, "content_ok": False, "error": "oembed timeout",
+        "fetch_method": "youtube_oembed",
+    })
+    monkeypatch.setattr(fetch_keenable, "fetch", lambda u, max_chars=8000, timeout=None: {
+        "url": u, "title": "Stanford CME295", "content": "Video description and chapters...",
+        "html": "", "length": 33, "success": True, "error": None, "fetch_method": "keenable",
+    })
+    out = fetch_early.try_early_fetch(
+        yt_url, max_chars=1000, timeout=8.0,
+        deadline_s=0.0, need_html=False, actions=None, force_browser=False, use_browser_fallback=True,
+    )
+    assert out is not None
+    assert out["success"] is True
+    assert out["fetch_method"] == "keenable"
+    assert out["video_fallback_from"] == "youtube_oembed"
+    assert out["page_type"] == "video"
+
+
+def test_youtube_oembed_with_transcript_skips_keenable(monkeypatch):
+    import fetch_early
+    import video_fetch
+
+    yt_url = "https://youtube.com/watch?v=k5Fh-UgTuCo"
+    monkeypatch.setenv("ARGO_FETCH_KEENABLE", "1")
+    monkeypatch.setattr(video_fetch, "fetch_video", lambda u, max_chars=8000, timeout=8.0: {
+        "url": u, "title": "OK Video", "content": "Transcript text", "html": "", "length": 15,
+        "success": True, "content_ok": True, "error": None, "fetch_method": "youtube_oembed",
+    })
+    called = []
+    monkeypatch.setattr(fetch_keenable, "fetch", lambda *a, **k: called.append(1))
+    out = fetch_early.try_early_fetch(
+        yt_url, max_chars=1000, timeout=8.0,
+        deadline_s=0.0, need_html=False, actions=None, force_browser=False, use_browser_fallback=True,
+    )
+    assert out is not None
+    assert out["fetch_method"] == "youtube_oembed"
+    assert called == []
+
+
+def test_general_fallback_pool_includes_keenable_free():
+    from config import load_config
+    from source_selection import GENERAL_COVERAGE, GENERAL_PRIORS
+
+    pool = (load_config().get("general_fallback") or {}).get("engines") or []
+    assert "keenable_free" in pool
+    assert "keenable_free" in GENERAL_PRIORS
+    assert GENERAL_COVERAGE["keenable_free"] >= 5.0

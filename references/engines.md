@@ -51,12 +51,12 @@
 通用路径实际读配置池 `config.yaml` 的 `general_fallback.engines`
 （`scripts/general_pool.py:configured_general_pool`），只声明入池资格、顺序不是优先级
 （优先级由 `scripts/source_selection.py` 按先验与自适应分排序）：
-`yuanbao`、`tavily_free`、`parallel_free`、`firecrawl`、`contextdev`、`anysearch`、`uapi`、
+`yuanbao`、`tavily_free`、`keenable_free`、`parallel_free`、`firecrawl`、`contextdev`、`anysearch`、`uapi`、
 `local_bing`、`octen`、`deepseek_search`（付费候选，预算内才进池；
-`local_baidu` 与 `wikipedia`、`keenable_free` 故意排除，理由见 `config.yaml` 注释）。
+`local_baidu` 与 `wikipedia` 故意排除，理由见 `config.yaml` 注释）。
 配置缺失或为空时才回退到代码常量 `engine_policy.GENERAL_FREE_FALLBACK`
-（`octen`、`anysearch`、`local_bing`、`uapi`、`firecrawl`、`contextdev`、`parallel_free`、
-`tavily_free`、`keenable_free`、`wikipedia`），常量另被 recovery L3 使用——
+（`octen`、`anysearch`、`local_bing`、`uapi`、`firecrawl`、`keenable_free`、`tavily_free`、
+`contextdev`、`parallel_free`、`wikipedia`），常量另被 recovery L3 使用——
 两份名单不要互抄，改池子改 `config.yaml`，改常量改 `engine_policy.py`。
 `firecrawl` 排在自由额度型源（1000 credits/月）**末位**，日常 fast/auto 的 combo 预算
 （2 / 3 个）够不到它，只在 deep / research 无截断时参战，共享免费层不会被烧穿。

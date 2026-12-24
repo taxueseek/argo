@@ -75,6 +75,22 @@ def try_early_fetch(url: str, *, max_chars: int, timeout: float, deadline_s: flo
     except _SHAPE_BENIGN:
         video = None
     if video is not None:
+        if (not video.get("success") or not video.get("content_ok")) and video.get("fetch_method") == "youtube_oembed":
+            try:
+                import fetch_keenable
+                if fetch_keenable.enabled():
+                    kb = fetch_keenable.fetch(url, max_chars=max_chars, timeout=_early_timeout(timeout))
+                    if isinstance(kb, dict) and kb.get("success") and (kb.get("content") or "").strip():
+                        kb["page_type"] = "video"; kb["source_type"] = "video"; kb["cached"] = False
+                        kb["video_fallback_from"] = "youtube_oembed"
+                        if assess_quality is not None:
+                            try:
+                                kb = assess_quality(kb)
+                            except _SHAPE_BENIGN:
+                                pass
+                        return _strip(_guarded(kb), need_html)
+            except _SHAPE_BENIGN:
+                pass
         declared_ok = video.get("content_ok")
         if assess_quality is not None:
             try:
