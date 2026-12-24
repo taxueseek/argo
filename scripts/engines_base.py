@@ -264,9 +264,11 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
                 if k == "search_depth": body[k] = {"fast": "fast", "balanced": "basic", "deep": "advanced", "basic": "basic", "advanced": "advanced", "ultra-fast": "ultra-fast"}.get(str(depth), resolved or "basic")
                 else:
                     body[k] = _coerce_body_value(resolved)
-            if eng == "tavily":
-                from query_operators import compile_provider_params
-                body.update(compile_provider_params("tavily", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth))
+            # 操作符下推统一走 compile_provider_params：未声明映射的引擎返回空
+            # dict（零副作用），因此不按引擎逐个 if。此前只有 tavily 走这条线，
+            # keenable 的 site: 被剥离后无处可去，平台限定查询全落空。
+            from query_operators import compile_provider_params
+            body.update(compile_provider_params(eng, query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth))
             resolved_url = _resolve(url_template, query, n, allowed_env=_allowed, **kwargs)
             resolved_headers = {k: v for k, v in ((k, _resolve(v, query, n, allowed_env=_allowed, **kwargs)) for k, v in headers.items()) if _header_meaningful(v)}
             import urllib.request as _urllib_request

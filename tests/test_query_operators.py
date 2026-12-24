@@ -328,6 +328,53 @@ class TestCountryAndProviderPushdown(unittest.TestCase):
         self.assertNotIn("language", exa)
         self.assertNotIn("userLanguage", exa)
 
+    def test_keenable_site_pushdown_is_single_valued(self):
+        """Keenable 的 site 是单值原生参数；多站点必须留 query 内 OR，不能塞列表。
+
+        此前 site: 被剥离后没有下推目标，平台限定查询 5/5 全空（2026-12-24）。
+        """
+        from query_operators import compile_provider_params
+
+        ops = {
+            "sites": ["x.com"],
+            "exclude_sites": ["pinterest.com"],
+            "exclude_terms": [],
+            "langs": [],
+            "country": None,
+            "after": "2026-12-01",
+            "before": "2026-12-31",
+            "dropped": [],
+        }
+        for engine in ("keenable", "keenable_free"):
+            out = compile_provider_params(engine, "OpenAI agents", operators=ops)
+            self.assertEqual(out["site"], "x.com", engine)
+            self.assertEqual(out["exclude_domains"], ["pinterest.com"], engine)
+            self.assertEqual(out["published_after"], "2026-12-01", engine)
+            self.assertEqual(out["published_before"], "2026-12-31", engine)
+
+        multi = compile_provider_params(
+            "keenable", "Kubernetes",
+            operators={"sites": ["kubernetes.io", "github.com"]},
+        )
+        self.assertEqual(multi["site"], "kubernetes.io")
+        self.assertIsInstance(multi["site"], str)
+
+        self.assertEqual(
+            compile_provider_params("keenable", "no operators", operators={}), {}
+        )
+
+    def test_keenable_unknown_engines_get_no_params(self):
+        """未声明映射的引擎必须返回空 dict：统一调用点不能误注入他源参数。"""
+        from query_operators import compile_provider_params
+
+        self.assertEqual(
+            compile_provider_params(
+                "anysearch", "OpenAI",
+                operators={"sites": ["x.com"], "after": "2026-12-01"},
+            ),
+            {},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

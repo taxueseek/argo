@@ -58,3 +58,79 @@ class TestKeenableBlockParse:
         row = _keenable_block_to_result(block)
         assert row is not None
         assert len(row["snippet"]) == 300
+
+
+class TestKeenableFreeSitePushdown:
+    """匿名通道必须与 keyed 通道同契约：site: 在路由前已剥离，只能靠下推。"""
+
+    def test_site_and_date_operators_reach_mcp_arguments(self, monkeypatch):
+        import json
+
+        import engines_builders_keyless as mod
+
+        captured: dict = {}
+
+        class _Resp:
+            def read(self):
+                return json.dumps({
+                    "jsonrpc": "2.0", "id": 1,
+                    "result": {"content": [{"type": "text", "text": (
+                        "Title: t\nURL: https://x.com/a\nSnippets:\nh\n"
+                    )}]},
+                }).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_open(req, timeout=None, engine=""):
+            captured["body"] = json.loads(req.data.decode())
+            return _Resp()
+
+        monkeypatch.setattr(mod, "http_open", fake_open)
+        engine = mod._build_keenable_free_engine({"timeout": 1, "_name": "keenable_free"})
+        engine(
+            "OpenAI agents",
+            n=3,
+            operators={"sites": ["x.com"], "exclude_sites": [], "exclude_terms": [],
+                       "langs": [], "country": None, "after": "2026-12-01",
+                       "before": None, "dropped": []},
+            depth="fast",
+        )
+        args = captured["body"]["params"]["arguments"]
+        assert args["query"] == "OpenAI agents"
+        assert args["mode"] == "realtime"
+        assert args["site"] == "x.com"
+        assert args["published_after"] == "2026-12-01"
+
+    def test_without_operators_no_extra_arguments(self, monkeypatch):
+        import json
+
+        import engines_builders_keyless as mod
+
+        captured: dict = {}
+
+        class _Resp:
+            def read(self):
+                return json.dumps({
+                    "jsonrpc": "2.0", "id": 1,
+                    "result": {"content": [{"type": "text", "text": ""}]},
+                }).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_open(req, timeout=None, engine=""):
+            captured["body"] = json.loads(req.data.decode())
+            return _Resp()
+
+        monkeypatch.setattr(mod, "http_open", fake_open)
+        engine = mod._build_keenable_free_engine({"timeout": 1, "_name": "keenable_free"})
+        engine("plain query", n=3)
+        args = captured["body"]["params"]["arguments"]
+        assert args == {"query": "plain query", "mode": "realtime"}

@@ -15,6 +15,9 @@ enabled: true
 # 不预设「到期后改回 api」——免费期结束或冒问题（额度/报错/变慢）时，
 # 直接置 enabled: false 停用即可（灵活，别为它写自动切换的脆弱逻辑）。
 cost_tier: free
+# site: 操作符可在请求侧原生下推（/v1/search 的 site 参数，含子域）；
+# 声明后 route.site_scoped_engine 才会在 site: 查询里锁定本源。
+site_filter: true
 # 2026-11-17：补运营元数据。此前未声明 limit/period/priority，派生为
 # limit=null、period=second、priority=50（最低档），通用搜索路由里排最后。
 # 官方免费档 10 万次/月，与 anysearch 同属通用网页搜索主力，给 priority 2。

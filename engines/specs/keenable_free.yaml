@@ -17,6 +17,8 @@ engine_id: keenable_free
 type: keenable_free
 enabled: true
 cost_tier: free
+# 与 keyed 通道同一能力：MCP search_web_pages 有 site 参数，可原生下推。
+site_filter: true
 label: Keenable (keyless)
 family: web_general
 priority: 57

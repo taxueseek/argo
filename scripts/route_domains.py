@@ -318,6 +318,39 @@ def platform_native_engine(query: str) -> str | None:
             return eng
     return None
 
+def site_scoped_engine(query: str, sites: list[str] | None = None) -> str | None:
+    """`site:` 限定查询里，唯一能把站点约束原生下推到请求参数的通用引擎。
+
+    第一性原理：`site:` 是**召回边界**，不是排序偏好。剥离操作符后若引擎不吃
+    这个约束，路由只能在全域召回再后置过滤——实测 5 个平台查询 0 条命中，
+    因为通用源连该域名都不召回。因此只认「有 site 参数」的引擎，其余一律不改。
+
+    `sites` 由调用方传入操作符解析结果（query 里的 site: 已被剥离，不能再靠正则）；
+    只传 query 时退回文本匹配，便于直接调用。声明在引擎 spec 里（`site_filter: true`），
+    不在此处硬编码名单。
+    """
+    if sites is None:
+        if not re.search(r"(?<![\w-])site:[a-zA-Z0-9.\-]+", query or ""):
+            return None
+    elif not [s for s in sites if str(s).strip()]:
+        return None
+    try:
+        from config import get_engines
+        specs = get_engines(routable_only=True) or {}
+    except Exception:
+        return None
+    candidates = [
+        (int(spec.get("priority") or 999), name)
+        for name, spec in specs.items()
+        if isinstance(spec, dict) and spec.get("site_filter")
+    ]
+    if not candidates:
+        return None
+    # 按声明 priority 升序取第一个：不能依赖 dict 迭代序，否则同一查询在不同
+    # 进程（配置缓存冷热）会锁定不同引擎，行为不可复现。
+    candidates.sort()
+    return candidates[0][1]
+
 def _expand_unless_macros(raw: str) -> str:
     """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。
 

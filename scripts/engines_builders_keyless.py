@@ -27,7 +27,12 @@ def _build_keenable_free_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout
-        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_web_pages", "arguments": {"query": query, "mode": "realtime"}}}).encode("utf-8")
+        arguments: dict[str, Any] = {"query": query, "mode": "realtime"}
+        # 与 keyed 通道同一契约（见 query_operators.compile_provider_params）：
+        # site: 在路由前已被剥离，不下推就退化成裸关键词，平台限定查询全落空。
+        from query_operators import compile_provider_params
+        arguments.update(compile_provider_params("keenable_free", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=kwargs.get("depth", "fast")))
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_web_pages", "arguments": arguments}}).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/537.36 (KHTML, like Gecko) " "Chrome/120.0.0.0 Safari/537.36"}
         req = urllib.request.Request(_KEENABLE_MCP_URL, data=body, headers=headers)
         try:

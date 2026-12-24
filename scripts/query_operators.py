@@ -177,6 +177,14 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         date = {k: v for k, v in (("from", after), ("to", before)) if v}
         if date: out["date"] = date
         return out
+    if eng in ("keenable", "keenable_free"):
+        # Keenable 的 site 是单值且原生生效（含子域）；多站点用 query 内 site: 运算符，
+        # 与官方「one site per `site` param」契约一致，避免把列表塞进单值参数被 400。
+        if sites: out["site"] = sites[0]
+        if excl_sites: out["exclude_domains"] = excl_sites
+        if after: out["published_after"] = after
+        if before: out["published_before"] = before
+        return out
     return out
 def format_exa_notices(notices: Any) -> str | None:
     """将 Exa 3.0 响应中的 notices 扁平化为单行模型可读提示（去重、容错）。"""

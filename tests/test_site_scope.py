@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""site: 限定查询的引擎锁定契约（离线，纯路由，不联网）。
+
+第一性原理：site: 是召回边界，不是排序偏好。剥离操作符后只有声明
+site_filter 的引擎能在请求侧收住域名；其余引擎只能全域召回再后置过滤，
+实测 5 个平台 0 命中。故路由必须在 site: 存在时锁定该引擎。
+
+注意：测试环境的 ARGO_ENV_FILE 指向空文件（conftest 隔离真实密钥），
+keyed 通道不可路由，只有 keyless 通道在列。断言因此不写死引擎名，
+而是从「声明了 site_filter 的可路由引擎」里取期望值。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from config import get_engines  # noqa: E402
+from route import route_query, route_query_cached  # noqa: E402
+from route_domains import site_scoped_engine  # noqa: E402
+
+
+def _expected() -> str:
+    specs = get_engines(routable_only=True) or {}
+    flagged = [
+        (int((spec or {}).get("priority") or 999), name)
+        for name, spec in specs.items()
+        if isinstance(spec, dict) and spec.get("site_filter")
+    ]
+    assert flagged, "至少应有一个声明 site_filter 的可路由引擎"
+    return sorted(flagged)[0][1]
+
+
+def test_site_scope_detection():
+    expected = _expected()
+    assert site_scoped_engine("site:x.com OpenAI") == expected
+    assert site_scoped_engine("OpenAI") is None
+    # 剥离后的 query + 操作符结果：不能再靠正则
+    assert site_scoped_engine("OpenAI", sites=["x.com"]) == expected
+    assert site_scoped_engine("OpenAI", sites=[]) is None
+
+
+def test_site_query_locks_single_engine():
+    expected = _expected()
+    for q in ("site:x.com OpenAI agents",
+              "site:arxiv.org LLM agent",
+              "site:reddit.com local LLM setup"):
+        d = route_query(q, mode="auto", depth="fast", context="search")
+        assert d.get("engine") == expected, q
+        assert list(d.get("engines_combo") or []) == [expected], q
+        assert d["route_trace"]["stage"] == "site_scope", q
+
+
+def test_site_query_bypasses_route_cache():
+    """缓存键未含 sites；带 sites 时必须旁路，否则不同站点会串味。"""
+    expected = _expected()
+    d = route_query_cached("site:x.com OpenAI", sites=["x.com"])
+    assert d.get("engine") == expected
+    assert "route_cached" not in d
+
+
+def test_non_site_queries_unaffected():
+    """没有 site: 时不得锁定 site_filter 引擎（防止新规则吞掉通用路由）。"""
+    expected = _expected()
+    for q in ("Kubernetes 1.35 release notes", "transformer attention paper", "OpenAI latest news"):
+        d = route_query(q, mode="auto", depth="fast", context="search")
+        assert d.get("engine") != expected, q
+        assert d["route_trace"]["stage"] != "site_scope", q
+
+
+def test_explicit_engine_wins_over_site_scope():
+    """显式 --engine 必须压过 site: 锁定，否则用户选择被静默改写。"""
+    d = route_query("site:x.com OpenAI", engine_override="anysearch", mode="auto",
+                    depth="fast", context="search")
+    assert d.get("engine") == "anysearch"
+    assert d["route_trace"]["stage"] != "site_scope"

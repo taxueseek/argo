@@ -291,6 +291,12 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
         if getattr(req, "engine_params", None): _dk["engine_params"] = req.engine_params
+        # 恢复链必须与主调度同一份操作符：主调度经 engine_dispatch 下推 operators，
+        # 恢复链此前漏传，导致 site: 限定查询在恢复轮退化成全域召回，再被后置
+        # 过滤整批丢掉（实测 5 平台之一 0 命中）。
+        _ops = (decision or {}).get("operators")
+        if isinstance(_ops, dict) and any(_ops.get(k) for k in ("sites", "exclude_sites", "country", "langs")):
+            _dk["operators"] = _ops
         merged, _rec_info = run_pipeline_recovery(
             query=query,
             merged=merged,
