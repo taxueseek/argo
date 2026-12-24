@@ -11,6 +11,9 @@ from engines_http import lazy_logger
 def enabled() -> bool:
     """r.jina.ai 阅读器级开关：ARGO_FETCH_JINA=0 关闭，默认开启。"""
     return env_flag("ARGO_FETCH_JINA")
+def has_api_key() -> bool:
+    """是否已配置 Jina API Key（供 L1 阶梯排序优先走自有配额车道）。"""
+    return bool(get_env("ARGO_JINA_API_KEY").strip())
 def fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict | None:
     """r.jina.ai 阅读器（有 Key 用 Key，无 Key 走免 Key 兜底）。"""
     import fetch_v3  # 延迟导入：复用 _make_result / _looks_like_markdown，避免循环引用

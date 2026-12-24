@@ -47,17 +47,50 @@ _STATS_LATENCY_CAP = 20
 
 
 # 声明式车道注册表：名称、层级、成本、最小预算（秒）；顺序即 L1 竞速先后。
+# 云端 L1 顺序按无 Key 实测可靠性排列（keenable 5/5 -> jina 1/5 -> contextdev 0/5）；
+# 运行时再由 order_l1_lanes 将有 Key 的云端车道排在无 Key 之前。
 # 具体可用性与抓取函数由 fetch_v3 按请求上下文注入 build_lane_specs。
 _LANE_DECLS: tuple[tuple[str, int, float, float], ...] = (
     ("mobile", 1, 0.10, 0.0),
     ("tls_spoof", 1, 0.05, 0.0),
+    ("keenable", 1, 0.15, 0.0),
     ("jina", 1, 0.15, 0.0),
     ("contextdev", 1, 0.15, 0.0),
-    ("keenable", 1, 0.15, 0.0),
     ("tinyfish", 2, 0.80, 0.0),
     ("crawl4ai", 2, 0.50, 10.0),
     ("browser", 3, 1.00, 0.0),
 )
+_LOCAL_L1_LANES = frozenset({"mobile", "tls_spoof"})
+
+
+def order_l1_lanes(
+    specs: dict[str, LaneSpec],
+    *,
+    keyed_by_lane: dict[str, bool] | None = None,
+    skip_lane: str | None = None,
+    skip_mobile: bool = False,
+) -> list[tuple[str, Callable[[], dict[str, Any] | None]]]:
+    """按三档阶梯排列 L1 备选车道：本地零成本 -> 有 Key 云端 -> 无 Key 云端。
+
+    同档内保持 _LANE_DECLS 声明顺序；确保 race_hedged_lanes 的并发槽优先给
+    低成本本地与自有配额车道，无 Key 时让高成功率的 keenable 先于 jina/contextdev。
+    """
+    keyed = keyed_by_lane or {}
+    candidates: list[tuple[int, int, str, Callable[[], dict[str, Any] | None]]] = []
+    for idx, spec in enumerate(specs.values()):
+        if spec.tier != 1 or spec.name == skip_lane:
+            continue
+        if skip_mobile and spec.name == "mobile":
+            continue
+        if spec.name in _LOCAL_L1_LANES:
+            rank = 0
+        elif keyed.get(spec.name):
+            rank = 1
+        else:
+            rank = 2
+        candidates.append((rank, idx, spec.name, spec.fn))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return [(name, fn) for _rank, _idx, name, fn in candidates]
 
 
 def build_lane_specs(

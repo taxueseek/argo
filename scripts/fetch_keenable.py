@@ -42,6 +42,11 @@ def _api_key() -> str:
     return (get_env("ARGO_KEENABLE_API_KEY") or get_env("KEENABLE_API_KEY")).strip()
 
 
+def has_api_key() -> bool:
+    """是否已配置 Keenable API Key（供 L1 阶梯排序优先走自有配额车道）。"""
+    return bool(_api_key())
+
+
 def _result(
     url: str,
     *,

@@ -206,3 +206,46 @@ def test_fetch_v3_keenable_short_circuits_browser(monkeypatch):
     assert res["success"] is True
     assert res["fetch_method"] == "keenable"
     assert browser_called == []
+
+
+def test_order_l1_lanes_prefers_local_then_keyed_then_keyless():
+    import fetch_lane_planner
+
+    names = ("mobile", "tls_spoof", "keenable", "jina", "contextdev", "tinyfish", "browser")
+    specs = fetch_lane_planner.build_lane_specs(
+        {n: True for n in names},
+        {n: (lambda: None) for n in names},
+        lambda r: bool(r.get("success")),
+    )
+
+    # 无 Key：本地零成本 -> keenable(5/5) -> jina(1/5) -> contextdev(0/5)
+    no_key = [n for n, _fn in fetch_lane_planner.order_l1_lanes(specs)]
+    assert no_key == ["mobile", "tls_spoof", "keenable", "jina", "contextdev"]
+
+    # 仅 jina 有 Key：jina 升到自有配额档，排在无 Key 的 keenable/contextdev 之前
+    only_jina = [
+        n for n, _fn in fetch_lane_planner.order_l1_lanes(
+            specs, keyed_by_lane={"jina": True, "keenable": False, "contextdev": False}
+        )
+    ]
+    assert only_jina == ["mobile", "tls_spoof", "jina", "keenable", "contextdev"]
+
+    # 跳过历史记忆车道与 mobile
+    filtered = [
+        n for n, _fn in fetch_lane_planner.order_l1_lanes(
+            specs,
+            keyed_by_lane={"contextdev": True},
+            skip_lane="jina",
+            skip_mobile=True,
+        )
+    ]
+    assert filtered == ["tls_spoof", "contextdev", "keenable"]
+
+
+def test_general_free_fallback_orders_keenable_before_weaker_free_sources():
+    import engine_policy
+
+    chain = engine_policy.GENERAL_FREE_FALLBACK
+    assert chain.index("keenable_free") < chain.index("tavily_free")
+    assert chain.index("tavily_free") < chain.index("contextdev")
+    assert chain.index("contextdev") < chain.index("parallel_free")

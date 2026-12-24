@@ -837,11 +837,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 if md is not None:
                     md["md_variant"] = True; md["http_fallback"] = True; result = md
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):
-                l1_lanes: list[tuple[str, Any]] = [
-                    (s.name, s.fn) for s in _lane_specs.values()
-                    if s.tier == 1 and s.name != _tried_mem_lane
-                    and not (s.name == "mobile" and result.get("fetch_method") == engine_states.FETCH_HTTP_MOBILE)
-                ]
+                _keyed_l1 = {"keenable": _fetch_keenable.has_api_key(), "jina": _fetch_jina.has_api_key(), "contextdev": bool(_fetch_contextdev._api_key().strip())}
+                l1_lanes = _lane_planner.order_l1_lanes(_lane_specs, keyed_by_lane=_keyed_l1, skip_lane=_tried_mem_lane, skip_mobile=(result.get("fetch_method") == engine_states.FETCH_HTTP_MOBILE))
                 win_lane, win_res, hit_stop = _lane_planner.race_hedged_lanes(
                     l1_lanes, is_winner=_is_clean_win,
                 )
