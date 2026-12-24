@@ -8,6 +8,7 @@
 **定位**：Windows 验证闭环与原子写收敛、抓取总预算与管道编码收口、本机检索差距模式对齐；路由守卫同类扩面（纯数字、算式、长查询、跨语天气）与误熔断收口——外部反馈在本地复现后同类一并修复，不再逐个等真机。
 
 **关键变更**：
+- **引擎健康画像不再把冷却已过的 open 报成「熔断冷却」**：熔断状态落盘后只在下次调用时才翻转，`argo stats` 的 `engine_health` 却按落盘 state 直接判 flapping；本机 15 个 flapping 全部已冷却 77h 以上（其中 github、tvmaze 等是 0eaf4564 修复前的旧记录），现按 `cooldown_remain` 归入 watch，flapping 15→0，真实故障（auth_down 3、suspect 8）计数不变。
 - **`site:` 限定查询不再全空（Keenable 通道）**：`site:` 是召回边界而非排序偏好，但 Argo 在路由前就把操作符剥离、且只给 tavily 下推，Keenable 的 `site`/`exclude_domains`/`published_after`/`published_before` 原生参数从未接上——5 个平台限定查询实测 0 命中（通用源根本不召回该域名，后置过滤只能整批丢弃）。现改为：`compile_provider_params` 补 Keenable 映射（`site` 取单值；多站点改写 query 为 `(site:a OR site:b)`，只取第一个会让其余站点静默丢失）、`engines_base` 的 POST 分支统一走该函数（不再按引擎逐个 if）、keyless 通道同一契约、恢复链补齐 operators 传递（此前漏传导致恢复轮再次退化成全域召回）、路由在 `site:` 存在时锁定声明 `site_filter: true` 的引擎（按 priority 取首个，不依赖 dict 迭代序）。补齐完整 URL、端口与路径解析：`site:https://host:443/path` 不再残留 `://` 碎片，路径限定会原生下推并在结果侧按路径前缀过滤；其他域名型引擎仍只收 host，路径排除则保留为 Keenable 查询内 `-site:` 操作符。实测 5 平台 8/8 命中、`github.com/python/cpython` 路径查询 10 条候选均在目标路径、非 site 查询路由形态不变。
 - **日期窗与引擎缓存键对齐真实请求**：`after:2025` 等四位年份不再被当成 Unix 秒（1970 年），ISO 时刻和 epoch 也能归一化成上游日期参数；外层缓存与单引擎缓存都按日期窗隔离，且引擎键补上实际下推的 `site`/排除站点/语言/国家维度，避免不同限定查询复用同一份引擎原始结果。结果侧是否有发布时间只决定是否做本地时间过滤，不再影响请求缓存身份。
 - **Windows 快门禁进 CI**：新增 `windows-fast` 作业（`windows-latest`），只跑平台语义快文件（路径/编码/MCP 命令行解析/启动器探测/原子写）与 DSH 启动器单测；此前三个工作流全是 `ubuntu-latest`，#64/#66/#67/#68 全靠外部真机发现。

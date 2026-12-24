@@ -13,7 +13,8 @@ def _verdict(st: dict[str, Any]) -> tuple[str, str]:
     if st.get("auth_disabled") or (state == engine_states.BREAKER_DISABLED and st.get("auth_streak", 0) >= AUTH_DISABLE_AFTER): cat = (st.get("last_attribution") or {}).get("category") or engine_states.FAILURE_AUTH; return (engine_states.HEALTH_AUTH_DOWN, f"结构性失败（{cat}）已停用：修凭证/改代码后 " f"`argo engine revive <name>` 或换 key 自动恢复")
     if st.get("suspected_stale"): return (engine_states.HEALTH_SUSPECT, "疑似失效：历史常非空，近期连续空结果且跨查询（上游退役/改版" "被吞成空结果的典型形态），已降权；一次真实成功即解除")
     if state == engine_states.BREAKER_DISABLED: return (engine_states.HEALTH_AUTO_DISABLED, "连续失败达阈值已自动禁用；1h 后自动探测回归，" "`argo engine revive <name>` 可提前复活")
-    if state == engine_states.BREAKER_OPEN: return (engine_states.HEALTH_FLAPPING, "处于熔断冷却（瞬时类，60s 后自动探测）")
+    # status() 给出 cooldown_remain；open 落盘但冷却已过 = 下次调用即探测，不是「正在冷却」。缺该键（原始状态字典）按仍在冷却处理。
+    if state == engine_states.BREAKER_OPEN and (st.get("cooldown_remain", 1) or 0) > 0: return (engine_states.HEALTH_FLAPPING, "处于熔断冷却（瞬时类，60s 后自动探测）")
     failures = int(st.get("failures") or 0)
     if failures > 0: return (engine_states.HEALTH_WATCH, f"近期有 {failures} 次失败（未熔断），观察")
     return (engine_states.HEALTH_UNKNOWN, "无失败记录（低流量或一直健康；证据不足不下结论）")

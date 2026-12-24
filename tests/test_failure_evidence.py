@@ -294,6 +294,9 @@ class TestHealthVerdicts(unittest.TestCase):
         self.assertEqual(engine_health._verdict({"state": "disabled"})[0],
                          "auto_disabled")
         self.assertEqual(engine_health._verdict({"state": "open"})[0], "flapping")
+        self.assertEqual(engine_health._verdict({"state": "open", "cooldown_remain": 30})[0], "flapping")
+        # 落盘 open 但冷却已过（下次调用即探测）不得再报「熔断冷却」
+        self.assertEqual(engine_health._verdict({"state": "open", "cooldown_remain": 0, "failures": 2})[0], "watch")
         self.assertEqual(engine_health._verdict(
             {"state": "closed", "failures": 2})[0], "watch")
 
