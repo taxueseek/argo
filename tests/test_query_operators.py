@@ -479,6 +479,39 @@ class TestCountryAndProviderPushdown(unittest.TestCase):
         self.assertEqual(ops_up["sites"], ["arxiv.org"])
         self.assertEqual(ops_up["exclude_sites"], ["spam.com"])
 
+    def test_duplicate_sites_dedupe_to_single_site_param(self):
+        """重复站点（含大小写与逗号）必须去重，避免把单站膨胀成 (site:a OR site:a)。"""
+        from query_operators import (
+            PUSHED_OPERATOR_KEYS,
+            compile_provider_params,
+            operator_cache_suffix,
+            parse_query_operators,
+        )
+
+        clean, ops = parse_query_operators("mcp site:github.com OR site:GITHUB.COM")
+        self.assertEqual(clean, "mcp")
+        self.assertEqual(ops["sites"], ["github.com"])
+        self.assertEqual(
+            compile_provider_params("keenable_free", clean, operators=ops),
+            {"site": "github.com"},
+        )
+        _, ops_comma = parse_query_operators("mcp site:github.com,GitHub.com -site:a.com,A.com")
+        self.assertEqual(ops_comma["sites"], ["github.com"])
+        self.assertEqual(ops_comma["exclude_sites"], ["a.com"])
+        self.assertEqual(
+            operator_cache_suffix(ops),
+            operator_cache_suffix({"sites": ["github.com"]}),
+        )
+        # 直接传入含重复项的 operators 也应幂等收口
+        direct = compile_provider_params(
+            "keenable", "mcp",
+            operators={"sites": ["github.com", "GITHUB.COM"]},
+        )
+        self.assertEqual(direct, {"site": "github.com"})
+        # 恢复链与主调度共用 PUSHED_OPERATOR_KEYS，必须包含 after/before
+        self.assertIn("after", PUSHED_OPERATOR_KEYS)
+        self.assertIn("before", PUSHED_OPERATOR_KEYS)
+
     def test_keenable_unknown_engines_get_no_params(self):
         """未声明映射的引擎必须返回空 dict：统一调用点不能误注入他源参数。"""
         from query_operators import compile_provider_params

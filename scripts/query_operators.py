@@ -84,6 +84,19 @@ def _strip_country_directive(text: str, ops: dict[str, Any]) -> str:
     ops["dropped"].append(raw_directive)
     if resolved: ops["country"] = resolved
     return text[:m.start()] + " " + text[cut_end:]
+PUSHED_OPERATOR_KEYS: tuple[str, ...] = ("sites", "exclude_sites", "country", "langs", "after", "before")
+
+
+def _append_unique_ci(bucket: list[str], value: str) -> None:
+    """保序、大小写不敏感去重追加，避免重复 site:/-site:/lang: 膨胀查询与分裂缓存键。"""
+    norm = value.strip()
+    if not norm:
+        return
+    key = norm.lower()
+    if not any(str(existing).lower() == key for existing in bucket):
+        bucket.append(norm)
+
+
 def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     """抽取查询操作符 → (clean_query, operators)。"""
     if not query or not isinstance(query, str): return (query or ""), _empty_ops()
@@ -99,12 +112,13 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
             if not part.strip():
                 continue
             _host, target, _path = site_parts(part)
-            bucket.append(target or part.strip())
+            _append_unique_ci(bucket, target or part.strip())
         return _take(m)
     text = _SITE_RE.sub(_site_sub, text)
     def _lang_sub(m: re.Match) -> str:
-        langs = [x.strip() for x in m.group(1).split(",") if x.strip()]
-        ops["langs"].extend(langs)
+        for x in m.group(1).split(","):
+            if x.strip():
+                _append_unique_ci(ops["langs"], x.strip())
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
     def _date_sub(m: re.Match) -> str: ops[m.group(1)] = m.group(2); return _take(m)
@@ -216,16 +230,26 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if not str(raw).strip():
             continue
         host, target, _path = site_parts(raw)
-        sites.append(target or str(raw).strip())
-        site_domains.append(host or target or str(raw).strip().lower())
+        norm_site = target or str(raw).strip()
+        if any(s.lower() == norm_site.lower() for s in sites):
+            continue
+        sites.append(norm_site)
+        norm_dom = host or target or str(raw).strip().lower()
+        if norm_dom not in site_domains:
+            site_domains.append(norm_dom)
     excl_sites: list[str] = []
     excl_domains: list[str] = []
     for raw in ops.get("exclude_sites") or []:
         if not str(raw).strip():
             continue
         host, target, _path = site_parts(raw)
-        excl_sites.append(target or str(raw).strip())
-        excl_domains.append(host or target or str(raw).strip().lower())
+        norm_excl = target or str(raw).strip()
+        if any(s.lower() == norm_excl.lower() for s in excl_sites):
+            continue
+        excl_sites.append(norm_excl)
+        norm_dom = host or target or str(raw).strip().lower()
+        if norm_dom not in excl_domains:
+            excl_domains.append(norm_dom)
     langs = [str(x).strip().lower() for x in (ops.get("langs") or []) if str(x).strip()]
     country = str(ops.get("country") or "").strip().upper() or None; after = _norm_ymd(since or ops.get("after")); before = _norm_ymd(until or ops.get("before"))
     topic = classify_hint_topic(query, site_domains); eng = (engine or "").strip().lower()

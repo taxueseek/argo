@@ -98,3 +98,18 @@ def test_site_scope_cached_does_not_drop_academic_pipe():
                                academic_pipe=True, sites=["arxiv.org"], **extra)
         assert d.get("academic_pipe") is True, d.get("reason")
         assert d["route_trace"]["stage"] != "site_scope"
+
+
+def test_site_scoped_engine_respects_enabled_subset():
+    """高优先级 site_filter 源不可用（如额度耗尽）时应落到下一个可用原生站点源。"""
+    specs = get_engines(routable_only=True) or {}
+    flagged = sorted(
+        (int((spec or {}).get("priority") or 999), name)
+        for name, spec in specs.items()
+        if isinstance(spec, dict) and spec.get("site_filter")
+    )
+    assert len(flagged) >= 2, "需要至少两个声明 site_filter 的可路由引擎"
+    primary, secondary = flagged[0][1], flagged[1][1]
+    assert site_scoped_engine("OpenAI", sites=["x.com"], enabled=[secondary]) == secondary
+    assert site_scoped_engine("OpenAI", sites=["x.com"], enabled=["anysearch"]) is None
+    assert site_scoped_engine("OpenAI", sites=["x.com"], enabled=[primary, secondary]) == primary

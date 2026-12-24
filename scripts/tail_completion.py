@@ -77,7 +77,11 @@ def _record_adaptive(eng, goods, holder, now_fn, job) -> None:
     with _LOCK: _STATS["recorded"] += 1
     get_learner().record(eng, success=success, latency_ms=max(0.0, lat_ms), cost=0.001, empty=not success, quality=quality, **scenario_of(job["decision"]))
 def _merge_into_cache(eng, goods, job) -> None:
+    from query_operators import filter_results_by_sites
     from query_signals import result_relevance
+    ops = (job.get("decision") or {}).get("operators") or {}
+    if isinstance(ops, dict) and (ops.get("sites") or ops.get("exclude_sites")):
+        goods, _ = filter_results_by_sites(goods, ops.get("sites"), ops.get("exclude_sites"))
     cache = job["cache"]; cur = cache.get(job["query"], job["cache_engine_key"], job["max_results"], domain=job["domain"], mode=job["mode"], depth=job["depth"])
     if not cur or not isinstance(cur.get("results"), list) or not goods: return
     existing = {r.get("url") for r in cur["results"] if isinstance(r, dict)}

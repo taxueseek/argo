@@ -575,7 +575,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
     ctx = _RouteCtx(query=query, features=features, enabled=enabled, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_engines=lang_engines, tfidf_best=tfidf_best, tfidf_best_score=tfidf_best_score, tfidf_scores=tfidf_scores, done=_done, narrow_domains_skipped=_narrow_skipped)
     if academic_pipe:
         return _route_academic(ctx, domain or {}, _entity_type)
-    _site_engine = site_scoped_engine(query, sites=sites) if engine_override in ("", "auto") else None
+    _site_engine = site_scoped_engine(query, sites=sites, enabled=enabled) if engine_override in ("", "auto") else None
     if _site_engine and _site_engine in enabled:
         # site: 是召回边界：只有声明 site_filter 的引擎能在请求侧收住域名，
         # 其余引擎只能全域召回再后置过滤（实测 5 个平台 0 命中），故主调度锁定单源；

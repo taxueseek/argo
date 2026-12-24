@@ -290,3 +290,38 @@ def test_execute_search_hands_off_stranded(tmp_path, monkeypatch):
     assert [e for e, _h, _n in stranded] == ["slow_backup"]
     holder = stranded[0][1]
     assert "t0" in holder  # holder 形态正确（收割线程按 r 键等完成）
+
+
+def test_merge_into_cache_enforces_site_operators():
+    """早停补全写回外层缓存时必须遵守 site:/-site: 边界，防止站外结果污染缓存。"""
+    class _MemCache:
+        def __init__(self):
+            self.payload = {
+                "results": [{"title": "keep", "url": "https://docs.python.org/3/"}],
+                "engines_used": ["fast_primary"],
+            }
+        def get(self, *_a, **_kw):
+            return self.payload
+        def set(self, *_a, **kw):
+            self.payload = _a[3]
+
+    cache = _MemCache()
+    job = {
+        "cache": cache,
+        "query": "python -site:spam.example",
+        "cache_engine_key": "auto|xsite=spam.example",
+        "max_results": 5,
+        "domain": "general",
+        "mode": "fast",
+        "depth": "fast",
+        "decision": {"operators": {"sites": [], "exclude_sites": ["spam.example"]}},
+    }
+    goods = [
+        {"title": "spam", "url": "https://spam.example/bad", "score": 0.9},
+        {"title": "valid", "url": "https://realpython.com/good", "score": 0.8},
+    ]
+    tail_completion._merge_into_cache("slow_backup", goods, job)
+    urls = [r["url"] for r in cache.payload["results"]]
+    assert "https://spam.example/bad" not in urls
+    assert "https://realpython.com/good" in urls
+    assert "https://docs.python.org/3/" in urls

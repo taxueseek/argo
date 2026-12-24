@@ -5,7 +5,7 @@ import time, os, threading
 from typing import Any, Callable
 from cache_guard import (attempt_cache_write, is_state_failure_outcome)
 from budget import over_budget_error
-from query_operators import operator_cache_suffix
+from query_operators import PUSHED_OPERATOR_KEYS, operator_cache_suffix
 from dispatch_result import DispatchResult, summarize_dispatch
 from query_signals import (cumulative_sufficient, query_coverage_ok)
 from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classify_error_status, is_retryable_failure, record_attempts)
@@ -140,7 +140,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             value = (decision or {}).get(key)
             if value is not None: out[key] = value
         if (decision or {}).get("video_only") or (decision or {}).get("domain") == "video": out["video_only"] = True
-        if any(request_operators.get(k) for k in ("sites", "exclude_sites", "country", "langs", "after", "before")):
+        if any(request_operators.get(k) for k in PUSHED_OPERATOR_KEYS):
             out["operators"] = request_operators
         return out
     def _exec_engine(eng: str, retries: int | None = None, eff_timeout: float | None = None) -> list[dict[str, Any]]:

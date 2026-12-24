@@ -318,7 +318,11 @@ def platform_native_engine(query: str) -> str | None:
             return eng
     return None
 
-def site_scoped_engine(query: str, sites: list[str] | None = None) -> str | None:
+def site_scoped_engine(
+    query: str,
+    sites: list[str] | None = None,
+    enabled: set[str] | list[str] | None = None,
+) -> str | None:
     """`site:` 限定查询里，能把站点约束原生下推且优先级最高的引擎。
 
     第一性原理：`site:` 是**召回边界**，不是排序偏好。剥离操作符后若引擎不吃
@@ -326,8 +330,9 @@ def site_scoped_engine(query: str, sites: list[str] | None = None) -> str | None
     因为通用源连该域名都不召回。因此只认「有 site 参数」的引擎，其余一律不改。
 
     `sites` 由调用方传入操作符解析结果（query 里的 site: 已被剥离，不能再靠正则）；
-    只传 query 时退回文本匹配，便于直接调用。声明在引擎 spec 里（`site_filter: true`），
-    不在此处硬编码名单。
+    只传 query 时退回文本匹配，便于直接调用。`enabled` 传入本次可用集合（已剔除
+    配额耗尽/不可调度源），避免选出不可用主源后被调用方丢弃而退回全域源。声明在
+    引擎 spec 里（`site_filter: true`），不在此处硬编码名单。
     """
     if sites is None:
         if not re.search(r"(?<![\w-])site:[a-zA-Z0-9.\-]+", query or ""):
@@ -339,10 +344,12 @@ def site_scoped_engine(query: str, sites: list[str] | None = None) -> str | None
         specs = get_engines(routable_only=True) or {}
     except Exception:
         return None
+    enabled_set = set(enabled) if enabled is not None else None
     candidates = [
         (int(spec.get("priority") or 999), name)
         for name, spec in specs.items()
         if isinstance(spec, dict) and spec.get("site_filter")
+        and (enabled_set is None or name in enabled_set)
     ]
     if not candidates:
         return None
