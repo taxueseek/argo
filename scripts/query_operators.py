@@ -3,7 +3,36 @@
 from __future__ import annotations
 import re, urllib.parse
 from typing import Any
-_SITE_RE = re.compile(r"(?<![\w-])(-?)site:([a-zA-Z0-9.\-]+)(?:\s+OR(?=\s+site:))?")
+_SITE_TARGET_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
+_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s+site:))?")
+_SITE_TRIM_CHARS = ".,;:!?，。；：！？、"
+
+
+def site_parts(value: Any) -> tuple[str, str, str]:
+    """把 site 目标拆成 ``(host, 可下推目标, 解码后的路径前缀)``。
+
+    用户常粘贴完整 URL（``https://host:443/path?query``）。域名过滤只认 host，
+    但 Keenable 的 ``site`` 参数和查询内 ``site:`` 还接受路径前缀，因此不能在
+    解析时把路径丢掉。返回的目标保留原始百分号编码，路径匹配另用解码值。
+    """
+    raw = str(value or "").strip().strip("\"'").rstrip(_SITE_TRIM_CHARS)
+    if not raw:
+        return "", "", ""
+    candidate = raw if "://" in raw else "//" + raw
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+    except ValueError:
+        return raw.lower(), raw.lower(), ""
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return raw.lower(), raw.lower(), ""
+    path = (parsed.path or "").rstrip("/")
+    target = host + path
+    try:
+        match_path = urllib.parse.unquote(path)
+    except (UnicodeDecodeError, ValueError):
+        match_path = path
+    return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
 _DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{4}(?:-\d{2}-\d{2})?)")
 _COUNTRY_RE = re.compile(r"(?<![\w-])(?:country|region)[:=]([A-Za-z][A-Za-z\- ]{0,32})")
@@ -63,7 +92,8 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         ops["dropped"].append(match.group(0).strip())
         return " "
     def _site_sub(m: re.Match) -> str:
-        (ops["exclude_sites"] if m.group(1) else ops["sites"]).append(m.group(2))
+        _host, target, _path = site_parts(m.group(2))
+        (ops["exclude_sites"] if m.group(1) else ops["sites"]).append(target or m.group(2))
         return _take(m)
     text = _SITE_RE.sub(_site_sub, text)
     def _lang_sub(m: re.Match) -> str:
@@ -83,9 +113,23 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         return _take(m)
     text = _EXCL_TERM_RE.sub(_excl_term_sub, text); clean = re.sub(r"\s+", " ", text).strip(); return clean, ops
 def _host_matches(host: str, site: str) -> bool:
-    host = (host or "").lower().strip("."); site = (site or "").lower().strip().strip(".")
-    if not host or not site: return False
-    return host == site or host.endswith("." + site)
+    site_host = site_parts(site)[0] or str(site or "").lower()
+    host = (host or "").lower().strip("."); site_host = site_host.strip(".")
+    if not host or not site_host: return False
+    return host == site_host or host.endswith("." + site_host)
+
+
+def _path_matches(url_path: str, path_prefix: str) -> bool:
+    prefix = (path_prefix or "").rstrip("/")
+    if not prefix:
+        return True
+    try:
+        actual = urllib.parse.unquote(url_path or "").rstrip("/")
+    except (UnicodeDecodeError, ValueError):
+        actual = (url_path or "").rstrip("/")
+    return actual == prefix or actual.startswith(prefix + "/")
+
+
 def operator_cache_suffix(operators: dict[str, Any] | None) -> str:
     """把影响结果集的操作符拼成缓存键后缀；无操作符返回空串。"""
     ops = operators or {}
@@ -107,11 +151,22 @@ def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | No
         url = str(r.get("url") or "")
         if not url: kept.append(r); continue
         try:
-            host = urllib.parse.urlsplit(url).hostname or ""
+            parsed_url = urllib.parse.urlsplit(url)
+            host = parsed_url.hostname or ""
+            url_path = parsed_url.path or ""
         except ValueError:
             host = ""
-        if include and not any(_host_matches(host, s) for s in include): dropped += 1; continue
-        if exclude and any(_host_matches(host, s) for s in exclude): dropped += 1; continue
+            url_path = ""
+        if include and not any(
+            _host_matches(host, s) and _path_matches(url_path, site_parts(s)[2])
+            for s in include
+        ):
+            dropped += 1; continue
+        if exclude and any(
+            _host_matches(host, s) and _path_matches(url_path, site_parts(s)[2])
+            for s in exclude
+        ):
+            dropped += 1; continue
         kept.append(r)
     return kept, dropped
 def _empty_ops() -> dict[str, Any]: return {"sites": [], "exclude_sites": [], "exclude_terms": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
@@ -134,24 +189,40 @@ def _norm_ymd(raw: Any) -> str | None:
     return None
 def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any] | None = None, since: str | None = None, until: str | None = None, depth: str = "fast") -> dict[str, Any]:
     """将统一操作符与意图提示编译为目标引擎的原生请求参数（零 LLM、纯函数）。"""
-    ops = operators if isinstance(operators, dict) else {}; sites = [str(s).strip().lower() for s in (ops.get("sites") or []) if str(s).strip()]
-    excl_sites = [str(s).strip().lower() for s in (ops.get("exclude_sites") or []) if str(s).strip()]; langs = [str(x).strip().lower() for x in (ops.get("langs") or []) if str(x).strip()]
+    ops = operators if isinstance(operators, dict) else {}
+    sites: list[str] = []
+    site_domains: list[str] = []
+    for raw in ops.get("sites") or []:
+        if not str(raw).strip():
+            continue
+        host, target, _path = site_parts(raw)
+        sites.append(target or str(raw).strip())
+        site_domains.append(host or target or str(raw).strip().lower())
+    excl_sites: list[str] = []
+    excl_domains: list[str] = []
+    for raw in ops.get("exclude_sites") or []:
+        if not str(raw).strip():
+            continue
+        host, target, _path = site_parts(raw)
+        excl_sites.append(target or str(raw).strip())
+        excl_domains.append(host or target or str(raw).strip().lower())
+    langs = [str(x).strip().lower() for x in (ops.get("langs") or []) if str(x).strip()]
     country = str(ops.get("country") or "").strip().upper() or None; after = _norm_ymd(since or ops.get("after")); before = _norm_ymd(until or ops.get("before"))
-    topic = classify_hint_topic(query, sites); eng = (engine or "").strip().lower()
+    topic = classify_hint_topic(query, site_domains); eng = (engine or "").strip().lower()
     out: dict[str, Any] = {}
     if eng == "exa":
         cat_map = {"research": "publication", "news": "news", "finance": "financial report"}
         if topic in cat_map: out["category"] = cat_map[topic]
-        if sites: out["includeDomains"] = sites
-        if excl_sites: out["excludeDomains"] = excl_sites
+        if site_domains: out["includeDomains"] = site_domains
+        if excl_domains: out["excludeDomains"] = excl_domains
         if after: out["startPublishedDate"] = f"{after}T00:00:00.000Z"
         if before: out["endPublishedDate"] = f"{before}T23:59:59.999Z"
         if country: out["userLocation"] = country
         return out
     if eng == "tavily":
         if topic in ("news", "finance"): out["topic"] = topic
-        if sites: out["include_domains"] = sites
-        if excl_sites: out["exclude_domains"] = excl_sites
+        if site_domains: out["include_domains"] = site_domains
+        if excl_domains: out["exclude_domains"] = excl_domains
         if after: out["start_date"] = after
         if before: out["end_date"] = before
         if country and country in _TAVILY_COUNTRY_NAME: out["country"] = _TAVILY_COUNTRY_NAME[country]
@@ -159,34 +230,52 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         return out
     if eng == "parallel":
         policy: dict[str, Any] = {}
-        if sites: policy["include_domains"] = sites
-        if excl_sites: policy["exclude_domains"] = excl_sites
+        if site_domains: policy["include_domains"] = site_domains
+        if excl_domains: policy["exclude_domains"] = excl_domains
         if after: policy["after_date"] = after
         if before: policy["before_date"] = before
         if policy: out["source_policy"] = policy
         return out
     if eng == "you":
-        if sites: out["boost_domains"] = sites
+        if site_domains: out["boost_domains"] = site_domains
         if country: out["country"] = country
         if langs: out["language"] = langs[0]
         return out
     if eng == "contextdev":
-        if sites: out["includeDomains"] = sites
-        if excl_sites: out["excludeDomains"] = excl_sites
+        if site_domains: out["includeDomains"] = site_domains
+        if excl_domains: out["excludeDomains"] = excl_domains
         if langs: out["languages"] = langs
         date = {k: v for k, v in (("from", after), ("to", before)) if v}
         if date: out["date"] = date
         return out
     if eng in ("keenable", "keenable_free"):
-        # Keenable 的 site 是单值且原生生效（含子域）；多站点只能写进 query 的
-        # `site:a OR site:b`（官方「one site per site param」+ 查询内 OR 运算符）。
-        # 只取 sites[0] 会让其余站点静默丢失——实测多站点 OR 只召回第一个站点。
-        # 这里直接改写 query，因为本函数返回值会 update 进请求体，query 也在其中。
+        # Keenable 的 site 参数是单值，但接受 host/path；多站点要写进 query 的
+        # `(site:a OR site:b)`。exclude_domains 只接受 host，路径排除必须保留为
+        # 查询内 `-site:host/path`，不能把整条路径误当成域名参数。
+        query_terms: list[str] = []
+        host_exclusions: list[str] = []
+        path_exclusions: list[str] = []
+        for target in excl_sites:
+            host, normalized, path_prefix = site_parts(target)
+            if path_prefix:
+                path_exclusions.append(f"-site:{normalized}")
+            else:
+                host_exclusions.append(host or normalized)
+
+        use_query_sites = len(sites) > 1 or bool(path_exclusions)
         if len(sites) > 1:
-            out["query"] = f"{query} " + " OR ".join(f"site:{s}" for s in sites)
-        elif sites:
+            joined = " OR ".join(f"site:{target}" for target in sites)
+            query_terms.append(f"({joined})")
+        elif sites and path_exclusions:
+            query_terms.append(f"site:{sites[0]}")
+        query_terms.extend(path_exclusions)
+
+        if sites and not use_query_sites:
             out["site"] = sites[0]
-        if excl_sites: out["exclude_domains"] = excl_sites
+        if query_terms:
+            out["query"] = f"{query} " + " ".join(query_terms)
+        if host_exclusions:
+            out["exclude_domains"] = host_exclusions
         if after: out["published_after"] = after
         if before: out["published_before"] = before
         return out

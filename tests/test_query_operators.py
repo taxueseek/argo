@@ -49,6 +49,20 @@ class TestParser(unittest.TestCase):
         self.assertEqual(ops["langs"], ["zh"])
         self.assertEqual(ops["after"], "2025")
 
+    def test_site_full_url_path_and_port_normalized(self):
+        clean, ops = parse_query_operators(
+            "issues site:https://github.com:443/microsoft/vscode?q=is:issue"
+        )
+        self.assertEqual(clean, "issues")
+        self.assertEqual(ops["sites"], ["github.com/microsoft/vscode"])
+
+    def test_exclude_site_full_url_normalized(self):
+        clean, ops = parse_query_operators(
+            "python -site:https://www.reddit.com/r/Python/"
+        )
+        self.assertEqual(clean, "python")
+        self.assertEqual(ops["exclude_sites"], ["www.reddit.com/r/Python"])
+
     def test_exclude_term_with_inner_hyphen(self):
         clean, ops = parse_query_operators("GPT-4o -gpt-3")
         self.assertEqual(clean, "GPT-4o")
@@ -186,6 +200,29 @@ class TestSiteFilter(unittest.TestCase):
         self.assertEqual([r["title"] for r in kept], ["gh", "gist", "card"])
         self.assertEqual(dropped, 1)
 
+    def test_include_path_only_keeps_path_prefix(self):
+        results = [
+            {"title": "issues", "url": "https://github.com/microsoft/vscode/issues/1"},
+            {"title": "other_repo", "url": "https://github.com/other/repo"},
+            {"title": "prefix_lookalike", "url": "https://github.com/microsoft/vscode-extra"},
+        ]
+        kept, dropped = filter_results_by_sites(
+            results, ["github.com/microsoft/vscode"], []
+        )
+        self.assertEqual([r["title"] for r in kept], ["issues"])
+        self.assertEqual(dropped, 2)
+
+    def test_exclude_path_only_keeps_same_host_other_paths(self):
+        results = [
+            {"title": "issues", "url": "https://github.com/microsoft/vscode/issues"},
+            {"title": "docs", "url": "https://github.com/microsoft/vscode-docs"},
+        ]
+        kept, dropped = filter_results_by_sites(
+            results, [], ["github.com/microsoft/vscode"]
+        )
+        self.assertEqual([r["title"] for r in kept], ["docs"])
+        self.assertEqual(dropped, 1)
+
     def test_exclude_removes_matching_host(self):
         kept, dropped = filter_results_by_sites(
             self._RESULTS, [], ["github.com"])
@@ -216,6 +253,14 @@ class TestOperatorCacheSuffix(unittest.TestCase):
         suffix = operator_cache_suffix(ops)
         self.assertIn("xsite=realpython.com", suffix)
         self.assertNotEqual(suffix, operator_cache_suffix({}))
+
+    def test_site_path_is_part_of_cache_key(self):
+        _, first = parse_query_operators("issues site:github.com/microsoft/vscode")
+        _, second = parse_query_operators("issues site:github.com/other/repo")
+        self.assertNotEqual(
+            operator_cache_suffix(first), operator_cache_suffix(second)
+        )
+        self.assertIn("github.com/microsoft/vscode", operator_cache_suffix(first))
 
     def test_exclude_terms_and_langs(self):
         _, ops = parse_query_operators("AI -广告 lang:zh,en")
@@ -364,6 +409,43 @@ class TestCountryAndProviderPushdown(unittest.TestCase):
         self.assertEqual(
             compile_provider_params("keenable", "no operators", operators={}), {}
         )
+
+    def test_site_paths_are_native_for_keenable_but_domains_for_others(self):
+        from query_operators import compile_provider_params
+
+        keenable = compile_provider_params(
+            "keenable_free",
+            "issues",
+            operators={"sites": ["https://github.com/microsoft/vscode"]},
+        )
+        self.assertEqual(keenable["site"], "github.com/microsoft/vscode")
+
+        tavily = compile_provider_params(
+            "tavily",
+            "issues",
+            operators={"sites": ["github.com/microsoft/vscode"]},
+        )
+        self.assertEqual(tavily["include_domains"], ["github.com"])
+
+        path_excluded = compile_provider_params(
+            "keenable",
+            "python",
+            operators={
+                "sites": ["github.com/microsoft/vscode"],
+                "exclude_sites": ["reddit.com/r/learnpython"],
+            },
+        )
+        self.assertNotIn("site", path_excluded)
+        self.assertIn("site:github.com/microsoft/vscode", path_excluded["query"])
+        self.assertIn("-site:reddit.com/r/learnpython", path_excluded["query"])
+        self.assertNotIn("exclude_domains", path_excluded)
+
+        host_excluded = compile_provider_params(
+            "keenable",
+            "python",
+            operators={"exclude_sites": ["spam.example.com"]},
+        )
+        self.assertEqual(host_excluded["exclude_domains"], ["spam.example.com"])
 
     def test_keenable_unknown_engines_get_no_params(self):
         """未声明映射的引擎必须返回空 dict：统一调用点不能误注入他源参数。"""

@@ -802,7 +802,7 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 
 | 操作符 | 示例 | 效果 |
 |---|---|---|
-| `site:` / `-site:` | `DeepSeek site:github.com OR site:huggingface.co` | 站点限定/排除（v1 记入可观测，按引擎下推开发中） |
+| `site:` / `-site:` | `DeepSeek site:github.com OR site:huggingface.co`；支持 `site:github.com/org/repo` 或粘贴完整 URL | 站点/路径限定与排除；Keenable 原生下推，其他支持域名参数的引擎只收 host，结果侧再按路径前缀过滤 |
 | `-词` / `-"短语"` | `GPT-4o -gpt-3` | 排除关键词/短语（汇合否定理解，融合后过滤） |
 | `"短语"` | `"精确短语"` | 精确匹配（保留在检索串，phrase_filter 照常提取） |
 | `lang:` | `模型 lang:zh,en` | 语言覆盖（替代自动检测，走路由语言偏好） |
