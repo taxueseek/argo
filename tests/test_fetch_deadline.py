@@ -38,6 +38,8 @@ def chain_env(monkeypatch):
     monkeypatch.setenv("ARGO_FETCH_JINA", "0")
     # Context.dev 免 Key 云端抓取同为真实网络级，计时检查同款关闭
     monkeypatch.setenv("ARGO_FETCH_CONTEXTDEV", "0")
+    # Keenable 云端抓取同为真实网络级，计时检查同款关闭
+    monkeypatch.setenv("ARGO_FETCH_KEENABLE", "0")
     # 第一级D 同款：Parallel 免费 MCP web_fetch 也是真实网络级
     monkeypatch.setenv("ARGO_FETCH_PARALLEL", "0")
 

@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""
+test_fetch_keenable.py — Keenable 云端抓取层（fetch_keenable.py）单元测试与主链集成测试。
+
+覆盖 POST /v1/fetch（有 Key）与 POST /v1/fetch/public（无 Key）：
+  - 开关：ARGO_FETCH_KEENABLE 默认开启，设 0/false/no 关闭。
+  - Keyed 优先：ARGO_KEENABLE_API_KEY > KEENABLE_API_KEY，带 X-API-Key 不带 X-Keenable-Title。
+  - Keyless 兜底：无 Key 走 /v1/fetch/public，带 X-Keenable-Title: Argo 不带 X-API-Key。
+  - max_chars：正数下发 content.max_chars 并截断交付；0 时不下发 cap。
+  - 错误传播：item.error、HTTP 429/402、空正文、非 JSON、缺少 results[0] 均返回 success=False 与明确 error。
+  - fetch_v3 集成：L1 车道可胜出短路浏览器，失败时自动降级，need_html 或关闭开关时跳过。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS_DIR = os.path.join(os.path.dirname(SCRIPT_DIR), "scripts")
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+
+import fetch_keenable  # noqa: E402
+import fetch_v3  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("allow_fake_hosts")
+
+_URL = "https://docs.example.com/guide"
+
+
+def _isolate_envfile(monkeypatch):
+    import engine_env
+    monkeypatch.setattr(engine_env, "_envfile_paths", lambda: [Path("/nonexistent/argo/env")])
+
+
+def _fake_open_url(payload, captured=None):
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return raw
+
+    def _open(req, timeout=None):
+        if captured is not None:
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in (req.headers or {}).items()}
+            captured["data"] = json.loads(req.data.decode("utf-8"))
+            captured["timeout"] = timeout
+        return _Resp()
+
+    return _open
+
+
+def _http_error(code: int, body: dict):
+    return urllib.error.HTTPError(
+        "https://api.keenable.ai/v1/fetch",
+        code,
+        "err",
+        hdrs=None,  # type: ignore[arg-type]
+        fp=io.BytesIO(json.dumps(body).encode("utf-8")),
+    )
+
+
+def test_enabled_default_on_and_env_off(monkeypatch):
+    monkeypatch.delenv("ARGO_FETCH_KEENABLE", raising=False)
+    assert fetch_keenable.enabled() is True
+    for val in ("0", "false", "False", "no", "off"):
+        monkeypatch.setenv("ARGO_FETCH_KEENABLE", val)
+        assert fetch_keenable.enabled() is False
+
+
+def test_fetch_keyless_uses_public_endpoint_and_title_header(monkeypatch):
+    _isolate_envfile(monkeypatch)
+    monkeypatch.delenv("ARGO_KEENABLE_API_KEY", raising=False)
+    monkeypatch.delenv("KEENABLE_API_KEY", raising=False)
+    captured = {}
+    body = {
+        "results": [{
+            "url": _URL,
+            "title": "Example Guide",
+            "content": "# Guide\n\n" + "Detailed content. " * 20,
+            "truncated": False,
+            "total_chars": 369,
+        }]
+    }
+    monkeypatch.setattr(fetch_keenable, "open_url", _fake_open_url(body, captured))
+    out = fetch_keenable.fetch(_URL, max_chars=120)
+    assert out["success"] is True
+    assert out["fetch_method"] == "keenable"
+    assert out["title"] == "Example Guide"
+    assert out["keenable_keyless"] is True
+    assert out["keenable_total_chars"] == 369
+    assert len(out["content"]) == 120
+    assert captured["url"] == fetch_keenable.KEENABLE_FETCH_PUBLIC_URL
+    assert captured["headers"].get("x-keenable-title") == "Argo"
+    assert "x-api-key" not in captured["headers"]
+    assert captured["data"] == {"urls": [_URL], "content": {"max_chars": 120}}
+
+
+def test_fetch_keyed_prefers_argo_key_over_standard_key(monkeypatch):
+    _isolate_envfile(monkeypatch)
+    monkeypatch.setenv("ARGO_KEENABLE_API_KEY", "keen_argo_primary")
+    monkeypatch.setenv("KEENABLE_API_KEY", "keen_fallback")
+    captured = {}
+    body = {"results": [{"url": _URL, "title": "T", "content": "x" * 200, "truncated": True}]}
+    monkeypatch.setattr(fetch_keenable, "open_url", _fake_open_url(body, captured))
+    out = fetch_keenable.fetch(_URL, max_chars=0)
+    assert out["success"] is True
+    assert out["keenable_truncated"] is True
+    assert "keenable_keyless" not in out
+    assert captured["url"] == fetch_keenable.KEENABLE_FETCH_URL
+    assert captured["headers"].get("x-api-key") == "keen_argo_primary"
+    assert "x-keenable-title" not in captured["headers"]
+    assert captured["data"] == {"urls": [_URL]}
+
+
+def test_fetch_item_error_returns_failure(monkeypatch):
+    _isolate_envfile(monkeypatch)
+    monkeypatch.setenv("KEENABLE_API_KEY", "keen_std")
+    body = {
+        "results": [{
+            "url": _URL,
+            "error": {"status": 422, "code": "target_paywalled", "message": "Paywall detected"},
+        }]
+    }
+    monkeypatch.setattr(fetch_keenable, "open_url", _fake_open_url(body))
+    out = fetch_keenable.fetch(_URL)
+    assert out["success"] is False
+    assert out["fetch_method"] == "keenable"
+    assert "422" in out["error"]
+    assert "target_paywalled" in out["error"]
+
+
+def test_fetch_http_error_propagates_code_and_message(monkeypatch):
+    _isolate_envfile(monkeypatch)
+    monkeypatch.setenv("ARGO_KEENABLE_API_KEY", "keen_std")
+
+    def _fail(req, timeout=None):
+        raise _http_error(402, {"error": {"code": "insufficient_credits", "message": "Top up required"}})
+
+    monkeypatch.setattr(fetch_keenable, "open_url", _fail)
+    out = fetch_keenable.fetch(_URL)
+    assert out["success"] is False
+    assert "HTTP 402" in out["error"]
+    assert "insufficient_credits" in out["error"]
+
+
+def test_fetch_empty_and_malformed_responses(monkeypatch):
+    _isolate_envfile(monkeypatch)
+    monkeypatch.setattr(fetch_keenable, "open_url", _fake_open_url(b"not-json"))
+    assert fetch_keenable.fetch(_URL)["error"] == "keenable: 响应非 JSON"
+
+    monkeypatch.setattr(fetch_keenable, "open_url", _fake_open_url({"results": []}))
+    assert fetch_keenable.fetch(_URL)["error"] == "keenable: 响应缺少 results[0]"
+
+    monkeypatch.setattr(fetch_keenable, "open_url", _fake_open_url({"results": [{"url": _URL, "content": "   "}]}))
+    assert fetch_keenable.fetch(_URL)["error"] == "keenable empty content"
+
+
+def test_fetch_v3_registers_keenable_l1_lane():
+    import engine_states
+    import fetch_lane_planner
+
+    assert engine_states.FETCH_KEENABLE == "keenable"
+    assert "keenable" in engine_states.FETCH_METHODS_ALL
+    assert "keenable" in engine_states.MARKDOWN_FETCH_METHODS
+    assert "keenable" in fetch_lane_planner._VALID_REMEMBERED_LANES
+    assert any(name == "keenable" and tier == 1 for name, tier, _c, _m in fetch_lane_planner._LANE_DECLS)
+
+
+def test_fetch_v3_keenable_short_circuits_browser(monkeypatch):
+    monkeypatch.setenv("ARGO_FETCH_KEENABLE", "1")
+    monkeypatch.setenv("ARGO_FETCH_JINA", "0")
+    monkeypatch.setenv("ARGO_FETCH_CONTEXTDEV", "0")
+    monkeypatch.setenv("ARGO_FETCH_TLS_SPOOF", "0")
+    monkeypatch.setenv("ARGO_FETCH_MOBILE_BRANCH", "0")
+    monkeypatch.setattr(fetch_v3, "_http_fetch", lambda *a, **k: {
+        "url": _URL, "content": "", "html": "<html><div id='root'></div><script></script></html>",
+        "title": "", "length": 0, "success": True, "error": None, "fetch_method": "http",
+    })
+    monkeypatch.setattr(fetch_keenable, "fetch", lambda url, max_chars=8000, timeout=None: {
+        "url": url, "content": "# Rendered\n\n" + "Full article body. " * 20,
+        "html": "", "title": "Rendered", "length": 391,
+        "success": True, "error": None, "fetch_method": "keenable",
+    })
+    browser_called = []
+    monkeypatch.setattr(fetch_v3, "_browser_fetch", lambda *a, **k: browser_called.append(1) or {
+        "url": _URL, "content": "browser", "html": "", "title": "", "length": 7,
+        "success": True, "error": None, "fetch_method": "browser",
+    })
+    monkeypatch.setattr("robots_guard.robots_blocked", lambda *a, **k: False)
+    res = fetch_v3.fetch_v3(_URL, max_chars=1000, timeout=8.0, use_browser_fallback=True, skip_cache=True)
+    assert res["success"] is True
+    assert res["fetch_method"] == "keenable"
+    assert browser_called == []

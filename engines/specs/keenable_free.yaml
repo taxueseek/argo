@@ -4,10 +4,10 @@
 # 计 credits，本通道走官方 MCP 匿名池、不读任何 key。两条通道额度模型不同，
 # 分开注册才能让「免费源不当计费源」的检查各自成立（同 tavily / parallel 先例）。
 #
-# 端点语义（2026-10-21 实测）：POST https://api.keenable.ai/mcp，
-# JSON-RPC tools/call → search_web_pages {query, mode:"realtime"}；
-# 返回 content[0].text 为纯文本块（Title/URL/Published/Snippets，`---` 分隔）。
-# 匿名池按 IP 限流，失效时返回 4xx/空块，由调度层换源。
+# 端点语义（https://docs.keenable.ai/api-reference/search）：
+# POST https://api.keenable.ai/v1/search/public，Header: X-Keenable-Title: Argo；
+# 直接返回结构化 JSON（results: [{title, url, snippet, published_at, acquired_at}]）。
+# 匿名池按 IP 限流，失效或命中 public_domain_requires_api_key 时返回 4xx/429，由调度层换源。
 #
 # 验证:
 #   python3 scripts/engine_validate.py --engine keenable_free --stage health --admit

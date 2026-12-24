@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 191 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 192 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -210,11 +210,12 @@
 | `ARGO_MCP_TOOLS` | tools/list 注入范围（CORE 4 个正交集/all/逗号名单） | server 层接管；DSH 面板可配（同时决定原生工具是否优先复用 MCP 连接） |
 | `ARGO_PROBE_HEADERS_JSON` | 自定义源探测请求头 JSON（DSH 插件经子进程环境传入，避免密钥进入 argv） | 仅由插件 `custom-sources` 写入；不用手配 |
 
-### 抓取降级链分级开关（16）
+### 抓取降级链分级开关（17）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
 | `ARGO_FETCH_CONTEXTDEV` | Context.dev 云端抓取车道（api.context.dev，免 Key 可用，L1 与 jina 竞速） | 默认开启；=0 关闭 |
+| `ARGO_FETCH_KEENABLE` | Keenable 云端抓取车道（api.keenable.ai/v1/fetch，有 Key 走配额，无 Key 走 /public，L1 竞速） | 默认开启；=0 关闭 |
 | `ARGO_CRAWL_CONTEXTDEV` | Context.dev 云端站点 crawl/map 与 crawl auto 策略开关 | 默认开启；=0 关闭云端，auto 回退本地 BFS |
 | `ARGO_FETCH_CRAWL4AI` | Crawl4AI 云端渲染车道（api.crawl4ai.com，TinyFish 之后、本地浏览器之前） | 配置 `CRAWL4AI_API_KEY` 后默认开启；=0 关闭 |
 | `ARGO_FETCH_DUAL_TRACK` | 正文双轨交付（content_fit 净化轨，与 content 主轨并行） | 默认开启；=0 关闭 |

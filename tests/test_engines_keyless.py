@@ -1,136 +1,141 @@
 #!/usr/bin/env python3
-"""免 key 通道：Keenable 文本块解析（纯函数，不联网）。
-
-匿名端点返回的是人读文本块（Title/URL/Published/Snippets，`---` 分隔），
-不是 JSON；解析器必须能处理缺字段、空块与 HTML 残留，且不能把坏块当成结果。
-"""
+"""免 key 通道：Keenable 官方 REST JSON 搜索（/v1/search/public）。"""
 
 from __future__ import annotations
 
+import io
+import json
 import sys
+import urllib.error
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 
-from engines_builders_keyless import (  # noqa: E402
-    _KEENABLE_BLOCK_RE,
-    _keenable_block_to_result,
-)
-
-SAMPLE = """Title: OpenAI News
-URL: https://openai.com/news?read=full
-Published: 2026-10-20
-Acquired: 2026-10-21
-Snippets:
-[OpenAI acquires Orchestra](/index/a)
-[...]
-[GPT-6 update](https://example.com/x)
-
----
-
-Title: Second result
-URL: https://example.com/second
-Snippets:
-plain body
-"""
+import engines_builders_keyless as mod  # noqa: E402
 
 
-class TestKeenableBlockParse:
-    def test_parses_blocks_and_trims_snippet(self):
-        rows = [_keenable_block_to_result(b) for b in _KEENABLE_BLOCK_RE.split("\n" + SAMPLE)]
-        rows = [r for r in rows if r]
-        assert len(rows) == 2
-        assert rows[0]["title"] == "OpenAI News"
-        assert rows[0]["url"].startswith("https://openai.com/")
-        assert rows[0]["published_at"] == "2026-10-20"
-        assert "[...]" not in rows[0]["snippet"]
-        assert "OpenAI acquires" in rows[0]["snippet"]
-        assert rows[1]["source"] == "keenable_free"
+def _make_resp(payload: dict | bytes):
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
 
-    def test_skips_blocks_without_title_or_url(self):
-        assert _keenable_block_to_result("Title: only title") is None
-        assert _keenable_block_to_result("URL: https://x.test") is None
-        assert _keenable_block_to_result("") is None
+    class _Resp:
+        def read(self):
+            return raw
 
-    def test_truncates_long_snippet(self):
-        block = "Title: t\nURL: https://x.test\nSnippets:\n" + ("a" * 500)
-        row = _keenable_block_to_result(block)
-        assert row is not None
-        assert len(row["snippet"]) == 300
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    return _Resp()
 
 
-class TestKeenableFreeSitePushdown:
-    """匿名通道必须与 keyed 通道同契约：site: 在路由前已剥离，只能靠下推。"""
-
-    def test_site_and_date_operators_reach_mcp_arguments(self, monkeypatch):
-        import json
-
-        import engines_builders_keyless as mod
-
+class TestKeenableFreeRestSearch:
+    def test_parses_json_results_and_sends_title_header(self, monkeypatch):
         captured: dict = {}
 
-        class _Resp:
-            def read(self):
-                return json.dumps({
-                    "jsonrpc": "2.0", "id": 1,
-                    "result": {"content": [{"type": "text", "text": (
-                        "Title: t\nURL: https://x.com/a\nSnippets:\nh\n"
-                    )}]},
-                }).encode()
+        def fake_open(req, timeout=None, engine=""):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in (req.headers or {}).items()}
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _make_resp({
+                "query": "OpenAI agents",
+                "mode": "pro",
+                "results": [
+                    {
+                        "title": "OpenAI Agents Guide",
+                        "url": "https://platform.openai.com/docs/guides/agents",
+                        "snippet": "Build   agents\nwith tools and handoffs.",
+                        "published_at": "2026-10-20T00:00:00Z",
+                    },
+                    {"title": "Missing URL", "snippet": "skip me"},
+                    {"url": "https://example.com/no-title", "snippet": "skip me"},
+                    {
+                        "title": "Second result",
+                        "url": "https://example.com/second",
+                        "snippet": "a" * 600,
+                    },
+                ],
+            })
 
-            def __enter__(self):
-                return self
+        monkeypatch.setattr(mod, "http_open", fake_open)
+        engine = mod._build_keenable_free_engine({"timeout": 5, "_name": "keenable_free"})
+        rows = engine("OpenAI agents", n=3)
+        assert captured["url"] == "https://api.keenable.ai/v1/search/public"
+        assert captured["headers"]["x-keenable-title"] == "Argo"
+        assert captured["body"] == {
+            "query": "OpenAI agents",
+            "max_results": 3,
+            "snippet_max_length": 400,
+        }
+        assert len(rows) == 2
+        assert rows[0]["title"] == "OpenAI Agents Guide"
+        assert rows[0]["url"] == "https://platform.openai.com/docs/guides/agents"
+        assert rows[0]["snippet"] == "Build agents with tools and handoffs."
+        assert rows[0]["published_at"] == "2026-10-20T00:00:00Z"
+        assert rows[0]["source"] == "keenable_free"
+        assert len(rows[1]["snippet"]) == 400
+        assert "published_at" not in rows[1]
 
-            def __exit__(self, *a):
-                return False
+    def test_site_and_date_operators_reach_rest_body(self, monkeypatch):
+        captured: dict = {}
 
         def fake_open(req, timeout=None, engine=""):
-            captured["body"] = json.loads(req.data.decode())
-            return _Resp()
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _make_resp({"results": [{"title": "t", "url": "https://x.com/a", "snippet": "h"}]})
 
         monkeypatch.setattr(mod, "http_open", fake_open)
         engine = mod._build_keenable_free_engine({"timeout": 1, "_name": "keenable_free"})
         engine(
             "OpenAI agents",
             n=3,
-            operators={"sites": ["x.com"], "exclude_sites": [], "exclude_terms": [],
-                       "langs": [], "country": None, "after": "2026-12-01",
-                       "before": None, "dropped": []},
+            operators={
+                "sites": ["x.com"],
+                "exclude_sites": ["pinterest.com"],
+                "exclude_terms": [],
+                "langs": [],
+                "country": None,
+                "after": "2026-12-01",
+                "before": None,
+                "dropped": [],
+            },
             depth="fast",
         )
-        args = captured["body"]["params"]["arguments"]
-        assert args["query"] == "OpenAI agents"
-        assert args["mode"] == "realtime"
-        assert args["site"] == "x.com"
-        assert args["published_after"] == "2026-12-01"
+        body = captured["body"]
+        assert body["query"] == "OpenAI agents"
+        assert body["site"] == "x.com"
+        assert body["exclude_domains"] == ["pinterest.com"]
+        assert body["published_after"] == "2026-12-01"
+        assert body["max_results"] == 3
 
-    def test_without_operators_no_extra_arguments(self, monkeypatch):
-        import json
-
-        import engines_builders_keyless as mod
-
-        captured: dict = {}
-
-        class _Resp:
-            def read(self):
-                return json.dumps({
-                    "jsonrpc": "2.0", "id": 1,
-                    "result": {"content": [{"type": "text", "text": ""}]},
-                }).encode()
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                return False
-
+    def test_http_429_returns_error_outcome(self, monkeypatch):
         def fake_open(req, timeout=None, engine=""):
-            captured["body"] = json.loads(req.data.decode())
-            return _Resp()
+            raise urllib.error.HTTPError(
+                "https://api.keenable.ai/v1/search/public",
+                429,
+                "Too Many Requests",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=io.BytesIO(json.dumps({
+                    "error": {
+                        "code": "public_domain_requires_api_key",
+                        "message": "Use an API key for this site",
+                    }
+                }).encode("utf-8")),
+            )
 
         monkeypatch.setattr(mod, "http_open", fake_open)
         engine = mod._build_keenable_free_engine({"timeout": 1, "_name": "keenable_free"})
-        engine("plain query", n=3)
-        args = captured["body"]["params"]["arguments"]
-        assert args == {"query": "plain query", "mode": "realtime"}
+        res = engine("query", n=3)
+        assert isinstance(res, dict) and res.get("items") == []
+        err = (res.get("errors") or [{}])[0].get("error", "")
+        assert "429" in err
+        assert "public_domain_requires_api_key" in err
+
+    def test_malformed_json_returns_error_outcome(self, monkeypatch):
+        monkeypatch.setattr(mod, "http_open", lambda req, timeout=None, engine="": _make_resp(b"{bad"))
+        engine = mod._build_keenable_free_engine({"timeout": 1, "_name": "keenable_free"})
+        res = engine("query", n=3)
+        assert isinstance(res, dict) and res.get("items") == []
+        err = (res.get("errors") or [{}])[0].get("error", "")
+        assert "JSON" in err

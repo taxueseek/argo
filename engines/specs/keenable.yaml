@@ -1,6 +1,7 @@
 # Keenable 搜索引擎（需 ARGO_KEENABLE_API_KEY）
 # 文档: https://docs.keenable.ai/api-reference/search
-# 认证: X-API-Key: keen_<key>（POST /v1/search）；keyless 走 /public（公共池限流，此处不用）
+# 认证: X-API-Key: keen_<key>（POST /v1/search）；keyless 走 /v1/search/public（见 keenable_free）
+# 抓取: 见 scripts/fetch_keenable.py（POST /v1/fetch，无 Key 自动走 /v1/fetch/public）
 # 额度: 官方免费档 100,000 次/月（按组织创建日重置），超出 $4/1000；响应带 X-RateLimit-* 头，429 带 Retry-After
 # 定位: 通用网络搜索（ranked results：URL/title/description/snippet/published_at）
 # 验证:
@@ -42,6 +43,7 @@ headers:
 body:
   query: "{query}"
   max_results: "{n}"
+  snippet_max_length: 400
 
 # Keenable 返回 {query, results:[{title,url,description,snippet,published_at,acquired_at}]}
 output_map:
