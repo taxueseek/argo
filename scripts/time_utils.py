@@ -82,6 +82,17 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
     if value in (None, ""):
         return None, None
     text = str(value).strip()
+    # 四位年份和 YYYY-MM 是查询操作符接受的粗粒度日历时间；不能落到纯数字
+    # epoch 分支（2025 会被解释成 1970-01-01 00:33:45）。
+    calendar_match = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", text)
+    if calendar_match:
+        try:
+            dt = datetime(int(calendar_match.group(1)),
+                          int(calendar_match.group(2) or 1), 1)
+        except ValueError:
+            dt = None
+        if dt is not None:
+            return dt.date().isoformat(), dt.timestamp()
     if text.isdigit():
         try:
             ts = float(text); dt = datetime.fromtimestamp(ts, tz=timezone.utc); return dt.isoformat(timespec="seconds"), ts

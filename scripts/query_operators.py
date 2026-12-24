@@ -130,11 +130,19 @@ def _path_matches(url_path: str, path_prefix: str) -> bool:
     return actual == prefix or actual.startswith(prefix + "/")
 
 
-def operator_cache_suffix(operators: dict[str, Any] | None) -> str:
-    """把影响结果集的操作符拼成缓存键后缀；无操作符返回空串。"""
+def operator_cache_suffix(operators: dict[str, Any] | None, *, include_exclude_terms: bool = True) -> str:
+    """把影响结果集的操作符拼成缓存键后缀；无操作符返回空串。
+
+    引擎原始结果缓存只应包含真正下推给引擎的维度。``exclude_terms`` 在结果
+    返回后过滤，外层组合缓存需要它，但单引擎缓存不需要。
+    """
     ops = operators or {}
     parts: list[str] = []
-    for key, tag in (("sites", "site"), ("exclude_sites", "xsite"), ("exclude_terms", "not"), ("langs", "lang")):
+    fields = [("sites", "site"), ("exclude_sites", "xsite")]
+    if include_exclude_terms:
+        fields.append(("exclude_terms", "not"))
+    fields.append(("langs", "lang"))
+    for key, tag in fields:
         vals = [str(v).strip() for v in (ops.get(key) or []) if isinstance(v, (str, int, float)) and str(v).strip()]
         if vals: parts.append(f"{tag}={','.join(vals)}")
     cc = str(ops.get("country") or "").strip().upper()
@@ -183,10 +191,16 @@ def is_evergreen_tech_query(query: str, sites: list[str] | None = None) -> bool:
     """常青技术/学术查询保护：非新闻场景不因 latest/recent 等词被误加短时效截断。"""
     topic = classify_hint_topic(query, sites); return topic in ("code", "research")
 def _norm_ymd(raw: Any) -> str | None:
-    s = str(raw or "").strip()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s): return s
-    if re.fullmatch(r"\d{4}", s): return f"{s}-01-01"
-    return None
+    """把年份、月份、ISO 时刻或 epoch 统一成上游日期参数需要的 YYYY-MM-DD。"""
+    if raw in (None, ""):
+        return None
+    from time_utils import parse_time_value
+
+    iso, ts = parse_time_value(raw)
+    if ts is None or not iso:
+        return None
+    match = re.match(r"^\d{4}-\d{2}-\d{2}", iso)
+    return match.group(0) if match else None
 def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any] | None = None, since: str | None = None, until: str | None = None, depth: str = "fast") -> dict[str, Any]:
     """将统一操作符与意图提示编译为目标引擎的原生请求参数（零 LLM、纯函数）。"""
     ops = operators if isinstance(operators, dict) else {}

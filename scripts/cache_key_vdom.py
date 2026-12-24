@@ -4,7 +4,7 @@ import json
 import os
 import time
 from typing import Any
-_VDOM_TAGS: tuple[tuple[str, str], ...] = (("engine_domain", "ed"), ("engine_sub_domain", "esd"), ("engine_params", "ep"), ("as_of", "as_of"))
+_VDOM_TAGS: tuple[tuple[str, str], ...] = (("engine_domain", "ed"), ("engine_sub_domain", "esd"), ("engine_params", "ep"), ("as_of", "as_of"), ("op_sig", "op"))
 def cache_key_vdom(vdom: dict[str, Any] | None) -> list[tuple[str, str]]:
     """把垂直域 kwargs 摊成 `[(短名, 值)]`，供缓存键拼装使用。"""
     if not vdom: return []

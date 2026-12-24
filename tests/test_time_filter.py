@@ -60,6 +60,24 @@ class TestNormalizeTimeWindow(unittest.TestCase):
         # until 边界 = 当天最后一刻（含 8-05 整天，次日零点起剔除）
         self.assertEqual(until_ts, datetime(2026, 8, 5, 23, 59, 59, 999999).timestamp())
 
+    def test_year_only_is_calendar_year_not_epoch_seconds(self):
+        since_iso, _, since_ts, _ = search_mod._normalize_time_window("2025", None)
+        self.assertEqual(since_iso, "2025-01-01")
+        self.assertEqual(since_ts, datetime(2025, 1, 1).timestamp())
+
+        results = [
+            {"title": "old", "url": "https://example.com/old", "published_at": "2024-12-31"},
+            {"title": "new", "url": "https://example.com/new", "published_at": "2025-01-01"},
+        ]
+        kept, dropped = search_mod._apply_time_window(results, since_ts, None)
+        self.assertEqual(dropped, 1)
+        self.assertEqual([r["title"] for r in kept], ["new"])
+
+    def test_year_month_starts_at_first_day(self):
+        since_iso, _, since_ts, _ = search_mod._normalize_time_window("2025-06", None)
+        self.assertEqual(since_iso, "2025-06-01")
+        self.assertEqual(since_ts, datetime(2025, 6, 1).timestamp())
+
     def test_datetime_input_preserved(self):
         # 带时刻的输入保留完整时间（含时区），不被降级为纯日期
         since_iso, _, since_ts, _ = search_mod._normalize_time_window(

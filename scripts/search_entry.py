@@ -67,9 +67,13 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
         cache_engine_key += operator_cache_suffix((decision or {}).get("operators"))
     except ImportError:
         pass
-    time_aware = (bool(since_iso or until_iso) and any(_is_time_capable(e) for e in engines))
-    if since_iso and time_aware: cache_engine_key += f"|since={since_iso}"
-    if until_iso and time_aware: cache_engine_key += f"|until={until_iso}"
+    has_time_window = bool(since_iso or until_iso)
+    # time_aware 只决定结果侧是否有 published_at 可做后过滤；缓存键必须忠实
+    # 记录请求侧日期窗，因为 Exa/Tavily/Keenable 等源会在服务端过滤但不回传
+    # 统一的 published_at 输出映射。
+    time_aware = has_time_window and any(_is_time_capable(e) for e in engines)
+    if since_iso: cache_engine_key += f"|since={since_iso}"
+    if until_iso: cache_engine_key += f"|until={until_iso}"
     if as_of: cache_engine_key += f"|as_of={as_of}"
     if (decision or {}).get("video_only"): cache_engine_key += "|video=1"
     _min_d = (decision or {}).get("min_duration"); _max_d = (decision or {}).get("max_duration")

@@ -4,8 +4,8 @@ from __future__ import annotations
 import time, os, threading
 from typing import Any, Callable
 from cache_guard import (attempt_cache_write, is_state_failure_outcome)
-from time_utils import is_time_capable
 from budget import over_budget_error
+from query_operators import operator_cache_suffix
 from dispatch_result import DispatchResult, summarize_dispatch
 from query_signals import (cumulative_sufficient, query_coverage_ok)
 from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classify_error_status, is_retryable_failure, record_attempts)
@@ -98,6 +98,11 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     raw_results: dict[str, list[dict[str, Any]]] = {}
     engine_outcomes: list[dict[str, Any]] = []
     engine_latency: dict[str, int] = {}
+    request_operators = decision.get("operators") if isinstance(decision, dict) else None
+    if not isinstance(request_operators, dict):
+        request_operators = {}
+    # 只包含真正改变上游请求的操作符；exclude_terms 是返回后过滤，不进引擎键。
+    pushed_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=False)
     _attempt_counts: dict[str, int] = {}
     try:
         from quota import get_quota_manager
@@ -135,8 +140,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             value = (decision or {}).get(key)
             if value is not None: out[key] = value
         if (decision or {}).get("video_only") or (decision or {}).get("domain") == "video": out["video_only"] = True
-        _ops = (decision or {}).get("operators")
-        if isinstance(_ops, dict) and any(_ops.get(k) for k in ("sites", "exclude_sites", "country", "langs")): out["operators"] = _ops
+        if any(request_operators.get(k) for k in ("sites", "exclude_sites", "country", "langs", "after", "before")):
+            out["operators"] = request_operators
         return out
     def _exec_engine(eng: str, retries: int | None = None, eff_timeout: float | None = None) -> list[dict[str, Any]]:
         if retries is None: retries = _engine_retries(eng)
@@ -167,7 +172,9 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         from engines_base import pop_failure_note
         t_eng = _now(); missing_env = missing_env_for(eng)
         if missing_env: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_MISSING_ENV); outcome["detail"] = (f"缺少环境变量：{' / '.join(missing_env)}（配置后重试）"); return eng, [], outcome, lat
-        eng_since = since_iso if (since_iso or until_iso) and is_time_capable(eng) else None; eng_until = until_iso if (since_iso or until_iso) and is_time_capable(eng) else None
+        # 缓存键记录实际请求的时间窗；引擎是否回传 published_at 只影响结果后过滤。
+        cache_since = since_iso if (since_iso or until_iso) else None
+        cache_until = until_iso if (since_iso or until_iso) else None
         if eng in _exhausted_marks:
             lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_QUOTA); _mark = _exhausted_marks.get(eng) or {}; _until = float(_mark.get("until") or 0)
             _until_s = (time.strftime("%m-%d %H:%M", time.localtime(_until)) if _until else "未知")
@@ -180,7 +187,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             neg = breaker.get_negative(query, eng)
             if neg: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_NO_RESULTS_CACHED); outcome["detail"] = neg.get("status", _s.OUTCOME_NO_RESULTS); return eng, [], outcome, lat
         if not skip_cache:
-            eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=eng_since, until=eng_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of)
+            eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig)
             if eng_hit is not None:
                 lat = int((_now() - t_eng) * 1000)
                 for r in eng_hit:
@@ -234,7 +241,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             elif st != _s.OUTCOME_SKIPPED_QUOTA:
                 breaker.record_failure(eng, kind=_BREAKER_FAIL_KIND.get(st, _s.BREAKER_KIND_ERROR), attribution=_attr, query=retrieval_query)
                 if not is_state_failure_outcome(outcome): breaker.set_negative(query, eng, status=st)
-        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=eng_since, until=eng_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of), context=f"dispatch.cache_set_engine({eng})")
+        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig), context=f"dispatch.cache_set_engine({eng})")
         return eng, goods, outcome, lat
     def _ingest(eng: str, res: list, outcome: dict, lat: int) -> None:
         raw_results[eng] = res; engine_outcomes.append(outcome); engine_latency[eng] = lat; engine_done_ms[eng] = (_now() - _budget_base) * 1000.0

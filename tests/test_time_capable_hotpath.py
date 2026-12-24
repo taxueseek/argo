@@ -8,7 +8,7 @@
 2 次（`search_entry.prepare` 与 `engine_dispatch._run_one`）、解析 307 份
 spec，占冷路径 236 ms 中的约 130–150 ms。
 
-而 `--since/--until` 是显式可选参数：`since_iso=None` 时 `eng_since` 恒为
+而 `--since/--until` 是显式可选参数：`since_iso=None` 时缓存日期维度恒为
 `None`、`time_aware` 也不影响后过滤。也就是说，默认路径上这轮全量解析的
 结果**从未被消费**。
 
@@ -89,27 +89,26 @@ def test_prepare_without_time_window_skips_spec_scan():
     assert cache.keys, "缓存查询应照常发生"
 
 
-def test_dispatch_without_time_window_skips_spec_scan():
-    """无 since/until：engine_dispatch 的 per-engine 时间窗不得查 spec。"""
+def test_dispatch_cache_dimensions_do_not_scan_response_time_capability():
+    """引擎缓存日期是请求维度，不得再由响应 published_at 能力门控。"""
     import ast
     import inspect
 
     src = inspect.getsource(engine_dispatch)
     tree = ast.parse(src)
-    # 定位 _run_one 里给 eng_since 赋值的那条语句，核对短路在条件位
     target = None
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "eng_since"
+                and any(isinstance(t, ast.Name) and t.id == "cache_since"
                         for t in node.targets)):
             target = node.value
             break
-    assert target is not None, "未找到 eng_since 的赋值"
-    assert isinstance(target, ast.IfExp), "eng_since 必须由条件表达式短路"
-    # 条件体里必须先把 since/until 判空放在 is_time_capable 之前
+    assert target is not None, "未找到 cache_since 的赋值"
+    assert isinstance(target, ast.IfExp), "无时间窗时 cache_since 必须短路为 None"
     cond_src = ast.get_source_segment(src, target.test) or ""
-    assert cond_src.index("since_iso") < cond_src.index("is_time_capable"), (
-        "since/until 判空必须先于 is_time_capable，否则默认路径仍会全量扫 spec"
+    assert "since_iso" in cond_src and "until_iso" in cond_src
+    assert "is_time_capable" not in src, (
+        "请求日期缓存键与结果侧时间能力是两件事；dispatch 不应扫描 spec 来决定缓存键"
     )
 
 
