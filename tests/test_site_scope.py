@@ -76,3 +76,25 @@ def test_explicit_engine_wins_over_site_scope():
                     depth="fast", context="search")
     assert d.get("engine") == "anysearch"
     assert d["route_trace"]["stage"] != "site_scope"
+
+
+def test_site_route_keeps_native_fallbacks():
+    """site: 主调度锁单源，但必须留下声明 site_filter 的原生备选供恢复链切换。"""
+    d = route_query("OpenAI site:x.com", mode="auto", depth="fast", context="search")
+    primary = d["engine"]
+    fb = list(d.get("engines_fallback") or [])
+    specs = get_engines(routable_only=True) or {}
+    assert primary not in fb
+    assert fb, "无 Key 测试环境下仍应有至少一个原生 site_filter 备选"
+    assert all(isinstance(specs.get(e), dict) and specs[e].get("site_filter") for e in fb)
+    prios = [int((specs[e] or {}).get("priority") or 999) for e in fb]
+    assert prios == sorted(prios), f"备选顺序应按 priority 确定，实际 {fb}"
+
+
+def test_site_scope_cached_does_not_drop_academic_pipe():
+    """缓存包装旁路 sites 时不得丢掉 academic_pipe（否则学术查询被锁去通用源）。"""
+    for extra in ({}, {"lang_override": ["en"]}):
+        d = route_query_cached("transformer", mode="auto", depth="fast",
+                               academic_pipe=True, sites=["arxiv.org"], **extra)
+        assert d.get("academic_pipe") is True, d.get("reason")
+        assert d["route_trace"]["stage"] != "site_scope"

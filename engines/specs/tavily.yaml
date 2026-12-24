@@ -7,6 +7,9 @@ body:
   topic: general
   include_answer: basic
 enabled: true
+# /v1/search 支持 include_domains 硬过滤（2026-12-24 实测 operators.site 下推 5/5 命中站内），
+# 除主源外也作为 site: 路由的原生备选引擎。
+site_filter: true
 label: Tavily
 cost_tier: api
 qps: 1.67

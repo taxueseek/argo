@@ -92,6 +92,50 @@ def test_recovery_fast_mode_skips_paid_general_apis():
     assert picks[0] == "parallel_free", f"expected highest-scoring free engine first, got {picks}"
 
 
+def test_recovery_site_filter_blocks_offsite_false_success(monkeypatch):
+    """恢复候选含站外结果时先按站点边界筛掉，不能把将被后过滤清零的结果算成恢复成功。"""
+    from recovery_runner import run_pipeline_recovery
+
+    monkeypatch.setattr(
+        recovery, "pick_alternative_engines",
+        lambda *a, **k: ["anysearch", "tavily"],
+    )
+
+    def _run(return_onsite: bool):
+        def fake_search(q, eng, **kw):
+            if eng == "tavily" and return_onsite:
+                return [
+                    {"title": f"kubernetes release notes {i}", "url": f"https://github.com/kubernetes/release/{i}", "snippet": "kubernetes release notes"}
+                    for i in range(2)
+                ]
+            return [
+                {"title": f"{eng} kubernetes release news {i}", "url": f"https://news-{eng}.example.com/{i}", "snippet": "kubernetes release general news"}
+                for i in range(2)
+            ]
+
+        class _Quota:
+            def add(self, eng, ok):
+                pass
+
+        return run_pipeline_recovery(
+            query="kubernetes release", merged=[], raw_results={},
+            decision={"domain": "general", "engines_fallback": []},
+            engines=["keenable"], available_engines_fn=lambda routable_only=True: ["anysearch", "tavily"],
+            max_results=5, max_rec_level=None, echo_triggered=False, primary_grace_s=0.0,
+            timeout=5.0, depth="fast", mode="auto", since_iso=None, until_iso=None,
+            skip_cache=True, quota_batch=_Quota(), engine_search_fn=fake_search,
+            engine_domain_extra={"operators": {"sites": ["github.com"], "exclude_sites": []}},
+        )
+
+    merged, info = _run(return_onsite=True)
+    assert merged and info and info.get("recovered") is True
+    assert all(r["url"].startswith("https://github.com/") for r in merged)
+
+    merged_empty, info_empty = _run(return_onsite=False)
+    assert merged_empty == []
+    assert info_empty and info_empty.get("recovered") is False, info_empty
+
+
 def test_recovery_skips_breaker_blocked_and_demotes_suspected_stale():
     """不可调度源必须跳过，suspected_stale 源必须沉底让位给健康源。"""
     breaker = _FakeBreaker(blocked={"anysearch"}, stale={"local_bing", "octen"})

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re, urllib.parse
 from typing import Any
 _SITE_TARGET_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
-_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s+site:))?")
+_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s+site:))?", re.I)
 _SITE_TRIM_CHARS = ".,;:!?，。；：！？、"
 
 
@@ -92,8 +92,14 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         ops["dropped"].append(match.group(0).strip())
         return " "
     def _site_sub(m: re.Match) -> str:
-        _host, target, _path = site_parts(m.group(2))
-        (ops["exclude_sites"] if m.group(1) else ops["sites"]).append(target or m.group(2))
+        bucket = ops["exclude_sites"] if m.group(1) else ops["sites"]
+        # 官方支持 `site:a.com,b.com` 逗号多站点；不能整体当单个 host 塞进单值 site 参数
+        #（上游实测 site="kubernetes.io,github.com" 返回 200 但 0 结果）。
+        for part in m.group(2).split(","):
+            if not part.strip():
+                continue
+            _host, target, _path = site_parts(part)
+            bucket.append(target or part.strip())
         return _take(m)
     text = _SITE_RE.sub(_site_sub, text)
     def _lang_sub(m: re.Match) -> str:
@@ -286,8 +292,10 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
 
         if sites and not use_query_sites:
             out["site"] = sites[0]
-        if query_terms:
-            out["query"] = f"{query} " + " ".join(query_terms)
+        # 空检索词不能拼出纯 `-site:` / 多站点操作符查询：Keenable 对纯排除词直接
+        # 返回 400，纯 site: 会退化成搜站点名。无检索词时只下推参数类约束，其余留后置过滤。
+        if query_terms and str(query or "").strip():
+            out["query"] = f"{str(query).strip()} " + " ".join(query_terms)
         if host_exclusions:
             out["exclude_domains"] = host_exclusions
         if after: out["published_after"] = after

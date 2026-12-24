@@ -6,6 +6,7 @@ from typing import Any
 from bounded_run import run_bounded
 from except_sets import OPT_IMPORT, SHAPE_BENIGN
 from search_rank import deduplicate_by_url
+from query_operators import filter_results_by_sites
 def run_pipeline_recovery(
     *,
     query: str,
@@ -101,7 +102,13 @@ def run_pipeline_recovery(
             except Exception as e:
                 sys.stderr.write(f"[recovery] 恢复链异常（{type(e).__name__}）: {e}\n")
                 res = []
-            goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]; quota_batch.add(eng, bool(goods))
+            goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]
+            _ops = dk.get("operators") or {}
+            if isinstance(_ops, dict) and (_ops.get("sites") or _ops.get("exclude_sites")):
+                # 站点边界在主管线后段还会再过一次；恢复阶段先按同一边界筛选，
+                # 否则站外结果会被计成「恢复成功」，随后在后过滤里被清零。
+                goods, _ = filter_results_by_sites(goods, _ops.get("sites"), _ops.get("exclude_sites"))
+            quota_batch.add(eng, bool(goods))
             if goods:
                 for r in goods: r.setdefault("_engine", eng); r.setdefault("_recovered", True)
                 try:

@@ -1,7 +1,7 @@
-# Keenable 免 key 通道（官方 MCP 匿名额度）
+# Keenable 免 key 通道（官方 REST JSON 匿名通道）
 #
-# 与 keenable 并列而不是合并：keyenable 的 REST 通道按 ARGO_KEENABLE_API_KEY
-# 计 credits，本通道走官方 MCP 匿名池、不读任何 key。两条通道额度模型不同，
+# 与 keenable 并列而不是合并：keenable 的 keyed REST 通道按 ARGO_KEENABLE_API_KEY
+# 计 credits，本通道走官方 /v1/search/public 匿名池、不读任何 key。两条通道额度模型不同，
 # 分开注册才能让「免费源不当计费源」的检查各自成立（同 tavily / parallel 先例）。
 #
 # 端点语义（https://docs.keenable.ai/api-reference/search）：
@@ -17,7 +17,7 @@ engine_id: keenable_free
 type: keenable_free
 enabled: true
 cost_tier: free
-# 与 keyed 通道同一能力：MCP search_web_pages 有 site 参数，可原生下推。
+# 与 keyed 通道同一能力：/v1/search/public 与 /v1/search 同样支持 site 参数下推。
 site_filter: true
 label: Keenable (keyless)
 family: web_general

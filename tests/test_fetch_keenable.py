@@ -306,3 +306,36 @@ def test_general_fallback_pool_includes_keenable_free():
     assert "keenable_free" in pool
     assert "keenable_free" in GENERAL_PRIORS
     assert GENERAL_COVERAGE["keenable_free"] >= 5.0
+
+
+def test_fetch_http_error_official_flat_body(monkeypatch):
+    """官方错误体 error 为字符串、code/message 在顶层时必须提取 code + message，而非截断原始 JSON。"""
+    _isolate_envfile(monkeypatch)
+    monkeypatch.setenv("ARGO_KEENABLE_API_KEY", "keen_std")
+
+    def _fail(req, timeout=None):
+        raise _http_error(400, {
+            "error": "Bad request",
+            "message": "Unknown parameter(s): bogus_param",
+            "code": "unknown_parameter",
+        })
+
+    monkeypatch.setattr(fetch_keenable, "open_url", _fail)
+    out = fetch_keenable.fetch(_URL)
+    assert out["success"] is False
+    assert "unknown_parameter: Unknown parameter(s): bogus_param" in out["error"]
+    assert '"error":' not in out["error"]
+
+
+def test_keyless_search_error_detail_official_flat_and_nested():
+    from engines_builders_keyless import _keenable_error_detail
+
+    flat = json.dumps({
+        "error": "Invalid parameter",
+        "message": 'Invalid site value "bad/host"',
+        "code": "invalid_parameter",
+    })
+    assert _keenable_error_detail(flat) == 'invalid_parameter: Invalid site value "bad/host"'
+    nested = json.dumps({"error": {"code": "rate_limit_exceeded", "message": "slow down"}})
+    assert _keenable_error_detail(nested) == "rate_limit_exceeded: slow down"
+    assert len(_keenable_error_detail(json.dumps({"message": "x" * 500}))) <= 200

@@ -81,16 +81,18 @@ def _format_error(raw: str) -> str:
     except ValueError:
         return text[:_MAX_ERR_CHARS]
     if isinstance(obj, dict):
+        # 官方错误体 error 为短标签字符串、message 为具体原因、code 为机器码；
+        # 同时兼容早期嵌套 error: {code, message} 形态。
         err = obj.get("error")
         if isinstance(err, dict):
-            code = str(err.get("code") or "").strip()
-            msg = str(err.get("message") or "").strip()
-            detail = f"{code}: {msg}" if (code and msg) else (code or msg)
-            if detail:
-                return detail[:_MAX_ERR_CHARS]
-        msg = str(obj.get("message") or "").strip()
-        if msg:
-            return msg[:_MAX_ERR_CHARS]
+            code = str(err.get("code") or obj.get("code") or "").strip()
+            msg = str(err.get("message") or obj.get("message") or "").strip()
+        else:
+            code = str(obj.get("code") or "").strip()
+            msg = str(obj.get("message") or "").strip() or (err.strip() if isinstance(err, str) else "")
+        detail = f"{code}: {msg}" if (code and msg) else (code or msg)
+        if detail:
+            return detail[:_MAX_ERR_CHARS]
     return text[:_MAX_ERR_CHARS]
 
 

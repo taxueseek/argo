@@ -319,7 +319,7 @@ def platform_native_engine(query: str) -> str | None:
     return None
 
 def site_scoped_engine(query: str, sites: list[str] | None = None) -> str | None:
-    """`site:` 限定查询里，唯一能把站点约束原生下推到请求参数的通用引擎。
+    """`site:` 限定查询里，能把站点约束原生下推且优先级最高的引擎。
 
     第一性原理：`site:` 是**召回边界**，不是排序偏好。剥离操作符后若引擎不吃
     这个约束，路由只能在全域召回再后置过滤——实测 5 个平台查询 0 条命中，
@@ -350,6 +350,28 @@ def site_scoped_engine(query: str, sites: list[str] | None = None) -> str | None
     # 进程（配置缓存冷热）会锁定不同引擎，行为不可复现。
     candidates.sort()
     return candidates[0][1]
+
+
+def site_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) -> list[str]:
+    """`site:` 主源失败时的原生站点备选：其余声明 `site_filter` 且本次可调度的引擎。
+
+    恢复链 L3 优先从 `engines_fallback` 挑 `web_general` 源。这里填原生支持站点
+    下推的备选，而不是留空让通用池先挑到不能下推 `site:` 的源。
+    """
+    enabled_set = set(enabled or ())
+    try:
+        from config import get_engines
+        specs = get_engines(routable_only=True) or {}
+    except Exception:
+        return []
+    candidates = [
+        (int(spec.get("priority") or 999), name)
+        for name, spec in specs.items()
+        if name != primary and name in enabled_set
+        and isinstance(spec, dict) and spec.get("site_filter")
+    ]
+    candidates.sort()
+    return [name for _priority, name in candidates]
 
 def _expand_unless_macros(raw: str) -> str:
     """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。

@@ -10,6 +10,8 @@
 engine_id: contextdev
 type: contextdev
 enabled: true
+# 搜索 index.includeDomains 原生支持域名硬过滤（2026-12-24 实测 operators.site 下推 10/10 命中站内）。
+site_filter: true
 family: web_general
 cost_tier: free
 tier: daily_support

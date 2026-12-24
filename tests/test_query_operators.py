@@ -447,6 +447,38 @@ class TestCountryAndProviderPushdown(unittest.TestCase):
         )
         self.assertEqual(host_excluded["exclude_domains"], ["spam.example.com"])
 
+    def test_keenable_empty_query_does_not_emit_operator_only_query(self):
+        """无检索词时不拼纯 -site:/多站点 query，避免上游 400 或退化成搜站点名。"""
+        from query_operators import compile_provider_params
+
+        only_path_excl = compile_provider_params(
+            "keenable_free", "  ",
+            operators={"exclude_sites": ["un.org/press"]},
+        )
+        self.assertNotIn("query", only_path_excl)
+
+        only_multi_site = compile_provider_params(
+            "keenable", "",
+            operators={"sites": ["a.example", "b.example"]},
+        )
+        self.assertNotIn("query", only_multi_site)
+
+    def test_comma_and_uppercase_site_expand_to_multiple_sites(self):
+        from query_operators import compile_provider_params, parse_query_operators
+
+        clean, ops = parse_query_operators("release site:kubernetes.io,github.com")
+        self.assertEqual(clean, "release")
+        self.assertEqual(ops["sites"], ["kubernetes.io", "github.com"])
+        params = compile_provider_params("keenable_free", clean, operators=ops)
+        # 逗号多站点不能塞进单值 site 参数，必须走多站点 OR 查询
+        self.assertNotIn("site", params)
+        self.assertIn("site:kubernetes.io OR site:github.com", params["query"])
+
+        clean_up, ops_up = parse_query_operators("paper SITE:arxiv.org -SITE:spam.com")
+        self.assertEqual(clean_up, "paper")
+        self.assertEqual(ops_up["sites"], ["arxiv.org"])
+        self.assertEqual(ops_up["exclude_sites"], ["spam.com"])
+
     def test_keenable_unknown_engines_get_no_params(self):
         """未声明映射的引擎必须返回空 dict：统一调用点不能误注入他源参数。"""
         from query_operators import compile_provider_params

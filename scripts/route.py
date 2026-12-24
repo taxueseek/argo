@@ -578,9 +578,11 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
     _site_engine = site_scoped_engine(query, sites=sites) if engine_override in ("", "auto") else None
     if _site_engine and _site_engine in enabled:
         # site: 是召回边界：只有声明 site_filter 的引擎能在请求侧收住域名，
-        # 其余引擎只能全域召回再后置过滤（实测 5 个平台 0 命中），故直接锁定。
+        # 其余引擎只能全域召回再后置过滤（实测 5 个平台 0 命中），故主调度锁定单源；
+        # 但保留原生站点备选，主源失败或空结果时恢复链仍有能下推站点的源可切。
+        from route_domains import site_scoped_fallbacks
         _sd = domain or {}
-        return _done(engine=_site_engine, engines=[_site_engine], engines_combo=[_site_engine], engines_fallback=[], reason=f"site: 限定 → {_engine_display(_site_engine)}（站点约束需原生下推）", confidence=0.9, features=features, domain=_sd.get("name"), parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, _sd.get("name")), route_trace=_build_route_trace(query, stage="site_scope", domain=_sd.get("name"), candidate_domains=[str(d.get("name")) for d in ([_sd] + list(secondary)) if d.get("name")], features=features))
+        return _done(engine=_site_engine, engines=[_site_engine], engines_combo=[_site_engine], engines_fallback=site_scoped_fallbacks(_site_engine, enabled), reason=f"site: 限定 → {_engine_display(_site_engine)}（站点约束需原生下推）", confidence=0.9, features=features, domain=_sd.get("name"), parallel=False, mode=mode, depth=depth, context=context, login_hint=_detect_login_intent(query, _sd.get("name")), route_trace=_build_route_trace(query, stage="site_scope", domain=_sd.get("name"), candidate_domains=[str(d.get("name")) for d in ([_sd] + list(secondary)) if d.get("name")], features=features))
     if domain: return _route_by_domain(ctx, domain, secondary, semantic_rescue=semantic_rescue)
     if tfidf_best and tfidf_best in enabled: return _route_by_tfidf(ctx)
     return _route_by_fallback(ctx)
@@ -591,13 +593,11 @@ def _clone_json_val(v: Any) -> Any:
 def route_query_cached(query: str, engine_override: str = "auto", mode: str = "auto", depth: str = "fast", context: str = "search", engines_boost: list[str] | None = None, lang_override: list[str] | None = None, academic_pipe: bool = False, sites: list[str] | None = None) -> dict[str, Any]:
     """route_query 的跨进程缓存包装：按文件 mtime/size 复用内存解析结果，跳过重复读盘与反序列化。
 
-    academic_pipe 为真时绕开跨进程缓存（缓存键未含该维度，混用会串味；
-    学术查询量小，直算成本可接受，且保证管线口径不被旧缓存污染）。
+    lang_override / academic_pipe / sites 均不在跨进程缓存键里；命中任一即旁路，
+    且旁路时必须把三个参数原样透传，避免分支各传一部分导致 academic_pipe 被 sites 吃掉。
     """
     import json
-    if lang_override: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override, academic_pipe=academic_pipe, sites=sites)
-    if sites: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, sites=sites)  # 缓存键未含 sites，限定查询旁路防串味
-    if academic_pipe: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, academic_pipe=True)
+    if lang_override or sites or academic_pipe: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=lang_override, academic_pipe=academic_pipe, sites=sites)
     if not _route_cache_enabled(): return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)
     fingerprint = _route_state_fingerprint()
     if not fingerprint: return route_query(query, engine_override=engine_override, mode=mode, depth=depth, context=context, engines_boost=engines_boost)

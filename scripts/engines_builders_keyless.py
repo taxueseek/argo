@@ -31,13 +31,18 @@ def _keenable_error_detail(raw: str) -> str:
     except ValueError:
         return text[:200]
     if isinstance(obj, dict):
+        # 官方错误体形如 {"error": "Bad request", "message": "...", "code": "..."}：
+        # error 是短标签、message 才是具体原因；同时兼容嵌套 error 对象。
         err = obj.get("error")
         if isinstance(err, dict):
-            code = str(err.get("code") or "").strip()
-            msg = str(err.get("message") or "").strip()
-            detail = f"{code}: {msg}" if (code and msg) else (code or msg)
-            if detail:
-                return detail[:200]
+            code = str(err.get("code") or obj.get("code") or "").strip()
+            msg = str(err.get("message") or obj.get("message") or "").strip()
+        else:
+            code = str(obj.get("code") or "").strip()
+            msg = str(obj.get("message") or "").strip() or (err.strip() if isinstance(err, str) else "")
+        detail = f"{code}: {msg}" if (code and msg) else (code or msg)
+        if detail:
+            return detail[:200]
     return text[:200]
 
 
