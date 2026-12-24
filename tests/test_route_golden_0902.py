@@ -381,10 +381,11 @@ class TestRouteGoldenPins(unittest.TestCase):
         d = route_query(QUERY, mode="fast", depth="fast", context="search")
         self.assertEqual(d.get("domain"), "general_search")
         combo = d.get("engines_combo") or []
-        # 免 key 通用源（2026-10-26 实测池：tavily/parallel/firecrawl 也是
-        # 免 key；anysearch/uapi/local_bing 保留，避免随池子增删误红）。
+        # 免 key 通用源（2026-12-24 keenable_free 复测达标后进入通用池；
+        # anysearch/uapi/local_bing 保留，避免随池子增删误红）。
         free_general = {"anysearch", "local_bing", "uapi",
-                        "tavily_free", "parallel_free", "firecrawl"}
+                        "tavily_free", "parallel_free", "firecrawl",
+                        "keenable_free", "contextdev"}
         self.assertGreaterEqual(
             len(free_general & set(combo)), 2,
             f"fast 兜底 combo 应含 ≥2 免费通用源，实际 {combo}")
