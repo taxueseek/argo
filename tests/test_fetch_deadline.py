@@ -426,3 +426,59 @@ def test_cdp_browser_lane_forwards_timeout_20261224(monkeypatch):
     assert seen.get("timeout") is not None and seen["timeout"] <= 2.0, (
         f"CDP navigate 未收到紧预算: {seen.get('timeout')}")
     assert out["success"] is True
+
+
+# ── 2026-12-24：ego 浏览器车道「剩余总预算硬收口」接缝 ──────────────────────
+# ba48b17（抓取总预算贯穿前置分发）与 0eaf4564（ego 紧预算/任务空间收尾）两笔
+# 交替修复的语义接缝：fetch_v3 在剩余总预算 15~50s 时把 browser 请求级 timeout
+# 夹成恒定 15.0，ego 慢路径却放大到 goto30/proc50，阻塞的 subprocess 让协作式
+# deadline 中断不了。修法是把未夹取的剩余总预算经 hard_deadline_s 显式透传给
+# ego 做子进程硬 kill；非 ego（CDP）或 deadline 关闭时不传，窄签名桩零影响。
+
+def test_ego_force_browser_gets_unclamped_hard_deadline(chain_env, monkeypatch):
+    """ego + 总预算 20s + force_browser：请求级夹到 15s，但剩余总预算 ~20s 透传给 ego。"""
+    monkeypatch.setattr("fetch_ego.ego_enabled", lambda: True)
+    seen = {}
+
+    def rec(url, max_chars=8000, timeout=15.0, actions=None, auth_profile=None,
+            hard_deadline_s=None):
+        seen["timeout"] = timeout
+        seen["hard"] = hard_deadline_s
+        return _result("ego", "正文内容" * 40)
+
+    monkeypatch.setattr(fetch_v3, "_browser_fetch", rec)
+    out = fetch_v3.fetch_v3(_URL, force_browser=True, skip_cache=True, deadline_s=20.0)
+    assert out["success"] is True and out["fetch_method"] == "ego"
+    assert seen.get("hard") is not None, "ego 车道应收到未夹取的剩余总预算 hard_deadline_s"
+    assert 15.0 < seen["hard"] <= 20.0, seen
+    assert abs(seen["timeout"] - 15.0) < 0.6, seen  # 请求级仍被 _early_timeout 夹到 15
+
+
+def test_non_ego_browser_lane_omits_hard_deadline_for_narrow_stub(chain_env, monkeypatch):
+    """非 ego（CDP/默认）即使有总预算也不传 hard_deadline_s：无 **kwargs 窄桩不 TypeError。
+
+    向后兼容守卫：fetch_v3 大量降级测试用窄签名 lambda 模拟 _browser_fetch，生产 CDP
+    后端也不放大超时、不需要该参数。ego_enabled 守卫确保只在 ego 真正启用且有正剩余
+    预算时才透传；若无条件传 hard_deadline_s，本测试的窄桩会立即 TypeError。
+    """
+    monkeypatch.setattr("fetch_ego.ego_enabled", lambda: False)
+
+    def narrow(url, max_chars=8000, timeout=15.0, actions=None, auth_profile=None):
+        # 故意没有 **kwargs / hard_deadline_s：误传新 kwarg 会 TypeError
+        return _result("chrome_cdp", "正文内容" * 40)
+
+    monkeypatch.setattr(fetch_v3, "_browser_fetch", narrow)
+    out = fetch_v3.fetch_v3(_URL, force_browser=True, skip_cache=True, deadline_s=20.0)
+    assert out["success"] is True and out["fetch_method"] == "chrome_cdp"
+
+
+def test_ego_deadline_zero_omits_hard_deadline(chain_env, monkeypatch):
+    """deadline_s=0（总预算关闭）时即使 ego 启用也不传 hard_deadline_s，窄桩零影响。"""
+    monkeypatch.setattr("fetch_ego.ego_enabled", lambda: True)
+
+    def narrow(url, max_chars=8000, timeout=15.0, actions=None, auth_profile=None):
+        return _result("ego", "正文内容" * 40)
+
+    monkeypatch.setattr(fetch_v3, "_browser_fetch", narrow)
+    out = fetch_v3.fetch_v3(_URL, force_browser=True, skip_cache=True, deadline_s=0)
+    assert out["success"] is True and out["fetch_method"] == "ego"

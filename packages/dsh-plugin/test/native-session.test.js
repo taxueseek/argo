@@ -130,6 +130,48 @@ test('createNativeSessionManager: creates workspace once, binds session, renames
   }
 })
 
+test('createNativeSessionManager: compatible with DSH 0.4.0-alpha.1 v3 Workspace (no path or status method)', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'argo-native-session-v3-'))
+  try {
+    const envs = new Map()
+    let activeWorkspace = null
+    const workspaceRegistry = {
+      environments: {
+        mainDirectory: (envId) => envs.get(envId)?.[0]?.path,
+      },
+      get: (id) => (activeWorkspace && activeWorkspace.id === id ? activeWorkspace : undefined),
+      create: async (path, title) => {
+        const defaultEnvironmentId = 'env_v3_1'
+        envs.set(defaultEnvironmentId, [{ kind: 'dir', path }])
+        // 严格模拟 v0.4.0-alpha.1：无 Workspace.path，无 Workspace.status()
+        activeWorkspace = {
+          id: 'ws_v3_1',
+          defaultEnvironmentId,
+          title,
+          sessionIds: [],
+          attachSession: async (sid) => { activeWorkspace.sessionIds.push(sid) },
+        }
+        return activeWorkspace
+      },
+    }
+    const sessionController = {
+      create: async ({ workspaceId }) => ({ sessionId: 'sess_v3_1', workspaceId }),
+      rename: async () => {},
+      prompt: async () => ({ accepted: true }),
+    }
+    const ctx = { get: (k) => (k === 'sessionController' ? sessionController : k === 'workspaceRegistry' ? workspaceRegistry : undefined) }
+    const mgr = createNativeSessionManager(ctx, { reportDir: tmpDir })
+    const res = await mgr.createSession({ query: 'v3 workspace smoke', autoPrompt: false })
+    assert.equal(res.ok, true)
+    assert.equal(res.workspaceId, 'ws_v3_1')
+    assert.equal(activeWorkspace.path, undefined)
+    assert.equal(activeWorkspace.status, undefined)
+    assert.deepEqual(activeWorkspace.sessionIds, ['sess_v3_1'])
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
 test('workbench routes: enforces host auth, serves 304 ETag for static JS, and handles /argo/api/native-session', async () => {
   const rejectCtx = { connection: { admit: () => ({ rejection: 401 }) } }
   const rejectHandler = createWorkbenchHandler(rejectCtx, {}, () => ({}))

@@ -1023,3 +1023,42 @@ test('instant DSH startup: immediately=true, slots-only top-level inject, synchr
   assert.ok(deferredInjects.some((d) => d.deps.includes('configForms') && d.deps.includes('remote.credentials')),
     'settings panel must defer RPC services into a child ctx.inject scope')
 })
+
+test('DSH 0.4.0-alpha.1 Cordis associated service keys use colon separator when host registers colon keys', () => {
+  const definition = loadBundle()
+  const mod = factory(definition)
+
+  const runWithProps = (props) => {
+    const deferredInjects = []
+    const ctx = {
+      reflect: { props },
+      slots: {
+        inject: (_name, reg) => reg(),
+        register: () => () => {},
+      },
+      inject: (deps, cb) => { deferredInjects.push({ deps, cb }) },
+      effect: (cb) => { cb() },
+    }
+    mod.apply(ctx)
+    return deferredInjects
+  }
+
+  // DSH 0.4.0-alpha.1: host registers colon-separated associated services
+  const v04 = runWithProps({ 'remote:credentials': {}, 'remote:pluginManager': {} })
+  assert.ok(v04.some((d) => d.deps.includes('remote:pluginManager') && d.deps.includes('remoteAccess')),
+    '0.4.0-alpha.1 must inject remote:pluginManager without relying on P19 compat shim')
+  assert.ok(v04.some((d) => d.deps.includes('configForms') && d.deps.includes('remote:credentials')),
+    '0.4.0-alpha.1 must inject remote:credentials without relying on P19 compat shim')
+
+  // DSH 0.4.0-alpha.1 before remote:credentials registers (only another colon key exists)
+  const v04Early = runWithProps({ 'uiSession:sessionStatus': {} })
+  assert.ok(v04Early.some((d) => d.deps.includes('remote:credentials')),
+    'colon key convention on uiSession:* should select remote:credentials')
+
+  // DSH 0.3.x: host registers dotted associated services
+  const v03 = runWithProps({ 'remote.credentials': {}, 'remote.pluginManager': {} })
+  assert.ok(v03.some((d) => d.deps.includes('remote.pluginManager') && d.deps.includes('remoteAccess')),
+    '0.3.x must keep dotted remote.pluginManager')
+  assert.ok(v03.some((d) => d.deps.includes('configForms') && d.deps.includes('remote.credentials')),
+    '0.3.x must keep dotted remote.credentials')
+})

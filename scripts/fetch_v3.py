@@ -629,7 +629,7 @@ def _crawl4ai_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> di
     """委托给 fetch_crawl4ai.fetch（云渲染层，第二级B）。"""
     return _fetch_crawl4ai.fetch(url, max_chars=max_chars, timeout=timeout)
 from fetch_browser import browser_fetch as _browser_fetch
-
+from fetch_ego import browser_budget_kw as _ego_budget_kw
 def _assess_quality(result: dict) -> dict:
     """计算内容质量信号（委托 fetch_quality.assess）。"""
     return _quality.assess(result)
@@ -813,7 +813,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
     # X Article 已由 dispatch 前置分发（classify=x_article），此处仅保留兜底：正常路径不会到这里。
     if force_browser:
         result = _browser_fetch(url, max_chars, timeout=_early_timeout(15.0), actions=actions,
-                                auth_profile=auth_profile)
+                                auth_profile=auth_profile, **_ego_budget_kw(deadline_s, clock() - _t_fetch0))
     else:
         t_chain0 = _t_fetch0
         deadline_hit = {"flag": False}
@@ -836,7 +836,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host),
             "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _is_public_host(host), "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled(), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
         _lane_fns = {"mobile": lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), "tls_spoof": lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), "jina": lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)),
-            "contextdev": lambda: _fetch_contextdev.fetch(url, max_chars, timeout=_level_timeout(timeout)), "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0))}
+            "contextdev": lambda: _fetch_contextdev.fetch(url, max_chars, timeout=_level_timeout(timeout)), "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0), **_ego_budget_kw(deadline_s, clock() - _t_fetch0))}
         _lane_specs = _lane_planner.build_lane_specs(_lane_eligible, _lane_fns, _is_clean_win, {"tinyfish": _is_cloud_win, "crawl4ai": _is_cloud_win, "browser": lambda r: bool(r.get("success"))})
         _tried_mem_lane = None
         _mem_specs = {k: v for k, v in _lane_specs.items() if k != "mobile" or _identity_memory_enabled()}

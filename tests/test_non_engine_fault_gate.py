@@ -247,3 +247,67 @@ def test_ego_script_has_finally_finish_and_stays_readonly():
     assert s.count("goto(") == 1
     for forbidden in ("fill(", "click(", "screenshot", "handOff", "setInputFiles"):
         assert forbidden not in s
+
+
+@pytest.mark.parametrize("t,hard,exp_goto,exp_proc", [
+    # 无额外总预算约束：慢路径/紧路径自然超时不变（None/0/负数都不触发收口）
+    (15.0, None, 30.0, 50.0),
+    (15.0, 0.0, 30.0, 50.0),
+    (15.0, -1.0, 30.0, 50.0),
+    (30.0, None, 30.0, 50.0),
+    (5.0, None, 5.0, 8.0),
+    # 剩余总预算比自然子进程寿命更紧：proc 硬 kill 与脚本内 goto 同步收口
+    (15.0, 20.0, 20.0, 20.0),   # fetch_v3 降级链 left≈20s，请求级 timeout 被夹成 15.0
+    (15.0, 50.0, 30.0, 50.0),   # 剩余 50s 恰等于慢路径 proc 上限，不额外收
+    (5.0, 3.0, 3.0, 3.0),       # 紧路径的 +3~10s 收尾附加也不得穿透更短的剩余总预算
+    (30.0, 10.0, 10.0, 10.0),   # 直接大超时但跨级总预算只剩 10s
+])
+def test_ego_timeouts_hard_deadline_caps(t, hard, exp_goto, exp_proc):
+    """hard_deadline_s 是跨降级级剩余总墙钟预算：只在更紧时收口，不传零行为变化。"""
+    goto_s, proc_s = fetch_ego._ego_timeouts_s(t, hard)
+    assert goto_s == pytest.approx(exp_goto, abs=1e-6)
+    assert proc_s == pytest.approx(exp_proc, abs=1e-6)
+
+
+def test_browser_fetch_passes_hard_deadline_to_ego_subprocess():
+    """剩余总预算经 browser_fetch→ego_fetch 透传：子进程硬 kill 与 goto 都被收口。
+
+    复现 ba48b17（总预算贯穿）与 0eaf4564（ego 紧预算）之间的接缝：fetch_v3 在剩余
+    总预算 15~50s 时把请求级 timeout 夹成恒定 15.0，ego 慢路径却放大到 goto30/proc50，
+    阻塞的 subprocess 让协作式 deadline 无法中断；只有显式透传未夹取的剩余总预算才能收口。
+    """
+    import fetch_browser
+
+    def run_case(hard_deadline):
+        captured = {}
+
+        def fake_run(cmd, **kw):
+            captured["proc_timeout"] = kw.get("timeout")
+            import re as _re
+            m = _re.search(r"timeout:\s*(\d+)", cmd[-1])
+            captured["goto_ms"] = int(m.group(1)) if m else None
+
+            class P:
+                returncode = 0
+                stdout = '{"title":"T","url":"https://example.com","text":"正文内容","html":"<p>x</p>"}'
+                stderr = ""
+            return P()
+
+        with patch("fetch_ego.shutil.which", return_value="/usr/bin/ego-browser"), \
+             patch("fetch_ego.subprocess.run", side_effect=fake_run), \
+             patch.dict("os.environ", {"ARGO_FETCH_BROWSER": "ego"}), \
+             patch("fetch_ego.ego_enabled", return_value=True):
+            kw = {"timeout": 15.0}
+            if hard_deadline is not None:
+                kw["hard_deadline_s"] = hard_deadline
+            out = fetch_browser.browser_fetch("https://example.com", **kw)
+        assert out["success"] is True
+        return (captured["goto_ms"] or 0) / 1000.0, captured["proc_timeout"]
+
+    # 不传剩余总预算：慢路径放大到 30/50（既有直接调用行为，零回归）
+    goto_s, proc_s = run_case(None)
+    assert goto_s == 30.0 and proc_s == 50.0
+
+    # 剩余总预算 20s：goto 与子进程硬超时都收口到 20s，不穿透总 deadline
+    goto_s, proc_s = run_case(20.0)
+    assert goto_s == pytest.approx(20.0) and proc_s == pytest.approx(20.0)

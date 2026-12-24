@@ -41,6 +41,9 @@ import {
   registerArgoWorkbench,
 } from './workbench.js'
 import {
+  clearCliCache,
+} from './workbench-io.js'
+import {
   installWebSearchRouteDecorator,
 } from './route-guard.js'
 let Schema
@@ -287,7 +290,7 @@ export function apply(ctx, providedConfig = {}) {
     for (const dispose of nativeRegistrations.values()) {
       try { dispose?.() } catch {  }
     }
-    nativeRegistrations.clear(); resetEnvResolver()
+    nativeRegistrations.clear(); clearCliCache(); resetEnvResolver()
   })
   ctx.tools.register(createWideResearchTool(ctx, config, {
     toolName,

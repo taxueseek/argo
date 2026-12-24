@@ -846,10 +846,15 @@ window.__ModuleLoader__.load({
           else console.warn('[argo-dsh] 无法打开工作台：宿主未提供 layout.selectPanel');
         } catch (err) { try { console.warn('[argo-dsh] 打开工作台失败：', err?.message || err); } catch {} }
       };
+      const remoteKey = (child) => { // DSH 0.4.0-alpha.1+ uses `:`; 0.2.x/0.3.x only supports `.`
+        const props = ctx?.reflect?.props;
+        if (!props || typeof props !== 'object' || `remote.${child}` in props) return `remote.${child}`;
+        return (`remote:${child}` in props || Object.keys(props).some((k) => /^(remote|connection|uiSession):/.test(k))) ? `remote:${child}` : `remote.${child}`;
+      };
       let pluginManager = null;
       if (typeof ctx.inject === 'function') {
         try {
-          ctx.inject(['remote.pluginManager', 'remoteAccess'], (scope) => {
+          ctx.inject([remoteKey('pluginManager'), 'remoteAccess'], (scope) => {
             const setActive = () => {
               pluginManager = scope.remote ? scope.remote.pluginManager : null;
               return () => { pluginManager = null; };
@@ -883,7 +888,7 @@ window.__ModuleLoader__.load({
         }), 'argo-dsh: settings page');
       };
       if (typeof ctx.inject === 'function') {
-        ctx.inject(['configForms', 'remote', 'remote.credentials'], mountSettings);
+        ctx.inject(['configForms', 'remote', remoteKey('credentials')], mountSettings);
       } else if (ctx.configForms) {
         mountSettings(ctx);
       }
