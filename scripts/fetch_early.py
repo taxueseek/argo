@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import engine_states
 import fetch_quality as _quality
 from clock_bridge import clock
 
@@ -52,7 +53,7 @@ def try_early_fetch(url: str, *, max_chars: int, timeout: float, deadline_s: flo
     """
     def _early_timeout(requested: float) -> float:
         """前置分发与 robots 探测的 timeout：受同一总预算约束（关闭预算时原样）。"""
-        return requested if deadline_s <= 0 else min(requested, max(deadline_s - _t0, 1.0))
+        return requested if deadline_s <= 0 else min(requested, max(deadline_s - (clock() - _t0), 1.0))
 
     _t0 = clock()
     # 1) 知乎回答：answer_offset 显式指定或 URL 形态命中即走专用链
@@ -93,7 +94,18 @@ def try_early_fetch(url: str, *, max_chars: int, timeout: float, deadline_s: flo
         try:
             from fetch_dispatch import classify_specialized_url
             if classify_specialized_url(url) == "wechat":
-                budget_kw = {"deadline_s": deadline_s - (clock() - _t0)}
+                left = deadline_s - (clock() - _t0)
+                if left <= 0:
+                    return _strip({
+                        "url": url, "title": "", "content": "", "html": "",
+                        "length": 0, "full_length": 0, "truncated": False,
+                        "success": False,
+                        "error": "总预算耗尽，公众号通道未启动",
+                        "fetch_method": engine_states.FETCH_WECHAT_FAILED,
+                        "dispatch_handler": "wechat",
+                        "cached": False,
+                    }, need_html)
+                budget_kw = {"deadline_s": left}
         except _SHAPE_BENIGN:
             budget_kw = {}
     spec = dispatch_specialized_fetch(url, max_chars=max_chars,

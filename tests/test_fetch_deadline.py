@@ -566,3 +566,123 @@ def test_wechat_chain_honours_deadline(chain_env, monkeypatch):
     # HTTP 与 CDP 都被夹到 ≤2s，而不是 5s / 15s
     assert asked[0] == ("http", 2.0)
     assert asked[1][0] == "cdp" and asked[1][1] <= 2.0
+
+
+def test_fetch_early_timeout_uses_elapsed_not_raw_clock(monkeypatch):
+    """回归钉：fetch_early._early_timeout 曾漏写 (clock() - _t0) 而直接写 deadline_s - _t0。
+
+    真实机器上 monotonic() 远大于 deadline_s，导致所有视频页/专用分发通道被静默
+    截断成 1.0s 超时；虚拟时钟从 0 起步的用例无法发现该缺陷。
+    """
+    import fetch_dispatch
+    import fetch_early
+    import video_fetch
+    import zhihu_answer_fetch
+
+    monkeypatch.setattr(fetch_early, "clock", lambda: 5000.0)
+    monkeypatch.setattr(zhihu_answer_fetch, "match_answer", lambda u: False)
+    monkeypatch.setattr(video_fetch, "fetch_video", lambda *a, **k: None)
+    seen = {}
+
+    def _fake_dispatch(url, max_chars=8000, timeout=15.0, **kw):
+        seen["timeout"] = timeout
+        return {"url": url, "content": "ok body", "length": 7, "success": True}
+
+    monkeypatch.setattr(fetch_dispatch, "dispatch_specialized_fetch", _fake_dispatch)
+    fetch_early.try_early_fetch(
+        "https://arxiv.org/abs/2301.00001", max_chars=800, timeout=15.0,
+        deadline_s=12.0, need_html=False, actions=None,
+        force_browser=False, use_browser_fallback=False,
+    )
+    assert seen["timeout"] == 12.0
+
+
+def test_wechat_sogou_skipped_when_budget_exhausted_and_gets_timeout(monkeypatch):
+    """公众号降级链在 CDP 耗尽总预算后不得再起搜狗兜底；未耗尽时搜狗须受剩余预算约束。"""
+    import wechat_article
+    now = [100.0]
+    monkeypatch.setattr(wechat_article, "clock", lambda: now[0])
+    asked = []
+
+    def _http(url, timeout=5):
+        asked.append(("http", timeout))
+        now[0] += 1.0
+        return {"ok": False, "error": "short"}
+
+    def _cdp(url, timeout=15):
+        asked.append(("cdp", timeout))
+        now[0] += 2.0  # 累计 3.0s >= deadline_s=2.5s
+        return {"ok": False, "error": "fail"}
+
+    def _sogou(url, timeout=30.0):
+        asked.append(("sogou", timeout))
+        return {"ok": False, "error": "should-not-run"}
+
+    monkeypatch.setattr(wechat_article, "_http_fetch", _http)
+    monkeypatch.setattr(wechat_article, "_cdp_fetch", _cdp)
+    monkeypatch.setattr(wechat_article, "_sogou_fallback", _sogou)
+    out = wechat_article.fetch_wechat_article(
+        "https://mp.weixin.qq.com/s?__biz=t&mid=1", deadline_s=2.5)
+    assert out["ok"] is False
+    assert [c[0] for c in asked] == ["http", "cdp"], asked
+    assert "预算耗尽" in out["error"]
+
+    # 未耗尽时搜狗必须收到被预算钳制的 timeout
+    asked.clear()
+    now[0] = 200.0
+    out2 = wechat_article.fetch_wechat_article(
+        "https://mp.weixin.qq.com/s?__biz=t&mid=1", deadline_s=5.0)
+    assert out2["ok"] is False
+    assert [c[0] for c in asked] == ["http", "cdp", "sogou"], asked
+    assert asked[2][1] == 2.0  # 5.0 - (1.0 + 2.0) = 2.0
+
+
+def test_fetch_early_wechat_does_not_invert_exhausted_budget(monkeypatch):
+    """video_fetch 已耗尽总预算时，fetch_early 不得把 <=0 的剩余预算传给公众号（会被当成关闭预算）。"""
+    import fetch_dispatch
+    import fetch_early
+    import video_fetch
+    import zhihu_answer_fetch
+
+    now = [100.0]
+    monkeypatch.setattr(fetch_early, "clock", lambda: now[0])
+    monkeypatch.setattr(zhihu_answer_fetch, "match_answer", lambda u: False)
+
+    def _slow_video(*a, **k):
+        now[0] += 6.0  # 耗尽 deadline_s=5.0
+        return None
+
+    called = {"dispatch": False}
+    monkeypatch.setattr(video_fetch, "fetch_video", _slow_video)
+    monkeypatch.setattr(fetch_dispatch, "dispatch_specialized_fetch",
+                        lambda *a, **k: (called.__setitem__("dispatch", True) or None))
+    out = fetch_early.try_early_fetch(
+        "https://mp.weixin.qq.com/s?__biz=t&mid=1", max_chars=800, timeout=5.0,
+        deadline_s=5.0, need_html=False, actions=None,
+        force_browser=False, use_browser_fallback=False,
+    )
+    assert out is not None and out["success"] is False
+    assert "预算耗尽" in out["error"]
+    assert called["dispatch"] is False
+
+
+def test_fetch_v3_keeps_optimized_url_for_main_chain(chain_env, monkeypatch):
+    """拆出 fetch_early 后，_optimize_url 的结果仍必须传递给主链缓存与抓取逻辑。"""
+    import fetch_v3
+    import zhihu_answer_fetch
+    import video_fetch
+    import fetch_dispatch
+
+    monkeypatch.setattr(zhihu_answer_fetch, "match_answer", lambda u: False)
+    monkeypatch.setattr(video_fetch, "fetch_video", lambda *a, **k: None)
+    monkeypatch.setattr(fetch_dispatch, "dispatch_specialized_fetch", lambda *a, **k: None)
+    monkeypatch.setattr(fetch_v3, "_optimize_url", lambda u: u.replace("http://", "https://") + "?opt=1")
+    seen = {}
+
+    def _fake_http(url, *a, **k):
+        seen["url"] = url
+        return {"url": url, "content": "ok body " * 20, "length": 160, "success": True}
+
+    monkeypatch.setattr(fetch_v3, "_http_fetch", _fake_http)
+    fetch_v3.fetch_v3("http://example.com/a", max_chars=800, timeout=3.0, deadline_s=5.0, skip_cache=True)
+    assert seen["url"] == "https://example.com/a?opt=1"

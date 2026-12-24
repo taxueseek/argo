@@ -146,6 +146,16 @@ def test_chinese_calc_function_arguments_and_readings_20261224():
               "十分之三等于多少", "百分之五十等于多少", "根号是什么"):
         assert normalize_chinese_calc(q) is None, q
 
+    # 非法十位系数（零十）必须拒识而非静默丢掉十位得出错误结果（此前「一百零十加一」→ 100+1=101）
+    assert normalize_chinese_calc("一百零十加一等于多少") is None
+    assert normalize_chinese_calc("零十加一等于多少") is None
+    # 合法复合读法「一百十」→ 110
+    assert normalize_chinese_calc("一百十加一等于多少") == "110+1"
+    # 中英混合算式（含 ASCII 运算符与中文收尾）必须正常归一求值
+    assert normalize_chinese_calc("ln2+ln3等于多少") == "ln(2)+ln(3)"
+    assert abs(eval_calc_expression("ln2+ln3等于多少") - (math.log(2) + math.log(3))) < 1e-12
+    assert normalize_chinese_calc("sqrt4+sqrt9等于多少") == "sqrt(4)+sqrt(9)"
+
 
 def test_chinese_calc_anchor_fastpath():
     out = _search._anchor_fastpath("根号2加对数10等于多少", **_KW)

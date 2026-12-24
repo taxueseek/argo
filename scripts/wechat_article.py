@@ -34,17 +34,19 @@ def _cdp_fetch(url: str, timeout: int = 15) -> dict:
     except Exception as e:
         return {"ok": False, "error": f"CDP 通道异常: {e}"}
 def _sogou_cmd(title: str) -> list: return [sys.executable, os.path.join(_SCRIPTS_DIR, "sogou_weixin_browser.py"), title, "--n", "3"]
-def _sogou_fallback(url: str) -> dict:
+def _sogou_fallback(url: str, timeout: float = 30.0) -> dict:
     try:
+        t0 = clock()
         title = ""
         try:
-            raw = http_get(url, {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"}, timeout=5)[0].decode("utf-8", errors="ignore")
+            raw = http_get(url, {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"}, timeout=max(min(5.0, float(timeout)), 1.0))[0].decode("utf-8", errors="ignore")
             m = re.search(r'<meta property="og:title" content="([^"]+)"', raw)
             if m: title = m.group(1).strip()
         except Exception:
             pass
         if not title: return {"ok": False, "error": "无法获取标题，搜狗兜底失败"}
-        result = subprocess.run(_sogou_cmd(title), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+        sub_to = max(float(timeout) - (clock() - t0), 1.0)
+        result = subprocess.run(_sogou_cmd(title), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=sub_to, encoding="utf-8", errors="replace")
         if result.returncode != 0: return {"ok": False, "error": f"搜狗搜索失败: {result.stderr[:200]}"}
         try:
             items = loads(result.stdout)
@@ -109,7 +111,14 @@ def fetch_wechat_article(url: str, *, timeout: float | None = None, deadline_s: 
         attempts.append({"channel": engine_states.FETCH_CHROME_CDP, "ok": True})
         result["attempts"] = attempts; return result
     attempts.append({"channel": engine_states.FETCH_CHROME_CDP, "ok": False, "reason": _classify_failure(result, "chrome_cdp")})
-    result = _sogou_fallback(url)
+    if deadline_s is not None and deadline_s > 0 and clock() - _t0 >= deadline_s:
+        detail = "; ".join(f"{a['channel']}: {a['reason']}" for a in attempts)
+        return {"ok": False, "error": f"总预算耗尽，搜狗兜底未启动 [{detail}]", "url": url, "attempts": attempts}
+    _sogou_to = _left(30.0)
+    try:
+        result = _sogou_fallback(url, timeout=_sogou_to)
+    except TypeError:
+        result = _sogou_fallback(url)
     if _has_content(result):
         result["is_fulltext"] = False
         attempts.append({"channel": engine_states.FETCH_SOGOU_FALLBACK, "ok": True})

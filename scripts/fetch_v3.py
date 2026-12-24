@@ -750,8 +750,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         need_html=need_html, actions=actions, force_browser=force_browser,
         use_browser_fallback=use_browser_fallback, answer_offset=answer_offset,
         assess_quality=_assess_quality, optimize_url=_optimize_url)
-    if _early is not None:
-        return _early
+    if _early is not None: return _early
+    url = _optimize_url(url)
     auth_profile = None
     try:
         from browser_auth import auth_profile_for_fetch

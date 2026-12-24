@@ -244,24 +244,27 @@ def _cn_number_token(tok: str) -> int | None:
             base = 100
         if not rest:
             return base
+        if rest == "十":
+            return base + 10
         if len(rest) == 1:
             return base + _CN_DIGIT_VAL[rest] if rest in _CN_DIGIT_VAL else None
         if len(rest) == 2 and rest[1] == "十":
             a = _CN_DIGIT_VAL.get(rest[0])
-            return base + a * 10 if a is not None else None
+            return base + a * 10 if a is not None and a > 0 else None
         if len(rest) == 3 and rest[1] == "十":
             a, b = _CN_DIGIT_VAL.get(rest[0]), _CN_DIGIT_VAL.get(rest[2])
-            return base + a * 10 + b if a is not None and b is not None else None
+            return base + a * 10 + b if a is not None and a > 0 and b is not None else None
         return None
     # 十位段：十五 / 二十 / 二十三
     if "十" in tok:
         if len(tok) == 2 and tok[0] == "十":
             return 10 + _CN_DIGIT_VAL[tok[1]] if tok[1] in _CN_DIGIT_VAL else None
         if len(tok) == 2 and tok[1] == "十":
-            return _CN_DIGIT_VAL[tok[0]] * 10 if tok[0] in _CN_DIGIT_VAL else None
+            a = _CN_DIGIT_VAL.get(tok[0])
+            return a * 10 if a is not None and a > 0 else None
         if len(tok) == 3 and tok[1] == "十":
             a, b = _CN_DIGIT_VAL.get(tok[0]), _CN_DIGIT_VAL.get(tok[2])
-            return a * 10 + b if a is not None and b is not None else None
+            return a * 10 + b if a is not None and a > 0 and b is not None else None
     return None
 
 
@@ -279,7 +282,7 @@ def normalize_chinese_calc(text: str) -> str | None:
     _has_cn_num = bool(re.search(rf"[{_CN_NUM_TOKEN_CHARS}]", s))
     if not re.search(r"\d", s) and not _has_cn_num:
         return None
-    _has_op_word = bool(re.search(r"(加|减|乘以|乘|除以|除号)", s))
+    _has_op_word = bool(re.search(r"(加|减|乘以|乘|除以|除号)|[\+\-\*/×÷\^]", s))
     _has_pow = bool(re.search(rf"(?:\d+|[{_CN_NUM_TOKEN_CHARS}]+)的(?:\d+|[{_CN_NUM_TOKEN_CHARS}]+)次方", s))
     if not _has_op_word and not _has_pow and not re.search(r"(根号|平方根|对数|自然对数)", s):
         # 无中文运算结构时只认 ASCII 函数式（如 ln2等于多少）：剥收尾后须为
