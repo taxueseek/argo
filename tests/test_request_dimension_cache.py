@@ -114,3 +114,35 @@ def test_engine_key_suffix_excludes_post_only_exclude_terms():
     assert "lang=zh" in pushed
     assert "cc=CN" in pushed
     assert "not=" not in pushed, "排除词在引擎结果返回后才执行，不改变引擎请求"
+
+
+def _calls_for(monkeypatch, name, values):
+    cache = SearchCache(db_path=":memory:")
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        search, "engine_search", lambda q, e, **kw: calls.append(kw) or [_row("a.example")]
+    )
+    for value in values:
+        search.execute_search(
+            "shared query", _decision(), 5, 5, "fast", cache, False,
+            mode="fast", **{name: value},
+        )
+    return len(calls)
+
+
+@pytest.mark.parametrize(
+    "name,values",
+    [
+        ("until", ["2025-01-01", "2026-01-01"]),
+        ("as_of", ["2025-01-01", "2026-01-01"]),
+        ("engine_params", [{"a": 1}, {"a": 2}]),
+        ("engine_domain", ["x", "y"]),
+    ],
+)
+def test_request_side_dimension_isolates_cache(monkeypatch, name, values):
+    assert _calls_for(monkeypatch, name, values) == 2, f"{name} 不同取值不能串用缓存"
+
+
+def test_sort_is_post_cache_and_reuses_engine_call(monkeypatch):
+    # sort 在缓存之后才应用（search_pipeline 的 _sort_results），故意共用上游结果。
+    assert _calls_for(monkeypatch, "sort", ["relevance", "newest"]) == 1
