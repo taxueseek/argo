@@ -41,6 +41,7 @@ argo/
 │   ├── clarify.py        # 意图消歧工具
 │   ├── crawl.py          # 站点爬取工具
 │   ├── extract.py / fetch.py / focus_extract.py / pdf_extract.py
+│   ├── fetch_v3.py / fetch_early.py  # 抓取降级链；前置早退（知乎/视频/专用分发）拆在 fetch_early
 │   ├── content_security.py # 内容安全引擎
 │   ├── content_signals.py  # 内容质量信号
 │   ├── mcp_server.py     # MCP 服务层（工具清单见 scripts/mcp_tools.py，单一真源）

@@ -482,3 +482,87 @@ def test_ego_deadline_zero_omits_hard_deadline(chain_env, monkeypatch):
     monkeypatch.setattr(fetch_v3, "_browser_fetch", narrow)
     out = fetch_v3.fetch_v3(_URL, force_browser=True, skip_cache=True, deadline_s=0)
     assert out["success"] is True and out["fetch_method"] == "ego"
+
+
+def test_early_returns_obey_empty_content_guard(chain_env, monkeypatch):
+    """前置早退（知乎/视频/专用分发）也必须过空正文守卫（2026-12-24 收口）。
+
+    guard_empty_unknown_result 此前只挂在降级链尾部，三条早退路径直接 return，
+    专用通道给出 success=True 但正文为空时，下游赢家判据只看 success 即误判成
+    有效结果——与 4451666a 修「空正文假成功」是同一个根因的遗漏分支。
+    """
+    import types
+    import fetch_dispatch
+    import video_fetch
+    import zhihu_answer_fetch
+
+    empty = {"url": _URL, "title": "t", "content": "", "html": "", "length": 0,
+             "success": True, "fetch_method": "stub"}
+
+    # 1) 知乎回答早退
+    monkeypatch.setattr(zhihu_answer_fetch, "match_answer", lambda u: True)
+    monkeypatch.setattr(zhihu_answer_fetch, "fetch_answer",
+                        lambda *a, **k: dict(empty, fetch_method="zhihu"))
+    out = fetch_v3.fetch_v3("https://www.zhihu.com/question/1/answer/2",
+                            max_chars=800, timeout=3.0, deadline_s=5.0)
+    assert out["success"] is False and "正文为空" in out["error"]
+
+    # 2) 视频早退
+    monkeypatch.setattr(zhihu_answer_fetch, "match_answer", lambda u: False)
+    monkeypatch.setattr(video_fetch, "fetch_video",
+                        lambda *a, **k: dict(empty, fetch_method="video",
+                                             page_type="video", content_ok=True))
+    out = fetch_v3.fetch_v3("https://www.bilibili.com/video/BV1xx411c7mD",
+                            max_chars=800, timeout=3.0, deadline_s=5.0)
+    assert out["success"] is False and "正文为空" in out["error"]
+
+    # 3) 专用分发早退（paper/pdf/tweet/x_article）
+    monkeypatch.setattr(fetch_dispatch, "classify_specialized_url", lambda u: "paper")
+    monkeypatch.setattr(fetch_dispatch, "dispatch_specialized_fetch",
+                        lambda url, **k: dict(empty, dispatch_handler="paper"))
+    out = fetch_v3.fetch_v3("https://arxiv.org/abs/2101.00001",
+                            max_chars=800, timeout=3.0, deadline_s=5.0)
+    assert out["success"] is False and "正文为空" in out["error"]
+
+
+def test_wechat_dispatch_receives_deadline(chain_env, monkeypatch):
+    """公众号通道是第五个未贯穿预算的专用通道（2026-12-24 补）。
+
+    其余四个通道已按 timeout 递减，唯独 _dispatch_wechat 不接预算，紧预算下
+    HTTP→CDP→搜狗三级仍各跑满自己的超时。
+    """
+    import fetch_dispatch
+    import wechat_article
+    seen = {}
+
+    def _fake(url, *, timeout=None, deadline_s=None):
+        seen["deadline_s"] = deadline_s
+        return {"ok": False, "error": "stub"}
+
+    monkeypatch.setattr(wechat_article, "fetch_wechat_article", _fake)
+    fetch_dispatch.dispatch_specialized_fetch(
+        "https://mp.weixin.qq.com/s?__biz=t&mid=1", max_chars=50,
+        timeout=2.0, deadline_s=3.0)
+    assert seen["deadline_s"] == 3.0
+
+
+def test_wechat_chain_honours_deadline(chain_env, monkeypatch):
+    """公众号降级链自身按剩余预算递减，耗尽后不再起新通道。"""
+    import wechat_article
+    asked = []
+
+    monkeypatch.setattr(wechat_article, "_http_fetch",
+                        lambda url, timeout=5: (asked.append(("http", timeout)) or
+                                                {"ok": False, "error": "x"}))
+    monkeypatch.setattr(wechat_article, "_cdp_fetch",
+                        lambda url, timeout=15: (asked.append(("cdp", timeout)) or
+                                                 {"ok": False, "error": "x"}))
+    monkeypatch.setattr(wechat_article, "_sogou_fallback",
+                        lambda url: (asked.append(("sogou", None)) or
+                                     {"ok": False, "error": "x"}))
+    out = wechat_article.fetch_wechat_article(
+        "https://mp.weixin.qq.com/s?__biz=t&mid=1", deadline_s=2.0)
+    assert out["ok"] is False
+    # HTTP 与 CDP 都被夹到 ≤2s，而不是 5s / 15s
+    assert asked[0] == ("http", 2.0)
+    assert asked[1][0] == "cdp" and asked[1][1] <= 2.0

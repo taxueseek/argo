@@ -470,6 +470,28 @@ def test_foreign_weather_lead_engine_20261224():
     assert r_zh is not None and r_zh["engines_combo"][0] == "open_meteo"
 
 
+def test_japanese_weather_lead_engine_20261224():
+    """日语天气领队（2026-12-24 二次收口）：日语查询同样须由 open_meteo 领队。
+
+    上一版把韩文 Hangul 移出 CJK 判据，但日语天气（「東京の天気は？」「天気 大阪」）
+    几乎都含汉字，仍被 _has_cjk 挡住、combo[0] 是中文源 byted——与韩语被挡同根。
+    判据改为「是不是中文」（lang_detect primary_lang == zh），中文天气不受影响。
+    """
+    import route as route_mod
+
+    for q in ("東京の天気は？", "天気 大阪", "きょうの天気"):
+        r = route_mod.route_query(q)
+        assert r is not None and r.get("domain") == "weather_query", (q, r)
+        assert r["engines_combo"] and r["engines_combo"][0] == "open_meteo", (q, r["engines_combo"])
+    # 中文天气保持既有组合顺序（open_meteo 在中文路由本就前置，本规则不动中文）：
+    # 用声明的 byted 领队组合验证规则不会把中文查询误判成外语。
+    from route_policy import apply_domain_combo_rules
+    _dom = {"name": "weather_query", "engines_combo": ["byted", "weather", "weather_cn", "open_meteo"]}
+    _en = {"byted", "weather", "weather_cn", "open_meteo"}
+    _sp = {e: {} for e in _en}
+    assert apply_domain_combo_rules(_dom, list(_dom["engines_combo"]), "上海今天气温多少度", _en, _sp)[0] == "byted"
+
+
 def test_single_paragraph_multi_condition_long_query_20261224():
     """单段多条件长查询（2026-12-24）：无编号的单段多条件题不再被窄域劫持。
 

@@ -106,6 +106,47 @@ def test_chinese_calc_false_positives_rejected():
     assert detect_anchor("根号是什么") is None
 
 
+def test_chinese_calc_function_arguments_and_readings_20261224():
+    """函数参数配对与中文数字读法（2026-12-24 修，两处都产生静默错值）。
+
+    缺陷一（静默错值，最严重）：函数名补括号只补开括号、闭括号一律追加到串尾，
+    于是「log2加log2」被归一为 log(2+log(2))、sin30加cos60 被归一为
+    sin(30+cos(60))——不报错，直接给出错误答案（实测 0.362 vs 应为 0.602）。
+    缺陷二：_only「零一二三四五六七八九」为数字字符，「十/百」被排除在入口判据
+    之外，「十乘以十」「一百加二百」整条归一失败，且 _cn_number_token("十") 因
+    单字分支先返回而恒为 None（死代码路径）。
+    """
+    import math
+
+    # 函数参数必须各自配对，运算词落在括号外
+    assert normalize_chinese_calc("log2加log2等于多少") == "log(2)+log(2)"
+    assert abs(eval_calc_expression("log2加log2等于多少") - math.log10(2) * 2) < 1e-12
+    assert normalize_chinese_calc("ln2加ln3等于多少") == "ln(2)+ln(3)"
+    assert abs(eval_calc_expression("ln2加ln3等于多少") - (math.log(2) + math.log(3))) < 1e-12
+    assert normalize_chinese_calc("sin30加cos60等于多少") == "sin(30)+cos(60)"
+    # 既有「根号…加…对数…」形态不受影响（回归钉）
+    assert normalize_chinese_calc("根号2加对数10等于多少") == "sqrt(2)+log(10)"
+
+    # 中文数字读法：十位/百位/复合读法
+    assert normalize_chinese_calc("十加五等于多少") == "10+5"
+    assert normalize_chinese_calc("十乘以十等于多少") == "10*10"
+    assert abs(eval_calc_expression("十乘以十等于多少") - 100.0) < 1e-9
+    assert normalize_chinese_calc("一百加二百等于多少") == "100+200"
+    assert normalize_chinese_calc("一百二十三加七等于多少") == "123+7"
+    assert normalize_chinese_calc("十五减去三等于多少") == "15-3"
+    assert normalize_chinese_calc("十的二次方是多少") == "10**2"
+
+    # 口语补语不得残留进表达式（此前「十五减去三」→ 15-去3）
+    for q in ("十五减去三等于多少", "十五加上三等于多少", "十五乘以四等于多少"):
+        expr = normalize_chinese_calc(q)
+        assert expr is not None and "去" not in expr and "以" not in expr, (q, expr)
+
+    # 非算式中文句仍不误伤（含「十/百」但无运算结构）
+    for q in ("十五的月亮十六圆", "十万个为什么", "三百六十度等于多少",
+              "十分之三等于多少", "百分之五十等于多少", "根号是什么"):
+        assert normalize_chinese_calc(q) is None, q
+
+
 def test_chinese_calc_anchor_fastpath():
     out = _search._anchor_fastpath("根号2加对数10等于多少", **_KW)
     assert out is not None and out["domain"] == "calc" and out["count"] == 1

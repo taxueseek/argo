@@ -212,25 +212,56 @@ _CALC_FNS = {"sqrt": math.sqrt, "log": math.log10, "ln": math.log,
              "e": math.e}
 
 
-# 中文数字读法窄口径：单个汉字数字（0-9）与「十/百」组合（十五、二十三中 ≤99 的读法）。
+# 中文数字读法窄口径：单个汉字数字（0-9）与「十/百」数位词（十、十五、一百二十三 ≤999）。
 # 只服务算式归一，不做通用中文数字解析器，避免把普通中文句误吞进计算路。
 _CN_NUM_CHARS = "零一二三四五六七八九"
+# 「十/百」是数位词不是数字字符：并入 token 字符集。入口判据因此也会因它们命中，
+# 但归一后仍须过 is_calc_expression 白名单，故「十万个为什么」「百分之五十」
+# 这类含数位词但无运算结构的普通句依旧不触发（有钉子测试）。
+_CN_UNIT_CHARS = "十百"
+_CN_NUM_TOKEN_CHARS = _CN_NUM_CHARS + _CN_UNIT_CHARS
 _CN_DIGIT_VAL = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 def _cn_number_token(tok: str) -> int | None:
-    """把单个汉字数字或两位读法（十五/二十三）转整数，越界返回 None。"""
-    if len(tok) == 1:
-        return _CN_DIGIT_VAL.get(tok)
-    if set(tok) <= set(_CN_DIGIT_VAL) | {"十"} and "十" in tok:
-        if tok == "十":
-            return 10
+    """窄口径中文数字读法转整数：≤999（含「十」「十五」「一百零五」「一百二十」）。
+
+    只服务算式归一，不做通用中文数字解析器；「万/亿」与小数读法（零点五）不认，
+    越界或形态不符一律 None，由调用方原样保留并交给白名单兜底。
+    """
+    if not tok or set(tok) - set(_CN_NUM_TOKEN_CHARS):
+        return None
+    if tok in _CN_DIGIT_VAL:
+        return _CN_DIGIT_VAL[tok]
+    if tok == "十":
+        return 10
+    # 百位段：一百 / 一百零五 / 一百二十 / 一百二十三
+    if "百" in tok:
+        head, _, rest = tok.partition("百")
+        if head:
+            if head not in _CN_DIGIT_VAL:
+                return None
+            base = _CN_DIGIT_VAL[head] * 100
+        else:
+            base = 100
+        if not rest:
+            return base
+        if len(rest) == 1:
+            return base + _CN_DIGIT_VAL[rest] if rest in _CN_DIGIT_VAL else None
+        if len(rest) == 2 and rest[1] == "十":
+            a = _CN_DIGIT_VAL.get(rest[0])
+            return base + a * 10 if a is not None else None
+        if len(rest) == 3 and rest[1] == "十":
+            a, b = _CN_DIGIT_VAL.get(rest[0]), _CN_DIGIT_VAL.get(rest[2])
+            return base + a * 10 + b if a is not None and b is not None else None
+        return None
+    # 十位段：十五 / 二十 / 二十三
+    if "十" in tok:
         if len(tok) == 2 and tok[0] == "十":
-            return 10 + _CN_DIGIT_VAL.get(tok[1], -1)
+            return 10 + _CN_DIGIT_VAL[tok[1]] if tok[1] in _CN_DIGIT_VAL else None
         if len(tok) == 2 and tok[1] == "十":
-            return _CN_DIGIT_VAL.get(tok[0], -1) * 10 if tok[0] in _CN_DIGIT_VAL else None
+            return _CN_DIGIT_VAL[tok[0]] * 10 if tok[0] in _CN_DIGIT_VAL else None
         if len(tok) == 3 and tok[1] == "十":
             a, b = _CN_DIGIT_VAL.get(tok[0]), _CN_DIGIT_VAL.get(tok[2])
-            if a is not None and b is not None:
-                return a * 10 + b
+            return a * 10 + b if a is not None and b is not None else None
     return None
 
 
@@ -245,11 +276,11 @@ def normalize_chinese_calc(text: str) -> str | None:
     s = str(text or "").strip()
     if not s or len(s) > 120:
         return None
-    _has_cn_num = bool(re.search(rf"[{_CN_NUM_CHARS}]", s))
+    _has_cn_num = bool(re.search(rf"[{_CN_NUM_TOKEN_CHARS}]", s))
     if not re.search(r"\d", s) and not _has_cn_num:
         return None
     _has_op_word = bool(re.search(r"(加|减|乘以|乘|除以|除号)", s))
-    _has_pow = bool(re.search(rf"(?:\d+|[{_CN_NUM_CHARS}十]+)的(?:\d+|[{_CN_NUM_CHARS}十]+)次方", s))
+    _has_pow = bool(re.search(rf"(?:\d+|[{_CN_NUM_TOKEN_CHARS}]+)的(?:\d+|[{_CN_NUM_TOKEN_CHARS}]+)次方", s))
     if not _has_op_word and not _has_pow and not re.search(r"(根号|平方根|对数|自然对数)", s):
         # 无中文运算结构时只认 ASCII 函数式（如 ln2等于多少）：剥收尾后须为
         # 「数学函数名紧跟数字」形态，补括号归一后过白名单才放行（裸 ln2 过不了
@@ -270,28 +301,34 @@ def normalize_chinese_calc(text: str) -> str | None:
         a = m.group(1) if m.group(1).isdigit() else _cn_number_token(m.group(1))
         b = m.group(2) if m.group(2).isdigit() else _cn_number_token(m.group(2))
         return f"{a}**{b}" if a is not None and b is not None else m.group(0)
-    t = re.sub(rf"(\d+|[{_CN_NUM_CHARS}十]+)的(\d+|[{_CN_NUM_CHARS}十]+)次方", _pow_sub, t)
+    t = re.sub(rf"(\d+|[{_CN_NUM_TOKEN_CHARS}]+)的(\d+|[{_CN_NUM_TOKEN_CHARS}]+)次方", _pow_sub, t)
     def _cn_num_sub(m: re.Match[str]) -> str:
         v = _cn_number_token(m.group(1))
         return str(v) if v is not None else m.group(0)
-    t = re.sub(rf"(?<![\d{_CN_NUM_CHARS}十])([{_CN_NUM_CHARS}]十[{_CN_NUM_CHARS}]?|十[{_CN_NUM_CHARS}]|[{_CN_NUM_CHARS}]十|[{_CN_NUM_CHARS}])(?![\d{_CN_NUM_CHARS}十])", _cn_num_sub, t)
+    # 长读法优先（百位段可达三位、十位段最长三位），单字读法兜底；
+    # 两侧断言防把「一百二十三」拆成 1 和 23。
+    t = re.sub(rf"(?<![\d{_CN_NUM_TOKEN_CHARS}])([{_CN_NUM_TOKEN_CHARS}]+)(?![\d{_CN_NUM_TOKEN_CHARS}])", _cn_num_sub, t)
     t = t.replace("自然对数", "ln").replace("对数", "log")
     t = re.sub(r"(平方根|根号)\s*(\d+(?:\.\d+)?)", r"sqrt(\2)", t)
-    # 「对数10」归一为 log(10)：无括号的函数名紧跟数字会被 AST 读成 log10 常量，须先补括号。
-    # 不能用 \b 或负向字母断言：中文字符本身是 \w 且数字紧贴 log 时断言不成立，
-    # 故改用「函数名后直接跟数字」的前瞻补开括号，再在运算词替换后补闭括号配平。
-    t = re.sub(r"(log|ln|sqrt|sin|cos|tan|abs)\s*(?=\d)", r"\1(", t)
+    # 函数名补括号：此前只前瞻补开括号（`(?=\d)`），闭括号按「总开括号数 - 总闭括号数」
+    # 一律追加到串尾，于是「log2加log2」被归一为 log(2+log(2))、sin30加cos60 被归一为
+    # sin(30+cos(60)) —— 运算结果静默错误（2026-12-24 实测 log2+log2 得 0.362，应为 0.602）。
+    # 现改为：仅当函数名后无括号时，用「参数原子（数字或已带括号的函数调用）」整体
+    # 包裹成 `fn(参数)`，使后续运算词替换落在括号外，函数只吃自己的参数。
+    _fn_atom = r"-?\d+(?:\.\d+)?|(?:log|ln|sqrt|sin|cos|tan|abs)\(\d+(?:\.\d+)?\)"
+    # 断言只排 ASCII 字母数字下划线：中文是 \w，用 (?<!\w) 会把「加对数10」里的
+    # log 误判为「前面有词」而跳过（2026-12-24 实测漏补，导致 log10 被当常量）。
+    t = re.sub(rf"(?<![A-Za-z0-9_])(log|ln|sqrt|sin|cos|tan|abs)\s*(?=-?\d)({_fn_atom})", r"\1(\2)", t)
+    # 口语运算词先吃掉趋向补语与复合词（「十五减去三」→ 15-3、「十乘以十」→ 10*10），
+    # 否则「减去」被拆成 -去、「乘以」里的「乘」先被替换后残留「以」。
+    t = re.sub(r"减去", "-", t); t = re.sub(r"加上", "+", t); t = re.sub(r"乘上", "*", t)
+    t = re.sub(r"乘以", "*", t); t = re.sub(r"除以|除号", "/", t)
     t = t.replace("加", "+").replace("减", "-")
-    t = re.sub(r"乘以|乘", "*", t)
-    t = re.sub(r"除以|除号", "/", t)
+    t = re.sub(r"乘", "*", t)
     t = t.replace("等于", "=").replace(" ", "")
     if "=" in t:
         t = t.split("=")[0]
     t = t.replace("，", ",").replace("。", "")
-    # 补开括号后须配平闭括号：按「函数名(数字」逐个补 `)`，已有 `)` 的不重复补。
-    _open = t.count("(") - t.count(")")
-    if _open > 0:
-        t = t + ")" * _open
     if is_calc_expression(t):
         return t
     return None

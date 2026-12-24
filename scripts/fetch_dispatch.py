@@ -25,10 +25,17 @@ def classify_specialized_url(url: str) -> str | None:
     if _ARXIV_PDF_RE.match(u) or path.lower().endswith(".pdf"): return "pdf"
     if _ARXIV_ABS_RE.match(u): return "paper"
     return None
-def _dispatch_wechat(url: str, max_chars: int) -> dict[str, Any]:
+def _dispatch_wechat(url: str, max_chars: int, deadline_s: float | None = None) -> dict[str, Any]:
     try:
         from wechat_article import fetch_wechat_article
-        wx = fetch_wechat_article(url)
+        # 预算贯穿（2026-12-24 补）：本通道此前是五个专用通道里唯一不接收
+        # 总预算的，紧预算下 HTTP→CDP→搜狗三级仍各跑满自己的超时。
+        # 窄桩（只收 url 的既有测试桩与外部调用）兼容：TypeError 时退回单参调用，
+        # 与 ego 的 _ego_budget_kw 同款「不改变既有签名契约」原则。
+        try:
+            wx = fetch_wechat_article(url, deadline_s=deadline_s) if deadline_s is not None else fetch_wechat_article(url)
+        except TypeError:
+            wx = fetch_wechat_article(url)
     except Exception as exc:
         wx = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     if wx and wx.get("ok"):
@@ -103,11 +110,16 @@ def _dispatch_pdf(url: str, max_chars: int, timeout: float = 15.0) -> dict[str, 
         return finalize_delivery(url, {"url": url, "title": str(res.get("title") or url.rsplit("/", 1)[-1]), "content": full_text, "html": "", "length": len(full_text), "success": True, "fetch_method": engine_states.FETCH_HTTP, "pages": res.get("page_count", res.get("pages")), "dispatch_handler": "pdf"}, max_chars)
     except Exception as exc:
         return _explicit_fail(url, "pdf", engine_states.FETCH_PDF_FAILED, f"PDF 提取异常: {type(exc).__name__}: {exc}")
-def dispatch_specialized_fetch(url: str, *, max_chars: int = 8000, timeout: float = 15.0) -> dict[str, Any] | None:
-    """按 URL 特征自动分发至专有提取器；非专用链接或可回落失败时返回 None。"""
+def dispatch_specialized_fetch(url: str, *, max_chars: int = 8000, timeout: float = 15.0,
+                               deadline_s: float | None = None) -> dict[str, Any] | None:
+    """按 URL 特征自动分发至专有提取器；非专用链接或可回落失败时返回 None。
+
+    deadline_s：fetch_v3 降级链的剩余总墙钟预算（秒），仅公众号通道需要——
+    其余四个通道已在各自函数里按 timeout 递减，见各 _dispatch_* 实现。
+    """
     kind = classify_specialized_url(url)
     if kind is None: return None
-    if kind == "wechat": return _dispatch_wechat(url, max_chars)
+    if kind == "wechat": return _dispatch_wechat(url, max_chars, deadline_s)
     if kind == "x_article": return _dispatch_x_article(url, max_chars, timeout)
     if kind == "tweet": return _dispatch_tweet(url, max_chars, timeout)
     if kind == "paper": return _dispatch_paper(url, max_chars, timeout)

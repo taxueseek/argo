@@ -741,34 +741,17 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
     def _early_timeout(requested: float) -> float:
         """前置分发与 robots 探测的 timeout：受同一总预算约束（关闭预算时原样）。"""
         return requested if deadline_s <= 0 else min(requested, max(deadline_s - (clock() - _t_fetch0), 1.0))
-    from zhihu_answer_fetch import fetch_answer, match_answer
-    if answer_offset is not None or (not need_html and not actions and match_answer(url)):
-        return fetch_answer(url, offset=answer_offset, max_chars=max_chars, timeout=timeout,
-                            deadline_s=deadline_s, browser=force_browser or use_browser_fallback)
-    url = _optimize_url(url)
-    if not need_html and not actions and not force_browser:
-        try:
-            from video_fetch import fetch_video
-            _video = fetch_video(url, max_chars=max_chars, timeout=_early_timeout(timeout))
-        except Exception:
-            _video = None
-        if _video is not None:
-            _declared_ok = _video.get("content_ok")
-            try:
-                _video = _assess_quality(_video)
-            except SHAPE_BENIGN:
-                pass
-            _video["content_ok"] = bool(_declared_ok); _video["page_type"] = "video"; _video["source_type"] = "video"; _video["cached"] = False; return _strip_html_unless_needed(_video, need_html)
-    if not need_html and not actions and not force_browser:
-        from fetch_dispatch import dispatch_specialized_fetch
-        _spec = dispatch_specialized_fetch(url, max_chars=max_chars, timeout=_early_timeout(timeout))
-        if _spec is not None:
-            if _spec.get("success"):
-                try:
-                    _spec = _assess_quality(_spec)
-                except SHAPE_BENIGN:
-                    pass
-            _spec["cached"] = False; return _strip_html_unless_needed(_spec, need_html)
+    # 前置早退（知乎回答 / 视频页 / 专用 URL 分发）拆到 fetch_early：
+    # 三段同型逻辑共用一条空正文守卫，主链只留一次调用（2026-12-24 拆模块，
+    # 理由见该文件模块注释与 tests/test_module_size_gate 的祖父上限）。
+    from fetch_early import try_early_fetch
+    _early = try_early_fetch(
+        url, max_chars=max_chars, timeout=timeout, deadline_s=deadline_s,
+        need_html=need_html, actions=actions, force_browser=force_browser,
+        use_browser_fallback=use_browser_fallback, answer_offset=answer_offset,
+        assess_quality=_assess_quality, optimize_url=_optimize_url)
+    if _early is not None:
+        return _early
     auth_profile = None
     try:
         from browser_auth import auth_profile_for_fetch

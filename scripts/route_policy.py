@@ -116,9 +116,20 @@ def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], q
         # 反之中文查询保持既有顺序（open_meteo 已在中文路由前置，本规则不动中文）。
         # 判据用查询脚本而非 primary_lang：泰语共享天气触发词的 unless 曾让
         # 「อากาศ กรุงเทพ」primary_lang=thai 却仍走中文组合，故以脚本存在性为准。
-        # 中文脚本判据只认汉字与日文假名；Hangul（韩语）退出 CJK 集合，否则韩语天气
-        # 查询被 _has_cjk 挡住、领队仍是中文源 weather_cn（2026-12-24 收口）。
-        _has_cjk = any("\u4e00" <= ch <= "\u9fff" or "぀" <= ch <= "ヿ" for ch in query)
+        # 判据改为「是不是中文」而非「有没有 CJK 字符」：上一版只把 Hangul 与假名
+        # 移出 CJK，但日语天气（「東京の天気は？」「天気 大阪」）几乎都含汉字，
+        # 仍被 _has_cjk 挡住、领队还是中文源 byted/weather_cn，与韩语被挡同根。
+        # 2026-12-24 二次收口：以 lang_detect 的 primary_lang 为准（zh 才算中文），
+        # 探测不到时退回「有汉字且无假名」的保守判据，中文天气查询不受影响。
+        try:
+            from lang_detect import detect_language as _detect_lang
+            _q_lang = _detect_lang(query)
+        except Exception:
+            _q_lang = None
+        if _q_lang is None:
+            _has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in query) and not any("぀" <= ch <= "ヿ" for ch in query)
+        else:
+            _has_cjk = _q_lang == "zh"
         _has_thai = any("\u0e00" <= ch <= "\u0e7f" for ch in query)
         # 外语天气触发词与 weather_query 域声明（config.yaml）同源，避免名单再次漂移：
         # 含俄语 погода/прогноз、阿拉伯语 الطقس/توقعات、韩语 날씨/예보 等域已认的说法。

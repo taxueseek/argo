@@ -6,6 +6,7 @@ import html as htmllib
 from typing import Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from article import strip_tags, fetch_article
+from clock_bridge import clock  # 统一时钟（测试=虚拟；生产=monotonic）
 from fetch_browser import browser_fetch
 from net_proxy import http_get
 from yaml_load import loads
@@ -76,17 +77,33 @@ def _classify_failure(result: dict, channel: str) -> str:
     if not content: return "http_short_shell（HTTP 200 但缺少正文容器）" if channel == "http_direct" else "正文为空"
     if len(content) < 60 and not (result.get("title") or "").strip() and not result.get("images"): return f"短壳页面（仅 {len(content)} 字且无标题/图片）"
     return "未通过正文有效性检查"
-def fetch_wechat_article(url: str) -> dict:
-    """多级降级链主函数。"""
+def fetch_wechat_article(url: str, *, timeout: float | None = None, deadline_s: float | None = None) -> dict:
+    """多级降级链主函数。
+
+    timeout：单次 HTTP 通道的请求超时（默认 5s，直调时保持原值）。
+    deadline_s：整条降级链的剩余总墙钟预算（秒，由 fetch_v3 传入）。三级通道
+    按同一总预算递减——HTTP 直取取 min(5, 剩余)，CDP 取 min(15, 剩余)，
+    搜狗兜底取 min(30, 剩余)；预算耗尽后不再起新通道，已取到的正文照样返回。
+    口径与 fetch_v3 其它通道一致（2026-12-24 补，此前是第五个未贯穿的通道）。
+    """
     if not re.match(r"https?://mp\.weixin\.qq\.com/", url): return {"ok": False, "error": "仅支持 mp.weixin.qq.com 链接", "attempts": []}
     attempts: list[dict] = []
-    result = _http_fetch(url, timeout=5)
+    _t0 = clock()
+    def _left(cap: float) -> float:
+        if deadline_s is None or deadline_s <= 0:
+            return cap
+        return max(min(cap, deadline_s - (clock() - _t0)), 1.0)
+    _http_to = _left(5.0 if timeout is None else float(timeout))
+    result = _http_fetch(url, timeout=_http_to)
     if _has_content(result):
         result["fetch_method"] = engine_states.FETCH_HTTP_DIRECT; result["is_fulltext"] = True; result.setdefault("char_count", len(result.get("content") or ""))
         result["attempts"] = [{"channel": engine_states.FETCH_HTTP_DIRECT, "ok": True}]
         return result
     attempts.append({"channel": engine_states.FETCH_HTTP_DIRECT, "ok": False, "reason": _classify_failure(result, "http_direct")})
-    result = _cdp_fetch(url, timeout=15)
+    if deadline_s is not None and deadline_s > 0 and clock() - _t0 >= deadline_s:
+        detail = "; ".join(f"{a['channel']}: {a['reason']}" for a in attempts)
+        return {"ok": False, "error": f"总预算耗尽，CDP 与搜狗兜底未启动 [{detail}]", "url": url, "attempts": attempts}
+    result = _cdp_fetch(url, timeout=_left(15.0))
     if _has_content(result):
         result["is_fulltext"] = True
         attempts.append({"channel": engine_states.FETCH_CHROME_CDP, "ok": True})
