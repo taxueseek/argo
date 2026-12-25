@@ -2,6 +2,7 @@
 """retry_policy.py — 失败类别与重试判据（唯一来源）。"""
 from __future__ import annotations
 from typing import Any
+import re
 from cache_guard import _QUOTA_ERROR_KEYWORDS
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
@@ -17,7 +18,14 @@ _TRANSIENT_ERROR_KEYWORDS = (
     "http-408", "http-500", "http-502", "http-503", "http-504",
     "http 500", "http 502", "http 503", "http 504",
     " 500 ", " 502 ", " 503 ", " 504 ",
+    # Cloudflare 52x（源站异常/连接超时）同为瞬时态；此前未覆盖，会落入 error 驱动熔断。
+    *(f"http {code}" for code in range(520, 525)),
+    *(f"http-{code}" for code in range(520, 525)),
 )
+# "rate" 必须词边界且与限流搭配。旧判据 `"rate" in m` 是裸子串：Keenable HTTP 520 的
+# "failed to generate response" 因 generate 含 rate 被判成 rate-limited（2026-12-25 实测），
+# rating / operate / integrate 等词同理。
+_RATE_LIMIT_RE = re.compile(r"(?<![a-z])rates?[\s_-]*(?:limit|exceed|quota|cap|reached|too)")
 NON_RETRYABLE_STATUS = engine_states.NON_RETRYABLE_OUTCOMES
 _DETERMINISTIC_NOTE_CATEGORIES = frozenset(cat for cat, status in _NOTE_STATUS.items() if status in NON_RETRYABLE_STATUS)
 def classify_error_status(message: Any) -> str:
@@ -25,7 +33,7 @@ def classify_error_status(message: Any) -> str:
     m = str(message or "").lower(); padded = f" {m} "
     if any(k in padded for k in _TRANSIENT_ERROR_KEYWORDS): return engine_states.OUTCOME_TIMEOUT
     if any(k in m for k in _QUOTA_ERROR_KEYWORDS): return engine_states.OUTCOME_QUOTA_EXHAUSTED
-    if "rate" in m or "429" in m or "too many requests" in m or "throttl" in m: return engine_states.OUTCOME_RATE_LIMITED
+    if _RATE_LIMIT_RE.search(m) or "429" in m or "too many requests" in m or "throttl" in m: return engine_states.OUTCOME_RATE_LIMITED
     if any(k in m for k in _BLOCKED_ERROR_KEYWORDS): return engine_states.OUTCOME_BLOCKED
     if ("auth" in m or "401" in m or "403" in m or "unauthorized" in m or "invalid api key" in m or "invalid key" in m): return engine_states.OUTCOME_AUTH_FAILED
     return engine_states.OUTCOME_ERROR

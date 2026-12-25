@@ -418,9 +418,13 @@ def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str =
     if not fn:
         _warn_unknown_engine(engine); return []
     video_only = bool(kwargs.pop("video_only", False))
-    if video_only and engine == "parallel_free" and "site:" not in query.lower(): query = f"{query} site:youtube.com"
+    # 是否补 site: 只看原始查询；拼接必须放在结构化剥离之后——parallel_free 属
+    # _SEMANTIC_ENGINES，strip_structured 会把刚拼上的 site:youtube.com 当结构化
+    # 字段剥掉，--video 模式的站点限定因此静默失效。
+    _had_site = "site:" in query.lower()
     if engine in _SEMANTIC_ENGINES: query = strip_structured(query)
     elif engine in _ENTITY_QUERY_ENGINES or engine in _ENCYCLOPEDIA_QUERY_ENGINES: query = _entity_core_query(query)
+    if video_only and engine == "parallel_free" and not _had_site: query = f"{query} site:youtube.com"
     eff_n = bucket_n(engine, n); spec_to = (_engine_specs or {}).get(engine) or {}; st = spec_to.get("timeout") if isinstance(spec_to, dict) else None; call_to = timeout
     if mode != "deep" and isinstance(st, (int, float)) and 0 < st < timeout: call_to = float(st)
     key = _call_key(query, engine, eff_n, kwargs, timeout=call_to, depth=depth, mode=mode)

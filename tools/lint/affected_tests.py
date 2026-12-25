@@ -12,9 +12,15 @@
   2. 对改动模块沿反向依赖图做最多 2 跳传递展开，找出导入它们的未入册测试；
   3. 叠加文件名 stem 启发式召回（如 scripts/foo.py → tests/test_foo*.py），
      覆盖通过 importlib 动态加载的测试；
-  4. 排除已在 gate_manifest.txt 中的 L1 测试（避免重复执行），按
-     tests/.test_durations 历史耗时升序挑选，单文件超阈值或超总预算的慢测
-     显式跳过并打印提示，留给 L3 全量回归。
+  4. 排除已在 gate_manifest.txt 中的 L1 测试（避免重复执行），同层内按
+     「覆盖密度」（已登记用例数 / 预估秒）降序挑选，时间预算是唯一约束；
+     单文件超阈值、超总预算的慢测显式跳过并标明真实原因，留给 L3 全量回归。
+
+2026-12-25 复盘两处失真（v2.30.1..071cfc64 三笔提交 pre-commit 全绿、全量回归 2 红）：
+  - max_files=12 先于时间预算生效：8485dbfc 改 26 个脚本，只选 12 个文件、
+    预估 0.11s（8s 预算用掉 1.4%），237 个受影响测试被标成「budget_exceeded」跳过；
+  - 耗时升序系统性偏向几乎全跳过的零耗时文件，实测有内容的慢测被挤出预算。
+    同一批改动改后 12s 预算选 90 个文件、覆盖 1259 条已登记用例（改前 46 条）。
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ import subprocess
 import sys
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ROOT / "scripts"
@@ -69,22 +75,61 @@ def load_manifest_entries(manifest_path: Path = MANIFEST_PATH) -> set[str]:
     return entries
 
 
-def load_file_durations(durations_path: Path = DURATIONS_PATH) -> dict[str, float]:
-    """将 tests/.test_durations 按测试文件聚合为 {rel_path: total_seconds}。"""
+def platform_durations_path(tests_dir: Path = TESTS_DIR) -> Path:
+    """耗时表按平台选，口径与 scripts/test-full、scripts/pre-commit 一致。
+
+    CI（Ubuntu）用 tests/.test_durations，macOS 本地用 tests/.test_durations.darwin。
+    2026-12-25 实测未入册文件两表耗时中位比 0.75：拿 CI 表估本机墙钟会系统性低估。
+    """
+    darwin = tests_dir / ".test_durations.darwin"
+    if sys.platform == "darwin" and darwin.is_file():
+        return darwin
+    return tests_dir / ".test_durations"
+
+
+def _load_raw_durations(durations_path: Path) -> dict[str, Any]:
     if not durations_path.is_file():
         return {}
     try:
         raw = json.loads(durations_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, ValueError):
         return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _file_of(nodeid: object) -> str | None:
+    if not isinstance(nodeid, str):
+        return None
+    return nodeid.split("::", 1)[0]
+
+
+def load_file_durations(durations_path: Path | None = None) -> dict[str, float]:
+    """把耗时表按测试文件聚合为 {rel_path: total_seconds}；缺省取本平台表。"""
     totals: dict[str, float] = defaultdict(float)
-    if isinstance(raw, dict):
-        for nodeid, secs in raw.items():
-            if not isinstance(nodeid, str) or not isinstance(secs, (int, float)):
-                continue
-            rel = nodeid.split("::", 1)[0]
-            totals[rel] += float(secs)
+    for nodeid, secs in _load_raw_durations(durations_path or platform_durations_path()).items():
+        rel = _file_of(nodeid)
+        if rel is None or isinstance(secs, bool) or not isinstance(secs, (int, float)):
+            continue
+        totals[rel] += float(secs)
     return dict(totals)
+
+
+def load_file_test_counts(durations_path: Path | None = None) -> dict[str, int]:
+    """把耗时表按测试文件聚合成 {rel_path: 已登记用例数}，作覆盖密度的分子。"""
+    counts: dict[str, int] = defaultdict(int)
+    for nodeid in _load_raw_durations(durations_path or platform_durations_path()):
+        rel = _file_of(nodeid)
+        if rel is not None:
+            counts[rel] += 1
+    return dict(counts)
+
+
+def coverage_density(rel: str, durations: dict[str, float], test_counts: dict[str, int]) -> float:
+    """每预估秒覆盖多少条已登记用例；无登记记录的文件记 0（排到同层末尾）。"""
+    n = int(test_counts.get(rel, 0))
+    if n <= 0:
+        return 0.0
+    return n / max(float(durations.get(rel, 0.5)), 0.05)
 
 
 def _path_to_module_names(rel_path: str) -> set[str]:
@@ -165,14 +210,20 @@ def select_affected_tests(
     file_durations: dict[str, float] | None = None,
     budget_seconds: float = 8.0,
     max_single_seconds: float = 3.0,
-    max_files: int = 12,
+    max_files: int = 400,
     max_hops: int = 2,
+    file_test_counts: dict[str, int] | None = None,
 ) -> dict[str, object]:
-    """根据改动文件列表，筛选应执行的 L2 未入册测试。"""
+    """根据改动文件列表，筛选应执行的 L2 未入册测试。
+
+    ``max_files`` 只是防失控的硬上限，默认高到不先于时间预算生效——它曾是把
+    8s 预算压成 0.11s 的唯一原因（见模块头）。
+    """
     scripts_dir = root / "scripts"
     tests_dir = root / "tests"
     manifest = load_manifest_entries(tests_dir / "gate_manifest.txt") if manifest_entries is None else manifest_entries
-    durations = load_file_durations(tests_dir / ".test_durations") if file_durations is None else file_durations
+    durations = load_file_durations(platform_durations_path(tests_dir)) if file_durations is None else file_durations
+    counts = load_file_test_counts(platform_durations_path(tests_dir)) if file_test_counts is None else file_test_counts
 
     rev_graph = build_reverse_script_graph(scripts_dir)
     affected_mods, direct_tests = expand_affected_modules(
@@ -213,21 +264,33 @@ def select_affected_tests(
             elif affected_mods and (imported & affected_mods):
                 transitive_candidates.add(rel)
 
-    # 直接相关测试优先，同层内按历史耗时升序（无历史记录默认估 0.5s）
-    scored = sorted(
-        direct_candidates | transitive_candidates,
-        key=lambda r: (0 if r in direct_candidates else 1, durations.get(r, 0.5), r),
-    )
+    # 直接相关测试优先；同层内按覆盖密度降序（已登记用例数 / 预估秒），密度相同
+    # 再按耗时升序。此前按耗时升序会把预算让给几乎全跳过的零耗时文件，
+    # 真正有内容的慢测（如 --video 路由契约）反而被挤出预算。
+    def _sort_key(rel: str) -> tuple[int, float, float, str]:
+        return (
+            0 if rel in direct_candidates else 1,
+            -coverage_density(rel, durations, counts),
+            durations.get(rel, 0.5),
+            rel,
+        )
+
+    scored = sorted(direct_candidates | transitive_candidates, key=_sort_key)
     selected: list[str] = []
     skipped_slow: list[dict[str, object]] = []
     est_total = 0.0
 
     for rel in scored:
         est = round(durations.get(rel, 0.5), 3)
+        # 三种跳过各标各的原因：此前 max_files 触顶也被标成 budget_exceeded，
+        # 读日志的人会以为预算不够，实际是文件数上限先卡死。
         if est > max_single_seconds:
             skipped_slow.append({"file": rel, "est_seconds": est, "reason": "single_file_slow"})
             continue
-        if len(selected) >= max_files or (selected and est_total + est > budget_seconds):
+        if len(selected) >= max_files:
+            skipped_slow.append({"file": rel, "est_seconds": est, "reason": "max_files_reached"})
+            continue
+        if selected and est_total + est > budget_seconds:
             skipped_slow.append({"file": rel, "est_seconds": est, "reason": "budget_exceeded"})
             continue
         selected.append(rel)
@@ -237,6 +300,7 @@ def select_affected_tests(
         "selected": selected,
         "skipped": skipped_slow,
         "estimated_seconds": round(est_total, 3),
+        "recorded_tests": sum(int(counts.get(rel, 0)) for rel in selected),
         "affected_modules_count": len(affected_mods),
     }
 
@@ -273,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--files", nargs="*", default=None, help="显式指定改动文件列表")
     ap.add_argument("--budget", type=float, default=8.0, help="L2 选测总耗时预算（秒，默认 8.0）")
     ap.add_argument("--max-single", type=float, default=3.0, help="单文件最大允许预估耗时（秒）")
-    ap.add_argument("--max-files", type=int, default=12, help="单次最多执行的 L2 文件数")
+    ap.add_argument("--max-files", type=int, default=400, help="单次最多执行的 L2 文件数硬上限（默认 400，不先于时间预算生效）")
     ap.add_argument("--json", action="store_true", dest="as_json", help="JSON 格式输出")
     ap.add_argument("--run", action="store_true", help="直接用当前解释器执行选中的 L2 测试")
     args = ap.parse_args(argv)
@@ -309,7 +373,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"[L2-affected] 变更命中 {len(selected)} 个未入册单测"
-        f"（预估 {plan['estimated_seconds']}s，跳过 {len(skipped)} 个慢测）: "
+        f"（预估 {plan['estimated_seconds']}s，覆盖 {plan['recorded_tests']} 条已登记用例，"
+        f"跳过 {len(skipped)} 个慢测或超预算项）: "
         + ", ".join(selected)
     )
     proc = subprocess.run(

@@ -144,7 +144,7 @@ def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
     """尝试经 keep-alive 连接池执行 urllib.request.Request；不适用时返回 None 由调用方回退 open_url。"""
     if not _pool_enabled():
         return None
-    import http.client, io, urllib.error
+    import http.client, io, urllib.error, urllib.request
     from net_proxy import explicit_direct, request_selector, resolve_proxy
 
     url = getattr(req, "full_url", "") or ""
@@ -170,6 +170,13 @@ def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
     lower_keys = {k.lower() for k in headers}
     if "connection" not in lower_keys:
         headers["Connection"] = "keep-alive"
+    # 对齐 urllib 默认 opener 的两个隐式请求头：本路径绕过了 OpenerDirector，调用方没显式
+    # 设置时此前会裸发（2026-12-25 实测池路径无 user-agent / accept-encoding，回退
+    # open_url 则带 Python-urllib/x.y 与 identity）。GitHub API 等对缺 User-Agent 直接 403。
+    if "user-agent" not in lower_keys:
+        headers["User-Agent"] = f"Python-urllib/{urllib.request.__version__}"
+    if "accept-encoding" not in lower_keys:
+        headers["Accept-Encoding"] = "identity"
     if data is not None and "content-type" not in lower_keys:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")

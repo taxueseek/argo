@@ -298,6 +298,136 @@ def test_youtube_oembed_with_transcript_skips_keenable(monkeypatch):
     assert called == []
 
 
+_YT_URL = "https://youtube.com/watch?v=k5Fh-UgTuCo"
+# 过质量门所需：len > 80 且 quality_score > 0.25（有效词数、文本密度、句式结构三项都吃到）
+_TRANSCRIPT = "Chapter one introduces the topic and sets the stage for the discussion that follows. " * 12
+
+
+def _youtube_fallback_env(monkeypatch, keenable_content):
+    """youtube_oembed 无字幕失败 + Keenable 回包由 keenable_content 指定；返回记录回退调用的列表。"""
+    import video_fetch
+    monkeypatch.setenv("ARGO_FETCH_KEENABLE", "1")
+    monkeypatch.setattr(video_fetch, "fetch_video", lambda u, max_chars=8000, timeout=8.0: {
+        "url": u, "title": "Video", "content": "", "html": "", "length": 0,
+        "success": False, "content_ok": False, "error": "no captions", "fetch_method": "youtube_oembed",
+    })
+    calls = []
+
+    def fake_fetch(u, max_chars=8000, timeout=None):
+        calls.append(timeout)
+        return {"url": u, "title": "Video", "content": keenable_content, "html": "", "length": len(keenable_content),
+                "success": True, "error": None, "fetch_method": "keenable"}
+
+    monkeypatch.setattr(fetch_keenable, "fetch", fake_fetch)
+    return calls
+
+
+def test_youtube_fallback_keeps_video_labels_after_quality_assessment(monkeypatch):
+    """生产链会注入 fetch_quality._assess_quality：它按域名把 page_type/source_type 改判成 unknown，
+    所以视频标签必须在评估之后写回（此前写在前面，--video 抓取结果的类型标签被抹掉）。"""
+    import fetch_early
+    from fetch_quality import _assess_quality
+    _youtube_fallback_env(monkeypatch, _TRANSCRIPT)
+    out = fetch_early.try_early_fetch(
+        _YT_URL, max_chars=4000, timeout=8.0, deadline_s=0.0, need_html=False,
+        actions=None, force_browser=False, use_browser_fallback=True, assess_quality=_assess_quality,
+    )
+    assert out["fetch_method"] == "keenable" and out["success"] is True and out["content_ok"] is True
+    assert (out["page_type"], out["source_type"]) == ("video", "video"), out.get("page_type")
+    assert out["video_fallback_from"] == "youtube_oembed"
+
+
+def test_youtube_fallback_rejects_stub_and_keeps_oembed_result(monkeypatch):
+    """Keenable 回来的是挑战页短桩（content_ok=False）：不得丢弃原 youtube_oembed 结果去采纳它。"""
+    import fetch_early
+    from fetch_quality import _assess_quality
+    _youtube_fallback_env(monkeypatch, "Just a moment...")
+    out = fetch_early.try_early_fetch(
+        _YT_URL, max_chars=4000, timeout=8.0, deadline_s=0.0, need_html=False,
+        actions=None, force_browser=False, use_browser_fallback=True, assess_quality=_assess_quality,
+    )
+    assert out is not None
+    assert out["fetch_method"] == "youtube_oembed", "短桩不该被当成成功回退"
+    assert out["success"] is False
+    assert "video_fallback_from" not in out
+
+
+def test_youtube_fallback_not_started_after_deadline_exhausted(monkeypatch):
+    """总预算已被 oembed 耗尽时不再追加云端抓取（与公众号通道同规）。
+
+    测试域的 clock 是虚拟时钟（clock_bridge → tests/_measure.py），真实 time.sleep
+    推不动它；这里直接驱动 fetch_early.clock，不依赖真实等待。
+    """
+    import fetch_early
+    import video_fetch
+    monkeypatch.setenv("ARGO_FETCH_KEENABLE", "1")
+    called = _youtube_fallback_env(monkeypatch, _TRANSCRIPT)
+
+    # 夹具装好后再换成耗尽预算的版本：oembed 自己就把 0.05s 总预算用光
+    now = {"t": 1000.0}
+    monkeypatch.setattr(fetch_early, "clock", lambda: now["t"])
+
+    def slow_video(u, max_chars=8000, timeout=8.0):
+        now["t"] += 0.2
+        return {"url": u, "title": "Video", "content": "", "html": "", "length": 0,
+                "success": False, "content_ok": False, "error": "no captions", "fetch_method": "youtube_oembed"}
+
+    monkeypatch.setattr(video_fetch, "fetch_video", slow_video)
+    out = fetch_early.try_early_fetch(
+        _YT_URL, max_chars=4000, timeout=8.0, deadline_s=0.05, need_html=False,
+        actions=None, force_browser=False, use_browser_fallback=True,
+    )
+    assert called == [], f"预算耗尽后仍发起了 Keenable 回退: {called}"
+    assert out["fetch_method"] == "youtube_oembed"
+
+
+def test_fetch_item_error_as_string_is_propagated():
+    """上游把 item.error 写成字符串时不能丢弃后误报 empty content。"""
+    import fetch_keenable
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    payload = json.dumps({"results": [{"url": "https://e.org/a", "content": "", "error": "target timeout"}]}).encode("utf-8")
+    monkey = pytest.MonkeyPatch()
+    try:
+        monkey.setattr(fetch_keenable, "_opener", lambda req, timeout=None: _Resp(payload))
+        out = fetch_keenable.fetch("https://e.org/a")
+    finally:
+        monkey.undo()
+    assert out["success"] is False
+    assert "target timeout" in out["error"], out["error"]
+
+
+def test_keenable_402_insufficient_credits_is_quota_exhausted():
+    """额度耗尽是计费态：归 quota-exhausted、不重试、归因到 quota_exhausted。"""
+    import engine_failure
+    import engine_states
+    import retry_policy
+    msg = "keenable_free HTTP 402: insufficient_credits: Top up required"
+    assert retry_policy.classify_error_status(msg) == engine_states.OUTCOME_QUOTA_EXHAUSTED
+    assert retry_policy.is_retryable_failure([{"error": msg}]) is False
+    assert retry_policy.classify_error_status("keenable HTTP 402: Payment Required") == engine_states.OUTCOME_QUOTA_EXHAUSTED
+    assert engine_failure.classify(status_code=402, output="insufficient_credits: Top up required")["category"] == engine_failure.QUOTA_EXHAUSTED
+
+
+def test_rate_limit_match_uses_word_boundary():
+    """限流判据此前是裸子串 "rate"：generate / rating 都会误中；Cloudflare 52x 应归瞬时态。"""
+    import engine_states
+    import retry_policy
+    classify = retry_policy.classify_error_status
+    assert classify("keenable_free HTTP 520: failed to generate response") == engine_states.OUTCOME_TIMEOUT
+    assert classify("keenable_free HTTP 524: origin timeout") == engine_states.OUTCOME_TIMEOUT
+    assert classify("exa query rejected: content rating too high") == engine_states.OUTCOME_ERROR
+    assert classify("bocha operate failed") == engine_states.OUTCOME_ERROR
+    for real in ("brave HTTP 429: Rate limit exceeded", "tavily rate-limited, retry later", "parallel ratelimit", "xhs rate_limit cooldown"):
+        assert classify(real) == engine_states.OUTCOME_RATE_LIMITED, real
+
+
 def test_general_fallback_pool_includes_keenable_free():
     from config import load_config
     from source_selection import GENERAL_COVERAGE, GENERAL_PRIORS

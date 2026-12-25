@@ -368,3 +368,37 @@ def test_multi_feed_fetches_in_parallel_and_preserves_order_20261225(monkeypatch
     assert [r["title"] for r in rows] == [f"S{i} · Federal Reserve item {i}" for i in range(4)]
 
 
+def test_multi_feed_stalled_leader_does_not_discard_finished_sources_20261226(monkeypatch):
+    """队头种子拖到截止时间时，已成功返回的其他种子必须保留。
+
+    此前按声明顺序逐个等待，轮到后续种子时「剩余预算 <= 0」即一律取消：卡住的第一份
+    会把早已完成的其余种子一起丢掉，整个引擎返回空。
+    """
+    ebf._feed_cache.clear()
+    monkeypatch.setenv("ARGO_NO_CACHE", "1")
+    urls = [f"https://example.test/hol-{i}" for i in range(3)]
+    bodies = {u: _rss(f"Federal Reserve item {i}", f"{u}/1", "FOMC") for i, u in enumerate(urls)}
+
+    def http(req, timeout=10.0, engine=""):
+        # 第一份（队头）卡住到截止之后，其余两份很快返回
+        time.sleep(1.0 if req.full_url == urls[0] else 0.05)
+        return _Body(bodies[req.full_url])
+
+    monkeypatch.setattr(ebf, "http_open", http)
+    spec = {
+        "_name": "eng_blogs",
+        "feed_mode": "filter",
+        "timeout": 12,
+        "langs": ["en"],
+        "feeds": [{"url": u, "label": f"S{i}", "langs": ["en"]} for i, u in enumerate(urls)],
+    }
+    engine = ebf._build_rss_feed_engine(spec)
+    t0 = time.perf_counter()
+    # 预算须 >= _MIN_ATTEMPT_S(0.4s)，否则任何种子都不会发起请求
+    rows = engine("Federal Reserve", n=10, _timeout=0.5)
+    wall = time.perf_counter() - t0
+    assert wall < 0.8, f"队头卡住时仍等到它结束，耗时 {wall:.2f}s"
+    assert [r["title"] for r in rows] == [f"S{i} · Federal Reserve item {i}" for i in (1, 2)], (
+        f"已完成的种子被卡住的队头连带丢弃: {[r['title'] for r in rows]}")
+
+

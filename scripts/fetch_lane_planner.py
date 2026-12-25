@@ -8,6 +8,7 @@ import json
 import os
 import threading
 import time
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -222,18 +223,46 @@ def reset_lane_memory() -> None:
         _dirty = False
 
 
-def is_md_variant_miss(host: str) -> bool:
-    """该 host 近 24 小时是否已确认无 .md/llms.txt 变体（避免重复无效探测 RTT）。"""
+def _md_miss_key(host: str, url: str = "") -> str:
+    """负缓存键取「host/一级路径段」。
+
+    .md 变体常按栏目分布（/blog 下没有、/docs 下有）；此前整 Host 一刀切，任一路径
+    的 404 都会封死同站其他栏目 24h（2026-12-25 实测 /blog/post 的 404 让 /docs/guide
+    不再探测）。同栏目二次抓取仍命中负缓存，提速收益保留。
+    """
+    h = (host or "").lower().strip()
+    path = str(url or "")
+    if "://" in path:
+        try:
+            path = urllib.parse.urlsplit(path).path or ""
+        except ValueError:
+            path = ""
+    seg = next((p for p in path.split("/") if p), "")
+    return f"{h}/{seg.lower()}"
+
+
+def md_probe_confirms_miss(state: Any) -> bool:
+    """一次 .md 探测是否足以断言「该栏目无 .md」：确实发出过探测且全程非瞬时失败。
+
+    ``state`` 是 fetch_v3._MD_PROBE_STATE：``probed`` 为 False 表示该 URL 没有候选
+    （带扩展名或查询串），零探测不能断言整站无 .md；``transient`` 为 True 表示遇到
+    网络异常、超时或 401/403/408/429/5xx。此前两者都被记成 24h 负缓存。
+    """
+    return bool(getattr(state, "probed", False) and not getattr(state, "transient", False))
+
+
+def is_md_variant_miss(host: str, url: str = "") -> bool:
+    """该 host 同栏目近 24 小时是否已确认无 .md/llms.txt 变体（避免重复无效探测 RTT）。"""
     if not host:
         return False
-    h = host.lower().strip()
+    key = _md_miss_key(host, url)
     with _lock:
         _load_locked()
-        exp = _md_miss.get(h)
+        exp = _md_miss.get(key)
         if exp is None:
             return False
         if exp <= time.time():
-            _md_miss.pop(h, None)
+            _md_miss.pop(key, None)
             return False
         return True
 
@@ -248,16 +277,16 @@ def _mark_dirty_and_need_flush_locked() -> bool:
     return _last_flush == 0.0 or (time.monotonic() - _last_flush) >= _FLUSH_INTERVAL_S
 
 
-def remember_md_variant_miss(host: str) -> None:
-    """记录该 host 无 .md/llms.txt 变体（TTL 24h，随车道记忆惰性落盘）。"""
+def remember_md_variant_miss(host: str, url: str = "") -> None:
+    """记录该 host 同栏目无 .md/llms.txt 变体（TTL 24h，随车道记忆惰性落盘）。"""
     if not host:
         return
-    h = host.lower().strip()
+    key = _md_miss_key(host, url)
     with _lock:
         _load_locked()
-        if len(_md_miss) >= _MAX_HOSTS and h not in _md_miss:
+        if len(_md_miss) >= _MAX_HOSTS and key not in _md_miss:
             _md_miss.pop(next(iter(_md_miss)), None)
-        _md_miss[h] = time.time() + MD_VARIANT_MISS_TTL_S
+        _md_miss[key] = time.time() + MD_VARIANT_MISS_TTL_S
         need_flush = _mark_dirty_and_need_flush_locked()
     if need_flush and not os.environ.get("PYTEST_CURRENT_TEST"):
         flush_lane_memory()

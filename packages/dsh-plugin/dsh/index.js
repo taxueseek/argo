@@ -165,6 +165,8 @@ function readHostCredentials(ctx) {
   } catch { return undefined }
 }
 function runEffect(ctx, fn) { if (typeof ctx?.effect !== 'function') return undefined; return ctx.effect(fn) }
+/** 宿主自带、承担子代理结果交付的工具名；不受 childToolAllow / childToolDeny 约束。 */
+const HOST_DELIVERY_TOOLS = new Set(['structured_output'])
 const asString = (value, fallback = '') => typeof value === 'string' ? value.trim() : fallback
 const _envResolverImpl = async (options, config) => resolveArgoEnv(config, options)
 setEnvResolver(_envResolverImpl)
@@ -210,6 +212,11 @@ export function apply(ctx, providedConfig = {}) {
     ctx.tools.guard((exec) => {
       if (!exec?.agent || !childIds.has(exec.agent.id)) return undefined
       const name = String(exec?.name || '')
+      // 宿主的结构化交付工具先于两份名单恒放行。带 outputSchema 的子代理由宿主在
+      // 自己的作用域上挂载它，且「只有该工具调用才算结果」；宿主对每次工具执行都
+      // 跑全局 guard，按名字拦掉它等于让 planner/worker/verifier/synthesis 全部
+      // 无法交付（2026-12-25 实测默认配置返回 DENY）。
+      if (HOST_DELIVERY_TOOLS.has(name)) return undefined
       const liveToolName = asString(config.toolName, DEFAULTS.toolName)
       if (name === liveToolName) {
         return `${liveToolName} is not available inside a research worker`

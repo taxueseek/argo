@@ -76,19 +76,27 @@ def try_early_fetch(url: str, *, max_chars: int, timeout: float, deadline_s: flo
         video = None
     if video is not None:
         if (not video.get("success") or not video.get("content_ok")) and video.get("fetch_method") == "youtube_oembed":
+            # 预算已耗尽就不再追加云端抓取（与下方公众号通道同规），落回原 youtube_oembed 结果。
+            _left = (deadline_s - (clock() - _t0)) if deadline_s > 0 else None
             try:
                 import fetch_keenable
-                if fetch_keenable.enabled():
+                if fetch_keenable.enabled() and (_left is None or _left > 0):
                     kb = fetch_keenable.fetch(url, max_chars=max_chars, timeout=_early_timeout(timeout))
-                    if isinstance(kb, dict) and kb.get("success") and (kb.get("content") or "").strip():
-                        kb["page_type"] = "video"; kb["source_type"] = "video"; kb["cached"] = False
-                        kb["video_fallback_from"] = "youtube_oembed"
+                    if isinstance(kb, dict) and kb.get("success") and (kb.get("content") or "").strip() and kb.get("content_ok") is not False:
                         if assess_quality is not None:
+                            # 回退结果过不了质量门（如挑战页短桩 content_ok=False）就不采纳，
+                            # 保留原 youtube_oembed 元数据；page_type/source_type 必须在评估
+                            # 之后写回——assess_quality 会按域名把它们改判成 unknown。
                             try:
-                                kb = assess_quality(kb)
+                                assessed = assess_quality(dict(kb))
                             except _SHAPE_BENIGN:
-                                pass
-                        return _strip(_guarded(kb), need_html)
+                                assessed = None
+                            if assessed is not None:
+                                kb = assessed if assessed.get("content_ok") else None
+                        if kb is not None:
+                            kb["page_type"] = "video"; kb["source_type"] = "video"; kb["cached"] = False
+                            kb["video_fallback_from"] = "youtube_oembed"
+                            return _strip(_guarded(kb), need_html)
             except _SHAPE_BENIGN:
                 pass
         declared_ok = video.get("content_ok")

@@ -33,6 +33,7 @@ tests/test_boundary_contracts.py
 tests/test_breaker_and_attribution_arch.py
 tests/test_breaker_half_open_empty_closes.py
 tests/test_breaker_reenable_reach.py
+tests/test_budget_observability.py
 tests/test_byted_global_builders.py
 tests/test_caliber_registry_sync.py
 tests/test_capability_ledger.py
@@ -181,6 +182,7 @@ tests/test_usage_log_eval_isolation_gate.py
 tests/test_usage_log_skip_separation.py
 tests/test_usage_privacy_gate.py
 tests/test_variant_recall.py
+tests/test_video_capability.py
 tests/test_weather_foreign_lead_gate.py
 tests/test_weather_semantic_split.py
 tests/test_x_nitter.py

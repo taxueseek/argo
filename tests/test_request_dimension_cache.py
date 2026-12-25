@@ -234,3 +234,67 @@ def test_skip_cache_bypasses_negative_cache_and_side_caches_20261225(monkeypatch
     assert seek_calls == ["fresh_seek"], f"ARGO_NO_CACHE=1 仍命中 local_seek 缓存：{hits}"
     assert hits and "fresh.md" in (hits[0].get("url") or "")
 
+
+def test_negative_cache_key_includes_request_dimensions_20261226():
+    """熔断器负缓存键必须带上日期窗与下推操作符。
+
+    此前只按 (query, engine)：带日期窗（或 site:）查到 0 条后，同查询不带这些维度的
+    请求被判成「已缓存的无结果」直接跳过引擎。754191c9 只补齐了引擎缓存键，
+    负缓存在 engine_dispatch 里是另一套键，被漏掉了（2026-12-26 实测复现）。
+    """
+    import time as _t
+    from circuit_breaker import CircuitBreaker
+    from engine_dispatch import run_dispatch
+    import engine_states
+
+    breaker = CircuitBreaker()
+    cache = SearchCache(db_path=":memory:")
+    calls: list[dict] = []
+
+    def _fake_search(q, eng, **kw):
+        calls.append({"since": kw.get("since"), "sites": (kw.get("operators") or {}).get("sites")})
+        # 带日期窗 / 带 site: 时上游确实没有结果，否则有
+        if kw.get("since") or (kw.get("operators") or {}).get("sites"):
+            return []
+        return [{"title": "fresh", "url": "https://example.com/fresh", "snippet": "ok"}]
+
+    class _DummyQuota:
+        def add(self, *_a, **_k): pass
+
+    def _run(**dims):
+        # 生产默认路径（skip_cache=False）：skip_cache=True 时负缓存读取本来就被旁路，测不到本缺陷
+        dims.setdefault("since_iso", None); dims.setdefault("until_iso", None)
+        return run_dispatch(
+            query="k8s ingress", retrieval_query="k8s ingress", engines=["demo_eng"],
+            decision=dims.pop("decision", {"domain": "general_search"}), parallel=False,
+            domain="general_search", mode="auto", depth="balanced", max_results=5,
+            timeout=5, net_timeout=5.0, skip_cache=False, cache=cache, breaker=breaker,
+            t0=_t.time(), t0_mono=_t.monotonic(), engine_search=_fake_search,
+            get_engines_fn=lambda: {}, get_execution_config_fn=lambda: {},
+            missing_env_for=lambda _e: [],
+            classify_outcome=lambda e, r, lat, status_hint=None: {
+                "engine": e, "status": status_hint or ("ok" if r else "no-results"),
+                "results_count": len(r), "latency_ms": lat,
+            },
+            quota_batch=_DummyQuota(), note_quota_exhausted=lambda *_a: None,
+            per_engine_budget_s=5.0, fast_budget_s=6.0, auto_budget_s=10.0, primary_grace_s=0.5,
+            **dims,
+        )
+
+    # 1. 日期窗：带窗 0 条 → 不带窗必须真正调用引擎
+    first = _run(since_iso="2026-12-20", until_iso="2026-12-26")
+    assert [o["status"] for o in first.engine_outcomes] == [engine_states.OUTCOME_NO_RESULTS]
+    second = _run()
+    assert second.engine_outcomes[0]["status"] == engine_states.OUTCOME_OK, (
+        f"不带日期窗的请求命中了带窗请求的负缓存：{second.engine_outcomes}")
+    assert calls[-1] == {"since": None, "sites": None}, f"引擎没有真正被调用：{calls}"
+
+    # 2. site: 下推：限定 A 站点 0 条 → 限定 B 站点必须真正调用引擎（而不是命中 A 的负缓存）
+    third = _run(decision={"domain": "general_search", "operators": {"sites": ["empty.example"]}})
+    assert [o["status"] for o in third.engine_outcomes] == [engine_states.OUTCOME_NO_RESULTS]
+    assert len(calls) == 3, f"带 site: 的请求没有真正调用引擎：{calls}"
+    fourth = _run(decision={"domain": "general_search", "operators": {"sites": ["other.example"]}})
+    assert [o["status"] for o in fourth.engine_outcomes] == [engine_states.OUTCOME_NO_RESULTS], (
+        f"不同站点的请求命中了别的站点的负缓存：{fourth.engine_outcomes}")
+    assert len(calls) == 4, f"不同站点的请求没有真正调用引擎：{calls}"
+

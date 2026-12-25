@@ -7,7 +7,7 @@ import re
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from concurrent.futures import CancelledError as FuturesCancelledError, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any
 from cache_guard import no_cache_enabled
 from engines_base import http_open, rank_score, safe_search
@@ -229,25 +229,23 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
             try:
                 futures = [pool.submit(_fetch_src, src) for src in chosen]
                 for fut in futures:
-                    if deadline is not None:
-                        rem = deadline - time.monotonic()
-                        if rem <= 0:
-                            fut.cancel()
-                            continue
-                        try:
-                            items, label = fut.result(timeout=rem)
-                        except (TimeoutError, FuturesTimeoutError):
-                            logger.debug("rss 并发种子超预算跳过 (%s)", name)
-                            continue
-                        except Exception as exc:
-                            logger.warning("rss 并发种子异常 (%s): %s", name, exc)
-                            continue
-                    else:
-                        try:
-                            items, label = fut.result()
-                        except Exception as exc:
-                            logger.warning("rss 并发种子异常 (%s): %s", name, exc)
-                            continue
+                    rem = None if deadline is None else deadline - time.monotonic()
+                    if rem is not None and rem <= 0:
+                        # 截止已到：未完成的取消；已完成的不等待、立即取结果。此前一律
+                        # cancel+continue，会把早已成功返回的种子连同卡住的队头一起丢掉。
+                        if not fut.done():
+                            fut.cancel(); continue
+                        rem = None
+                    try:
+                        items, label = fut.result(timeout=rem)
+                    except (TimeoutError, FuturesTimeoutError):
+                        logger.debug("rss 并发种子超预算跳过 (%s)", name)
+                        continue
+                    except FuturesCancelledError:
+                        continue
+                    except Exception as exc:
+                        logger.warning("rss 并发种子异常 (%s): %s", name, exc)
+                        continue
                     for it in items: rows.append((it, label))
             finally:
                 # 截止时间已到时立即释放返回，不在 shutdown 上阻塞等待卡死的慢种子线程

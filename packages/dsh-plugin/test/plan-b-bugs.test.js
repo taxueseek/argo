@@ -38,6 +38,35 @@ test('quorumBoundedMap does not count failed tracks toward quorum cutoff', async
   assert.equal(slow.status, 'ok', `健康慢轨被失败轨触发的 straggler_cutoff 误杀: ${JSON.stringify(slow)}`)
 })
 
+test('quorumBoundedMap cuts pending tracks once quorum is unreachable instead of hanging', async () => {
+  // 失败轨不计入 quorum 后，grace 定时器只在成功数达标时才装：多数轨快速失败 +
+  // 少数轨悬决时它永远不会触发，改前没有任何兜底截止，只能等宿主超时
+  // （2026-12-25 实测 6 轨 5 败 1 悬决，600ms 仍不返回）。
+  const items = Array.from({ length: 6 }, (_, i) => ({ id: i < 5 ? `fail-${i}` : 'hang', title: `T${i}`, question: 'q' }))
+  const out = await Promise.race([
+    quorumBoundedMap(items, 6, async (item, _idx, signal) => {
+      if (item.id !== 'hang') throw new Error('upstream boom')
+      await new Promise((_res, rej) => { signal.addEventListener('abort', () => { rej(new Error('aborted')) }, { once: true }) })
+    }, { graceMs: 25, quorumRatio: 0.75, maxPendingMs: 60 }),
+    new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 1500)),
+  ])
+  assert.notEqual(out, 'TIMEOUT', 'quorum 已不可达仍不返回：悬决轨没有任何兜底截止')
+  assert.equal(out.filter((r) => r.status === 'failed').length, 5)
+  const hang = out.find((r) => r.track.id === 'hang')
+  assert.equal(hang.status, 'cancelled_no_quorum', JSON.stringify(hang))
+  assert.match(hang.error, /quorum unreachable/)
+})
+
+test('quorumBoundedMap never arms the unreachable cutoff while quorum is still reachable', async () => {
+  // 可达期间不得装绝对上限：即便 maxPendingMs 比轨道耗时还短，慢而健康的轨道也要完整跑完。
+  const items = Array.from({ length: 4 }, (_, i) => ({ id: `ok-${i}`, title: `T${i}`, question: 'q' }))
+  const out = await quorumBoundedMap(items, 4, async (item) => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    return { track: item, status: 'ok', findings: [] }
+  }, { graceMs: 25, quorumRatio: 0.75, maxPendingMs: 30 })
+  assert.deepEqual(out.map((r) => r.status), ['ok', 'ok', 'ok', 'ok'])
+})
+
 test('makeNativeTool dynamically re-evaluates mcpToolExposed on config.argoEnv change', async () => {
   const config = { argoEnv: [], nativeTimeoutMs: 5000, nativeMaxChars: 4000 }
   let mcpCalls = 0
@@ -86,7 +115,7 @@ test('index.js ctx.tools.guard enforces childToolAllow and childToolDeny for tra
     effect: () => {},
     get: () => undefined,
   }
-  apply(ctx, {
+  const handle = apply(ctx, {
     searchProviderEnabled: false,
     fetchProviderEnabled: false,
     nativeTools: [],
@@ -94,10 +123,39 @@ test('index.js ctx.tools.guard enforces childToolAllow and childToolDeny for tra
     childToolDeny: ['bash'],
   })
   assert.ok(guards.length >= 1, '应注册 ctx.tools.guard')
-  // 非子 worker 调用应放行
-  assert.equal(guards[0]({ name: 'bash', agent: { id: 'main-agent' } }), undefined)
-  // 若注册了 wide_research 且有受管 childId，校验白名单与黑名单真实拦截行为
   assert.ok(registeredWide, '应注册 wide_research')
+  const guard = guards[0]
+  // 非子 worker 调用应放行
+  assert.equal(guard({ name: 'bash', agent: { id: 'main-agent' } }), undefined)
+  // 必须对「受追踪」的子代理求值，否则名单逻辑根本没被执行到（原用例只断言非子代理放行）。
+  handle.childIds.add('worker-1')
+  const asWorker = (name) => guard({ name, agent: { id: 'worker-1' } })
+  assert.equal(asWorker('argo_search'), undefined, 'allow 名单内的工具应放行')
+  assert.match(String(asWorker('web_search')), /not in childToolAllow/, 'allow 名单外的工具应拒绝')
+  assert.match(String(asWorker('bash')), /denied by childToolDeny/, 'deny 名单优先于放行')
+  assert.match(String(asWorker('wide_research')), /not available inside a research worker/, 'worker 内不得再调 wide_research')
+})
+
+test('guard always lets tracked workers call the host structured_output delivery tool', () => {
+  // 宿主对带 outputSchema 的子代理挂载 structured_output，且「只有该工具调用才算结果」；
+  // 2026-12-25 实测默认配置下 guard 返回 DENY，agent 模式四个阶段的子代理都无法交付。
+  for (const providedConfig of [
+    { searchProviderEnabled: false, fetchProviderEnabled: false, nativeTools: [] }, // 默认 childToolAllow
+    { searchProviderEnabled: false, fetchProviderEnabled: false, nativeTools: [], childToolAllow: [] }, // 空名单=只按 deny
+    { searchProviderEnabled: false, fetchProviderEnabled: false, nativeTools: [], childToolAllow: ['argo_search'], childToolDeny: ['structured_output'] },
+  ]) {
+    const guards = []
+    const ctx = {
+      tools: { register: () => () => {}, guard: (fn) => { guards.push(fn) } },
+      subagents: { startActivation: async () => ({ agentId: 'w', wait: async () => ({ text: '{}' }) }) },
+      effect: () => {},
+      get: () => undefined,
+    }
+    const handle = apply(ctx, providedConfig)
+    handle.childIds.add('w')
+    const verdict = guards[0]({ name: 'structured_output', agent: { id: 'w' } })
+    assert.equal(verdict, undefined, `structured_output 被 guard 拦截: ${verdict}（config=${JSON.stringify(providedConfig)}）`)
+  }
 })
 
 test('acquireMcp aborting caller on shared connection does not kill sibling inflight request', async () => {

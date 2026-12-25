@@ -217,11 +217,7 @@ def _negotiated_markdown(resp: dict) -> str | None:
     """从一次普通 GET 的响应里取出经校验的 Markdown 正文；不适用返回 None。"""
     if resp.get("status") != 200 or not resp.get("text"):
         return None
-    ctype = ""
-    for k, v in (resp.get("headers") or {}).items():
-        if str(k).lower() == "content-type":
-            ctype = str(v); break
-    if not _is_markdown_ctype(ctype):
+    if not _is_markdown_ctype(_response_ctype(resp)):
         return None
     text = resp["text"]
     if len(text.strip()) < _MD_MIN_CHARS:
@@ -266,10 +262,15 @@ def _md_variant_wanted(result: dict) -> bool:
         return True
     return result.get("fetch_method") not in _MARKDOWN_METHODS
 
+def _response_ctype(resp: dict) -> str:
+    for k, v in (resp.get("headers") or {}).items():
+        if str(k).lower() == "content-type": return str(v).lower()
+    return ""
+
 _MD_PROBE_STATE = threading.local()
 def _md_variant_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict | None:
     """探测 AI 友好变体（{url}.md 直出 / 站点根 llms.txt）。命中返回结果，未命中 None。"""
-    _MD_PROBE_STATE.transient = False
+    _MD_PROBE_STATE.transient = False; _MD_PROBE_STATE.probed = False
     candidates = _ai_variant_candidates(url)
     if not candidates: return None
     _t0 = clock()
@@ -281,13 +282,11 @@ def _md_variant_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> 
             resp = client.get(probe_url, extra_headers={"User-Agent": "argo-fetch-v3/1.0 (+local-research; md-variant)", "Accept": "text/markdown, text/plain;q=0.9, */*;q=0.8"})
         except OPT_IMPORT + IO_BENIGN:
             _MD_PROBE_STATE.transient = True; continue
-        if resp.get("status", 0) == 0: _MD_PROBE_STATE.transient = True; continue
-        if resp.get("status", 0) != 200 or not resp.get("text"):
+        _MD_PROBE_STATE.probed = True; status = int(resp.get("status", 0) or 0)
+        if status == 0 or status in (401, 403, 408, 429) or status >= 500: _MD_PROBE_STATE.transient = True; continue
+        if status != 200 or not resp.get("text"):
             continue
-        headers = resp.get("headers") or {}; ctype = ""
-        for k, v in headers.items():
-            if str(k).lower() == "content-type":
-                ctype = str(v).lower(); break
+        ctype = _response_ctype(resp)
         if "html" in ctype:
             continue
         text = resp["text"]
@@ -757,7 +756,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         skip_cache = True
     if max_chars is not None and max_chars <= 0:
         skip_cache = True
-    if not skip_cache and not force_browser:
+    from cache_guard import no_cache_enabled as _no_cache_enabled  # 统一无缓存口径：ARGO_NO_CACHE=1 同时旁路结果缓存读取与 .md 负缓存读写（写入仍只听 skip_cache）
+    if not _no_cache_enabled(skip_cache) and not force_browser:
         try:
             from cache import get_shared_cache
             hit = get_shared_cache().get_fetch(url)
@@ -823,11 +823,11 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             else:
                 result = _http_fetch(url, max_chars, _level_timeout(timeout), allow_markdown=not need_html)
             if (result is not None and not gated and not need_html
-                    and _md_variant_enabled() and _md_variant_wanted(result)
-                    and (skip_cache or not _lane_planner.is_md_variant_miss(host)) and _budget_left() > 0):
+                    and _md_variant_enabled() and _md_variant_wanted(result) and not result.get("stop_signal")
+                    and (_no_cache_enabled(skip_cache) or not _lane_planner.is_md_variant_miss(host, url)) and _budget_left() > 0):
                 _MD_PROBE_STATE.transient = False; md = _md_variant_fetch(url, max_chars, _level_timeout(timeout))
                 if md is not None: md["md_variant"] = True; md["http_fallback"] = True; result = md
-                elif not skip_cache and not getattr(_MD_PROBE_STATE, "transient", False): _lane_planner.remember_md_variant_miss(host)
+                elif not _no_cache_enabled(skip_cache) and _lane_planner.md_probe_confirms_miss(_MD_PROBE_STATE): _lane_planner.remember_md_variant_miss(host, url)
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):
                 _keyed_l1 = {"keenable": _fetch_keenable.has_api_key(), "jina": _fetch_jina.has_api_key(), "contextdev": bool(_fetch_contextdev._api_key().strip())}
                 l1_lanes = _lane_planner.order_l1_lanes(_lane_specs, keyed_by_lane=_keyed_l1, skip_lane=_tried_mem_lane, skip_mobile=(result.get("fetch_method") == engine_states.FETCH_HTTP_MOBILE))

@@ -112,6 +112,23 @@ def test_daemon_concurrent_allows_matching_process_env(monkeypatch):
     assert mod_diff is None, "与进程环境存在差异的 req['env'] 必须退回串行锁隔离"
 
 
+def test_daemon_concurrent_rejects_when_process_env_drifted_from_boot_baseline(monkeypatch):
+    """快路径的依据是「进程环境仍等于启动基线」。
+
+    被调脚本在串行路径里运行期改过 os.environ 后（daemon 只恢复自己覆盖过的键），
+    进程环境会偏离基线；此时即便请求值等于基线，也必须退回串行重新应用，否则请求
+    会带着漂移后的值执行（2026-12-25 复核：原判定只比对启动基线）。
+    """
+    import daemon
+
+    monkeypatch.setattr(daemon, "_BOOT_ENV", {"ARGO_TEST_SAME_KEY": "boot_val"})
+    monkeypatch.setenv("ARGO_TEST_SAME_KEY", "boot_val")
+    req = {"script": "clarify", "args": [], "env": {"ARGO_TEST_SAME_KEY": "boot_val"}}
+    assert daemon._resolve_concurrent_module("clarify", req) is not None, "无漂移时应命中并发快路径"
+    monkeypatch.setenv("ARGO_TEST_SAME_KEY", "drifted_val")  # 模拟被调脚本运行期改了进程 env
+    assert daemon._resolve_concurrent_module("clarify", req) is None, "进程 env 已偏离启动基线却仍走并发快路径"
+
+
 def test_fulltext_finalize_gates_once_not_thrice(tmp_path, monkeypatch):
     """finalize_delivery 对同一正文只应做 1 次 gate_delivery 安全门扫描，而非 2-3 次。"""
     import fulltext_store
@@ -135,21 +152,26 @@ def test_fulltext_finalize_gates_once_not_thrice(tmp_path, monkeypatch):
     assert calls[0] == 1, f"期望 1 次 gate_delivery，实际 {calls[0]} 次"
 
 
-def test_fetch_v3_md_variant_host_negative_cache(tmp_path, monkeypatch):
-    """同域名首次 .md 变体未命中后应写入负缓存，后续同域名不同路径不再发无效探测 RTT。"""
+def _md_negative_cache_fixture(tmp_path, monkeypatch, *, http_extra=None):
+    """fetch_v3 的 .md 负缓存夹具。
+
+    主请求恒返回干净 HTML；探测走真实 _md_variant_fetch（要验的 probed/transient
+    判定就在里面），只把底层 HttpClient 打桩并记录探测 URL。返回 (probe_urls, box)，
+    box["status"] 设定探测响应状态码。
+    """
     import fetch_lane_planner as flp
     import fetch_v3
+    import http_client
     import robots_guard
 
     monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("ARGO_NO_CACHE", raising=False)
     flp.reset_lane_memory()
     monkeypatch.delenv("ARGO_FETCH_MD_VARIANT", raising=False)
     monkeypatch.setattr(robots_guard, "robots_blocked", lambda url, timeout=5.0: False)
 
-    probe_calls = []
-
     def fake_http(url, max_chars=8000, timeout=8.0, allow_markdown=True):
-        return {
+        row = {
             "url": url,
             "content": "Clean HTML article body. " * 40,
             "html": "<html><body><p>Clean HTML article body.</p></body></html>",
@@ -159,17 +181,114 @@ def test_fetch_v3_md_variant_host_negative_cache(tmp_path, monkeypatch):
             "error": "",
             "fetch_method": "http",
         }
-
-    def fake_md_probe(url, max_chars=8000, timeout=8.0):
-        probe_calls.append(url)
-        return None
+        row.update(http_extra or {})
+        return row
 
     monkeypatch.setattr(fetch_v3, "_http_fetch", fake_http)
-    monkeypatch.setattr(fetch_v3, "_md_variant_fetch", fake_md_probe)
+    probe_calls: list[str] = []
+    box = {"status": 404}
 
-    fetch_v3.fetch_v3("https://news.example.org/post-1", skip_cache=False)
-    fetch_v3.fetch_v3("https://news.example.org/post-2", skip_cache=False)
-    assert len(probe_calls) == 1, f"同域名二次抓取仍重复发了 .md 探测: {probe_calls}"
+    class _FakeClient:
+        def __init__(self, timeout=5.0, max_retries=0, jitter=False):
+            pass
+
+        def get(self, url, extra_headers=None):
+            probe_calls.append(url)
+            return {"status": box["status"], "text": "", "headers": {}}
+
+    monkeypatch.setattr(http_client, "HttpClient", _FakeClient)
+    return probe_calls, box
+
+
+def test_fetch_v3_md_variant_same_section_negative_cache(tmp_path, monkeypatch):
+    """同栏目首次 .md 探测确定性 404 后写入负缓存，同栏目其他路径不再发无效探测 RTT。
+
+    2026-12-25 契约调整：键由整 Host 收窄到「host/一级路径段」，且只有确实探测过的
+    确定性缺失才记。原用例用 /post-1 与 /post-2（分属两个栏目）且假探测不报告状态，
+    两个前提都已不成立。
+    """
+    import fetch_v3
+    probe_calls, _box = _md_negative_cache_fixture(tmp_path, monkeypatch)
+    fetch_v3.fetch_v3("https://news.example.org/news/post-1", skip_cache=False)
+    fetch_v3.fetch_v3("https://news.example.org/news/post-2", skip_cache=False)
+    assert probe_calls == ["https://news.example.org/news/post-1.md"], f"同栏目二次抓取仍重复发了 .md 探测: {probe_calls}"
+
+
+def test_fetch_v3_md_variant_cross_section_not_poisoned(tmp_path, monkeypatch):
+    """/blog 的 404 只封 /blog：同站 /docs 仍要探测（此前整 Host 一刀切）。"""
+    import fetch_v3
+    probe_calls, _box = _md_negative_cache_fixture(tmp_path, monkeypatch)
+    fetch_v3.fetch_v3("https://news.example.org/blog/post", skip_cache=False)
+    fetch_v3.fetch_v3("https://news.example.org/docs/guide", skip_cache=False)
+    assert probe_calls == [
+        "https://news.example.org/blog/post.md",
+        "https://news.example.org/docs/guide.md",
+    ], probe_calls
+
+
+def test_fetch_v3_md_variant_zero_probe_never_records_miss(tmp_path, monkeypatch):
+    """带扩展名或查询串的 URL 没有探测候选：零探测不得断言整站无 .md。
+
+    此前无候选时直接记 Host 级 24h 负缓存，同站干净路径的 .md 探测全被跳过。
+    """
+    import fetch_lane_planner as flp
+    import fetch_v3
+    probe_calls, _box = _md_negative_cache_fixture(tmp_path, monkeypatch)
+    fetch_v3.fetch_v3("https://news.example.org/page.html", skip_cache=False)
+    fetch_v3.fetch_v3("https://news.example.org/search?q=x", skip_cache=False)
+    assert probe_calls == [], f"无候选 URL 不应发出探测: {probe_calls}"
+    assert not flp.is_md_variant_miss("news.example.org", "https://news.example.org/page.html"), "零探测被记成了负缓存"
+    fetch_v3.fetch_v3("https://news.example.org/guide", skip_cache=False)
+    assert probe_calls == ["https://news.example.org/guide.md"], f"同站干净路径的探测被零探测负缓存吞掉: {probe_calls}"
+
+
+def test_fetch_v3_md_variant_transient_probe_never_records_miss(tmp_path, monkeypatch):
+    """探测遇 503/429/403/无响应属瞬时态，不得记成 24h 无 .md；404 才记。"""
+    import fetch_lane_planner as flp
+    import fetch_v3
+    probe_calls, box = _md_negative_cache_fixture(tmp_path, monkeypatch)
+    for status in (503, 429, 403, 0):
+        box["status"] = status
+        url = f"https://news.example.org/news/s{status}"
+        fetch_v3.fetch_v3(url, skip_cache=False)
+        assert probe_calls[-1:] == [f"{url}.md"], (status, probe_calls)
+        assert not flp.is_md_variant_miss("news.example.org", url), f"HTTP {status} 的瞬时失败被记成了确定性缺失"
+    box["status"] = 404
+    fetch_v3.fetch_v3("https://news.example.org/docs/s404", skip_cache=False)
+    assert flp.is_md_variant_miss("news.example.org", "https://news.example.org/docs/s404"), "404 应记负缓存"
+    # 栏目互不连带：/docs 的 404 不影响此前只遇到瞬时失败的 /news
+    assert not flp.is_md_variant_miss("news.example.org", "https://news.example.org/news/s503"), "其他栏目的 404 不得连带 /news"
+
+
+def test_fetch_v3_md_variant_stop_signal_skips_probe(tmp_path, monkeypatch):
+    """主请求已带回 stop_signal（限流/熔断）时不再追加 .md 探测请求。"""
+    import fetch_v3
+    probe_calls, _box = _md_negative_cache_fixture(tmp_path, monkeypatch, http_extra={"stop_signal": "rate-limited"})
+    fetch_v3.fetch_v3("https://news.example.org/news/a", skip_cache=False)
+    assert probe_calls == [], f"stop_signal 之后仍发了 .md 探测: {probe_calls}"
+
+
+def test_fetch_v3_no_cache_env_bypasses_result_cache_read(tmp_path, monkeypatch):
+    """ARGO_NO_CACHE=1 即使调用方没传 skip_cache，也要旁路结果缓存读取（cache_guard 单一真源）。"""
+    import fetch_v3
+
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("ARGO_NO_CACHE", "1")
+    monkeypatch.delenv("ARGO_FETCH_MD_VARIANT", raising=False)
+    import robots_guard
+    monkeypatch.setattr(robots_guard, "robots_blocked", lambda url, timeout=5.0: False)
+    main_calls: list[str] = []
+
+    def fake_http(url, max_chars=8000, timeout=8.0, allow_markdown=True):
+        main_calls.append(url)
+        return {"url": url, "content": "Clean HTML article body. " * 40, "html": "<html><body>x</body></html>",
+                "title": "T", "length": 800, "success": True, "error": "", "fetch_method": "http"}
+
+    monkeypatch.setattr(fetch_v3, "_http_fetch", fake_http)
+    first = fetch_v3.fetch_v3("https://nocache.example.org/a", skip_cache=False)
+    second = fetch_v3.fetch_v3("https://nocache.example.org/a", skip_cache=False)
+    assert first.get("success") and second.get("success")
+    assert main_calls == ["https://nocache.example.org/a"] * 2, f"ARGO_NO_CACHE=1 下第二次仍命中了结果缓存: {main_calls}"
 
 
 def test_sqlite_cache_reuses_thread_local_connection(tmp_path):

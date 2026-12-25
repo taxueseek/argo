@@ -165,6 +165,9 @@ def fetch(url: str, max_chars: int = 8000, timeout: float | None = None) -> dict
         prefix = f"keenable item {status}" if status is not None else "keenable item"
         detail = f"{code}: {emsg}" if (code and emsg) else (code or emsg or "unknown")
         return _result(url, success=False, error=f"{prefix} {detail}"[:_MAX_ERR_CHARS])
+    # 上游也可能把 error 写成非空字符串（如 "target timeout"）：不能静默丢弃后误报 empty content。
+    if isinstance(item_err, str) and item_err.strip():
+        return _result(url, success=False, error=f"keenable item {item_err.strip()}"[:_MAX_ERR_CHARS])
 
     text = str(item.get("content") or "").strip()
     if not text:

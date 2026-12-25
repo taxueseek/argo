@@ -103,6 +103,11 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         request_operators = {}
     # 只包含真正改变上游请求的操作符；exclude_terms 是返回后过滤，不进引擎键。
     pushed_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=False)
+    # 熔断器负缓存与引擎缓存同维度。此前只按 (query, engine)：带日期窗或 site: 查到 0 条后，
+    # 同查询不带这些维度的请求被判成「已缓存的无结果」直接跳过引擎（2026-12-26 实测）；
+    # 754191c9 只补齐了引擎缓存键，负缓存在这里是另一套键，被漏掉了。
+    from cache_key_vdom import cache_key_vdom
+    neg_query = "\x1f".join((query, since_iso or "", until_iso or "", *(f"{k}={v}" for k, v in cache_key_vdom({"engine_domain": engine_domain, "engine_sub_domain": engine_sub_domain, "engine_params": engine_params, "as_of": as_of, "op_sig": pushed_op_sig}))))
     _attempt_counts: dict[str, int] = {}
     try:
         from quota import get_quota_manager
@@ -186,7 +191,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             allowed, _allow_reason = breaker.allow(eng)
             if not allowed: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_SKIPPED_CIRCUIT_OPEN); outcome["detail"] = _allow_reason; return eng, [], outcome, lat
             if not _bypass_cache:
-                neg = breaker.get_negative(query, eng)
+                neg = breaker.get_negative(neg_query, eng)
                 if neg: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_NO_RESULTS_CACHED); outcome["detail"] = neg.get("status", _s.OUTCOME_NO_RESULTS); return eng, [], outcome, lat
         if not _bypass_cache:
             eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig)
@@ -238,11 +243,11 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             _attr = {"category": _non_fault, "reason": _reason, "evidence": str(outcome.get("detail") or (_note or {}).get("detail") or "")[:200], "action": _FAIL_ACTIONS.get(_non_fault, ""), "confidence": "high", "engine_id": eng}
         if breaker is not None:
             st = outcome["status"]
-            if st in _CONTRIBUTING_STATUS: breaker.record_success(eng); breaker.clear_negative(query, eng)
+            if st in _CONTRIBUTING_STATUS: breaker.record_success(eng); breaker.clear_negative(neg_query, eng)
             elif st == _s.OUTCOME_QUOTA_EXHAUSTED or _non_fault: breaker.record_note(eng, _attr)
             elif st != _s.OUTCOME_SKIPPED_QUOTA:
                 breaker.record_failure(eng, kind=_BREAKER_FAIL_KIND.get(st, _s.BREAKER_KIND_ERROR), attribution=_attr, query=retrieval_query)
-                if not is_state_failure_outcome(outcome): breaker.set_negative(query, eng, status=st)
+                if not is_state_failure_outcome(outcome): breaker.set_negative(neg_query, eng, status=st)
         if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig), context=f"dispatch.cache_set_engine({eng})")
         return eng, goods, outcome, lat
     def _ingest(eng: str, res: list, outcome: dict, lat: int) -> None:

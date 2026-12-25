@@ -168,6 +168,21 @@ if [ -d sub-skills/local-seek/tests ] \
     LOCAL_SEEK_PID=$!
 fi
 
+# L2 变更感知增量选测（2026-11-24 方案三）与分片同窗后台启动，分片收齐后再收它。
+# 2026-12-25 两处修正（v2.30.1..071cfc64 三笔提交 hook 全绿、全量回归 2 红）：
+# 一是选测器本身——max_files=12 先于时间预算生效，改 26 个脚本只跑 12 个文件、
+# 预估 0.11s，237 个受影响测试被误标「budget_exceeded」；且耗时升序偏向几乎全跳过
+# 的零耗时文件（见 tools/lint/affected_tests.py 模块头）。二是位置——原先串在分片
+# 收齐之后，预算不敢给大；现改同窗并行，预算 8→12s（本机耗时表口径）而 hook
+# 墙钟不随它增加。输出落临时日志、收齐后回显，避免与 8 片输出交错。
+L2_PID=""; L2_LOG=$(mktemp "${TMPDIR:-/tmp}/argo-l2-affected.XXXXXX" 2>/dev/null || true)
+if [ -n "$L2_LOG" ]; then
+    "$PY" tools/lint/affected_tests.py --staged --run --budget 12 > "$L2_LOG" 2>&1 &
+    L2_PID=$!
+else
+    "$PY" tools/lint/affected_tests.py --staged --run --budget 12
+fi
+
 GATE_SPLITS=8
 DURATIONS=tests/.test_durations
 if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then
@@ -199,9 +214,17 @@ if [ -n "$LOCAL_SEEK_PID" ]; then
     wait "$LOCAL_SEEK_PID"
 fi
 
-# L2 变更感知增量选测（2026-11-24 方案三）：按 staged 改动反查未入册的 343 个
-# 存量单测并在 8s 预算内精准执行，补齐「本地绿、全量红」盲区；无命中 <0.25s。
-"$PY" tools/lint/affected_tests.py --staged --run --budget 8
+# 收 L2 变更感知选测的后台结果：非零退出回显完整日志后终止 hook
+if [ -n "$L2_PID" ]; then
+    if ! wait "$L2_PID"; then
+        echo "[pre-commit] L2 变更感知选测失败（完整日志如下）" >&2
+        cat "$L2_LOG" >&2
+        rm -f "$L2_LOG"
+        exit 1
+    fi
+    grep -E '^\[L2-affected\]|[0-9]+ (passed|failed)' "$L2_LOG" || true
+    rm -f "$L2_LOG"
+fi
 
 # 派生件一致性门禁（P0-2）：写完 spec 不跑 sync 就提交，派生件会过期。
 # 实测 0.13s，进 pre-commit 不触发 --no-verify 绕过。

@@ -173,12 +173,18 @@ _BOOT_ENV: dict[str, str] | None = None
 
 
 def _env_differs_from_process(req_env: object) -> bool:
-    """请求携带的 env 是否与 daemon 启动基线环境存在实际差异（避免与串行临时覆盖 TOCTOU）。"""
+    """请求携带的 env 是否无法由当前进程环境原样满足（避免与串行临时覆盖 TOCTOU）。
+
+    并发快路径不应用请求 env，前提是进程环境对这些键仍等于启动基线。被调脚本在串行
+    路径里运行期改过 os.environ 时（daemon 只恢复自己覆盖过的键），进程环境会偏离
+    基线；此时即便请求值等于基线，也必须退回串行重新应用，否则请求带着漂移后的值执行。
+    """
     if not isinstance(req_env, dict) or not req_env:
         return False
     base = _BOOT_ENV if _BOOT_ENV is not None else os.environ
     for k, v in req_env.items():
-        if base.get(str(k)) != str(v):
+        key = str(k)
+        if base.get(key) != str(v) or os.environ.get(key) != str(v):
             return True
     return False
 

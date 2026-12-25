@@ -58,11 +58,13 @@ def _good(tag):
 
 
 class TestBudgetObservability(unittest.TestCase):
-    def _execute(self, decision, fake, mode="fast", patch_budget=None):
+    def _execute(self, decision, fake, mode="fast", patch_budget=None, starts=None):
         calls = []
 
         def _spy(query_, eng, **kwargs):
             calls.append(eng)
+            if starts is not None:
+                starts.append((eng, time.perf_counter() - t0))
             return fake(query_, eng)
 
         cache = SearchCache(db_path=":memory:")
@@ -145,15 +147,28 @@ class TestBudgetObservability(unittest.TestCase):
         self.assertEqual(slim["timing"]["budget"]["total_ms"], 6000)
 
     def test_monotonic_clock_enforces_budget(self):
-        """单调钟下预算止损照常生效：deadline 后不再起新引擎。"""
+        """单调钟下预算止损照常生效：deadline 后不再起新引擎。
+
+        fast 串行错峰自 2026-12-25 起由 0.8s 收紧到 0.35s（慢首位提早对冲次席），
+        原「3 引擎 × 0.8s 在 1s 预算内跑不满 3 个」的前提随之失效（0/0.35/0.70s
+        全部起跑）。改为 5 引擎：错峰下界 0.3s 时第 5 个最早 1.2s 起跑，必被 1.0s
+        闸门拦下；判据落到「每个起跑的引擎都在 deadline 之前」这条真实不变量上。
+        必须关早停（no_early_stop）：否则首位 0.8s 带回好结果即早停，队尾引擎轮不到
+        起跑，闸门失效也测不出来（2026-12-25 变异实测：禁用闸门原用例照样通过）。
+        """
         def fake(_q, eng):
             time.sleep(0.8)
             return _good(eng)
 
+        combo = ["a", "b", "c", "d", "e"]
+        starts = []
         out, calls, wall = self._execute(
-            self._decision(["a", "b", "c"], parallel=False),
-            fake, patch_budget=1.0)
-        self.assertLess(len(calls), 3, f"预算 1s 内不应跑满 3 个串行引擎：{calls}")
+            {**self._decision(combo, parallel=False), "no_early_stop": True},
+            fake, patch_budget=1.0, starts=starts)
+        self.assertLess(len(calls), len(combo), f"预算 1s 内不应跑满 5 个串行引擎：{calls}")
+        self.assertEqual(calls, combo[:len(calls)], "被止损的只能是队尾引擎")
+        self.assertTrue(starts and all(offset < 1.0 for _eng, offset in starts),
+                        f"deadline 后不得再起新引擎：{starts}")
         self.assertLess(wall, 2.5, "预算止损失效（被慢引擎拖住）")
 
 

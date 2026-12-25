@@ -104,6 +104,54 @@ def test_conn_pool_pooled_open_safety_guards(monkeypatch):
     assert conn_pool._live.get(key, 0) == 0, "异常后 _live 计数未回收"
 
 
+def test_conn_pool_pooled_open_sends_urllib_implicit_headers(monkeypatch):
+    """池路径绕过了 urllib 的 OpenerDirector：调用方没设 User-Agent / Accept-Encoding 时，
+    必须补上 urllib 默认 opener 会隐式添加的同名头，保证与回退 open_url 的请求头一致。
+
+    2026-12-25 实测：池路径裸发（无 user-agent / accept-encoding），回退路径带
+    Python-urllib/x.y 与 identity。GitHub API 等对缺 User-Agent 的请求直接 403。
+    """
+    import urllib.request
+    import conn_pool
+    import net_proxy
+
+    monkeypatch.setattr(net_proxy, "resolve_proxy", lambda url, include_standard_env=True: None)
+    monkeypatch.setattr(net_proxy, "explicit_direct", lambda url: False)
+    seen = []
+
+    class _Resp:
+        status = 200
+        reason = "OK"
+        will_close = False
+        headers = {"Content-Type": "application/json"}
+
+        def read(self, n=-1):
+            return b"{}"
+
+    class Conn:
+        sock = None
+
+        def request(self, method, selector, body=None, headers=None):
+            seen.append({k.lower(): v for k, v in (headers or {}).items()})
+
+        def getresponse(self):
+            return _Resp()
+
+        def close(self):
+            pass
+
+    conn_pool.clear()
+    monkeypatch.setattr(conn_pool, "borrow_via_net_proxy", lambda parsed, timeout, px: (Conn(), ("https", "api.example.com", 443, ""), False))
+    assert conn_pool.pooled_open(urllib.request.Request("https://api.example.com/v1"), timeout=2.0) is not None
+    implicit = seen[-1]
+    assert implicit.get("user-agent") == f"Python-urllib/{urllib.request.__version__}", implicit
+    assert implicit.get("accept-encoding") == "identity", implicit
+    # 调用方显式设置的请求头不被覆盖
+    custom = urllib.request.Request("https://api.example.com/v1", headers={"User-Agent": "argo-test/1", "Accept-Encoding": "gzip"})
+    assert conn_pool.pooled_open(custom, timeout=2.0) is not None
+    assert seen[-1]["user-agent"] == "argo-test/1" and seen[-1]["accept-encoding"] == "gzip"
+
+
 def test_http_client_custom_limit_bucket_isolated_by_engine():
     """不在 _HOST_GROUP_RULES 中的自定义限流引擎不得共享 'None|...' 桶互锁。"""
     import http_client as hc

@@ -572,8 +572,9 @@ export function createWideResearchTool(ctx, config, options = {}) {
         Math.min(workers, stageTracksList.length),
         async (track, _idx, trackSignal) => {
           if (trackSignal.aborted) {
-            const isCutoff = trackSignal.reason === 'straggler_cutoff'
-            return { track, status: isCutoff ? 'cancelled_straggler' : 'failed', error: isCutoff ? 'cancelled_straggler' : 'cancelled before dispatch' }
+            const isStraggler = trackSignal.reason === 'straggler_cutoff'; const isNoQuorum = trackSignal.reason === 'no_quorum_cutoff'
+            const status = isStraggler ? 'cancelled_straggler' : isNoQuorum ? 'cancelled_no_quorum' : 'failed'
+            return { track, status, error: status === 'failed' ? 'cancelled before dispatch' : status }
           }
           const workerPrompt = [
             'You are one independent research worker in an evidence-first Wide Research workflow.',
@@ -596,8 +597,9 @@ export function createWideResearchTool(ctx, config, options = {}) {
             const raw = await startStructured(ctx, providerName, parent, trackSignal, `research:${track.id}`, workerPrompt, researcherSchema, workerMaxTokens, toolFilter, trackChild, { maxSteps: stepBudget })
             return { track, status: 'completed', result: normalizeResearch(raw, track, maxSourcesPerTrack) }
           } catch (error) {
-            const isCutoff = trackSignal.aborted && trackSignal.reason === 'straggler_cutoff'
-            return { track, status: isCutoff ? 'cancelled_straggler' : 'failed', error: isCutoff ? `cancelled_straggler: ${clip(String(error), 200)}` : clip(String(error), 800) }
+            const isStraggler = trackSignal.aborted && trackSignal.reason === 'straggler_cutoff'; const isNoQuorum = trackSignal.aborted && trackSignal.reason === 'no_quorum_cutoff'
+            const status = isStraggler ? 'cancelled_straggler' : isNoQuorum ? 'cancelled_no_quorum' : 'failed'
+            return { track, status, error: status === 'failed' ? clip(String(error), 800) : `${status}: ${clip(String(error), 200)}` }
           }
         },
         { signal: exec.signal, graceMs: stragglerGraceMs },

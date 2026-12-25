@@ -16,7 +16,10 @@ class DegradedCacheRejected(ValueError):
 class FailedStateCacheRejected(ValueError):
     """配置/状态类失败（缺密钥/熔断/鉴权/配额）且无有效结果：不写负缓存。"""
 _STATE_FAIL_STATUSES = frozenset({engine_states.OUTCOME_SKIPPED_MISSING_ENV, engine_states.OUTCOME_SKIPPED_CIRCUIT_OPEN, engine_states.OUTCOME_AUTH_FAILED, engine_states.OUTCOME_QUOTA_EXHAUSTED, engine_states.OUTCOME_SKIPPED_QUOTA, engine_states.OUTCOME_SKIPPED_BUDGET})
-_QUOTA_ERROR_KEYWORDS = ("quota", "10406", "insufficient balance", "insufficient funds", "enough money", "余额不足", "额度不足", "配额耗尽")
+_QUOTA_ERROR_KEYWORDS = ("quota", "10406", "insufficient balance", "insufficient funds", "enough money", "余额不足", "额度不足", "配额耗尽",
+                         # Keenable 额度耗尽的官方错误码是下划线形式（2026-12-25 实测被判成普通 error 且可重试）；
+                         # HTTP 402 Payment Required 本身就是计费态，重试无意义。
+                         "insufficient_credits", "insufficient credits", "insufficient credit", "out of credits", "http 402", "http-402")
 _MISSING_ENV_DETAIL_KEYWORDS = ("未设置", "api_key", "api key", "apikey", "环境变量")
 def is_state_failure_outcome(outcome: Any) -> bool:
     """单引擎结局是否「配置/状态类失败」（可修复，不该负缓存或记入学习器失败）。"""

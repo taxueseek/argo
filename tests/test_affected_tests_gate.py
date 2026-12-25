@@ -83,6 +83,111 @@ def test_real_repo_affected_selection_is_fast_and_non_empty():
     assert plan["selected"] or plan["skipped"], "改动 fetch_v3.py 应至少命中一个未入册测试"
 
 
+def _make_dense_repo(tmp_path: Path) -> Path:
+    """只有 scripts/core_a.py 的最小仓：候选集完全由各用例自己追加的测试决定。"""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "scripts" / "core_a.py").write_text("X = 1\n", encoding="utf-8")
+    return tmp_path
+
+
+def _add_direct_tests(repo: Path, names, per_file_tests: int = 1) -> None:
+    for name in names:
+        (repo / "tests" / f"test_{name}.py").write_text("import core_a\n", encoding="utf-8")
+
+
+def test_l2_file_cap_gives_way_to_time_budget(tmp_path: Path):
+    """max_files 不得先于时间预算生效。
+
+    2026-12-25 实证：8485dbfc 改 26 个脚本，旧选测器只选 12 个文件、预估 0.11s
+    （8s 预算用掉 1.4%），237 个受影响测试被标成 budget_exceeded 跳过，其中就有
+    本可拦住 --video 回归的 test_video_capability.py。20 个各 0.1s 的直接依赖
+    测试在 8s 预算内必须全选。
+    """
+    repo = _make_dense_repo(tmp_path)
+    names = [f"cap_{i:02d}" for i in range(20)]
+    _add_direct_tests(repo, names)
+    durations = {f"tests/test_{n}.py": 0.1 for n in names}
+    counts = {f"tests/test_{n}.py": 3 for n in names}
+    plan = affected_tests.select_affected_tests(
+        ["scripts/core_a.py"], root=repo, manifest_entries=set(),
+        file_durations=durations, file_test_counts=counts, budget_seconds=8.0,
+    )
+    assert all(f"tests/test_{n}.py" in plan["selected"] for n in names), f"8s 预算内 20 个 0.1s 文件应全选：{len(plan['selected'])}"
+    assert plan["skipped"] == [], f"预算未用完不应有任何跳过：{plan['skipped']}"
+
+
+def test_l2_skip_reason_separates_file_cap_from_budget(tmp_path: Path):
+    """跳过原因必须说真话：此前 max_files 触顶也被标成 budget_exceeded。"""
+    repo = _make_dense_repo(tmp_path)
+    names = ["r1", "r2", "r3"]
+    _add_direct_tests(repo, names)
+    durations = {f"tests/test_{n}.py": 0.1 for n in names}
+    counts = {f"tests/test_{n}.py": 1 for n in names}
+
+    capped = affected_tests.select_affected_tests(
+        ["scripts/core_a.py"], root=repo, manifest_entries=set(),
+        file_durations=durations, file_test_counts=counts, max_files=2,
+    )
+    assert len(capped["selected"]) == 2
+    assert capped["skipped"] == [{"file": "tests/test_r3.py", "est_seconds": 0.1, "reason": "max_files_reached"}]
+
+    over = affected_tests.select_affected_tests(
+        ["scripts/core_a.py"], root=repo, manifest_entries=set(),
+        file_durations=durations, file_test_counts=counts, budget_seconds=0.15,
+    )
+    assert len(over["selected"]) == 1
+    assert over["skipped"] and all(s["reason"] == "budget_exceeded" for s in over["skipped"])
+
+
+def test_l2_orders_by_coverage_density_not_fastest_first(tmp_path: Path):
+    """同层内按「已登记用例数 / 预估秒」降序，不再按耗时升序。
+
+    耗时升序会把预算让给零散的快文件：sparse 0.3s 只含 1 条用例、dense 0.4s 含
+    20 条，0.6s 预算下旧序先选更快的 sparse 再把 dense 挤出，新序先选 dense。
+    """
+    repo = _make_dense_repo(tmp_path)
+    _add_direct_tests(repo, ["dense", "sparse"])
+    durations = {"tests/test_sparse.py": 0.3, "tests/test_dense.py": 0.4}
+    counts = {"tests/test_sparse.py": 1, "tests/test_dense.py": 20}
+    plan = affected_tests.select_affected_tests(
+        ["scripts/core_a.py"], root=repo, manifest_entries=set(),
+        file_durations=durations, file_test_counts=counts, budget_seconds=0.6,
+    )
+    assert plan["selected"] == ["tests/test_dense.py"]
+    assert plan["skipped"] == [{"file": "tests/test_sparse.py", "est_seconds": 0.3, "reason": "budget_exceeded"}]
+    assert plan["recorded_tests"] == 20
+
+
+# 8485dbfc 实际改动的 26 个 scripts/*.py（2026-12-25）。写死清单而不 diff 历史，
+# 避免 rebase 或浅检出让用例随 git 历史漂移。
+_PLAN_B_CHANGED_SCRIPTS = (
+    "scripts/cache.py", "scripts/conn_pool.py", "scripts/daemon.py",
+    "scripts/engine_dispatch.py", "scripts/engine_failure.py", "scripts/engines.py",
+    "scripts/engines_base.py", "scripts/engines_builders_batch10.py",
+    "scripts/engines_builders_cn.py", "scripts/engines_builders_tech.py",
+    "scripts/engines_parsers.py", "scripts/fetch_lane_planner.py", "scripts/fetch_v3.py",
+    "scripts/fulltext_store.py", "scripts/http_client.py", "scripts/mcp_handlers.py",
+    "scripts/mcp_local.py", "scripts/pipeline_stages.py", "scripts/query_operators.py",
+    "scripts/recovery_runner.py", "scripts/route_domains.py", "scripts/search.py",
+    "scripts/search_output.py", "scripts/search_pipeline.py", "scripts/search_rank.py",
+    "scripts/tail_completion.py",
+)
+
+
+def test_real_repo_large_change_uses_the_time_budget():
+    """大改动下预算必须真被用掉（真仓耗时表 + 真仓 import 图）。
+
+    旧选测器对这批改动给出 12 个文件 / 预估 0.11s；判据取宽下限（>12 个文件且
+    用掉至少 1/4 预算），不绑具体文件，耗时表与清单演进时不应误红。
+    """
+    plan = affected_tests.select_affected_tests(list(_PLAN_B_CHANGED_SCRIPTS), budget_seconds=12.0)
+    assert len(plan["selected"]) > 12, f"文件数上限仍在先于预算生效：{len(plan['selected'])}"
+    assert plan["estimated_seconds"] >= 3.0, f"12s 预算只用掉 {plan['estimated_seconds']}s"
+    assert plan["estimated_seconds"] <= 12.0
+    assert plan["recorded_tests"] > 0
+
+
 def test_badcase_propose_actions_filters_by_threshold_and_explicit_only():
     sample_rows = [
         # 自动路由源 + 跨 3 天 6 次 rate_limited → 应建议 demote_to_explicit_only
