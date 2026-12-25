@@ -2037,7 +2037,10 @@ domains:
     unless:
     - '@social_context'
     - '@local_channel'
-  - match: '(?i)(?<![a-zA-Z0-9])(Rust|Python|Golang|Go|Java|JavaScript|TypeScript|React|Vue|Docker|K8s|Kubernetes|Git|Nginx|Redis|MySQL|PostgreSQL|Cursor|Copilot|Windsurf|LLMs?)(?![a-zA-Z0-9]).*(排查|报错|启动失败|死锁|并发|内存泄漏|调优|原理|底层|对比|区别|写代码)'
+  # 2026-12-25 补 API|SDK 与延迟/评测/选型/接入：中文主导的 API/SDK 对比排查
+  # （如「Tavily Exa 博查 搜索 API 延迟 对比」）此前漏过本域，被下方 priority 110
+  # 的 english_tech 凭裸 \bAPI\b 截胡并拖入纯英文 RSS 源 eng_blogs。
+  - match: '(?i)(?<![a-zA-Z0-9])(Rust|Python|Golang|Go|Java|JavaScript|TypeScript|React|Vue|Docker|K8s|Kubernetes|Git|Nginx|Redis|MySQL|PostgreSQL|Cursor|Copilot|Windsurf|LLMs?|API|SDK)(?![a-zA-Z0-9]).*(排查|报错|启动失败|死锁|并发|内存泄漏|调优|原理|底层|对比|区别|写代码|延迟|评测|选型|接入)'
     unless:
     - '@social_context'
     - '@local_channel'
@@ -2055,6 +2058,9 @@ domains:
   name: english_tech
   priority: 110
   parallel: true
+  # 含中文查询进入本域（如「Python asyncio 事件循环 最佳实践」）时滤掉仅支持 en 的
+  # eng_blogs，保留多语/双语技术源（octen/anysearch/keenable/exa），纯英文查询不变。
+  zh_filter_en_only: true
   patterns:
   - (?i)(async|performance|best practices|tutorial|guide|how to|internals|SDK|framework)
   - (?i)(engineering\s+blog|tech\s+blog|engineering\s+blogs|architecture\s+design)

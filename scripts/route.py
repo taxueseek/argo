@@ -99,6 +99,7 @@ from route_policy import (  # noqa: E402
     _new_source_budget_extra,
     _apply_engine_policy,
     _apply_policy_with_new_source_slots,
+    domain_lang_excluded,
     is_pure_combo_domain,
     apply_domain_combo_rules,
     resolve_pure_combo_fallback,
@@ -216,7 +217,9 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     if features.get("primary_lang") in ("ja", "ko") and engines_combo:
         _drop = set(engines_not_for_lang(engines_combo, features.get("primary_lang") or "ja", _specs_snapshot())); _filtered = [e for e in engines_combo if e not in _drop]
         engines_combo = _filtered or [e for e in ["anysearch"] if e in enabled] or engines_combo
-    engines_combo = apply_domain_combo_rules(domain, engines_combo, query, enabled, _specs_snapshot()); _pure_combo = is_pure_combo_domain(domain)
+    _dom_specs = get_engines()
+    if not isinstance(_dom_specs, dict): _dom_specs = _specs_snapshot()
+    engines_combo = apply_domain_combo_rules(domain, engines_combo, query, enabled, _dom_specs); _pure_combo = is_pure_combo_domain(domain)
     if not _pure_combo: engines_combo = _merge_language_engines(engines_combo, features, lang_engines); engines_combo = _lang_aware_combo_order(engines_combo, features, domain.get("name"), enabled, query)
     if not engines_combo:
         if _pure_combo: engines_combo = resolve_pure_combo_fallback(domain)
@@ -255,7 +258,8 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     for _seed in _pattern_seeds:
         if _seed in engines_combo and _seed not in must_keep: must_keep.append(_seed)
     pre_policy_pool = build_refill_pool(engines_combo, mode, depth, context)
-    engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep)
+    _lang_excluded = domain_lang_excluded(domain, query, _dom_specs, extra_engines=engines_combo)
+    engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep, excluded=_lang_excluded)
     engines_combo = _filter_lang_bound_family(engines_combo, features, _specs_snapshot(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, domain, mode, parallel, must_keep)
     engines_combo = _inject_multilingual_backup(engines_combo, enabled, features); p = domain.get("primary"); _foreign_macro = (domain.get("name") == "macro_data" and is_foreign_macro_query(query) and not re.search(r"(?i)\bfred\b", query))
     _research_boost = bool(context == "research" and engines_boost)

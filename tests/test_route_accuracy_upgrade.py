@@ -515,3 +515,56 @@ def test_single_paragraph_multi_condition_long_query_20261224():
     assert route_mod.route_query("Inception 2010 imdb rating")["domain"] == "film_search"
     assert route_mod.route_query("茅台 股票代码")["domain"] == "stock_query"
 
+
+def test_zh_mixed_api_compare_and_eng_blogs_lang_guard_20261225():
+    """中英混合 API 对比查询不误入 english_tech / eng_blogs（2026-12-25）。
+
+    此前：
+      1. 「Tavily Exa 博查 搜索 API 延迟 对比」被 english_tech 的 \\bAPI\\b 截胡；
+      2. english_tech 未声明 zh_filter_en_only，且 _apply_policy_with_new_source_slots
+         从声明组合而非已过滤活组合取 _VERTICAL_NEW_SOURCE，导致含中文查询仍把
+         纯英文 RSS 源 eng_blogs 拉进组合（冷拉 6 个英文 RSS 耗时 5-11s 且必出 0 条）。
+    """
+    import route as route_mod
+    from route_policy import _apply_policy_with_new_source_slots
+
+    for q in (
+        "Tavily Exa 博查 搜索 API 延迟 对比",
+        "国内大模型 API 价格 对比",
+        "Stripe 支付 SDK 接入 报错 排查",
+    ):
+        for mode in ("fast", "auto", "deep"):
+            r = route_mod.route_query(q, mode=mode)
+            assert r is not None
+            assert r.get("domain") == "chinese_tech_deep", (q, mode, r.get("domain"))
+            assert "eng_blogs" not in (r.get("engines_combo") or []), (q, mode, r.get("engines_combo"))
+
+    # 含中文但合法落入 english_tech 的查询，因 zh_filter_en_only 不得带入纯英文源 eng_blogs
+    for q in ("Python asyncio 事件循环 最佳实践", "微信支付 API 文档"):
+        for mode in ("fast", "auto", "deep"):
+            r = route_mod.route_query(q, mode=mode)
+            assert r is not None
+            assert "eng_blogs" not in (r.get("engines_combo") or []), (q, mode, r.get("engines_combo"))
+    assert route_mod.route_query("Python asyncio 事件循环 最佳实践")["domain"] == "english_tech"
+
+    # _apply_policy_with_new_source_slots 不得把被语言门控排除的源从 declared 复活，
+    # 且冷启动未加载 engines 模块（specs 为空表）时也必须按真实 spec 识别纯英文源
+    from route_policy import domain_lang_excluded
+    dom = {"name": "english_tech", "zh_filter_en_only": True, "engines_combo": ["octen", "anysearch", "keenable", "exa", "eng_blogs"]}
+    assert domain_lang_excluded(dom, "微信支付 API 文档", {}) == {"eng_blogs"}
+    excl = domain_lang_excluded(dom, "微信支付 API 文档", {"octen": {}, "anysearch": {}, "keenable": {}, "exa": {}, "eng_blogs": {"langs": ["en"]}})
+    assert excl == {"eng_blogs"}
+    out = _apply_policy_with_new_source_slots(
+        dom, ["octen", "anysearch", "keenable", "exa"], mode="auto", depth="balanced", context="search",
+        enabled={"octen", "anysearch", "keenable", "exa", "eng_blogs"}, excluded=excl,
+    )
+    assert "eng_blogs" not in out, out
+
+    # 纯英文技术 / 工程博客查询保持原路由与 eng_blogs 可达
+    r_en = route_mod.route_query("engineering blog architecture", mode="auto")
+    assert r_en is not None and r_en.get("domain") == "english_tech"
+    assert "eng_blogs" in (r_en.get("engines_combo") or []), r_en.get("engines_combo")
+    r_py_en = route_mod.route_query("python asyncio tutorial", mode="auto")
+    assert r_py_en is not None and r_py_en.get("domain") == "english_tech"
+
+

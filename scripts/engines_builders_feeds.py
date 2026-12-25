@@ -2,6 +2,7 @@
 """静态 RSS/Atom 种子源构建器：实时流按「热榜」用，不混进通用搜索。"""
 from __future__ import annotations
 import logging
+import os
 import re
 import time
 import urllib.request
@@ -97,6 +98,24 @@ def _term_hit(term: str, low_text: str) -> bool:
     if _CJK_RE.search(term): return term in low_text
     return re.search(rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])", low_text) is not None
 def _is_pure_cjk(query: str) -> bool: return bool(_CJK_RE.search(query)) and not _LATIN_RE.search(query)
+def _feed_cache_disabled(kwargs: dict[str, Any] | None = None) -> bool:
+    """skip_cache 参数或 ARGO_NO_CACHE=1 时禁用 RSS 内存与磁盘缓存。"""
+    if kwargs and kwargs.get("skip_cache"):
+        return True
+    return os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
+def _can_match_en_only_filter(query: str, min_ratio: float) -> bool:
+    """纯英文 filter 源的可达性短路：全 CJK 或非 CJK 词占比低于 min_ratio 时数学上必出 0 条。"""
+    if _is_pure_cjk(query):
+        return False
+    terms = _query_terms(query)
+    if not terms:
+        return False
+    non_cjk_terms = sum(1 for t in terms if not _CJK_RE.search(t))
+    if non_cjk_terms == 0:
+        return False
+    if non_cjk_terms < len(terms) and (non_cjk_terms / len(terms)) < min_ratio:
+        return False
+    return True
 _STOPWORDS = frozenset({"the", "a", "an", "of", "in", "on", "at", "to", "for", "and", "or", "but", "is", "are", "was", "were", "be", "been", "being", "by", "with", "from", "as", "that", "this", "these", "those", "it", "its", "into", "over", "after", "about", "than", "then", "so", "if", "not", "no", "up", "out", "how", "why", "latest", "news", "update", "updates", "breaking"})
 def _query_terms(query: str) -> list[str]:
     """切检索词并滤掉英文虚词（CJK 无虚词表，原样保留）。"""
@@ -135,11 +154,12 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
         title = it["title"]
         if label: title = f"{label} · {title}"
         return {"title": title, "url": it["url"], "snippet": it["text"][:snippet_max], "source": name, "published_at": it["published_at"], "score": rank_score(score, rank)}
-    def _load_one(url: str, one_timeout: float, deadline: float | None = None) -> list[dict[str, Any]]:
-        hit = _feed_cache.get(url)
-        if hit and (time.monotonic() - hit[0]) < _FEED_TTL_S: return hit[1]
-        disk_hit = _read_disk_feed(url)
-        if disk_hit is not None: _feed_cache[url] = (time.monotonic(), disk_hit); return disk_hit
+    def _load_one(url: str, one_timeout: float, deadline: float | None = None, *, skip_cache: bool = False) -> list[dict[str, Any]]:
+        if not skip_cache:
+            hit = _feed_cache.get(url)
+            if hit and (time.monotonic() - hit[0]) < _FEED_TTL_S: return hit[1]
+            disk_hit = _read_disk_feed(url)
+            if disk_hit is not None: _feed_cache[url] = (time.monotonic(), disk_hit); return disk_hit
         if one_timeout <= 0: return []
         last_exc: Exception | None = None
         for attempt in (1, 2):
@@ -158,16 +178,20 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                 else:
                     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "*/*"})
                     with http_open(req, timeout=attempt_to, engine=name) as resp: raw = resp.read().decode("utf-8-sig", "replace")
-                items = _parse_feed(raw); _feed_cache[url] = (time.monotonic(), items); _write_disk_feed(url, items); return items
+                items = _parse_feed(raw)
+                if not skip_cache:
+                    _feed_cache[url] = (time.monotonic(), items); _write_disk_feed(url, items)
+                return items
             except Exception as exc:
                 last_exc = exc
         logger.warning("rss 种子失败 %s: %s", url, last_exc)
         return []
     @safe_search
     def _engine(query: str, n: int = 10, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        no_cache = _feed_cache_disabled(kwargs)
         if mode == "hot": chosen = sources; stamp = False
         else:
-            if langs and "zh" not in langs and _is_pure_cjk(query): return []
+            if langs and "zh" not in langs and not _can_match_en_only_filter(query, min_ratio): return []
             chosen = [s for s in sources if _feed_relevant(query, s["langs"])]; stamp = True
         if not chosen: return []
         deadline = None
@@ -187,7 +211,7 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                 if left < _MIN_ATTEMPT_S: break
                 one_timeout = (min(req_timeout, left) if single else min(req_timeout, left / (len(pending) + 1)))
             label = src["label"] if stamp else ""
-            for it in _load_one(src["url"], one_timeout, deadline): rows.append((it, label))
+            for it in _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache): rows.append((it, label))
         if not rows: return []
         if mode == "hot": return [_row(it, i, hot_base, label) for i, (it, label) in enumerate(rows[:max(1, n)])]
         terms = _query_terms(query)

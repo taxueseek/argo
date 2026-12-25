@@ -42,9 +42,10 @@ _VERTICAL_NEW_SOURCE: dict[str, tuple[str, ...]] = {
     "social": ("x_nitter",),  # Nitter 免登录搜索：fxtwitter 返回 503 或浏览器未登录时使用
 }
 _VERTICAL_KEEP: frozenset[str] = frozenset({"film_search", "sports_search", "geo_places", "org_entity", "media_search", "modal_card", "astro_space", "energy_grid", "transport_rt", "vehicle_data", "japan_law", "soil_agri", "species_search", "art_museum", "anime_encyclopedia", "book_search", "medical", "earth_science"})
-def _new_source_budget_extra(domain: dict[str, Any] | None, engines_combo: list[str], enabled: set[str], *, mode: str, depth: str, context: str, live_combo: list[str] | None = None) -> int:
+def _new_source_budget_extra(domain: dict[str, Any] | None, engines_combo: list[str], enabled: set[str], *, mode: str, depth: str, context: str, live_combo: list[str] | None = None, excluded: set[str] | None = None) -> int:
     if not domain or not engines_combo: return 0
-    pending = [e for e in _VERTICAL_NEW_SOURCE.get(domain.get("name"), ()) if e in engines_combo and e in enabled]
+    _excl = excluded or set()
+    pending = [e for e in _VERTICAL_NEW_SOURCE.get(domain.get("name"), ()) if e in engines_combo and e in enabled and e not in _excl]
     if not pending: return 0
     deepest = max(engines_combo.index(e) + 1 for e in pending)
     if live_combo: deepest = max([deepest] + [live_combo.index(e) + 1 for e in pending if e in live_combo])
@@ -81,21 +82,40 @@ def _apply_engine_policy(engines_combo: list[str], *, mode: str = "auto", depth:
             if e not in seen: seen.add(e); deduped.append(e)
         out = deduped
     return out
-def _apply_policy_with_new_source_slots(domain: dict[str, Any] | None, engines_combo: list[str], *, mode: str, depth: str, context: str, enabled: set[str] | None = None, engines_boost: list[str] | None = None, must_keep: list[str] | None = None) -> list[str]:
-    declared = list((domain or {}).get("engines_combo") or []); live = [e for e in _VERTICAL_NEW_SOURCE.get((domain or {}).get("name"), ()) if e in declared and (enabled is None or e in enabled)]; keep = list(must_keep or [])
+def domain_lang_excluded(domain: dict[str, Any] | None, query: str, specs: dict[str, Any] | None, extra_engines: list[str] | None = None) -> set[str]:
+    """域声明 zh_filter_en_only 且查询含中文时，返回被语言门禁排除的纯英文引擎集合。"""
+    if not domain or not query or not any("\u4e00" <= ch <= "\u9fff" for ch in query):
+        return set()
+    zh_filter = bool(domain.get("zh_filter_en_only")) or (domain.get("name") in ("tech_deep", "academic"))
+    if not zh_filter:
+        return set()
+    from engine_families import engine_langs
+    spec_map = specs if specs else None
+    if spec_map is None:
+        from config import get_engines
+        loaded = get_engines()
+        spec_map = loaded if isinstance(loaded, dict) else {}
+    candidates = set(domain.get("engines_combo") or ())
+    if extra_engines:
+        candidates.update(extra_engines)
+    return {e for e in candidates if engine_langs(e, spec_map.get(e)) == {"en"}}
+def _apply_policy_with_new_source_slots(domain: dict[str, Any] | None, engines_combo: list[str], *, mode: str, depth: str, context: str, enabled: set[str] | None = None, engines_boost: list[str] | None = None, must_keep: list[str] | None = None, excluded: set[str] | None = None) -> list[str]:
+    _excl = excluded or set()
+    declared = list((domain or {}).get("engines_combo") or [])
+    live = [e for e in _VERTICAL_NEW_SOURCE.get((domain or {}).get("name"), ()) if e in declared and e not in _excl and (enabled is None or e in enabled)]
+    keep = [e for e in (must_keep or []) if e not in _excl]
     if (mode or "auto") not in ("fast", "budget"):
         for e in live:
             if e not in keep: keep.append(e)
-    return _apply_engine_policy(engines_combo, mode=mode, depth=depth, context=context, engines_boost=engines_boost, enabled=enabled, must_keep=keep or None, budget_extra=_new_source_budget_extra(domain, declared or engines_combo, enabled or set(), mode=mode, depth=depth, context=context, live_combo=engines_combo))
+    return _apply_engine_policy(engines_combo, mode=mode, depth=depth, context=context, engines_boost=engines_boost, enabled=enabled, must_keep=keep or None, budget_extra=_new_source_budget_extra(domain, declared or engines_combo, enabled or set(), mode=mode, depth=depth, context=context, live_combo=engines_combo, excluded=_excl))
 def is_pure_combo_domain(domain: dict[str, Any] | None) -> bool:
     """域是否声明 pure_combo（保持纯结构化路径，不混入通用/地理/次域源）。"""
     d = domain or {}; return bool(d.get("pure_combo")) or d.get("name") == "modal_card"
 def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], query: str, enabled: set[str], specs: dict[str, Any]) -> list[str]:
     """应用声明式域策略（zh_filter_en_only / 宏观区域前置），减轻 route.py 负担。"""
-    zh_filter = bool(domain.get("zh_filter_en_only")) or (domain.get("name") in ("tech_deep", "academic"))
-    if zh_filter and any("\u4e00" <= ch <= "\u9fff" for ch in query):
-        from engine_families import engine_langs
-        engines_combo = [e for e in engines_combo if engine_langs(e, specs.get(e)) != {"en"}]
+    excluded = domain_lang_excluded(domain, query, specs, extra_engines=engines_combo)
+    if excluded:
+        engines_combo = [e for e in engines_combo if e not in excluded]
         if not engines_combo:
             if domain.get("name") == "academic":
                 engines_combo = [e for e in ["arxiv", "openalex", "crossref", "semantic_scholar"] if e in enabled]

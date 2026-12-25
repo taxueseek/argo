@@ -283,3 +283,61 @@ def test_single_feed_keeps_declared_ceiling_when_budget_is_loose(monkeypatch):
     engine = ebf._build_rss_feed_engine(_single_spec())
     engine("World desk", n=5, _timeout=30)
     assert timeouts == [12.0], "声明超时仍是每次尝试的上限"
+
+
+def test_en_only_filter_short_circuits_when_latin_terms_cannot_meet_min_ratio(monkeypatch):
+    """纯英文 filter 源面对中文词占比过高、非 CJK 词占比低于 min_ratio 的查询直接短路。"""
+    seen, _ = _install(monkeypatch)
+    engine = ebf._build_rss_feed_engine({
+        "_name": "eng_blogs",
+        "feed_mode": "filter",
+        "timeout": 12,
+        "langs": ["en"],
+        "feeds": [{"url": _FED, "label": "Fed", "langs": ["en"]}],
+    })
+    # 6 词中仅 1 个英文词（1/6 = 0.167 < 0.34），数学上绝不可能达标，不得发网络请求
+    assert engine("国内 搜索引擎 延迟 对比 评测 API", n=5) == []
+    assert seen == [], f"不可能达标的中文主导混合查询不应下载英文 RSS：{seen}"
+
+    # 英文词占比达标（2/3 >= 0.34）的混合查询照常放行
+    rows = engine("Federal Reserve 利率", n=5)
+    assert [r["title"] for r in rows] == ["Fed · Federal Reserve holds rates"]
+    assert seen == [_FED]
+
+
+def test_feed_cache_respects_skip_cache_and_argo_no_cache(monkeypatch, tmp_path):
+    """skip_cache=True 与 ARGO_NO_CACHE=1 均必须绕过内存和磁盘 feed_cache.json。"""
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("ARGO_NO_CACHE", raising=False)
+    live_url = "https://feeds.demo.invalid/rss"
+    seen, _ = _install(monkeypatch, bodies={
+        live_url: _rss("Federal Reserve holds rates", f"{live_url}/1", "FOMC statement"),
+    })
+    spec = {
+        "_name": "eng_blogs",
+        "feed_mode": "filter",
+        "timeout": 12,
+        "langs": ["en"],
+        "feeds": [{"url": live_url, "label": "Demo", "langs": ["en"]}],
+    }
+    engine = ebf._build_rss_feed_engine(spec)
+
+    # 首次正常拉取并写入磁盘缓存
+    assert len(engine("Federal Reserve", n=5)) == 1
+    assert len(seen) == 1
+    assert (tmp_path / "feed_cache.json").is_file()
+
+    # 正常二次调用命中缓存，不发网络请求
+    assert len(engine("Federal Reserve", n=5)) == 1
+    assert len(seen) == 1
+
+    # skip_cache=True 必须绕过内存和磁盘缓存重新请求
+    assert len(engine("Federal Reserve", n=5, skip_cache=True)) == 1
+    assert len(seen) == 2
+
+    # ARGO_NO_CACHE=1 即使内存已清空，也不得读磁盘 feed_cache.json
+    ebf._feed_cache.clear()
+    monkeypatch.setenv("ARGO_NO_CACHE", "1")
+    assert len(engine("Federal Reserve", n=5)) == 1
+    assert len(seen) == 3
+
