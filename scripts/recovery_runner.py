@@ -47,7 +47,10 @@ def run_pipeline_recovery(
             import time as _time
             from recovery_l0 import maybe_retry_skipped
             try:
-                _l0_deadline = _time.monotonic() + max(0.0, float(timeout or 0) - float(l0_budget_used_ms or 0) / 1000.0)
+                _l0_rem = max(0.0, float(timeout or 0) - float(l0_budget_used_ms or 0) / 1000.0)
+                if recovery_deadline_s is not None:
+                    _l0_rem = min(_l0_rem, max(0.0, float(recovery_deadline_s)))
+                _l0_deadline = _time.monotonic() + _l0_rem
             except (TypeError, ValueError):
                 _l0_deadline = None
             l0_merged, l0_info = maybe_retry_skipped(True, [e for e in engines if e not in l0_stranded], raw_results, available_engines_fn, query, l0_run_one, l0_ingest, max_results, emit_usage_fn, deadline=_l0_deadline)

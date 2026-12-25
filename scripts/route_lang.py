@@ -134,12 +134,24 @@ def _specs_snapshot() -> dict:
     mod = sys.modules.get("engines")
     if mod is None: return {}
     return getattr(mod, "_engine_specs", None) or {}
+def _route_specs() -> dict:
+    """路由期轻量只读引擎规格表：优先复用已加载的 engines._engine_specs，冷启动回落 config.get_engines()（不导入 engines）。"""
+    snap = _specs_snapshot()
+    if snap:
+        return snap
+    try:
+        from config import get_engines
+        loaded = get_engines()
+        return loaded if isinstance(loaded, dict) else {}
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return {}
 def _move_to_tail(combo: list[str], excluded) -> list[str]: excl = set(excluded); keep = [e for e in combo if e not in excl]; tail = [e for e in combo if e in excl]; return keep + tail
 def _lang_aware_combo_order(combo: list[str], features: dict | None, domain_name: str | None, enabled: set[str], query: str = "") -> list[str]:
     if not combo or not features: return combo
     zh_ratio = features.get("chinese_ratio") or 0; primary_lang = features.get("primary_lang"); is_zh = primary_lang == "zh" or (primary_lang not in ("ja", "ko") and zh_ratio > 0.15)
+    specs = _route_specs()
     if is_zh:
-        ordered = _move_to_tail(combo, engines_demote_for_lang(combo, "zh", _specs_snapshot()))
+        ordered = _move_to_tail(combo, engines_demote_for_lang(combo, "zh", specs))
         if domain_name == "social":
             for g in _SOCIAL_ZH_GENERAL:
                 if g in enabled and g in ordered: ordered = [g] + [e for e in ordered if e != g]; break
@@ -148,12 +160,12 @@ def _lang_aware_combo_order(combo: list[str], features: dict | None, domain_name
             if "zhihu" in ordered: ordered = ["zhihu", "zhihu_global"] + rest
             else:
                 ordered = ["zhihu_global"] + rest
-    elif primary_lang in ("en", "ja", "ko"): ordered = _move_to_tail(combo, engines_demote_for_lang(combo, primary_lang or "en", _specs_snapshot()))
+    elif primary_lang in ("en", "ja", "ko"): ordered = _move_to_tail(combo, engines_demote_for_lang(combo, primary_lang or "en", specs))
     else:
         ordered = combo
     _lang = _family_lang(features, query)
-    if _lang and _lang not in ("zh", "en", "ja", "ko", "mixed", "other"): ordered = _move_to_tail(ordered, engines_demote_for_lang(ordered, _lang, _specs_snapshot()))
-    return _filter_lang_bound_family(ordered, features, _specs_snapshot(), query)
+    if _lang and _lang not in ("zh", "en", "ja", "ko", "mixed", "other"): ordered = _move_to_tail(ordered, engines_demote_for_lang(ordered, _lang, specs))
+    return _filter_lang_bound_family(ordered, features, specs, query)
 def effective_lang(features: dict | None, query: str = "") -> str:
     """统一的路由、选源与学习器分桶有效语言解析。"""
     feats = features or {}; override = str(feats.get("lang_override") or "").strip().lower()

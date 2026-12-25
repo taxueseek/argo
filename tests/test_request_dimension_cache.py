@@ -146,3 +146,91 @@ def test_request_side_dimension_isolates_cache(monkeypatch, name, values):
 def test_sort_is_post_cache_and_reuses_engine_call(monkeypatch):
     # sort 在缓存之后才应用（search_pipeline 的 _sort_results），故意共用上游结果。
     assert _calls_for(monkeypatch, "sort", ["relevance", "newest"]) == 1
+
+
+def test_skip_cache_bypasses_negative_cache_and_side_caches_20261225(monkeypatch, tmp_path):
+    """skip_cache=True / ARGO_NO_CACHE=1 必须绕过负缓存、v2ex 节点缓存与 local_seek 缓存。"""
+    import json
+    import cache_guard
+    import local_seek
+    import v2ex_nodes
+    from engine_dispatch import run_dispatch
+
+    # 1. engine_dispatch：skip_cache=True 时不得读 circuit_breaker 负缓存
+    called = []
+
+    class _NegBreaker:
+        def allow(self, _e): return True, ""
+        def get_negative(self, _q, _e): return {"status": "no-results"}
+        def record_success(self, _e): pass
+        def clear_negative(self, _q, _e): pass
+        def record_failure(self, *_a, **_k): pass
+        def set_negative(self, *_a, **_k): pass
+        def record_note(self, *_a, **_k): pass
+
+    class _DummyQuota:
+        def add(self, *_a, **_k): pass
+
+    def _fake_search(q, eng, **_k):
+        called.append(eng)
+        return [{"title": "fresh", "url": "https://example.com/fresh", "snippet": "ok"}]
+
+    import time as _t
+    res = run_dispatch(
+        query="fresh query", retrieval_query="fresh query", engines=["demo_eng"],
+        decision={"domain": "general_search"}, parallel=False, domain="general_search",
+        mode="auto", depth="balanced", max_results=5, timeout=5, net_timeout=5.0,
+        skip_cache=True, cache=SearchCache(db_path=":memory:"), breaker=_NegBreaker(),
+        since_iso=None, until_iso=None, t0=_t.time(), t0_mono=_t.monotonic(),
+        engine_search=_fake_search, get_engines_fn=lambda: {},
+        get_execution_config_fn=lambda: {}, missing_env_for=lambda _e: [],
+        classify_outcome=lambda e, r, lat, status_hint=None: {
+            "engine": e, "status": status_hint or ("ok" if r else "no-results"),
+            "results_count": len(r), "latency_ms": lat,
+        },
+        quota_batch=_DummyQuota(), note_quota_exhausted=lambda *_a: None,
+        per_engine_budget_s=5.0, fast_budget_s=6.0, auto_budget_s=10.0, primary_grace_s=0.5,
+    )
+    assert called == ["demo_eng"], f"skip_cache=True 仍命中负缓存：{res.engine_outcomes}"
+    assert res.raw_results["demo_eng"]
+
+    # 2. v2ex_nodes：ARGO_NO_CACHE=1 时必须绕过磁盘与内存节点缓存
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("ARGO_NO_CACHE", "1")
+    assert cache_guard.no_cache_enabled() is True
+    (tmp_path / "v2ex_nodes_cache.json").write_text(
+        json.dumps({"nodes": [{"name": "stale_node", "topics": 10}]}), encoding="utf-8",
+    )
+    v2ex_nodes._mem_cache["nodes"] = [{"name": "stale_mem", "topics": 10}]
+    fetched = []
+
+    def _fake_v2ex(url):
+        fetched.append(url)
+        return json.dumps([{"name": "python", "topics": 999}])
+
+    nodes = v2ex_nodes.fetch_all_nodes(fetcher=_fake_v2ex)
+    assert len(fetched) == 1 and nodes[0]["name"] == "python"
+
+    # 3. local_seek：ARGO_NO_CACHE=1 时绕过内存和磁盘缓存
+    local_seek._LOCAL_SEEK_CACHE.clear()
+    seek_cache = tmp_path / "local_seek_cache.json"
+    monkeypatch.setattr(local_seek, "_seek_disk_cache_path", lambda: seek_cache)
+    cache_key = f"fresh_seek|3|{tmp_path}"
+    local_seek._LOCAL_SEEK_CACHE[cache_key] = (
+        __import__("time").time(),
+        [{"title": "stale_mem_hit", "url": "file:///stale_mem"}],
+    )
+    seek_cache.write_text(
+        json.dumps({cache_key: {"v": 1, "ts": __import__("time").time(),
+                                "results": [{"title": "stale_disk_hit", "url": "file:///stale_disk"}]}}),
+        encoding="utf-8",
+    )
+    seek_calls = []
+    monkeypatch.setattr("seek_locator.resolve_seek_py", lambda: __file__)
+    monkeypatch.setattr(local_seek, "seek_query_payload", lambda q, tgt, n, **_k: (
+        seek_calls.append(q) or {"results": [{"path": "/tmp/fresh.md", "line": 1, "text": "fresh"}]}
+    ))
+    hits = local_seek._run_local_seek("fresh_seek", max_n=3, search_dir=str(tmp_path), warn=False)
+    assert seek_calls == ["fresh_seek"], f"ARGO_NO_CACHE=1 仍命中 local_seek 缓存：{hits}"
+    assert hits and "fresh.md" in (hits[0].get("url") or "")
+

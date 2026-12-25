@@ -568,3 +568,39 @@ def test_zh_mixed_api_compare_and_eng_blogs_lang_guard_20261225():
     assert r_py_en is not None and r_py_en.get("domain") == "english_tech"
 
 
+def test_cold_start_route_specs_does_not_degrade_or_import_engines_20261225():
+    """冷启动未导入 engines 模块时，路由语言/家族过滤不得退化且不得导入 engines（2026-12-25）。"""
+    import subprocess
+    import sys
+    import textwrap
+    from pathlib import Path
+
+    scripts_dir = str(Path(__file__).resolve().parent.parent / "scripts")
+    code = textwrap.dedent(f"""
+        import sys
+        sys.path.insert(0, {scripts_dir!r})
+        import route, route_lang
+        # _specs_snapshot() 仍保持不导入 engines 的旧契约
+        assert route._specs_snapshot() == {{}}
+        assert "engines" not in sys.modules
+        # _route_specs() 提供轻量只读 spec 表，同样不导入 engines
+        specs = route_lang._route_specs()
+        assert isinstance(specs, dict) and "eng_blogs" in specs
+        assert "engines" not in sys.modules
+        # 冷启动下英文查询走 lang_aware_combo_order 必须把仅中文/俄文源降权到末尾
+        ordered = route_lang._lang_aware_combo_order(
+            ["linux_do", "anysearch"],
+            {{"primary_lang": "en", "chinese_ratio": 0.0}},
+            "general_search",
+            {{"linux_do", "anysearch"}},
+            "linux kernel scheduler",
+        )
+        assert ordered == ["anysearch", "linux_do"], ordered
+        assert "engines" not in sys.modules
+        print("OK")
+    """)
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0 and "OK" in p.stdout, f"stdout={p.stdout!r} stderr={p.stderr!r}"
+
+
+

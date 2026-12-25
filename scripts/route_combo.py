@@ -6,7 +6,7 @@ from config import get_engines
 from general_pool import (configured_general_pool as _configured_general_pool, general_fallback as _general_fallback, general_kwargs, ranked_general as _ranked_general)
 from quota import get_quota_manager
 from source_selection import candidate_allowed
-from route_lang import (_enabled_local_engines, _filter_lang_bound_family, _get_registry, _lang_must_keep, _specs_snapshot, lang_allows)
+from route_lang import (_enabled_local_engines, _filter_lang_bound_family, _get_registry, _lang_must_keep, _route_specs, _specs_snapshot, lang_allows)
 _VERTICAL_FLOOR = 0.15
 _UNRESOLVED: Any = object()
 _adaptive_learner: Any = _UNRESOLVED
@@ -139,7 +139,7 @@ def backfill_after_breaker(combo: list[str], enabled: set[str], features: dict |
         for cand in refill_pool:
             if len(combo) >= target_len: break
             if cand in combo or not is_engine_routable(cand, enabled=enabled, check_hard_down=not skip_aux): continue
-            if _filter_lang_bound_family([cand], features, _specs_snapshot(), query) != [cand]: continue
+            if _filter_lang_bound_family([cand], features, _route_specs(), query) != [cand]: continue
             combo.append(cand)
     return combo
 TFIDF_STRONG_SCORE = 0.15

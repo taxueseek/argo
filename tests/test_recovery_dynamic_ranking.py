@@ -215,3 +215,84 @@ def test_dynamic_pool_ranking_shape_errors_fail_open(monkeypatch):
     pool2 = recovery._dynamic_general_candidates(
         {"anysearch", "exa"}, mode="auto", lang="")
     assert pool2, "IndexError 同样 fail-open"
+
+
+def test_l0_deadline_capped_by_recovery_deadline_and_fast_stagger_tightened_20261225(monkeypatch):
+    """L0 重试截止窗必须受总预算 recovery_deadline_s 封顶；fast 档默认串行对冲收紧至 0.35s。"""
+    import time
+    import recovery_l0
+    from recovery_runner import run_pipeline_recovery
+    from engine_dispatch import run_dispatch
+    from cache import SearchCache
+
+    # 1. L0 deadline 必须服从 recovery_deadline_s（如 fast 6s 剩余 0.4s，而非 timeout 15s 剩余 9.4s）
+    captured = {}
+
+    def _fake_l0(*args, **kwargs):
+        captured["deadline"] = kwargs.get("deadline")
+        return [{"title": "ok", "url": "https://example.com/1"}], {"level": "L0"}
+
+    monkeypatch.setattr(recovery_l0, "maybe_retry_skipped", _fake_l0)
+    t_before = time.monotonic()
+    run_pipeline_recovery(
+        query="q", merged=[], raw_results={}, engines=["a", "b"], decision={},
+        max_results=5, max_rec_level="L1", echo_triggered=False, primary_grace_s=0.5,
+        timeout=15, mode="fast", depth="fast", since_iso=None, until_iso=None,
+        skip_cache=True, quota_batch=None,
+        available_engines_fn=lambda **_: ["a", "b"],
+        engine_search_fn=lambda *a, **k: [],
+        emit_usage_fn=lambda *a, **k: None,
+        l0_early_stopped=True, l0_stranded=(), l0_run_one=lambda e: (e, [], {}, 0),
+        l0_ingest=lambda *a: None, l0_budget_used_ms=5600,
+        recovery_deadline_s=0.4,
+    )
+    assert "deadline" in captured and captured["deadline"] is not None
+    rem = captured["deadline"] - t_before
+    assert rem <= 0.65, f"L0 重试未受 fast 剩余预算 0.4s 封顶，实际剩余 {rem:.2f}s"
+
+    # 2. fast 档未设 ARGO_SERIAL_STAGGER_S 且传默认 0.8s 时，死首位应在 0.35s 附近触发次席
+    monkeypatch.delenv("ARGO_SERIAL_STAGGER_S", raising=False)
+    starts = {}
+
+    def _fake_engine(q, eng, **_k):
+        starts[eng] = time.monotonic()
+        if eng == "slow_primary":
+            time.sleep(1.5)
+            return []
+        return [{"title": f"{q} ok", "url": "https://example.com/bk", "snippet": q}]
+
+    class _AllowBreaker:
+        def allow(self, _e): return True, ""
+        def get_negative(self, _q, _e): return None
+        def record_success(self, _e): pass
+        def clear_negative(self, _q, _e): pass
+        def record_failure(self, *_a, **_k): pass
+        def set_negative(self, *_a, **_k): pass
+        def record_note(self, *_a, **_k): pass
+
+    class _DummyQuota:
+        def add(self, *_a, **_k): pass
+
+    t0 = time.monotonic()
+    run_dispatch(
+        query="fast hedge query", retrieval_query="fast hedge query",
+        engines=["slow_primary", "fast_backup"],
+        decision={"domain": "general_search", "early_stop_min_results": 1},
+        parallel=False, domain="general_search", mode="fast", depth="fast",
+        max_results=5, timeout=5, net_timeout=5.0, skip_cache=True,
+        cache=SearchCache(db_path=":memory:"), breaker=_AllowBreaker(),
+        since_iso=None, until_iso=None, t0=time.time(), t0_mono=t0,
+        engine_search=_fake_engine, get_engines_fn=lambda: {},
+        get_execution_config_fn=lambda: {}, missing_env_for=lambda _e: [],
+        classify_outcome=lambda e, r, lat, status_hint=None: {
+            "engine": e, "status": status_hint or ("ok" if r else "no-results"),
+            "results_count": len(r), "latency_ms": lat,
+        },
+        quota_batch=_DummyQuota(), note_quota_exhausted=lambda *_a: None,
+        per_engine_budget_s=5.0, fast_budget_s=6.0, auto_budget_s=10.0,
+        primary_grace_s=0.8, serial_stagger_s=0.8,
+    )
+    assert "fast_backup" in starts and "slow_primary" in starts
+    gap = starts["fast_backup"] - starts["slow_primary"]
+    assert gap < 0.6, f"fast 档默认串行对冲仍为 ~0.8s，未收紧（实测 gap={gap:.2f}s）"
+

@@ -194,14 +194,12 @@ def test_bom_parses_and_cache_is_not_rewritten(monkeypatch):
 
 
 def test_multi_feed_shares_call_budget(monkeypatch):
-    """调用方传入的超时是整次预算，多份种子要分着用。"""
+    """调用方传入的超时是整次预算，并发扇出的每份种子超时均不得超过该预算。"""
     _, timeouts = _install(monkeypatch, fail=(_DOWN,))
     engine = ebf._build_rss_feed_engine(_multi_spec())
     engine("Federal Reserve", n=5, _timeout=6)
-    # 三份英文种子分 6 秒：第一份拿到 6/3。后面的份额随剩余时间重分，不超过总预算。
     assert timeouts
-    assert abs(timeouts[0] - 2.0) < 0.05
-    assert all(t <= 6.01 for t in timeouts)
+    assert all(0 < t <= 6.01 for t in timeouts), timeouts
 
 
 def test_stopwords_only_returns_empty(monkeypatch):
@@ -340,4 +338,33 @@ def test_feed_cache_respects_skip_cache_and_argo_no_cache(monkeypatch, tmp_path)
     monkeypatch.setenv("ARGO_NO_CACHE", "1")
     assert len(engine("Federal Reserve", n=5)) == 1
     assert len(seen) == 3
+
+
+def test_multi_feed_fetches_in_parallel_and_preserves_order_20261225(monkeypatch):
+    """多源 RSS 聚合必须有界并发扇出且按声明顺序合并，不再串行叠加延迟。"""
+    ebf._feed_cache.clear()
+    monkeypatch.setenv("ARGO_NO_CACHE", "1")
+    urls = [f"https://example.test/par-{i}" for i in range(4)]
+    bodies = {u: _rss(f"Federal Reserve item {i}", f"{u}/1", "FOMC") for i, u in enumerate(urls)}
+
+    def slow_http(req, timeout=10.0, engine=""):
+        time.sleep(0.25)
+        return _Body(bodies[req.full_url])
+
+    monkeypatch.setattr(ebf, "http_open", slow_http)
+    spec = {
+        "_name": "eng_blogs",
+        "feed_mode": "filter",
+        "timeout": 12,
+        "langs": ["en"],
+        "feeds": [{"url": u, "label": f"S{i}", "langs": ["en"]} for i, u in enumerate(urls)],
+    }
+    engine = ebf._build_rss_feed_engine(spec)
+    t0 = time.perf_counter()
+    rows = engine("Federal Reserve", n=10, _timeout=5.0)
+    wall = time.perf_counter() - t0
+    # 4 份各睡 0.25s：串行 >= 1.0s，并发应远低于 0.7s
+    assert wall < 0.7, f"多源 RSS 仍在串行拉取，耗时 {wall:.2f}s"
+    assert [r["title"] for r in rows] == [f"S{i} · Federal Reserve item {i}" for i in range(4)]
+
 

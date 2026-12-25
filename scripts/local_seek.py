@@ -185,12 +185,14 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
     combined_hits: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     _cap = min(max_n, _max_local_hits()); _targeted_deadline = (_t0 + 0.35) if is_targeted_fallback else None
+    from cache_guard import no_cache_enabled
+    bypass_cache = no_cache_enabled()
     for tgt in targets:
         if _targeted_deadline and time.time() >= _targeted_deadline: break
-        cache_key = f"{effective_query}|{max_n}|{tgt}"; cached = _LOCAL_SEEK_CACHE.get(cache_key)
+        cache_key = f"{effective_query}|{max_n}|{tgt}"; cached = None if bypass_cache else _LOCAL_SEEK_CACHE.get(cache_key)
         if cached is not None and time.time() - cached[0] < _LOCAL_SEEK_TTL_S: hits = cached[1]
         else:
-            disk_hit = _seek_disk_cache_get(cache_key)
+            disk_hit = None if bypass_cache else _seek_disk_cache_get(cache_key)
             if disk_hit is not None:
                 if len(_LOCAL_SEEK_CACHE) >= _LOCAL_SEEK_CACHE_MAX: _LOCAL_SEEK_CACHE.clear()
                 _LOCAL_SEEK_CACHE[cache_key] = (time.time(), disk_hit); hits = disk_hit
@@ -204,7 +206,8 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
                 if payload is None: payload = _seek_query_subprocess(seek_py, effective_query, tgt, max_n)
                 if payload is None or payload.get("_error"): hits = []
                 else:
-                    hits = _payload_to_hits(payload, max_n, cache_key); _seek_disk_cache_put(cache_key, hits)
+                    hits = _payload_to_hits(payload, max_n, cache_key)
+                    if not bypass_cache: _seek_disk_cache_put(cache_key, hits)
         for h in hits:
             u = h.get("url")
             if u not in seen_urls:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 import time, os, threading
 from typing import Any, Callable
-from cache_guard import (attempt_cache_write, is_state_failure_outcome)
+from cache_guard import (attempt_cache_write, is_state_failure_outcome, no_cache_enabled)
 from budget import over_budget_error
 from query_operators import PUSHED_OPERATOR_KEYS, operator_cache_suffix
 from dispatch_result import DispatchResult, summarize_dispatch
@@ -181,12 +181,14 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             outcome["detail"] = (f"远端配额耗尽，跳过调用（自愈至 {_until_s}；已充值或换 Key 可执行 " f"`quota.py reset {eng}` 立即恢复）：" f"{str(_mark.get('reason') or '')[:80]}")
             return eng, [], outcome, lat
         _allow_reason = ""
+        _bypass_cache = no_cache_enabled(skip_cache)
         if breaker is not None:
             allowed, _allow_reason = breaker.allow(eng)
             if not allowed: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_SKIPPED_CIRCUIT_OPEN); outcome["detail"] = _allow_reason; return eng, [], outcome, lat
-            neg = breaker.get_negative(query, eng)
-            if neg: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_NO_RESULTS_CACHED); outcome["detail"] = neg.get("status", _s.OUTCOME_NO_RESULTS); return eng, [], outcome, lat
-        if not skip_cache:
+            if not _bypass_cache:
+                neg = breaker.get_negative(query, eng)
+                if neg: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_NO_RESULTS_CACHED); outcome["detail"] = neg.get("status", _s.OUTCOME_NO_RESULTS); return eng, [], outcome, lat
+        if not _bypass_cache:
             eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig)
             if eng_hit is not None:
                 lat = int((_now() - t_eng) * 1000)
@@ -301,7 +303,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                     outcome = classify_outcome(eng, normalized["errors"], lat_ms, _s.OUTCOME_TIMEOUT); outcome["errors"] = normalized["errors"]; _ingest(eng, normalized["items"], outcome, lat_ms)
             else:
                 _ingest_holder(holder)
-    def _run_engines_bounded(engs: list[str], wait_s: float, stop: Callable[[str, list[dict[str, Any]]], bool] | None = None, stagger_s: float = 0.0, start_before_s: float | None = None, tail_grace_s: float = 0.0) -> bool:
+    def _run_engines_bounded(engs: list[str], wait_s: float, stop: Callable[[str, list[dict[str, Any]]], bool] | None = None, stagger_s: float = 0.0, start_before_s: float | None = None, tail_grace_s: float = 0.0, max_concurrency_cap: int | None = None) -> bool:
         if not engs: return False
         nonlocal first_result_at, first_sufficient_at
         _weather_leader_floor: list[float | None] = [None]
@@ -310,6 +312,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         deadline = _now() + max(0.0, wait_s); gate = None if start_before_s is None else _now() + max(0.0, start_before_s)
         last_start: float | None = None
         done_evt = threading.Event(); max_concurrency = _max_parallel_engines(depth=depth)
+        if max_concurrency_cap is not None: max_concurrency = min(max_concurrency, max(1, int(max_concurrency_cap)))
         while (queue or pending) and _now() < deadline:
             done_evt.clear(); started = False
             while queue and len(pending) < max_concurrency:
@@ -369,6 +372,10 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
                 done_evt.wait(max(0.0, wait_step))
         _settle_pending(pending, status=_s.OUTCOME_TIMEOUT); return False
     if mode == "fast" and not os.environ.get("ARGO_STRAGGLER_GRACE_S") and straggler_grace_s == 1.5: straggler_grace_s = 0.5
+    # fast 档默认串行错峰窗（0.8s）在首位慢/限流时会造成 fast 反慢于并发的 auto/deep：
+    # 收紧至 0.35s（与上方 straggler_grace_s 同规，显式 ARGO_SERIAL_STAGGER_S 或非默认值不变），
+    # 快首位仍只付 1 次调用，慢首位提早 450ms 启动对冲次席。
+    if mode == "fast" and not os.environ.get("ARGO_SERIAL_STAGGER_S") and serial_stagger_s == 0.8: serial_stagger_s = 0.35
     if parallel and to_run and allow_early and len(to_run) > 1:
         grace = max(0.3, min(primary_grace_s, net_timeout * 0.25)); grace = _adaptive_grace(to_run[0], grace)
         if _now() + grace > _deadline: grace = max(0.0, _deadline - _now())
@@ -400,7 +407,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             stagger = max(0.0, serial_stagger_s)
             if stagger <= primary_grace_s: stagger = _adaptive_grace(to_run[0], stagger)
             _serial_wait = (len(to_run) - 1) * stagger + _budget_cfg; _start_before = max(0.0, _deadline - _now()) if budget_s is not None else None
-            if _run_engines_bounded(to_run, _serial_wait, stop=_serial_stop if allow_early else None, stagger_s=stagger, start_before_s=_start_before, tail_grace_s=straggler_grace_s): early_stopped = True
+            if _run_engines_bounded(to_run, _serial_wait, stop=_serial_stop if allow_early else None, stagger_s=stagger, start_before_s=_start_before, tail_grace_s=straggler_grace_s, max_concurrency_cap=_DEFAULT_MAX_PARALLEL): early_stopped = True
     budget_total_ms = int(budget_s * 1000) if budget_s is not None else None; wall_ms = int((_now() - _budget_base) * 1000)
     _acc = summarize_dispatch(wall_ms=wall_ms, contributed_ms=contributed_ms, first_result_at=first_result_at, first_sufficient_at=first_sufficient_at, base=_budget_base, abandoned_ms=abandoned_ms)
     return DispatchResult(raw_results, engine_outcomes, engine_latency, _acc["abandoned_engine_ms"], early_stopped, _run_one, _ingest, budget_used_ms=wall_ms, budget_total_ms=budget_total_ms, useful_ms=_acc["useful_ms"], first_sufficient_ms=_acc["first_sufficient_ms"], tail_wait_ms=_acc["tail_wait_ms"], abandoned_engine_ms=_acc["abandoned_engine_ms"], stranded=stranded)

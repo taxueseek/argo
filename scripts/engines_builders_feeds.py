@@ -7,7 +7,9 @@ import re
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any
+from cache_guard import no_cache_enabled
 from engines_base import http_open, rank_score, safe_search
 logger = logging.getLogger("unified_search.engines")
 _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
@@ -99,10 +101,8 @@ def _term_hit(term: str, low_text: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])", low_text) is not None
 def _is_pure_cjk(query: str) -> bool: return bool(_CJK_RE.search(query)) and not _LATIN_RE.search(query)
 def _feed_cache_disabled(kwargs: dict[str, Any] | None = None) -> bool:
-    """skip_cache 参数或 ARGO_NO_CACHE=1 时禁用 RSS 内存与磁盘缓存。"""
-    if kwargs and kwargs.get("skip_cache"):
-        return True
-    return os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
+    """skip_cache 参数或 ARGO_NO_CACHE=1 时禁用 RSS 内存与磁盘缓存（委托 cache_guard 单一真源）。"""
+    return no_cache_enabled(bool(kwargs and kwargs.get("skip_cache")))
 def _can_match_en_only_filter(query: str, min_ratio: float) -> bool:
     """纯英文 filter 源的可达性短路：全 CJK 或非 CJK 词占比低于 min_ratio 时数学上必出 0 条。"""
     if _is_pure_cjk(query):
@@ -121,6 +121,7 @@ def _query_terms(query: str) -> list[str]:
     """切检索词并滤掉英文虚词（CJK 无虚词表，原样保留）。"""
     raw = [t for t in re.split(r"[\s\u3000]+", (query or "").strip()) if t]; return [t for t in raw if t.lower() not in _STOPWORDS]
 _MULTI_SLICE_S = 8.0
+_MAX_FEED_WORKERS = 6
 def _feed_sources(spec: dict[str, Any]) -> list[dict[str, Any]]:
     """声明收成种子清单。feeds 非空时用它；否则退回单份 feed_url / url。"""
     sources: list[dict[str, Any]] = []
@@ -202,16 +203,55 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                 budget = 0.0
             if budget > 0: deadline = time.monotonic() + budget
         rows: list[tuple[dict[str, Any], str]] = []
-        pending = list(chosen)
-        while pending:
-            src = pending.pop(0)
-            if deadline is None: one_timeout = req_timeout
-            else:
-                left = deadline - time.monotonic()
-                if left < _MIN_ATTEMPT_S: break
-                one_timeout = (min(req_timeout, left) if single else min(req_timeout, left / (len(pending) + 1)))
-            label = src["label"] if stamp else ""
-            for it in _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache): rows.append((it, label))
+        if len(chosen) <= 1:
+            for src in chosen:
+                if deadline is None: one_timeout = req_timeout
+                else:
+                    left = deadline - time.monotonic()
+                    if left < _MIN_ATTEMPT_S: break
+                    one_timeout = min(req_timeout, left)
+                label = src["label"] if stamp else ""
+                for it in _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache): rows.append((it, label))
+        else:
+            # 多源 RSS 聚合有界并发扇出（Scatter-Gather）：共享同一单调 deadline，
+            # 仍按 chosen 声明顺序收集结果，保证排序与测试确定性同时把冷拉从串行和压到单源最大值。
+            def _fetch_src(src: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+                if deadline is None: one_timeout = req_timeout
+                else:
+                    left = deadline - time.monotonic()
+                    if left < _MIN_ATTEMPT_S: return [], ""
+                    one_timeout = min(req_timeout, left)
+                label = src["label"] if stamp else ""
+                return _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache), label
+
+            workers = min(_MAX_FEED_WORKERS, len(chosen))
+            pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="argo-feed")
+            try:
+                futures = [pool.submit(_fetch_src, src) for src in chosen]
+                for fut in futures:
+                    if deadline is not None:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0:
+                            fut.cancel()
+                            continue
+                        try:
+                            items, label = fut.result(timeout=rem)
+                        except (TimeoutError, FuturesTimeoutError):
+                            logger.debug("rss 并发种子超预算跳过 (%s)", name)
+                            continue
+                        except Exception as exc:
+                            logger.warning("rss 并发种子异常 (%s): %s", name, exc)
+                            continue
+                    else:
+                        try:
+                            items, label = fut.result()
+                        except Exception as exc:
+                            logger.warning("rss 并发种子异常 (%s): %s", name, exc)
+                            continue
+                    for it in items: rows.append((it, label))
+            finally:
+                # 截止时间已到时立即释放返回，不在 shutdown 上阻塞等待卡死的慢种子线程
+                pool.shutdown(wait=False, cancel_futures=True)
         if not rows: return []
         if mode == "hot": return [_row(it, i, hot_base, label) for i, (it, label) in enumerate(rows[:max(1, n)])]
         terms = _query_terms(query)

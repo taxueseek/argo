@@ -39,13 +39,16 @@ def _save_nodes(nodes: list[dict]) -> None:
         _paths.atomic_write_json(p, {"nodes": nodes}, indent=None)
     except Exception:
         pass  # 缓存是加速层，写失败不影响功能
-def fetch_all_nodes(fetcher=None, engine: str = "v2ex") -> list[dict]:
-    """取全节点表（带 24h 本地缓存 + 进程内缓存）。"""
+def fetch_all_nodes(fetcher=None, engine: str = "v2ex", *, skip_cache: bool = False) -> list[dict]:
+    """取全节点表（带 24h 本地缓存 + 进程内缓存；ARGO_NO_CACHE=1 / skip_cache=True 时跳过）。"""
     global _mem_cache
-    with _lock:
-        cached = _load_cached_nodes()
-        if cached: return cached
-        if _mem_cache.get("nodes"): return _mem_cache["nodes"]
+    from cache_guard import no_cache_enabled
+    bypass = no_cache_enabled(skip_cache)
+    if not bypass:
+        with _lock:
+            cached = _load_cached_nodes()
+            if cached: return cached
+            if _mem_cache.get("nodes"): return _mem_cache["nodes"]
     if fetcher is None:
         def fetcher(url):  # type: ignore
             from engines_base import _http_get_raw
@@ -58,8 +61,9 @@ def fetch_all_nodes(fetcher=None, engine: str = "v2ex") -> list[dict]:
         return []
     if not isinstance(data, list): return []
     nodes = [n for n in data if isinstance(n, dict) and n.get("name") and int(n.get("topics") or 0) > 0]
-    if nodes: _save_nodes(nodes)
-    with _lock: _mem_cache["nodes"] = nodes
+    if nodes and not bypass:
+        _save_nodes(nodes)
+        with _lock: _mem_cache["nodes"] = nodes
     return nodes
 def _eligible(n: dict) -> bool: return len((n.get("name") or "")) >= MIN_NODE_NAME_LEN
 def _tokenize(query: str) -> set[str]: toks = set(re.findall(r"[a-z0-9]+", (query or "").lower())); return {t for t in toks if len(t) >= MIN_NODE_NAME_LEN}

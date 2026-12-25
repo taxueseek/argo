@@ -110,9 +110,10 @@ def test_yaml_fast_loads_strict_parity_with_safeloader(sample: str):
 
 def test_cold_vs_warm_route_query_secondary_parity():
     import route
+    import route_lang
 
     q = "CVE-2026-1000 youtube video tutorial"
-    # 模拟冷态：_specs_snapshot() 返回空表（engines 尚未预热）；固定 enabled 含 cisa_alerts/octen
+    # 模拟冷态：route_lang._specs_snapshot() 返回空表（engines 尚未预热）；固定 enabled 含 cisa_alerts/octen
     fake_specs = {
         "nvd": {"enabled": True, "family": "security", "label": "NVD"},
         "anysearch": {"enabled": True, "family": "web_general", "label": "AnySearch"},
@@ -120,10 +121,11 @@ def test_cold_vs_warm_route_query_secondary_parity():
         "octen": {"enabled": True, "family": "tech_search", "label": "Octen"},
         "youtube": {"enabled": True, "family": "video", "label": "YouTube"},
     }
-    with patch.object(route, "get_engines", return_value=fake_specs):
-        with patch.object(route, "_specs_snapshot", return_value={}):
+    with patch.object(route, "get_engines", return_value=fake_specs), \
+         patch("config.get_engines", return_value=fake_specs):
+        with patch.object(route_lang, "_specs_snapshot", return_value={}):
             cold_combo = route.route_query(q)["engines_combo"]
-        with patch.object(route, "_specs_snapshot", return_value=fake_specs):
+        with patch.object(route_lang, "_specs_snapshot", return_value=fake_specs):
             warm_combo = route.route_query(q)["engines_combo"]
     assert cold_combo == warm_combo
     assert "octen" in cold_combo or "youtube" in cold_combo

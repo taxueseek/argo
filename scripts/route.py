@@ -53,6 +53,7 @@ from route_lang import (  # noqa: E402
     _feature_labels,
     _lang_label,
     _enabled_local_engines,
+    _route_specs,
     _specs_snapshot,
     _select_language_engines,
     _merge_language_engines,
@@ -209,16 +210,15 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     query = ctx.query; features = ctx.features; enabled = ctx.enabled; mode, depth, context = ctx.mode, ctx.depth, ctx.context
     engines_boost, lang_engines = ctx.engines_boost, ctx.lang_engines; tfidf_best, tfidf_best_score = ctx.tfidf_best, ctx.tfidf_best_score; tfidf_scores = ctx.tfidf_scores; _done = ctx.done
     is_catch_all = not domain.get("patterns", []); engines_combo = _get_engines_combo(domain, enabled, mode, features, query=query)
+    _dom_specs = _route_specs()
     try:
         from route_policy import pattern_seed_engines
-        _pattern_seeds = pattern_seed_engines(query, str(domain.get("name") or ""), enabled, _specs_snapshot(), mode=mode)
+        _pattern_seeds = pattern_seed_engines(query, str(domain.get("name") or ""), enabled, _dom_specs, mode=mode)
     except Exception:
         _pattern_seeds = []
     if features.get("primary_lang") in ("ja", "ko") and engines_combo:
-        _drop = set(engines_not_for_lang(engines_combo, features.get("primary_lang") or "ja", _specs_snapshot())); _filtered = [e for e in engines_combo if e not in _drop]
+        _drop = set(engines_not_for_lang(engines_combo, features.get("primary_lang") or "ja", _dom_specs)); _filtered = [e for e in engines_combo if e not in _drop]
         engines_combo = _filtered or [e for e in ["anysearch"] if e in enabled] or engines_combo
-    _dom_specs = get_engines()
-    if not isinstance(_dom_specs, dict): _dom_specs = _specs_snapshot()
     engines_combo = apply_domain_combo_rules(domain, engines_combo, query, enabled, _dom_specs); _pure_combo = is_pure_combo_domain(domain)
     if not _pure_combo: engines_combo = _merge_language_engines(engines_combo, features, lang_engines); engines_combo = _lang_aware_combo_order(engines_combo, features, domain.get("name"), enabled, query)
     if not engines_combo:
@@ -260,7 +260,7 @@ def _route_by_domain(ctx: _RouteCtx, domain: dict[str, Any], secondary: list[dic
     pre_policy_pool = build_refill_pool(engines_combo, mode, depth, context)
     _lang_excluded = domain_lang_excluded(domain, query, _dom_specs, extra_engines=engines_combo)
     engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep, excluded=_lang_excluded)
-    engines_combo = _filter_lang_bound_family(engines_combo, features, _specs_snapshot(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, domain, mode, parallel, must_keep)
+    engines_combo = _filter_lang_bound_family(engines_combo, features, _dom_specs, query); engines_combo, parallel = intent_squeeze(engines_combo, features, domain, mode, parallel, must_keep)
     engines_combo = _inject_multilingual_backup(engines_combo, enabled, features); p = domain.get("primary"); _foreign_macro = (domain.get("name") == "macro_data" and is_foreign_macro_query(query) and not re.search(r"(?i)\bfred\b", query))
     _research_boost = bool(context == "research" and engines_boost)
     if (p and p in engines_combo and engines_combo[0] != p and not _foreign_macro and not _research_boost):
@@ -334,7 +334,7 @@ def _route_by_tfidf(ctx: _RouteCtx) -> dict[str, Any]:
     for _seed in _pattern_seeds:
         if _seed in engines_combo and _seed not in must_keep: must_keep.append(_seed)
     engines_combo = _apply_policy_with_new_source_slots(domain, engines_combo, mode=mode, depth=depth, context=context, enabled=enabled, engines_boost=engines_boost, must_keep=must_keep)
-    engines_combo = _filter_lang_bound_family(engines_combo, features, _specs_snapshot(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, None, mode, parallel, must_keep)
+    engines_combo = _filter_lang_bound_family(engines_combo, features, _route_specs(), query); engines_combo, parallel = intent_squeeze(engines_combo, features, None, mode, parallel, must_keep)
     engines_combo = _inject_multilingual_backup(engines_combo, enabled, features); engines_combo = breaker_filter(engines_combo, enabled, features=features, query=query)
     engines_combo, _demoted = promote_executable_primary(engines_combo, enabled=enabled)
     if mode == "fast": parallel = False
@@ -440,7 +440,7 @@ def _route_by_fallback(ctx: _RouteCtx) -> dict[str, Any]:
     fallback_combo = _merge_language_engines(fallback_combo, features, lang_engines); fallback_combo = _maybe_add_geo_engine(fallback_combo, features, enabled)
     try:
         from route_policy import insert_pattern_seeds, pattern_seed_engines
-        _seed_fb = pattern_seed_engines(query, "general_search", enabled, _specs_snapshot(), mode=mode)
+        _seed_fb = pattern_seed_engines(query, "general_search", enabled, _route_specs(), mode=mode)
         fallback_combo = insert_pattern_seeds(fallback_combo, _seed_fb)
     except Exception:
         _seed_fb = []
@@ -570,7 +570,7 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
                     _vetoed = domain_vetoed_engines(query, domains_cfg)
                 except Exception:
                     _vetoed = set()
-            tfidf_best, tfidf_best_score, tfidf_scores = select_tfidf_best(query, features, _specs_snapshot(), _semantic_route, min_score=TFIDF_MIN_SCORE, enabled=enabled, vetoed=_vetoed)
+            tfidf_best, tfidf_best_score, tfidf_scores = select_tfidf_best(query, features, _route_specs(), _semantic_route, min_score=TFIDF_MIN_SCORE, enabled=enabled, vetoed=_vetoed)
         except ImportError:
             pass
         except Exception as e:
