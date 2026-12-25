@@ -17,6 +17,7 @@ coverage:
 - chinese
 desc: Exa 语义搜索（embedding 匹配 + 内容摘要，新户 $20 赠金 + 每月 $10 赠金）
 timeout: 15
+site_filter: true
 type: exa
 canary_query: "open source LLM"
 canary_expect:

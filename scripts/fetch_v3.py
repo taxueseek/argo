@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
 """fetch_v3.py — 抓取降级链（零外部依赖，纯 stdlib + 系统 Chrome）"""
 from __future__ import annotations
-import json
-import os
-import re
-import signal
-import sys
-import traceback
-import urllib.parse
-import uuid
+import json, os, re, signal, sys, threading, traceback, urllib.parse, uuid
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlparse
@@ -273,24 +266,22 @@ def _md_variant_wanted(result: dict) -> bool:
         return True
     return result.get("fetch_method") not in _MARKDOWN_METHODS
 
-def _md_variant_fetch(url: str, max_chars: int = 8000,
-                      timeout: float = 8.0) -> dict | None:
+_MD_PROBE_STATE = threading.local()
+def _md_variant_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict | None:
     """探测 AI 友好变体（{url}.md 直出 / 站点根 llms.txt）。命中返回结果，未命中 None。"""
+    _MD_PROBE_STATE.transient = False
     candidates = _ai_variant_candidates(url)
-    if not candidates:
-        return None
+    if not candidates: return None
     _t0 = clock()
     for probe_url, kind in candidates:
-        if (_left := timeout - (clock() - _t0)) <= 0: break
+        if (_left := timeout - (clock() - _t0)) <= 0: _MD_PROBE_STATE.transient = True; break
         try:
             from http_client import HttpClient
             client = HttpClient(timeout=min(_left, 5.0), max_retries=0, jitter=False)
-            resp = client.get(probe_url, extra_headers={
-                "User-Agent": "argo-fetch-v3/1.0 (+local-research; md-variant)",
-                "Accept": "text/markdown, text/plain;q=0.9, */*;q=0.8",
-            })
+            resp = client.get(probe_url, extra_headers={"User-Agent": "argo-fetch-v3/1.0 (+local-research; md-variant)", "Accept": "text/markdown, text/plain;q=0.9, */*;q=0.8"})
         except OPT_IMPORT + IO_BENIGN:
-            continue
+            _MD_PROBE_STATE.transient = True; continue
+        if resp.get("status", 0) == 0: _MD_PROBE_STATE.transient = True; continue
         if resp.get("status", 0) != 200 or not resp.get("text"):
             continue
         headers = resp.get("headers") or {}; ctype = ""
@@ -523,7 +514,7 @@ def _make_result(url: str, html: str, max_chars: int,
     if ok and html:
         try:
             from article_meta import extract_article_meta
-            result.update(extract_article_meta(html, url))
+            result.update(extract_article_meta(html, url)); result["_meta_extracted"] = True
         except OPT_IMPORT + SHAPE_BENIGN:
             pass
     result.update(extra); return result
@@ -832,10 +823,11 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             else:
                 result = _http_fetch(url, max_chars, _level_timeout(timeout), allow_markdown=not need_html)
             if (result is not None and not gated and not need_html
-                    and _md_variant_enabled() and _md_variant_wanted(result) and _budget_left() > 0):
-                md = _md_variant_fetch(url, max_chars, _level_timeout(timeout))
-                if md is not None:
-                    md["md_variant"] = True; md["http_fallback"] = True; result = md
+                    and _md_variant_enabled() and _md_variant_wanted(result)
+                    and (skip_cache or not _lane_planner.is_md_variant_miss(host)) and _budget_left() > 0):
+                _MD_PROBE_STATE.transient = False; md = _md_variant_fetch(url, max_chars, _level_timeout(timeout))
+                if md is not None: md["md_variant"] = True; md["http_fallback"] = True; result = md
+                elif not skip_cache and not getattr(_MD_PROBE_STATE, "transient", False): _lane_planner.remember_md_variant_miss(host)
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):
                 _keyed_l1 = {"keenable": _fetch_keenable.has_api_key(), "jina": _fetch_jina.has_api_key(), "contextdev": bool(_fetch_contextdev._api_key().strip())}
                 l1_lanes = _lane_planner.order_l1_lanes(_lane_specs, keyed_by_lane=_keyed_l1, skip_lane=_tried_mem_lane, skip_mobile=(result.get("fetch_method") == engine_states.FETCH_HTTP_MOBILE))
@@ -879,14 +871,14 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
     result = guard_empty_unknown_result(result)
     if not result.get("success") and not auth_profile and _lane_planner.detect_auth_upgrade_hint(result):
         result["auth_upgrade_available"] = True
-    if result.get("success") and result.get("html"):
+    if result.get("success") and result.get("html") and not result.get("_meta_extracted"):
         try:
             from article_meta import extract_article_meta
-            for _mk, _mv in extract_article_meta(result["html"], url).items():
-                result.setdefault(_mk, _mv)
+            for _mk, _mv in extract_article_meta(result["html"], url).items(): result.setdefault(_mk, _mv)
         except OPT_IMPORT + SHAPE_BENIGN:
             pass
-        _lane_planner.attach_cached_schema(url, result)
+    result.pop("_meta_extracted", None)
+    if result.get("success") and result.get("html"): _lane_planner.attach_cached_schema(url, result)
     if not skip_cache and result.get("success"):
         try:
             from cache import get_shared_cache, FETCH_DEFAULT_TTL, FETCH_EVIDENCE_KEY
@@ -1013,10 +1005,9 @@ def _full_view(url: str, args) -> dict:
         r = {"success": True, "error": None, "title": ""}
     raw = text[start:end]
     body = gate_delivery(raw)
-    if stale_archive and body is not raw and len(raw) >= 200:
+    if stale_archive and body is not raw and len(raw) >= 200 and not (isinstance(body, str) and len(body) >= 200):
         # 清洗稿须保住窗口主体（>=200 字）才采用，否则退回原文并登记（见下）。
-        _clean = gate_delivery(raw)
-        body = _clean if isinstance(_clean, str) and len(_clean) >= 200 else raw
+        body = raw
     stale_quarantined = False  # 旧档同窗口含注入时仅登记，不改本次交付文本
     if stale_archive and body is raw:
         _old_text = load_path(str(_arch_path)) or ""

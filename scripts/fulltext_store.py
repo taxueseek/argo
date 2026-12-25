@@ -79,7 +79,7 @@ def _stamp_meta(url: str, kind: str) -> None:
             json.dumps({"generation": _pipeline_generation()}, ensure_ascii=False))
     except OSError:
         pass
-def save(url: str, text: str, kind: str = "md") -> str | None:
+def save(url: str, text: str, kind: str = "md", *, _pre_gated: bool = False) -> str | None:
     """存档完整正文，返回路径；不满足条件或失败时返回 None。
 
     取长保全（2026-12-18）：同一 URL 已存更长归档时，短结果不得覆盖。
@@ -88,7 +88,7 @@ def save(url: str, text: str, kind: str = "md") -> str | None:
     等长或更长才落盘（页面更新到同等长度仍可刷新）。
     """
     if not enabled() or not text: return None
-    if kind != "html":
+    if kind != "html" and not _pre_gated:
         text = gate_delivery(text)
         if not text: return None
     size = len(text.encode("utf-8", errors="replace"))
@@ -205,24 +205,28 @@ def finalize_delivery(url: str, result: dict, max_chars: int | None, *, display_
     if not isinstance(raw, str) or not raw: return result
     full_len = max(int(result.get("full_length") or 0), len(raw)); delivered = slice_text(raw, max_chars); truncated = bool(result.get("truncated")) or (full_len > len(delivered))
     result["content"] = delivered; result["length"] = len(delivered); result["full_length"] = full_len; result["truncated"] = truncated
-    if not result.get("full_text_path") and (truncated or len(raw) > display_threshold):
+    need_archive = not result.get("full_text_path") and (truncated or len(raw) > display_threshold)
+    need_fit = dual_track_enabled() and "content_fit" not in result
+    gated_raw: str | None = None
+    if need_archive or need_fit:
+        gated_raw = gate_delivery(raw)
+    if need_archive and gated_raw:
         try:
-            path = save(url, raw, "text")
+            path = save(url, gated_raw, "text", _pre_gated=True)
             if path: result["full_text_path"] = path
         except Exception:
             pass
-    if dual_track_enabled() and "content_fit" not in result:
+    if need_fit and gated_raw:
         try:
             from focus_extract import fit_content
-            gated = gate_delivery(raw)
-            fit = fit_content(gated) if isinstance(gated, str) and gated else ""
-            if fit and fit != gated:
+            fit = fit_content(gated_raw) if isinstance(gated_raw, str) and gated_raw else ""
+            if fit and fit != gated_raw:
                 result["content_fit"] = fit
                 result["fit_length"] = len(fit)
                 if len(fit) > display_threshold:
                     try:
                         # 独立 kind "fit"：与正文存档各一份、互不覆盖（key 按 kind|url 哈希）
-                        fpath = save(url, fit, "fit")
+                        fpath = save(url, fit, "fit", _pre_gated=True)
                         if fpath: result["fit_full_text_path"] = fpath
                     except Exception:
                         pass

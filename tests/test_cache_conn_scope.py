@@ -45,11 +45,15 @@ def _fd_count():
 
 
 def test_file_connection_closed_after_scope(tmp_path):
+    """持久文件连接在作用域间复用（O(1) FD），调用 close() 后必须真正关闭。"""
     c = cache.SQLiteCache(db_path=str(tmp_path / "cache.db"))
-    with c._conn() as conn:
-        assert conn.execute("SELECT 1").fetchone() == (1,)
+    with c._conn() as conn1:
+        assert conn1.execute("SELECT 1").fetchone() == (1,)
+    with c._conn() as conn2:
+        assert conn2 is conn1
+    c.close()
     with pytest.raises(sqlite3.ProgrammingError):
-        conn.execute("SELECT 1")
+        conn1.execute("SELECT 1")
 
 
 def test_memory_connection_is_not_closed(tmp_path):

@@ -195,8 +195,10 @@ class TestFreshness(unittest.TestCase):
             self.assertEqual(_bocha_freshness(q), "oneDay", q)
 
     def test_week_level_to_one_week(self):
-        for q in ("本周新能源政策", "本月经济数据", "最近一周的赛事", "past week news"):
+        for q in ("本周新能源政策", "最近一周的赛事", "past week news"):
             self.assertEqual(_bocha_freshness(q), "oneWeek", q)
+        for q in ("本月经济数据", "近一个月融资", "past month news"):
+            self.assertEqual(_bocha_freshness(q), "oneMonth", q)
 
     def test_evergreen_to_no_limit(self):
         for q in ("Python 教程", "React 源码分析", "长城在哪", ""):

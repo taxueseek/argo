@@ -9,7 +9,8 @@ import engine_states as _st  # 失败归因词表唯一真源
 from engines_http import UA, contact_email as _contact_email, normalize_ua_headers
 from engines_fields import _coerce_body_value, _coerce_field  # 取值/收敛原语真源在 engines_fields（无依赖底层），本模块复导出
 import serp_kill_log  # noqa: E402  守卫接线+误杀账本（2026-10-10 拆出，stdlib 级轻量）
-import time, urllib.error, urllib.parse
+import time, urllib.error, urllib.parse, urllib.request as _urllib_request_orig
+_ORIG_URLOPEN = _urllib_request_orig.urlopen
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -243,6 +244,9 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
                     v = _contact_email()
                     if not v: continue
                 parts.append(f"{k}={up.quote(_resolve(str(v), query, n, allowed_env=_allowed, **kwargs))}")
+            from query_operators import compile_provider_params
+            for pk, pv in compile_provider_params(eng, query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth).items():
+                if pv not in (None, ""): parts.append(f"{pk}={up.quote(str(pv))}")
             if parts: separator = "&" if "?" in resolved_url else "?"; full_url = resolved_url + separator + "&".join(parts)
             else:
                 full_url = resolved_url
@@ -342,9 +346,16 @@ def http_open(req: Any, timeout: float = 10.0, engine: str = ""):
         import urllib.request as _urllib_request
         req = _urllib_request.Request(req)
     import http.client  # except 元组求值需要；走到这里 urlopen 已加载过，零成本
-    from net_proxy import open_url
+    import urllib.request as _ur
+    import net_proxy as _np
+    _use_pool = (_ur.urlopen is _ORIG_URLOPEN and getattr(_np.open_url, "__module__", "") == "net_proxy")
     try:
-        resp = open_url(req, timeout=timeout)
+        resp = None
+        if _use_pool:
+            from conn_pool import pooled_open
+            resp = pooled_open(req, timeout=timeout)
+        if resp is None:
+            resp = _np.open_url(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         body_bytes = b""
         try:
@@ -881,7 +892,13 @@ def _parse_xml(text: str, engine_name: str, limit: int | None = None) -> list[di
             url = entry_id
             for link in entry.findall("atom:link", ns):
                 if link.get("title") == "pdf": url = link.get("href", url); break
-            if title: results.append({"title": title, "url": url, "snippet": summary, "source": engine_name})
+            if title:
+                row: dict[str, Any] = {"title": title, "url": url, "snippet": summary, "source": engine_name}
+                pub = (entry.findtext("atom:published", "", ns) or "").strip()
+                if pub: row["published_at"] = pub
+                authors = [a.findtext("atom:name", "", ns).strip() for a in entry.findall("atom:author", ns) if (a.findtext("atom:name", "", ns) or "").strip()]
+                if authors: row["metadata"] = {"author": ", ".join(authors[:5])}
+                results.append(row)
         if not results:
             results = _rss_items_from_root(root, engine_name, limit)
     except ET.ParseError:

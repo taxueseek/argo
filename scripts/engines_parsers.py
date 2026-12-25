@@ -58,6 +58,12 @@ def make_field_parser(path: str, fields: dict[str, str], url_template: str | Non
                 std = {"item_title_template": "title", "item_summary_template": "snippet", "item_image_template": "image_url"}.get(ok, ok)
                 rendered = (_format_url_template(tmpl, item) if std == "image_url" else _render_field_template(tmpl, item))
                 if rendered: r[std] = rendered[:300 if std == "snippet" else 500]
+            if isinstance(item.get("abstract_inverted_index"), dict) and item["abstract_inverted_index"]:
+                pos_words = sorted((pos, str(word)) for word, positions in item["abstract_inverted_index"].items() if isinstance(positions, list) for pos in positions if isinstance(pos, int))
+                if pos_words:
+                    abstract = " ".join(w for _, w in pos_words[:80]).strip()
+                    prefix = str(r.get("snippet") or "").strip()
+                    r["snippet"] = (f"{prefix} — {abstract}" if prefix else abstract)[:300]
             if url_template and (not r.get("url") or not str(r["url"]).startswith(("http://", "https://"))):
                 built = _format_url_template(url_template, item)
                 if built.startswith(("http://", "https://")): r["url"] = built
@@ -198,7 +204,7 @@ def parse_smart_generic(data: Any, engine_name: str = "?", limit: int = 10, spec
         if isinstance(snippet, str) and ("<" in snippet or "&" in snippet):
             snippet = _strip_tags(snippet)
             if "&" in snippet: snippet = _htmllib.unescape(snippet)
-        published_at = (flat.get("published_at") or flat.get("publishedAt") or flat.get("created_at") or flat.get("pubdate") or flat.get("date") or flat.get("premiered") or flat.get("first_air_date") or "")
+        published_at = (flat.get("published_at") or flat.get("publishedAt") or flat.get("published_date") or flat.get("page_age") or flat.get("created_at") or flat.get("pubdate") or flat.get("date") or flat.get("premiered") or flat.get("first_air_date") or "")
         if published_at:
             try:
                 from engines_base import _normalize_epoch

@@ -145,7 +145,7 @@ class _MCP:
             env.pop("KAZE_APP", None)
         self.p = subprocess.Popen(
             [_node_bin(), _bridge_path()],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             bufsize=0, env=env,
         )
         self.request("initialize", {
@@ -188,13 +188,8 @@ class _MCP:
             if not line.strip():
                 if self._buf:
                     continue
-                err = ""
-                if self.p.stderr:
-                    try:
-                        err = (self.p.stderr.read(2000) or b"").decode("utf-8", errors="replace")
-                    except OSError:
-                        err = ""
-                raise RuntimeError(f"kaze bridge EOF (id={want_id}): {err[:500]}")
+                rc = self.p.poll()
+                raise RuntimeError(f"kaze bridge EOF (id={want_id}, rc={rc})")
             try:
                 msg = json.loads(line.strip())
             except json.JSONDecodeError:
@@ -225,11 +220,12 @@ class _MCP:
         }
 
     def close(self) -> None:
-        if self.p.stdin:
-            try:
-                self.p.stdin.close()
-            except OSError:
-                pass
+        for pipe in (self.p.stdin, self.p.stdout, self.p.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
         try:
             self.p.wait(timeout=5)
         except subprocess.TimeoutExpired:

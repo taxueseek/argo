@@ -53,6 +53,9 @@ def _is_sensitive_file(fp: Path) -> bool:
     return False
 
 def _cache_subdir() -> Path:
+    state = os.environ.get("ARGO_STATE_DIR", "").strip()
+    if state:
+        return Path(state).expanduser() / "local_seek_multihop"
     custom = os.environ.get("ARGO_CACHE_DIR", "").strip()
     if custom:
         return Path(custom).expanduser() / "local_seek_multihop"
@@ -60,6 +63,59 @@ def _cache_subdir() -> Path:
     if xdg:
         return Path(xdg).expanduser() / "argo" / "local_seek_multihop"
     return Path.home() / ".cache" / "argo" / "local_seek_multihop"
+
+_PRUNE_INTERVAL_S = 3600.0
+
+
+def prune_dead_dbs(keep_db: Path | None = None, *, force: bool = False) -> int:
+    """清理原根目录已不存在的多跳索引库（默认每小时最多清扫一次，避免热路径 O(N) 阻塞）。"""
+    subdir = _cache_subdir()
+    if not subdir.is_dir():
+        return 0
+    stamp_file = subdir / ".last_prune"
+    now = time.time()
+    if not force:
+        try:
+            if stamp_file.is_file() and (now - stamp_file.stat().st_mtime) < _PRUNE_INTERVAL_S:
+                return 0
+        except OSError:
+            pass
+    removed = 0
+    keep_resolved = keep_db.resolve() if keep_db is not None else None
+    for db_file in subdir.glob("mh-*.db"):
+        if keep_resolved is not None and db_file.resolve() == keep_resolved:
+            continue
+        is_dead = False
+        try:
+            con = sqlite3.connect(str(db_file), timeout=0.05)
+            try:
+                row = None
+                try:
+                    row = con.execute("SELECT value FROM meta WHERE key = 'root_abs'").fetchone()
+                except sqlite3.Error:
+                    row = None
+                if row and row[0]:
+                    is_dead = not Path(row[0]).exists()
+                else:
+                    sample = con.execute("SELECT path FROM files LIMIT 3").fetchall()
+                    if sample and all(not Path(r[0]).exists() for r in sample):
+                        is_dead = True
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+        if is_dead:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    Path(str(db_file) + suffix).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            removed += 1
+    try:
+        stamp_file.write_text(str(int(now)), encoding="utf-8")
+    except OSError:
+        pass
+    return removed
 
 def _default_db_path(root_abs: str) -> Path:
     digest = hashlib.sha256(root_abs.encode("utf-8")).hexdigest()[:16]
@@ -81,6 +137,10 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL"); con.execute("PRAGMA synchronous=NORMAL"); con.execute("PRAGMA busy_timeout=8000")
     con.executescript(
         """
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS files (
             path TEXT PRIMARY KEY,
             mtime_ns INTEGER NOT NULL,
@@ -223,9 +283,11 @@ def sync_index(
                     (pid, old_body),
                 )
             con.execute("DELETE FROM passages WHERE path = ?", (stale_path,)); con.execute("DELETE FROM files WHERE path = ?", (stale_path,)); removed += 1
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('root_abs', ?)", (root_abs,))
         con.commit(); total_files = con.execute("SELECT COUNT(*) FROM files").fetchone()[0]; total_passages = con.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
     finally:
         con.close()
+    prune_dead_dbs(keep_db=target_db)
     return {
         "db_path": str(target_db),
         "indexed_files": total_files,

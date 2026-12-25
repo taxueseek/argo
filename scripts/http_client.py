@@ -179,7 +179,7 @@ def host_throttle(url: str, engine: str | None = None):
     if not limits:
         yield None
         return
-    max_conc, interval = limits; max_conc = max_conc if max_conc else 2; interval = interval if interval is not None else 0; group = host_group_for(url); bucket_key = f"{group}|{max_conc}|{interval}"
+    max_conc, interval = limits; max_conc = max_conc if max_conc else 2; interval = interval if interval is not None else 0; group = host_group_for(url); _bucket_id = group or engine or (urllib.parse.urlparse(url).hostname or "default"); bucket_key = f"{_bucket_id}|{max_conc}|{interval}"
     with _BUCKETS_LOCK:
         bucket = _BUCKETS.get(bucket_key)
         if bucket is None:

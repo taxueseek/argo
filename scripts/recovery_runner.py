@@ -104,10 +104,9 @@ def run_pipeline_recovery(
                 res = []
             goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]
             _ops = dk.get("operators") or {}
-            if isinstance(_ops, dict) and (_ops.get("sites") or _ops.get("exclude_sites")):
-                # 站点边界在主管线后段还会再过一次；恢复阶段先按同一边界筛选，
-                # 否则站外结果会被计成「恢复成功」，随后在后过滤里被清零。
-                goods, _ = filter_results_by_sites(goods, _ops.get("sites"), _ops.get("exclude_sites"))
+            if isinstance(_ops, dict) and (_ops.get("sites") or _ops.get("exclude_sites") or _ops.get("exclude_terms")):
+                from pipeline_stages import apply_request_filters
+                goods, _ = apply_request_filters(goods, query=rq, operators=_ops)
             quota_batch.add(eng, bool(goods))
             if goods:
                 for r in goods: r.setdefault("_engine", eng); r.setdefault("_recovered", True)

@@ -257,6 +257,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     _pool_limit = _rerank_pool_limit(max_results)
     _tk_filter = _tick(timing)
     merged, _frep, _video_scope = run_filter_chain(merged, decision=decision, pool_limit=None, exclude_terms=exclude_terms, time_aware=time_aware, since_ts=since_ts, until_ts=until_ts, since_iso=since_iso, until_iso=until_iso, domain=domain, engines=engines, lang_script=_LANG_SCRIPT, lang_prefer_rerank_fn=_lang_prefer_rerank, apply_time_window_fn=_apply_time_window, log_fn=_log)
+    _early_site_filtered = _frep.site_filtered
     video_filtered = _frep.video_filtered; duration_filtered = _frep.duration_filtered; duration_unknown = _frep.duration_unknown; excluded_count = _frep.excluded_count
     time_filtered = _frep.time_filtered; image_dropped = _frep.image_dropped; time_filter_warning = _frep.time_filter_warning; _tock(timing, "filter", _tk_filter)
     _tk_dedupe = _tick(timing)
@@ -374,14 +375,15 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             _log(f"通稿折叠跳过: {type(e).__name__}")
     if _fold_on and len(merged) > max_results:
         merged = merged[:max_results]
-    _tock(timing, "rerank", _tk_rerank); _tk_signals = _tick(timing); site_filtered = 0; _site_ops = (decision or {}).get("operators") or {}; _site_include = list(_site_ops.get("sites") or [])
+    _tock(timing, "rerank", _tk_rerank); _tk_signals = _tick(timing); site_filtered = _early_site_filtered; _site_ops = (decision or {}).get("operators") or {}; _site_include = list(_site_ops.get("sites") or [])
     _site_exclude = list(_site_ops.get("exclude_sites") or [])
-    if merged and (_site_include or _site_exclude):
+    if recovery_info and merged and (_site_include or _site_exclude):
         try:
             from query_operators import filter_results_by_sites
-            merged, site_filtered = filter_results_by_sites(merged, _site_include, _site_exclude)
+            merged, _rec_site_dropped = filter_results_by_sites(merged, _site_include, _site_exclude)
+            site_filtered += _rec_site_dropped
         except OPT_IMPORT + SHAPE_BENIGN:
-            site_filtered = 0
+            pass
     if merged:
         if domain == "hot_trending":
             from postprocess_signals import interleave_by_source
@@ -447,7 +449,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
     if run.stranded:
         try:
             from tail_completion import hand_off
-            hand_off(run.stranded, query=query, cache_engine_key=cache_engine_key, max_results=max_results, domain=domain, mode=mode, depth=depth, decision=decision, skip_cache=skip_cache, cache_instance=cache)
+            hand_off(run.stranded, query=query, cache_engine_key=cache_engine_key, max_results=max_results, domain=domain, mode=mode, depth=depth, decision=decision, skip_cache=skip_cache, cache_instance=cache, since_ts=req.since_ts, until_ts=req.until_ts)
         except Exception as e:
             _log(f"后台补全移交跳过: {type(e).__name__}")
     lang_pref_info: dict[str, Any] | None = None

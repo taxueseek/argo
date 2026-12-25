@@ -48,28 +48,34 @@ fi
 # 的 "KEY => value" 行与 getenv 同源（setenv 探针实测，含空格值一致）。
 # print 不可用（非 macOS / 特殊上下文）时回退旧逐键 getenv，行为同 08-29 版。
 _lc_vals=""
+_lc_ok=0
 if command -v launchctl >/dev/null 2>&1; then
-  _lc_vals="$(launchctl print "gui/$(id -u)" 2>/dev/null | LC_ALL=C awk -v keys="$_ARGO_PASSTHROUGH_KEYS" '
-    BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
-    /^[[:space:]]*environment[[:space:]]*=[[:space:]]*\{/ { e = 1; next }
-    e && /^[[:space:]]*\}/ { exit }
-    e && / => / {
-      i = index($0, " => ")
-      k = substr($0, 1, i - 1)
-      sub(/^[[:space:]]+/, "", k)
-      if (k in want) print k "\t" substr($0, i + 4)
-    }')"
+  if _lc_raw="$(launchctl print "gui/$(id -u)" 2>/dev/null)"; then
+    _lc_ok=1
+    _lc_vals="$(printf '%s\n' "$_lc_raw" | LC_ALL=C awk -v keys="$_ARGO_PASSTHROUGH_KEYS" '
+      BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+      /^[[:space:]]*environment[[:space:]]*=[[:space:]]*\{/ { e = 1; next }
+      e && /^[[:space:]]*\}/ { exit }
+      e && / => / {
+        i = index($0, " => ")
+        k = substr($0, 1, i - 1)
+        sub(/^[[:space:]]+/, "", k)
+        if (k in want) print k "\t" substr($0, i + 4)
+      }')"
+  fi
 fi
-if [ -n "$_lc_vals" ]; then
-  # 名单内已设的键逐条导出；env 文件/父环境已给的键不覆盖（语义同旧循环）
-  while IFS="	" read -r k v; do
-    eval "cur=\${$k}"
-    if [ -z "$cur" ] && [ -n "$v" ]; then
-      export "$k=$v"
-    fi
-  done <<_ARGO_LC_EOF
+if [ "$_lc_ok" -eq 1 ]; then
+  if [ -n "$_lc_vals" ]; then
+    # 名单内已设的键逐条导出；env 文件/父环境已给的键不覆盖（语义同旧循环）
+    while IFS="	" read -r k v; do
+      eval "cur=\${$k}"
+      if [ -z "$cur" ] && [ -n "$v" ]; then
+        export "$k=$v"
+      fi
+    done <<_ARGO_LC_EOF
 $_lc_vals
 _ARGO_LC_EOF
+  fi
 else
   for k in $_ARGO_PASSTHROUGH_KEYS; do
     if command -v launchctl >/dev/null 2>&1; then

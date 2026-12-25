@@ -84,7 +84,7 @@ argo 的 `deepseek_search` 引擎（默认开启，按次计费 5 元/千次成�
 - 插件配置 `keyRefs`（默认 `['DEEPSEEK_API_KEY']`）控制转发哪些宿主凭证引用；空数组关闭；entry 须为 POSIX 标识符，apply 期 loud fail
 - 安全：key 值只经内存进 argo 子进程 env，不读 key 文件、不落盘、不打日志
 - 无 credentials 服务的旧宿主静默跳过，argo 侧该引擎按缺 key 停用
-- 取用方式：`argo_search` 的 `engine` 参数显式指定 `deepseek_search`（新闻时事类查询优先，结果带 authority 权威分级 / rerank_score / 发布时间）；自动路由不含它，日常查询不烧额度
+- 取用方式：默认遵循 `ARGO_PAID_SEARCH=auto`（新闻意图、付费对冲与通用候选池按密钥与预算自动选用，设 `ARGO_PAID_SEARCH=off` 可彻底禁自动路由，口径与 `references/switches.md` 一致）；也可经 `argo_search` 的 `engine` 参数显式指定 `deepseek_search`（结果带 authority 权威分级 / rerank_score / 发布时间）
 
 ### 新宿主 / 新模型适配清单（自明、可批量）
 

@@ -126,6 +126,9 @@ tests/test_plan1_unified_cli_and_fetch.py
 tests/test_plan2_arch_refactor.py
 tests/test_plan_a_selector_algebra.py
 tests/test_plan_ab_architecture.py
+tests/test_plan_b_bugs.py
+tests/test_plan_b_perf_and_hygiene.py
+tests/test_plan_b_sources.py
 tests/test_privacy_masking.py
 tests/test_property_invariants.py
 tests/test_public_search_bench.py

@@ -51,7 +51,7 @@
 通用路径实际读配置池 `config.yaml` 的 `general_fallback.engines`
 （`scripts/general_pool.py:configured_general_pool`），只声明入池资格、顺序不是优先级
 （优先级由 `scripts/source_selection.py` 按先验与自适应分排序）：
-`yuanbao`、`tavily_free`、`keenable_free`、`parallel_free`、`firecrawl`、`contextdev`、`anysearch`、`uapi`、
+`yuanbao`、`tavily_free`、`keenable`、`keenable_free`、`parallel_free`、`firecrawl`、`contextdev`、`anysearch`、`uapi`、
 `local_bing`、`octen`、`deepseek_search`（付费候选，预算内才进池；
 `local_baidu` 与 `wikipedia` 故意排除，理由见 `config.yaml` 注释）。
 配置缺失或为空时才回退到代码常量 `engine_policy.GENERAL_FREE_FALLBACK`

@@ -169,12 +169,26 @@ class ExecContext:
     stderr: io.StringIO = field(default_factory=io.StringIO)
 
 
+_BOOT_ENV: dict[str, str] | None = None
+
+
+def _env_differs_from_process(req_env: object) -> bool:
+    """请求携带的 env 是否与 daemon 启动基线环境存在实际差异（避免与串行临时覆盖 TOCTOU）。"""
+    if not isinstance(req_env, dict) or not req_env:
+        return False
+    base = _BOOT_ENV if _BOOT_ENV is not None else os.environ
+    for k, v in req_env.items():
+        if base.get(str(k)) != str(v):
+            return True
+    return False
+
+
 def _resolve_concurrent_module(script: str | None, req: dict):
     """若目标模块声明 DAEMON_CONCURRENT=True 且请求不改进程全局 env，则返回模块以走并发快路径。"""
     module = RUNNABLE.get(script or "")
     if module is None:
         return None
-    if req.get("env"):
+    if _env_differs_from_process(req.get("env")):
         return None
     import importlib
     mod = importlib.import_module(module)
@@ -567,6 +581,13 @@ class _Server:
             print(f"[daemon] bind 失败 {sp}: {e}", flush=True)
             raise
         os.chmod(sp, 0o600)  # UDS 连接权限=文件权限；默认 umask 会放出组/其他可连
+        global _BOOT_ENV
+        _BOOT_ENV = {k: v for k, v in os.environ.items()}
+        try:
+            import tail_completion as _tc
+            _tc.set_daemon_mode(True)
+        except ImportError:
+            pass
         listen_sock.listen(16)
         self.fp = _code_fingerprint()  # 请求期比对；源码一变即 stale（见 _handle_run）
         _atomic_write(_pid_path(), f"{os.getpid()}\n"); _atomic_write(_pointer_path(), sp + "\n")

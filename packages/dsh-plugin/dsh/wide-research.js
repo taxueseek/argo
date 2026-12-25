@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { acquireMcp, DEFAULTS } from './runner.js'
+import { acquireMcp, DEFAULTS, resolveNativeSpawn, runNativeCall, resolveEnv } from './runner.js'
 import { STATES } from './native-tools.mjs'
 import { quorumBoundedMap, buildFollowUpPlan } from './wide-research-scheduler.js'
 import { scanCitations, exactIndependentCount } from './cite-check.js'
@@ -393,14 +393,26 @@ export function buildLocalSources(fileInputs) {
 }
 export async function recomputeViaArgoMCP(spec, fileInputs, options = {}, signal) {
   const command = options.command ?? DEFAULTS.searchCommand; const args = options.args ?? DEFAULTS.searchArgs; const timeoutMs = options.timeoutMs ?? DEFAULTS.searchTimeoutMs
-  const conn = await acquireMcp({command, args, idleMs: options.idleMs ?? DEFAULTS.searchIdleMs, max: options.max ?? DEFAULTS.searchConcurrency, initMs: timeoutMs, credentials: options.credentials, config: options.config,}, signal)
-  const result = await conn.request('tools/call', {
-    name: 'argo_recompute',
-    arguments: {script: asString(spec.script), file_inputs: JSON.stringify(fileInputs), timeout_s: Number(spec.budget?.timeout_s) || 30, max_mem_mb: Number(spec.budget?.max_mem_mb) || 512, allow_exec: true,},
-  }, timeoutMs)
+  const toolArgs = {script: asString(spec.script), file_inputs: JSON.stringify(fileInputs), timeout_s: Number(spec.budget?.timeout_s) || 30, max_mem_mb: Number(spec.budget?.max_mem_mb) || 512, allow_exec: true,}
+  let raw
+  try {
+    const conn = await acquireMcp({command, args, idleMs: options.idleMs ?? DEFAULTS.searchIdleMs, max: options.max ?? DEFAULTS.searchConcurrency, initMs: timeoutMs, credentials: options.credentials, config: options.config,}, signal)
+    const result = await conn.request('tools/call', { name: 'argo_recompute', arguments: toolArgs }, timeoutMs)
+    raw = result?.content?.[0]?.text
+  } catch (err) {
+    // 默认 4 工具 MCP 面未暴露 argo_recompute 时，自动回落单发 CLI --call 执行，避免静默跳过
+    if (!/unknown or disabled tool|unknown tool/i.test(String(err?.message ?? err ?? ''))) throw err
+    const cfg = options.config ?? { searchCommand: command, searchArgs: args }
+    const spawnSpec = resolveNativeSpawn(cfg, 'argo_recompute', JSON.stringify(toolArgs))
+    const env = await resolveEnv(options, cfg)
+    const out = await runNativeCall({ ...spawnSpec, env }, timeoutMs, signal)
+    try {
+      const parsedOut = JSON.parse(out)
+      raw = parsedOut?.content?.[0]?.text ?? out
+    } catch { raw = out }
+  }
   let payload
   try {
-    const raw = result?.content?.[0]?.text
     payload = typeof raw === 'string' ? JSON.parse(raw) : {}
   } catch (err) {
     throw new Error(`argo recompute returned an unprocessable response: ${String(err)}`)

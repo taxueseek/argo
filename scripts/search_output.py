@@ -336,7 +336,10 @@ def shape_response(ctx: _ShapeContext, result: dict[str, Any]) -> dict[str, Any]
     if include_domains or exclude_domains:
         try:
             kept, note = filter_results_by_domains(result.get("results"), include_domains, exclude_domains); result["results"] = kept
-            if note: result["domain_filter"] = note
+            if result.get("site_filtered"):
+                result["domain_filter"] = f"domain filter: kept {len(kept)}, dropped {int(result['site_filtered'])}"
+            elif note:
+                result["domain_filter"] = note
         except Exception as e:
             _log(f"[domain-filter] {type(e).__name__}: {e}")
     if envelope: result["sources"] = build_sources(result.get("results") or [])

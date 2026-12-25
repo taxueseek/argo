@@ -16,6 +16,7 @@ import argo_paths as _paths
 from except_sets import IO_BENIGN
 
 LANE_MEMORY_TTL_S = 7 * 86400.0
+MD_VARIANT_MISS_TTL_S = 86400.0
 _MAX_HOSTS = 512
 _FLUSH_INTERVAL_S = 30.0
 _VALID_REMEMBERED_LANES = frozenset({
@@ -36,6 +37,7 @@ class LaneSpec:
 
 _lock = threading.Lock()
 _mem: dict[str, tuple[str, float]] = {}
+_md_miss: dict[str, float] = {}
 _stats: dict[str, dict[str, Any]] = {}
 _loaded_path: str | None = None
 _dirty = False
@@ -118,7 +120,7 @@ def _memory_path() -> Path:
 
 
 def _load_locked() -> None:
-    global _loaded_path, _mem
+    global _loaded_path, _mem, _md_miss
     p = _memory_path()
     p_str = str(p)
     if _loaded_path == p_str:
@@ -138,6 +140,11 @@ def _load_locked() -> None:
                 and str(v[0]) in _VALID_REMEMBERED_LANES
                 and float(v[1]) > now
             }
+            raw_md_miss = raw.get("_md_miss")
+            _md_miss = (
+                {str(h): float(exp) for h, exp in raw_md_miss.items() if isinstance(exp, (int, float)) and float(exp) > now}
+                if isinstance(raw_md_miss, dict) else {}
+            )
             raw_stats = raw.get("_stats")
             _stats = {}
             if isinstance(raw_stats, dict):
@@ -153,6 +160,7 @@ def _load_locked() -> None:
     except (*IO_BENIGN, ValueError, TypeError):
         pass
     _mem = {}
+    _md_miss = {}
     _stats = {}
 
 
@@ -162,6 +170,7 @@ def flush_lane_memory() -> None:
         if not _dirty:
             return
         snap = dict(_mem)
+        md_miss_snap = dict(_md_miss)
         stat_snap = {k: {"n": v["n"], "ok": v["ok"], "latencies": list(v.get("latencies") or [])} for k, v in _stats.items()}
         p = _memory_path()
         _dirty = False
@@ -171,6 +180,7 @@ def flush_lane_memory() -> None:
         with _paths.file_lock(p):
             merged: dict[str, Any] = {}
             old_stats: dict[str, Any] = {}
+            old_md_miss: dict[str, float] = {}
             if p.exists():
                 raw = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
@@ -181,9 +191,16 @@ def flush_lane_memory() -> None:
                             merged[str(h)] = v
                     if isinstance(raw.get("_stats"), dict):
                         old_stats = raw["_stats"]
+                    if isinstance(raw.get("_md_miss"), dict):
+                        old_md_miss = {str(h): float(exp) for h, exp in raw["_md_miss"].items() if isinstance(exp, (int, float)) and float(exp) > now}
             for h, (lane, exp) in snap.items():
                 if exp > now:
                     merged[h] = [lane, exp]
+            for h, exp in md_miss_snap.items():
+                if exp > now:
+                    old_md_miss[h] = exp
+            if old_md_miss:
+                merged["_md_miss"] = old_md_miss
             new_stats = {k: v for k, v in old_stats.items() if isinstance(v, dict)}
             for lane, row in stat_snap.items():
                 new_stats[lane] = row
@@ -199,9 +216,51 @@ def reset_lane_memory() -> None:
     global _loaded_path, _dirty, _stats
     with _lock:
         _mem.clear()
+        _md_miss.clear()
         _stats = {}
         _loaded_path = None
         _dirty = False
+
+
+def is_md_variant_miss(host: str) -> bool:
+    """该 host 近 24 小时是否已确认无 .md/llms.txt 变体（避免重复无效探测 RTT）。"""
+    if not host:
+        return False
+    h = host.lower().strip()
+    with _lock:
+        _load_locked()
+        exp = _md_miss.get(h)
+        if exp is None:
+            return False
+        if exp <= time.time():
+            _md_miss.pop(h, None)
+            return False
+        return True
+
+
+def _mark_dirty_and_need_flush_locked() -> bool:
+    """标记脏状态、注册 atexit 兜底并返回本次是否需要立即落盘（调用方已持 _lock）。"""
+    global _dirty, _atexit_registered
+    _dirty = True
+    if not _atexit_registered:
+        atexit.register(flush_lane_memory)
+        _atexit_registered = True
+    return _last_flush == 0.0 or (time.monotonic() - _last_flush) >= _FLUSH_INTERVAL_S
+
+
+def remember_md_variant_miss(host: str) -> None:
+    """记录该 host 无 .md/llms.txt 变体（TTL 24h，随车道记忆惰性落盘）。"""
+    if not host:
+        return
+    h = host.lower().strip()
+    with _lock:
+        _load_locked()
+        if len(_md_miss) >= _MAX_HOSTS and h not in _md_miss:
+            _md_miss.pop(next(iter(_md_miss)), None)
+        _md_miss[h] = time.time() + MD_VARIANT_MISS_TTL_S
+        need_flush = _mark_dirty_and_need_flush_locked()
+    if need_flush and not os.environ.get("PYTEST_CURRENT_TEST"):
+        flush_lane_memory()
 
 
 def best_lane(host: str) -> str | None:
@@ -222,7 +281,6 @@ def best_lane(host: str) -> str | None:
 
 def remember_lane(host: str, lane: str) -> None:
     """记住该 host 的胜出抓取车道（最多每 30s 写盘 + atexit 兜底）。"""
-    global _dirty, _atexit_registered
     if not host or lane not in _VALID_REMEMBERED_LANES:
         return
     h = host.lower().strip()
@@ -231,11 +289,7 @@ def remember_lane(host: str, lane: str) -> None:
         if len(_mem) >= _MAX_HOSTS and h not in _mem:
             _mem.pop(next(iter(_mem)), None)
         _mem[h] = (lane, time.time() + LANE_MEMORY_TTL_S)
-        _dirty = True
-        if not _atexit_registered:
-            atexit.register(flush_lane_memory)
-            _atexit_registered = True
-        need_flush = _last_flush == 0.0 or (time.monotonic() - _last_flush) >= _FLUSH_INTERVAL_S
+        need_flush = _mark_dirty_and_need_flush_locked()
     if need_flush and not os.environ.get("PYTEST_CURRENT_TEST"):
         flush_lane_memory()
 

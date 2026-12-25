@@ -28,7 +28,7 @@ _NETWORK_PATTERNS = (r"timed? ?out", r"timeout", r"connection (reset|refused|abo
 _DEPENDENCY_TYPE_NAMES = ("FileNotFoundError", "PermissionError", "NotADirectoryError", "ImportError", "ModuleNotFoundError")
 _DEPENDENCY_PATTERNS = (r"no such file or directory", r"command not found", r"not found in \$?PATH", r"executable file not found", r"is not recognized as an internal", r"找不到.*(命令|文件)", r"未安装")
 _LOCAL_BUDGET_PATTERNS = (r"budgetexhausted", r"引擎调用预算已用尽", r"剩余预算[（(]")
-_QUERY_LIMIT_PATTERNS = (r"query is too long", r"request-uri too large", r"request uri too long", r"uri too long", r"search is longer than \d+ characters", r"(?:query|search|keyword)[^.\n]{0,30}\btoo long\b", r"(查询|关键词|检索词).{0,8}(?:过长|太长|超出长度)", r"payload too large", r"request entity too large")
+_QUERY_LIMIT_PATTERNS = (r"query is too long", r"request-uri too large", r"request uri too long", r"uri too long", r"search is longer than \d+ characters", r"(?:query|search|keyword)[^.\n]{0,30}\btoo long\b", r"(查询|关键词|检索词).{0,8}(?:过长|太长|超出长度)", r"payload too large", r"request entity too large", r"too complicated query")
 def _matches(patterns: tuple[str, ...], text: str) -> str | None:
     for p in patterns:
         if re.search(p, text, re.IGNORECASE): return p

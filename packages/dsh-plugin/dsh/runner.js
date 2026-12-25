@@ -176,7 +176,10 @@ export function createMcpConnection(options) {
   const touchIdle = () => {
     if (idleTimer !== null) clearTimeout(idleTimer)
     if (idleMs > 0) {
-      idleTimer = setTimeout(() => { close() }, idleMs)
+      idleTimer = setTimeout(() => {
+        if (pending.size > 0 || claims > 0) { touchIdle(); return }
+        close()
+      }, idleMs)
       if (idleTimer.unref) idleTimer.unref()
     }
   }
@@ -260,6 +263,7 @@ export function createMcpConnection(options) {
     claim: () => { claims += 1; touchIdle() },
     release: () => { if (claims > 0) claims -= 1; touchIdle() },
     load: () => pending.size + claims,
+    hasProcess: () => proc !== null,
     notify: (method, params) => {
       if (proc !== null && !proc.stdin.destroyed) {
         try {
@@ -272,11 +276,13 @@ export function createMcpConnection(options) {
   }
   return conn
 }
-export function initializeWithSignal(conn, initMs, signal) {
-  if (signal?.aborted) { conn.close(); return Promise.reject(argoAborted()) }
+export function initializeWithSignal(conn, initMs, signal, opts = {}) {
+  const shared = Boolean(opts?.shared)
+  const onCancel = () => { if (!shared) conn.close() }
+  if (signal?.aborted) { onCancel(); return Promise.reject(argoAborted()) }
   if (signal === undefined) return conn.initialize(initMs)
   return new Promise((resolve, reject) => {
-    const onAbort = () => { conn.close(); reject(argoAborted()) }
+    const onAbort = () => { onCancel(); reject(argoAborted()) }
     signal.addEventListener('abort', onAbort, { once: true })
     conn.initialize(initMs).then(
       (value) => { signal.removeEventListener('abort', onAbort); resolve(value) },
@@ -327,8 +333,12 @@ export async function acquireMcp(options, signal) {
   }
   const least = matching.reduce((a, b) => (a.load() <= b.load() ? a : b)); least.claim()
   try {
-    await initializeWithSignal(least, initMs, signal)
-  } catch (err) { dropFromPool(least); least.close(); throw err }
+    await initializeWithSignal(least, initMs, signal, { shared: true })
+  } catch (err) {
+    least.release()
+    if (least.load() === 0) { dropFromPool(least); least.close() }
+    throw err
+  }
   return least
 }
 export function disposeSharedMcp() {
@@ -607,7 +617,6 @@ export function makeNativeTool(config, kind, deps = {}) {
     throw new Error(`argo-dsh: unknown native tool "${kind}" (known: ${Object.keys(NATIVE_TOOL_SPECS).join(', ')})`)
   }
   const spawnRun = deps.run ?? runNativeCall; const mcpCall = deps.mcpCall ?? nativeViaMcpPool; const forceSpawn = deps.run !== undefined && deps.mcpCall === undefined
-  const allowMcpFirst = deps.mcpCall !== undefined || mcpToolExposed(config, kind)
   const currentTimeout = () => { const value = Number(config.nativeTimeoutMs); return Number.isFinite(value) && value > 0 ? value : DEFAULTS.nativeTimeoutMs }
   const currentMaxChars = () => { const value = Number(config.nativeMaxChars); return Number.isFinite(value) && value > 0 ? value : DEFAULTS.nativeMaxChars }
   return {
@@ -628,6 +637,7 @@ export function makeNativeTool(config, kind, deps = {}) {
     },
     async execute(args, exec) {
       const argsObj = pickArgs(args, spec.allowed); const payload = JSON.stringify(argsObj); const timeoutMs = currentTimeout(); const signal = exec?.signal
+      const allowMcpFirst = deps.mcpCall !== undefined || mcpToolExposed(config, kind)
       if (!forceSpawn && allowMcpFirst) {
         try {
           return { stdout: await mcpCall(config, kind, argsObj, timeoutMs, signal) }

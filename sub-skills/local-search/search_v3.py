@@ -263,9 +263,10 @@ def _resolve_redirect_results(results: list[dict[str, Any]], n: int, engine_time
         kept.append(r)
     return kept
 def _search_one(engine_name: str, query: str, n: int = 5, timeout: float | None = None, since: str | None = None, until: str | None = None) -> tuple[list[dict[str, Any]], str]:
-    cfg = _load_config(); maps = _load_parse_maps(); settings = cfg.get("settings", {}); engines = cfg.get("engines", {}); spec = engines.get(engine_name, {})
-    if not spec: return [], f"未找到引擎配置: {engine_name}"
-    if not spec.get("enabled", True): return [], f"引擎已禁用: {engine_name}"
+    cfg = _load_config(); maps = _load_parse_maps(); settings = cfg.get("settings", {}); engines = cfg.get("engines", {}); raw_spec = engines.get(engine_name, {})
+    if not raw_spec: return [], f"未找到引擎配置: {engine_name}"
+    if not raw_spec.get("enabled", True): return [], f"引擎已禁用: {engine_name}"
+    spec = dict(raw_spec)
     to = timeout or spec.get("timeout") or settings.get("default_timeout", 8); user_agent = settings.get("user_agent", ""); fmt = spec.get("format", "html"); method = spec.get("method", "GET")
     headers = spec.get("headers", {}); time_aware = engine_name in _TIME_CAPABLE_ENGINES
     if spec.get("type") == "cli":
@@ -276,11 +277,11 @@ def _search_one(engine_name: str, query: str, n: int = 5, timeout: float | None 
             if fb_url:
                 fb_spec = dict(spec); fb_spec["url"] = fb_url
                 if spec.get("fallback_param"): fb_spec["query_param"] = spec["fallback_param"]
-                fb_spec["extra_params"] = dict(spec.get("fallback_params", {})); url = _build_url(fb_spec, query, n, since=since, until=until); spec["_base"] = url
+                fb_spec["extra_params"] = dict(spec.get("fallback_params", {})); url = _build_url(fb_spec, query, n, since=since, until=until); fb_spec["_base"] = url
                 try:
                     text = _fetch(url, method="GET", headers=headers, timeout=to, user_agent=user_agent)
                     if text:
-                        if fmt == "html": results = _parse_html(engine_name, text, spec, maps)
+                        if fmt == "html": results = _parse_html(engine_name, text, fb_spec, maps)
                         elif fmt == "json": results = _parse_json(engine_name, text, maps)
                         elif fmt in ("rss", "xml"): results = _parse_xml(engine_name, text, maps, is_rss=(fmt=="rss"))
                 except Exception as e:
@@ -341,7 +342,16 @@ def search_engines(query: str, engines: list[str] | None = None, n: int = 5, tim
             available = set(get_available_engines(registry=reg, engine_names=engines)); engines_dropped.extend(e for e in engines if e not in available); engines = [e for e in engines if e in available]
         except Exception as e:
             logger.warning(f"可用性检查失败: {e}")
-    if not engines: engines = reg.list_engines(enabled_only=True)[:3]
+    if not engines:
+        cand = reg.list_engines(enabled_only=True)
+        if is_auto_routed and _get_circuit_breaker is not None:
+            try:
+                _b = _get_circuit_breaker()
+                _ok = (lambda e: _b.is_dispatchable(e)) if hasattr(_b, "is_dispatchable") else (lambda e: _b.allow(e)[0])
+                cand = [e for e in cand if _ok(e)] or cand
+            except (ImportError, OSError, RuntimeError, AttributeError):
+                pass
+        engines = cand[:3]
     time_aware = any(e in _TIME_CAPABLE_ENGINES for e in engines); cache = _get_search_cache(); cache_key = _cache_key(engines)
     if since and time_aware: cache_key += f"|since={since}"
     if until and time_aware: cache_key += f"|until={until}"

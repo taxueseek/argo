@@ -272,7 +272,7 @@ class _LazyBuilderDict(dict):
     def items(self): return [(k, self._resolve(k)) for k in self]
     def values(self): return [self._resolve(k) for k in self]
 _BUILDERS: dict[str, Any] = _LazyBuilderDict(_BUILDER_SPECS)
-_SEMANTIC_ENGINES = frozenset({"byted", "bocha", "anysearch", "tavily", "exa", "octen", "uapi", "searxng", "parallel", "you", "bocha_ai"})
+_SEMANTIC_ENGINES = frozenset({"byted", "bocha", "anysearch", "tavily", "tavily_free", "exa", "octen", "uapi", "searxng", "parallel", "parallel_free", "you", "bocha_ai", "keenable", "keenable_free", "contextdev", "seltz", "yuanbao", "firecrawl"})
 _ENTITY_QUERY_ENGINES = frozenset({"wikidata", "thesportsdb", "local_openstreetmap"})
 _ENCYCLOPEDIA_QUERY_ENGINES = frozenset({"wikipedia", "zh_wikipedia", "baidu_baike"})
 _ENTITY_Q_PREFIX_RE = re.compile(r"(?i)^\s*(where\s+(is|are|was|were)|where'?s|who\s+(is|are|was)|who'?s" r"|what\s+(is|are)|when\s+(was|is|did)|which\s+\w+\s+(is|was)|how\s+much\s+(is|are)" r"|哪里|在哪[里儿]?|是谁?|是什么|什么时候|哪一[个国年])\s*")

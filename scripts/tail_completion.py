@@ -6,21 +6,33 @@ _JOBS: list[dict] = []
 _WORKER: threading.Thread | None = None
 _ATEXIT_REGISTERED = False
 _STATS = {"salvaged": 0, "expired": 0, "recorded": 0}
+_DAEMON_MODE = False
 _POLL_INTERVAL_S = 0.05
+def set_daemon_mode(enabled: bool = True) -> None:
+    """标记当前进程为常驻 Daemon（仅 Daemon 退出时阻塞等后台收割，冷 CLI 不阻塞）。"""
+    global _DAEMON_MODE
+    _DAEMON_MODE = bool(enabled)
 def grace_seconds() -> float:
     """收割宽限（ARGO_TAIL_COMPLETE_S，默认 3.0；<=0 禁用）。"""
     try:
         return float(os.environ.get("ARGO_TAIL_COMPLETE_S", "3.0") or 3.0)
     except ValueError:
         return 3.0
-def hand_off(stranded, *, query, cache_engine_key, max_results, domain, mode, depth, decision, skip_cache=False, cache_instance=None) -> None:
+def _should_wait_on_exit() -> bool:
+    """仅常驻 Daemon 退出时等待后台收割；冷 CLI 退出不阻塞，避免吐回早停省下的延迟。"""
+    return _DAEMON_MODE
+def _on_process_exit() -> None:
+    """进程退出钩子：仅常驻 Daemon 阻塞收尾，冷 CLI 立即返回以保留早停延迟收益。"""
+    if _should_wait_on_exit():
+        wait_for_completion()
+def hand_off(stranded, *, query, cache_engine_key, max_results, domain, mode, depth, decision, skip_cache=False, cache_instance=None, since_ts=None, until_ts=None) -> None:
     """把早停弃置的引擎交给后台收割。"""
     grace = grace_seconds()
     if grace <= 0 or not stranded: return
     global _ATEXIT_REGISTERED
     with _LOCK:
-        if not _ATEXIT_REGISTERED: atexit.register(wait_for_completion); _ATEXIT_REGISTERED = True
-        _JOBS.append({"stranded": list(stranded), "deadline": _now_wall() + grace, "query": query, "cache_engine_key": cache_engine_key, "max_results": max_results, "domain": domain, "mode": mode, "depth": depth, "decision": decision or {}, "skip_cache": bool(skip_cache) or cache_instance is None, "cache": cache_instance})
+        if not _ATEXIT_REGISTERED: atexit.register(_on_process_exit); _ATEXIT_REGISTERED = True
+        _JOBS.append({"stranded": list(stranded), "deadline": _now_wall() + grace, "query": query, "cache_engine_key": cache_engine_key, "max_results": max_results, "domain": domain, "mode": mode, "depth": depth, "decision": decision or {}, "skip_cache": bool(skip_cache) or cache_instance is None, "cache": cache_instance, "since_ts": since_ts, "until_ts": until_ts})
         _start_worker_locked()
 def wait_for_completion(timeout_s: float | None = None) -> None:
     """等收割线程收尾（atexit 出口 / 测试用）。宽限耗尽即返回，不无限等。"""
@@ -64,37 +76,73 @@ def _record_adaptive(eng, goods, holder, now_fn, job) -> None:
     from adaptive import get_learner, scenario_of
     from query_signals import result_relevance
     success = bool(goods)
+    rec = holder.get("r")
+    lat_ms = 0.0
+    if isinstance(rec, tuple) and len(rec) >= 4 and isinstance(rec[3], (int, float)) and rec[3] > 0:
+        lat_ms = float(rec[3])
+    else:
+        try:
+            lat_ms = float((now_fn() - holder.get("t0", now_fn())) * 1000.0)
+        except (TypeError, ValueError):
+            lat_ms = 0.0
+    cost = 0.0
     try:
-        lat_ms = float((now_fn() - holder.get("t0", now_fn())) * 1000.0)
-    except Exception:
-        lat_ms = 0.0
+        from config import load_config
+        spec = (load_config().get("engines") or {}).get(eng) or {}
+        cost = float(spec.get("cost_per_call") or 0.0)
+    except (ImportError, OSError, ValueError, TypeError, KeyError):
+        cost = 0.0
     quality = None
     if success:
         try:
             quality = result_relevance(job["query"], goods)
-        except Exception:
+        except (ValueError, TypeError, ZeroDivisionError):
             quality = None
     with _LOCK: _STATS["recorded"] += 1
-    get_learner().record(eng, success=success, latency_ms=max(0.0, lat_ms), cost=0.001, empty=not success, quality=quality, **scenario_of(job["decision"]))
+    get_learner().record(eng, success=success, latency_ms=max(0.0, lat_ms), cost=cost, empty=not success, quality=quality, **scenario_of(job["decision"]))
+def _canonical_url_key(url: object) -> str:
+    s = str(url or "").strip()
+    if not s: return ""
+    try:
+        from url_norm import canonicalize_url
+        return canonicalize_url(s) or s
+    except (ImportError, ValueError, TypeError):
+        return s.rstrip("/").lower()
 def _merge_into_cache(eng, goods, job) -> None:
-    from query_operators import filter_results_by_sites
+    from pipeline_stages import apply_request_filters
     from query_signals import result_relevance
     ops = (job.get("decision") or {}).get("operators") or {}
-    if isinstance(ops, dict) and (ops.get("sites") or ops.get("exclude_sites")):
-        goods, _ = filter_results_by_sites(goods, ops.get("sites"), ops.get("exclude_sites"))
+    goods, _ = apply_request_filters(
+        goods,
+        query=str(job.get("query") or ""),
+        operators=ops if isinstance(ops, dict) else None,
+        since_ts=job.get("since_ts"),
+        until_ts=job.get("until_ts"),
+    )
+    if not goods: return
     cache = job["cache"]; cur = cache.get(job["query"], job["cache_engine_key"], job["max_results"], domain=job["domain"], mode=job["mode"], depth=job["depth"])
-    if not cur or not isinstance(cur.get("results"), list) or not goods: return
-    existing = {r.get("url") for r in cur["results"] if isinstance(r, dict)}
+    if not cur or not isinstance(cur.get("results"), list): return
+    existing = {_canonical_url_key(r.get("url")) for r in cur["results"] if isinstance(r, dict)}
     new: list[dict] = []
+    new_keys: set[str] = set()
     for r in goods:
-        if not isinstance(r, dict) or r.get("url") in existing: continue
+        if not isinstance(r, dict): continue
+        ukey = _canonical_url_key(r.get("url"))
+        if not ukey or ukey in existing: continue
+        existing.add(ukey); new_keys.add(ukey)
         item = dict(r)
         if "score" not in item:
             try:
                 item["score"] = round(float(result_relevance(job["query"], [r])), 4)
-            except Exception:
+            except (ValueError, TypeError):
                 item["score"] = 0.3
         new.append(item)
     if not new: return
-    payload = dict(cur); payload["results"] = list(cur["results"]) + new; payload["engines_used"] = sorted({*(cur.get("engines_used") or []), eng})
+    merged = list(cur["results"]) + new
+    merged.sort(key=lambda r: float(r.get("score") or 0.0) if isinstance(r, dict) else 0.0, reverse=True)
+    max_n = int(job.get("max_results") or 0)
+    if max_n > 0: merged = merged[:max_n]
+    # 仅当至少 1 条新收割结果进入最终结果集才更新缓存与 engines_used，避免归因失真
+    if not any(_canonical_url_key(r.get("url")) in new_keys for r in merged if isinstance(r, dict)): return
+    payload = dict(cur); payload["results"] = merged; payload["count"] = len(merged); payload["engines_used"] = sorted({*(cur.get("engines_used") or []), eng})
     cache.set(job["query"], job["cache_engine_key"], job["max_results"], payload, domain=job["domain"], mode=job["mode"], depth=job["depth"])

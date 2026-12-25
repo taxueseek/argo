@@ -51,7 +51,7 @@ export async function getRouteHealth(stateDir, limit = 10) {
   return { samples, summary, source: 'usage_log/route.jsonl', stateDir: dir }
 }
 export function getMcpPoolStats(pool = []) {
-  const connections = pool.map((conn, index) => ({index, load: typeof conn.load === 'function' ? conn.load() : 0, hasProcess: Boolean(conn.proc),}))
+  const connections = pool.map((conn, index) => ({index, load: typeof conn.load === 'function' ? conn.load() : 0, hasProcess: typeof conn.hasProcess === 'function' ? Boolean(conn.hasProcess()) : Boolean(conn.proc),}))
   const totalLoad = connections.reduce((sum, item) => sum + item.load, 0)
   return {poolSize: pool.length, activeConnections: pool.filter(conn => typeof conn.load === 'function' && conn.load() > 0).length, totalLoad, connections, timestamp: Date.now(),}
 }

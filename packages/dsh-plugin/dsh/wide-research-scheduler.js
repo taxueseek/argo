@@ -46,8 +46,10 @@ export async function quorumBoundedMap(items, concurrency, mapper, options = {})
       ctrl.signal.addEventListener('abort', onStragglerAbort, { once: true })
     })
     const mapperPromise = Promise.resolve().then(() => mapper(item, index, ctrl.signal))
+    let trackSucceeded = false
     try {
       const outcome = await Promise.race([mapperPromise, stragglerPromise,]); results[index] = outcome
+      trackSucceeded = Boolean(outcome && outcome.status !== 'failed' && outcome.status !== 'cancelled_straggler' && !outcome.error)
     } catch (err) {
       const isStraggler = ctrl.signal.aborted && ctrl.signal.reason === 'straggler_cutoff'
       results[index] = {
@@ -59,7 +61,8 @@ export async function quorumBoundedMap(items, concurrency, mapper, options = {})
       }
     } finally {
       mapperPromise.catch(() => {})
-      ctrl.signal.removeEventListener('abort', onStragglerAbort); settled[index] = true; completedCount += 1; maybeArmGraceTimer()
+      ctrl.signal.removeEventListener('abort', onStragglerAbort); settled[index] = true
+      if (trackSucceeded) { completedCount += 1; maybeArmGraceTimer() }
     }
   }
   const worker = async () => {

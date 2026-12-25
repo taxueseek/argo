@@ -187,70 +187,64 @@ class LRUCache:
 class SQLiteCache:
     """SQLite 持久化缓存，支持 TTL 过期、大小限制、gzip 压缩。"""
     SCHEMA_VERSION = 3  # 2026-11-17 bump：加列/改表必须与 bump 同提交（加列不 bump+版本早退曾让旧库升级即炸，test_cache_schema_migration 锁）
-    def __init__(self, db_path: str = DEFAULT_DB_PATH, ttl: int = DEFAULT_TTL,
-                 max_size_mb: float | None = None):
-        self._db_path = os.path.expanduser(db_path); self._ttl = ttl; self._max_size_mb = (float(max_size_mb)
-                             if isinstance(max_size_mb, (int, float))
-                             and not isinstance(max_size_mb, bool)
-                             and max_size_mb > 0
-                             else float(MAX_DB_SIZE_MB))
+    def __init__(self, db_path: str = DEFAULT_DB_PATH, ttl: int = DEFAULT_TTL, max_size_mb: float | None = None):
+        self._db_path = os.path.expanduser(db_path); self._ttl = ttl
+        self._max_size_mb = float(max_size_mb) if isinstance(max_size_mb, (int, float)) and not isinstance(max_size_mb, bool) and max_size_mb > 0 else float(MAX_DB_SIZE_MB)
         self._lock = threading.RLock(); self._hits = 0; self._misses = 0
-        self._degraded_reason: str | None = None
-        self._mem_conn: _get_sqlite3().Connection | None = None
+        self._degraded_reason: str | None = None; self._mem_conn: _get_sqlite3().Connection | None = None
+        self._file_conn: _get_sqlite3().Connection | None = None
         if self._db_path not in (":memory:", "") and not self._db_path.startswith("file:"):
             parent = os.path.dirname(self._db_path)
             if parent:
-                try:
-                    os.makedirs(parent, exist_ok=True)
-                except OSError as e:
-                    self._degraded_reason = f"cache dir unavailable: {e}"
+                try: os.makedirs(parent, exist_ok=True)
+                except OSError as e: self._degraded_reason = f"cache dir unavailable: {e}"
         if self._db_path == ":memory:":
-            self._mem_conn = _get_sqlite3().connect(":memory:", timeout=10,
-                                             check_same_thread=False)
+            self._mem_conn = _get_sqlite3().connect(":memory:", timeout=10, check_same_thread=False)
             self._mem_conn.execute("PRAGMA synchronous=NORMAL")
         if self._degraded_reason is None:
-            try:
-                self._init_db()
+            try: self._init_db()
             except _get_sqlite3().Error as e:
-                self._degraded_reason = f"cache db unavailable: {e}"
-                self._close_mem_conn()
+                self._degraded_reason = f"cache db unavailable: {e}"; self._close_mem_conn()
     def _close_mem_conn(self) -> None:
         if self._mem_conn is not None:
-            try:
-                self._mem_conn.close()
-            except _get_sqlite3().Error:
-                pass
+            try: self._mem_conn.close()
+            except _get_sqlite3().Error: pass
             self._mem_conn = None
+    def close(self) -> None:
+        """关闭持久文件连接与内存连接（幂等、线程安全）。"""
+        with self._lock:
+            if self._file_conn is not None:
+                try: self._file_conn.close()
+                except _get_sqlite3().Error: pass
+                self._file_conn = None
+            self._close_mem_conn()
     @property
-    def degraded(self) -> bool:
-        """缓存层是否已降级（此时读写均为 no-op，调用方应当前作未命中）。"""
-        return self._degraded_reason is not None
+    def degraded(self) -> bool: return self._degraded_reason is not None
     @property
-    def degraded_reason(self) -> str | None:
-        return self._degraded_reason
+    def degraded_reason(self) -> str | None: return self._degraded_reason
     def _connect(self) -> _get_sqlite3().Connection:
-        if self._mem_conn is not None:
-            return self._mem_conn
-        conn = _get_sqlite3().connect(self._db_path, timeout=10); argo_paths.apply_state_pragmas(conn); conn.execute("PRAGMA synchronous=NORMAL"); return conn
+        if self._mem_conn is not None: return self._mem_conn
+        if self._file_conn is not None: return self._file_conn
+        conn = _get_sqlite3().connect(self._db_path, timeout=10, check_same_thread=False)
+        argo_paths.apply_state_pragmas(conn); conn.execute("PRAGMA synchronous=NORMAL")
+        self._file_conn = conn
+        return conn
     @contextlib.contextmanager
-    def _conn(self):
-        """借一个连接：出作用域提交/回滚，并把自建文件连接关闭以防 fd 泄漏。"""
-        conn = self._connect(); shared = conn is self._mem_conn
-        try:
-            yield conn
-            conn.commit()
-        except BaseException:
+    def _conn(self, *, readonly: bool = False):
+        """在 self._lock 保护下借用单一持久连接：写路径提交，纯读免无谓 commit，异常关闭并重置。"""
+        with self._lock:
+            conn = self._connect()
             try:
-                conn.rollback()
-            except _get_sqlite3().Error:
-                pass
-            raise
-        finally:
-            if not shared:
-                try:
-                    conn.close()
-                except _get_sqlite3().Error:
-                    pass
+                yield conn
+                if not readonly: conn.commit()
+            except BaseException:
+                try: conn.rollback()
+                except _get_sqlite3().Error: pass
+                if conn is self._file_conn:
+                    self._file_conn = None
+                    try: conn.close()
+                    except _get_sqlite3().Error: pass
+                raise
     def _init_db(self):
         if (self._db_path not in (":memory:", "")
                 and not self._db_path.startswith("file:")
@@ -321,7 +315,7 @@ class SQLiteCache:
         if self._degraded_reason is not None:
             return False
         with self._lock:
-            with self._conn() as conn:
+            with self._conn(readonly=True) as conn:
                 row = conn.execute(
                     "SELECT created_at, ttl FROM search_cache WHERE key = ?", (key,)
                 ).fetchone()
@@ -332,7 +326,7 @@ class SQLiteCache:
             self._misses += 1; return None
         try:
             with self._lock:
-                with self._conn() as conn:
+                with self._conn(readonly=True) as conn:
                     row = conn.execute(
                         "SELECT value_blob, compressed, created_at, ttl, accessed_at FROM search_cache WHERE key = ?",
                         (key,),
@@ -355,7 +349,7 @@ class SQLiteCache:
             return {}
         out: dict[str, dict] = {}
         try:
-            with self._lock, self._conn() as conn:
+            with self._lock, self._conn(readonly=True) as conn:
                 ph = ",".join("?" for _ in keys)
                 for k, blob, comp, ts, ttl in conn.execute(
                     f"SELECT key, value_blob, compressed, created_at, ttl "

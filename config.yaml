@@ -25,6 +25,7 @@ general_fallback:
   engines:
   - yuanbao
   - tavily_free
+  - keenable
   - keenable_free
   - parallel_free
   - firecrawl

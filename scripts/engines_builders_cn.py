@@ -512,9 +512,9 @@ def _parse_site_filter(query: str) -> tuple[str, str]:
     host = host.split("/", 1)[0].split(":", 1)[0].strip().lower()  # 去路径与端口
     cleaned = (query[: m.start()] + query[m.end():]).strip()
     cleaned = re.sub(r"\s{2,}", " ", cleaned); return (f'host=="{host}"' if host else ""), cleaned
-_BOCHA_FRESH_RE = re.compile(r"(本周|本月|最近一周|近一周|近一个月|recent|past\s*(week|month)|last\s*(week|month))", re.I)
 def _bocha_freshness(query: str) -> str:
-    if re.search(r"(本周|本月|近一周|近一个月|recent|past\s*(week|month)|last\s*(week|month)|this\s*week)", query or "", re.I): return "oneWeek"
+    if re.search(r"(本月|近一个月|past\s*month|last\s*month)", query or "", re.I): return "oneMonth"
+    if re.search(r"(本周|近一周|最近一周|recent|past\s*week|last\s*week|this\s*week)", query or "", re.I): return "oneWeek"
     try:
         from cache import is_freshness_sensitive_query
         if is_freshness_sensitive_query(query or ""): return "oneDay"
@@ -587,7 +587,7 @@ def _bocha_http_error(exc: Exception, source: str) -> list[dict[str, Any]]:
     return make_error_outcome(source, f"{type(exc).__name__}: {str(exc)[:160]}", source=source)
 def _bocha_key() -> str: return get_env(["ARGO_BOCHA_API_KEY", "BOCHA_API_KEY"])
 def _bocha_web_item(item: dict[str, Any]) -> dict[str, Any]:
-    return {"title": str(item.get("name") or item.get("title") or "")[:200], "url": str(item.get("url") or ""), "snippet": str(item.get("summary") or item.get("snippet") or item.get("description") or "")[:300], "source": "bocha", "score": 0.7, "date": item.get("datePublished") or "", "site_name": item.get("siteName") or ""}
+    _pub = item.get("datePublished") or ""; return {"title": str(item.get("name") or item.get("title") or "")[:200], "url": str(item.get("url") or ""), "snippet": str(item.get("summary") or item.get("snippet") or item.get("description") or "")[:300], "source": "bocha", "score": 0.7, "published_at": _pub, "date": _pub, "site_name": item.get("siteName") or ""}
 def _build_bocha_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 8)
     @safe_search

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """mcp_local.py — MCP 本地文件检索、受限预览与可复算沙箱。"""
 from __future__ import annotations
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, threading, time
 from typing import Any
 from mcp_compact import _trim_snippet
 _MCP_LOCAL_CACHE: dict[tuple, tuple[float, int, int, dict[str, Any]]] = {}
+_MCP_LOCAL_CACHE_LOCK = threading.Lock()
 _MCP_LOCAL_CACHE_TTL_S = 60.0
 _MCP_LOCAL_CACHE_MAX = 128
 def _dir_stamp(root: str) -> tuple[int, int]:
@@ -67,7 +68,8 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
     m1, m2 = _dir_stamp(exp_path)
     ckey = (query, exp_path, max_results, exact, seek_mode)
     if not no_cache:
-        hit = _MCP_LOCAL_CACHE.get(ckey)
+        with _MCP_LOCAL_CACHE_LOCK:
+            hit = _MCP_LOCAL_CACHE.get(ckey)
         if hit is not None and (time.monotonic() - hit[0]) < _MCP_LOCAL_CACHE_TTL_S and hit[1] == m1 and hit[2] == m2:
             return ok_fn(dict(hit[3], cached=True), pretty=pretty)
     payload = None
@@ -106,8 +108,10 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
             "source": "local_files", "score": score,
         })
     resp_obj = {"query": query, "engine": "local_files", "engines_used": ["local_files"], "count": len(results), "elapsed_ms": payload.get("elapsed_ms"), "cached": False, "mode": mode, "depth": None, "results": results, "errors": []}
-    if len(_MCP_LOCAL_CACHE) >= _MCP_LOCAL_CACHE_MAX: _MCP_LOCAL_CACHE.pop(next(iter(_MCP_LOCAL_CACHE)), None)
-    _MCP_LOCAL_CACHE[ckey] = (time.monotonic(), m1, m2, resp_obj)
+    with _MCP_LOCAL_CACHE_LOCK:
+        if len(_MCP_LOCAL_CACHE) >= _MCP_LOCAL_CACHE_MAX:
+            _MCP_LOCAL_CACHE.pop(next(iter(_MCP_LOCAL_CACHE)), None)
+        _MCP_LOCAL_CACHE[ckey] = (time.monotonic(), m1, m2, resp_obj)
     return ok_fn(resp_obj, pretty=pretty)
 def handle_local_read(arguments: dict[str, Any], pretty: bool = False, ok_fn=None, int_param_fn=None) -> dict[str, Any]:
     """argo_local_read 实现：白名单本地文本预览。"""

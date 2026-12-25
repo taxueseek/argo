@@ -698,6 +698,16 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         decision_operators = _operators
     except ImportError:
         decision_operators = None
+    if include_domains or exclude_domains:
+        from query_operators import site_parts
+        if not isinstance(decision_operators, dict):
+            decision_operators = {"sites": [], "exclude_sites": [], "exclude_terms": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
+        for d in (include_domains or []):
+            _h, ds, _p = site_parts(d)
+            if ds and ds not in decision_operators["sites"]: decision_operators["sites"].append(ds)
+        for d in (exclude_domains or []):
+            _h, ds, _p = site_parts(d)
+            if ds and ds not in decision_operators["exclude_sites"]: decision_operators["exclude_sites"].append(ds)
     rewrite_result = None; search_query = original_query; kind = "keyword"; tier = "daily"
     plan_info: dict[str, Any] | None = None
     try:

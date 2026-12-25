@@ -13,6 +13,7 @@ coverage:
 - english
 desc: Parallel AI 批量搜索（excerpts 长文摘录，结果自带正文省 fetch）
 timeout: 15
+site_filter: true
 canary_query: rust async
 type: parallel
 # 密钥声明（缺失时状态转 missing_key，避免路由选中必然失败的引擎）：

@@ -277,13 +277,12 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             from engine_budget import bind_budget as _bind_sched
             def _work_bounded() -> None:
                 _remain_s = _sched_deadline_mono - time.monotonic()
-                if _remain_s > 0: _bind_sched(_remain_s).__enter__()
-                try: _work()
-                finally:
-                    if _remain_s > 0:
-                        try: _bind_sched(_remain_s).__exit__(None, None, None)
-                        except Exception: pass
-            _target = _budget_propagate(_budget_propagate(_work_bounded))
+                if _remain_s > 0:
+                    with _bind_sched(_remain_s):
+                        _work()
+                else:
+                    _work()
+            _target = _budget_propagate(_work_bounded)
         t = threading.Thread(target=_target, daemon=True); t.start(); return holder, t
     def _ingest_holder(holder: dict[str, Any]) -> None:
         r = holder.get("r")

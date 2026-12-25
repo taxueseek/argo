@@ -15,6 +15,7 @@ class FilterReport:
     duration_unknown: int = 0
     excluded_count: int = 0
     time_filtered: int = 0
+    site_filtered: int = 0
     funnel_deduped: int = 0
     funnel_filtered: int = 0
     image_dropped: dict[str, int] = field(default_factory=dict)
@@ -42,6 +43,56 @@ def run_serp_and_dedupe(merged: list[dict[str, Any]], *, pool_limit: int, minhas
         except Exception as exc:
             log_fn(f"图片去重跳过: {type(exc).__name__}")
     return merged, funnel_deduped, serp_dropped, minhash_removed, image_dup_removed
+def apply_request_filters(
+    results: list[dict[str, Any]],
+    *,
+    query: str = "",
+    operators: dict[str, Any] | None = None,
+    exclude_terms: list[str] | None = None,
+    since_ts: float | None = None,
+    until_ts: float | None = None,
+    apply_time_window_fn: Callable[[list[dict[str, Any]], float | None, float | None], tuple[list[dict[str, Any]], int]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """统一请求侧后置过滤（单一真源）：站点限定、短语精确匹配、否定词、时间窗。
+
+    供主流水线（run_filter_chain）、恢复链与早停后台补全（tail_completion）共享，
+    避免三处各自维护导致过滤口径漂移或遗漏维度。
+    """
+    counts = {"site_filtered": 0, "phrase_dropped": 0, "excluded_count": 0, "time_filtered": 0}
+    items = list(results or [])
+    ops = operators if isinstance(operators, dict) else {}
+    sites = list(ops.get("sites") or [])
+    exclude_sites = list(ops.get("exclude_sites") or [])
+    if items and (sites or exclude_sites):
+        from query_operators import filter_results_by_sites
+        items, counts["site_filtered"] = filter_results_by_sites(items, sites, exclude_sites)
+    if items and query:
+        from phrase_filter import apply_phrase_filter, extract_phrases
+        phrases = extract_phrases(query)
+        if phrases:
+            items, counts["phrase_dropped"] = apply_phrase_filter(items, phrases)
+    terms = list(exclude_terms or [])
+    if not terms and ops.get("exclude_terms"):
+        terms = list(ops.get("exclude_terms") or [])
+    if items and terms:
+        low_terms = [t.lower() for t in terms if t]
+        if low_terms:
+            kept: list[dict[str, Any]] = []
+            for r in items:
+                hay = f"{r.get('title', '')} {r.get('snippet', '')} {r.get('url', '')}".lower()
+                if any(t in hay for t in low_terms):
+                    counts["excluded_count"] += 1
+                    continue
+                kept.append(r)
+            items = kept
+    if items and (since_ts is not None or until_ts is not None):
+        fn = apply_time_window_fn
+        if fn is None:
+            from time_utils import apply_time_window as fn
+        items, counts["time_filtered"] = fn(items, since_ts, until_ts)
+    return items, counts
+
+
 def run_filter_chain(
     merged: list[dict[str, Any]],
     *,
@@ -75,18 +126,20 @@ def run_filter_chain(
         if video_only: merged, rep.video_filtered = filter_video_results(merged)
         if min_d is not None or max_d is not None: merged, rep.duration_filtered, rep.duration_unknown = filter_duration(merged, min_d, max_d)
         log_fn(f"视频过滤：非视频 {rep.video_filtered}，时长不符 {rep.duration_filtered}，" f"时长未知保留 {rep.duration_unknown}")
+    _ops = (decision or {}).get("operators") if isinstance(decision, dict) else None
+    merged, _fcounts = apply_request_filters(
+        merged,
+        operators=_ops,
+        exclude_terms=exclude_terms,
+        since_ts=since_ts if time_aware else None,
+        until_ts=until_ts if time_aware else None,
+        apply_time_window_fn=apply_time_window_fn,
+    )
     if pool_limit is not None: merged = merged[:pool_limit]
-    if merged and exclude_terms:
-        low_terms = [t.lower() for t in exclude_terms if t]
-        kept: list[dict[str, Any]] = []
-        for r in merged:
-            hay = f"{r.get('title', '')} {r.get('snippet', '')} {r.get('url', '')}".lower()
-            if any(t in hay for t in low_terms): rep.excluded_count += 1; continue
-            kept.append(r)
-        merged = kept
-    if time_aware and (since_ts is not None or until_ts is not None) and merged:
-        merged, rep.time_filtered = apply_time_window_fn(merged, since_ts, until_ts)
-        if rep.time_filtered: log_fn(f"时间窗后过滤剔除 {rep.time_filtered} 条（since={since_iso}, until={until_iso}）")
+    rep.excluded_count = _fcounts["excluded_count"]
+    rep.time_filtered = _fcounts["time_filtered"]
+    rep.site_filtered = _fcounts["site_filtered"]
+    if rep.time_filtered: log_fn(f"时间窗后过滤剔除 {rep.time_filtered} 条（since={since_iso}, until={until_iso}）")
     rep.funnel_filtered = len(merged)
     from plan import REVERSE_IMAGE_ENGINES
     reverse_scope = bool(engines) and set(engines) <= REVERSE_IMAGE_ENGINES

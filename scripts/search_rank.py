@@ -577,22 +577,12 @@ def _align_facts_safe(merged: list[dict[str, Any]], mode: str, depth: str) -> di
         return None
 def _domain_matches(host: str, domain: str) -> bool: return host == domain or host.endswith("." + domain)
 def filter_results_by_domains(results: list[Any] | None, include_domains: list[str] | None = None, exclude_domains: list[str] | None = None) -> tuple[list[Any], str | None]:
-    """域名后置过滤（引擎无关，融合排序之后执行）。"""
-    inc = [str(d).strip().lower() for d in (include_domains or []) if str(d).strip()]; exc = [str(d).strip().lower() for d in (exclude_domains or []) if str(d).strip()]
+    """域名后置过滤（引擎无关，融合排序之后执行；兼容粘贴完整 URL/路径前缀）。"""
+    from query_operators import filter_results_by_sites, site_parts
+    inc = [site_parts(d)[1] for d in (include_domains or []) if site_parts(d)[1]]
+    exc = [site_parts(d)[1] for d in (exclude_domains or []) if site_parts(d)[1]]
     if not inc and not exc: return results or [], None
-    kept: list[Any] = []
-    dropped = 0
-    for r in results or []:
-        host = ""
-        if isinstance(r, dict):
-            try:
-                from urllib.parse import urlparse as _up
-                host = (_up(r.get("url", "") or "").hostname or "").lower()
-            except Exception:
-                host = ""
-        if inc and not any(_domain_matches(host, d) for d in inc): dropped += 1; continue
-        if any(_domain_matches(host, d) for d in exc): dropped += 1; continue
-        kept.append(r)
+    kept, dropped = filter_results_by_sites(list(results or []), inc, exc)
     note = f"domain filter: kept {len(kept)}, dropped {dropped}"
     return kept, note
 _RERANK_DEGRADED_STATUSES = engine_states.RERANK_DEGRADED_STATUSES

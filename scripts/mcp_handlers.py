@@ -417,7 +417,17 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         elif name == "argo_screenshot":
             import time as _time
             import tempfile
-            output = arguments.get("output_path") or os.path.join(tempfile.gettempdir(), f"argo_screenshot_{int(_time.time())}.png"); full_page = arguments.get("full_page", False)
+            raw_out = arguments.get("output_path")
+            if raw_out:
+                import argo_paths as _ap
+                resolved_out = os.path.realpath(os.path.expanduser(str(raw_out)))
+                allowed_roots = [os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp"), os.path.realpath(str(_ap.state_root()))]
+                if not any(resolved_out.startswith(r + os.sep) for r in allowed_roots):
+                    return {"content": [{"type": "text", "text": _dumps({"success": False, "error": "output_path 须位于临时目录或 ARGO_STATE_DIR 内部"})}], "isError": True}
+                output = resolved_out
+            else:
+                output = os.path.join(tempfile.gettempdir(), f"argo_screenshot_{int(_time.time() * 1000)}_{os.getpid()}.png")
+            full_page = arguments.get("full_page", False)
             try:
                 cdp_mod = _lazy_cached("chrome_cdp")
                 with cdp_mod.ChromeCDP(auto_start=True) as cdp:

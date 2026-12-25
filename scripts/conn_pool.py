@@ -104,3 +104,110 @@ def clear() -> None:
                     break
                 _close(conn)
         _pools.clear(); _total_idle = 0; _live.clear()
+
+
+class _PooledResponse:
+    """urllib 响应轻量适配：响应体读干后归还连接池，支持 with / read / status / headers / geturl。"""
+
+    def __init__(self, body: bytes, status: int, headers: Any, url: str) -> None:
+        import io
+        self._buf = io.BytesIO(body); self.status = status; self.code = status; self.headers = headers; self._url = url
+
+    def read(self, amt: int | None = None) -> bytes:
+        return self._buf.read() if amt is None else self._buf.read(amt)
+
+    def readline(self, *a: Any) -> bytes:
+        return self._buf.readline(*a)
+
+    def geturl(self) -> str:
+        return self._url
+
+    def getheader(self, name: str, default: Any = None) -> Any:
+        return self.headers.get(name, default) if self.headers is not None else default
+
+    def close(self) -> None:
+        self._buf.close()
+
+    def __enter__(self) -> "_PooledResponse":
+        return self
+
+    def __exit__(self, *_a: Any) -> None:
+        self.close()
+
+
+_MAX_POOLED_BODY_BYTES = 16 * 1024 * 1024
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_STALE_CONN_ERRORS = (BrokenPipeError, ConnectionResetError)
+
+
+def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
+    """尝试经 keep-alive 连接池执行 urllib.request.Request；不适用时返回 None 由调用方回退 open_url。"""
+    if not _pool_enabled():
+        return None
+    import http.client, io, urllib.error
+    from net_proxy import explicit_direct, request_selector, resolve_proxy
+
+    url = getattr(req, "full_url", "") or ""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    try:
+        from url_safety import host_is_private_name
+        if host_is_private_name(parsed.hostname):
+            return None  # localhost / .local / 内网自托管引擎交回 open_url，避免误触公网 SSRF 校验
+    except ImportError:
+        pass
+    px = None if explicit_direct(url) else resolve_proxy(url, include_standard_env=True)
+    if px:
+        px_parsed = urlparse(px)
+        if px_parsed.scheme.startswith("socks") or px_parsed.username or px_parsed.password:
+            return None  # socks 或带凭证代理交回 urllib ProxyHandler 处理
+    method = (req.get_method() if hasattr(req, "get_method") else "GET").upper()
+    data = getattr(req, "data", None)
+    if data is not None and not isinstance(data, (bytes, bytearray)):
+        return None
+    headers = dict(req.header_items()) if hasattr(req, "header_items") else {}
+    lower_keys = {k.lower() for k in headers}
+    if "connection" not in lower_keys:
+        headers["Connection"] = "keep-alive"
+    if data is not None and "content-type" not in lower_keys:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    can_retry_stale = method in _IDEMPOTENT_METHODS
+    for attempt in range(2):
+        conn, key, reused = borrow_via_net_proxy(parsed, timeout, px)
+        settled = False
+        try:
+            selector = request_selector(parsed, path, bool(px))
+            conn.request(method, selector, body=data, headers=headers)
+            resp = conn.getresponse()
+            body = resp.read(_MAX_POOLED_BODY_BYTES + 1)
+            if len(body) > _MAX_POOLED_BODY_BYTES:
+                discard(key, conn); settled = True
+                return None if can_retry_stale else _PooledResponse(body[:_MAX_POOLED_BODY_BYTES], int(resp.status), resp.headers, url)
+            status = int(resp.status); hdrs = resp.headers
+            will_close = getattr(resp, "will_close", False) or (hdrs.get("Connection", "").lower() == "close")
+            if will_close:
+                discard(key, conn)
+            else:
+                give_back(key, conn)
+            settled = True
+            if status in (301, 302, 303, 307, 308):
+                # 仅幂等方法允许回退 open_url 跟重定向，禁止对已发出的 POST 静默重放
+                if can_retry_stale:
+                    return None
+                raise urllib.error.HTTPError(url, status, resp.reason or "", hdrs, io.BytesIO(body))
+            if status >= 400:
+                raise urllib.error.HTTPError(url, status, resp.reason or "", hdrs, io.BytesIO(body))
+            return _PooledResponse(body, status, hdrs, url)
+        except urllib.error.HTTPError:
+            raise
+        except (http.client.RemoteDisconnected, http.client.BadStatusLine, *_STALE_CONN_ERRORS):
+            discard(key, conn); settled = True
+            if reused and can_retry_stale and attempt == 0:
+                continue  # 仅对幂等请求在复用连接被对端关闭时建新连接重试一次
+            raise
+        finally:
+            if not settled:
+                discard(key, conn)
+    return None

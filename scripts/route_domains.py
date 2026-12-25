@@ -345,11 +345,24 @@ def site_scoped_engine(
     except Exception:
         return None
     enabled_set = set(enabled) if enabled is not None else None
+    breaker = None
+    try:
+        from circuit_breaker import get_breaker
+        breaker = get_breaker()
+    except (ImportError, OSError, RuntimeError):
+        breaker = None
+    def _dispatchable(eng_name: str) -> bool:
+        if breaker is None:
+            return True
+        if hasattr(breaker, "is_dispatchable"):
+            return bool(breaker.is_dispatchable(eng_name))
+        return bool(breaker.allow(eng_name)[0])
     candidates = [
         (int(spec.get("priority") or 999), name)
         for name, spec in specs.items()
         if isinstance(spec, dict) and spec.get("site_filter")
         and (enabled_set is None or name in enabled_set)
+        and _dispatchable(name)
     ]
     if not candidates:
         return None

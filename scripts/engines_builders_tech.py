@@ -98,7 +98,11 @@ def _build_exa_engine(spec: dict[str, Any]) -> Any:
                         idx = snippet.find("---", 3)
                         if idx != -1: snippet = snippet[idx + 3:].strip()
                     _raw_score = r.get("score"); _base_score = 0.75 if _raw_score is None or _raw_score == "" else _raw_score
-                    item = {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": snippet, "source": "exa", "score": rank_score(_base_score, len(results))}
+                    item: dict[str, Any] = {"title": r.get("title", ""), "url": r.get("url", ""), "snippet": snippet, "source": "exa", "score": rank_score(_base_score, len(results))}
+                    pub = str(r.get("publishedDate") or "").strip()
+                    if pub and pub.lower() != "n/a": item["published_at"] = pub
+                    author = str(r.get("author") or "").strip()
+                    if author and author.lower() != "n/a": item["metadata"] = {"author": author}
                     if notices and not results: item["_notices"] = notices
                     results.append(item)
                 return results

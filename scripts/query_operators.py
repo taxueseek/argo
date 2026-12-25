@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """query_operators.py — 查询级操作符契约层（2026-10-17，借鉴 DeepSeek Search）。"""
 from __future__ import annotations
-import re, urllib.parse
+import re, time, urllib.parse
 from typing import Any
 _SITE_TARGET_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
 _SITE_RE = re.compile(rf"(?<![\w-])(-?)site:([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s+site:))?", re.I)
@@ -324,6 +324,26 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
             out["exclude_domains"] = host_exclusions
         if after: out["published_after"] = after
         if before: out["published_before"] = before
+        return out
+    if eng == "brave":
+        if after or before:
+            lo = after or "1970-01-01"
+            hi = before or time.strftime("%Y-%m-%d")
+            out["freshness"] = f"{lo}to{hi}"
+        if country: out["country"] = country
+        if langs: out["search_lang"] = langs[0]
+        return out
+    if eng == "openalex":
+        clauses = []
+        if after: clauses.append(f"from_publication_date:{after}")
+        if before: clauses.append(f"to_publication_date:{before}")
+        if clauses: out["filter"] = ",".join(clauses)
+        return out
+    if eng == "crossref":
+        clauses = []
+        if after: clauses.append(f"from-pub-date:{after}")
+        if before: clauses.append(f"until-pub-date:{before}")
+        if clauses: out["filter"] = ",".join(clauses)
         return out
     return out
 def format_exa_notices(notices: Any) -> str | None:

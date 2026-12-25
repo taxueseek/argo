@@ -55,7 +55,14 @@ def _build_zhihu_global_engine(spec: dict[str, Any]) -> Any:
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; secret = get_env(["ARGO_ZHIHU_ACCESS_SECRET", "ZHIHU_ACCESS_SECRET"])
         if not secret: return []
-        filter_expr, search_query = _parse_site_filter(query); db, search_query = _parse_db_operator(search_query or query); _time_filter = _build_zhihu_publish_filter(kwargs.get("since"), kwargs.get("until"))
+        filter_expr, search_query = _parse_site_filter(query)
+        if not filter_expr:
+            _op_sites = (kwargs.get("operators") or {}).get("sites") if isinstance(kwargs.get("operators"), dict) else None
+            if isinstance(_op_sites, list) and len(_op_sites) == 1:
+                from query_operators import site_parts
+                _h, _norm, _path = site_parts(_op_sites[0])
+                if _h: filter_expr = f'host=="{_h}"'
+        db, search_query = _parse_db_operator(search_query or query); _time_filter = _build_zhihu_publish_filter(kwargs.get("since"), kwargs.get("until"))
         if _time_filter: filter_expr = f"{filter_expr} AND {_time_filter}" if filter_expr else _time_filter
         filtered = bool(filter_expr or db != "all")
         params: dict[str, Any] = {"Query": search_query or query, "Count": str(_ZHIHU_COUNT_MAX if filtered else min(int(n or 5), _ZHIHU_COUNT_MAX)), "SearchDB": db}
