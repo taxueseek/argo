@@ -6,7 +6,7 @@ import re
 from cache_guard import _QUOTA_ERROR_KEYWORDS
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
-_BLOCKED_ERROR_KEYWORDS = ("just a moment", "checking your browser", "cf-browser-verification", "challenge", "ddos-guard", "perimeterx", "access denied", "handshake failure", "unable to handshake", "安全验证", "滑动验证", "captcha", "cloudflare", "verify you are human")
+_BLOCKED_ERROR_KEYWORDS = ("just a moment", "checking your browser", "cf-browser-verification", "challenge", "ddos-guard", "perimeterx", "access denied", "handshake failure", "unable to handshake", "安全验证", "滑动验证", "captcha", "cloudflare", "verify you are human", "content exists risk")
 _TRANSIENT_ERROR_KEYWORDS = (
     "timeout", "timed out", "connection-failed", "connection reset",
     "connection refused", "connection aborted", "remote disconnected",

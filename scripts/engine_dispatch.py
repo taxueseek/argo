@@ -135,7 +135,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         eng_timeout = _declared_timeout(eng)
         if eng_timeout is not None and eng_timeout >= 8.0: return 0
         return retry_count
-    def _engine_domain_kwargs() -> dict[str, Any]:
+    def _engine_domain_kwargs(eng: str = "") -> dict[str, Any]:
         out: dict[str, Any] = {}
         if engine_domain: out["domain"] = engine_domain
         if engine_sub_domain: out["sub_domain"] = engine_sub_domain
@@ -145,8 +145,12 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             value = (decision or {}).get(key)
             if value is not None: out[key] = value
         if (decision or {}).get("video_only") or (decision or {}).get("domain") == "video": out["video_only"] = True
-        if any(request_operators.get(k) for k in PUSHED_OPERATOR_KEYS):
+        if any(request_operators.get(k) for k in PUSHED_OPERATOR_KEYS) or (eng == "deepseek_search" and request_operators.get("exclude_terms")):
             out["operators"] = request_operators
+        if eng in ("deepseek_search", "deepseek_image", "deepseek_visual"):
+            ori_q = str((decision or {}).get("ori_question") or query or "").strip()
+            if ori_q and ori_q != (retrieval_query or "").strip():
+                out["ori_question"] = ori_q
         return out
     def _exec_engine(eng: str, retries: int | None = None, eff_timeout: float | None = None) -> list[dict[str, Any]]:
         if retries is None: retries = _engine_retries(eng)
@@ -158,7 +162,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             _remain = _eng_budget - (_now() - _t_eng_start)
             if _attempt > 0 and _remain <= 0.5: break
             attempt_to = min(to, max(0.5, _remain))
-            last_result = engine_search(retrieval_query, eng, n=max_results, timeout=attempt_to, depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs())
+            last_result = engine_search(retrieval_query, eng, n=max_results, timeout=attempt_to, depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs(eng))
             _attempt_counts[eng] = _attempt_counts.get(eng, 0) + 1
             if last_result and any("error" not in r for r in last_result): return last_result
             from engines_base import peek_failure_note
@@ -170,7 +174,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             # 预算耗尽不跑（此前补跑用 eff_timeout=8 而非剩余预算，10s 墙钟就是这么来的）。
             from engines_base import peek_failure_note as _peek_note
             if _remain > 0.5 and is_retryable_failure(last_result, failure_note=_peek_note(eng)):
-                last_result = engine_search(retrieval_query, eng, n=max_results, timeout=min(to, max(0.5, _remain)), depth="balanced", mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs())
+                last_result = engine_search(retrieval_query, eng, n=max_results, timeout=min(to, max(0.5, _remain)), depth="balanced", mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs(eng))
                 _attempt_counts[eng] = _attempt_counts.get(eng, 0) + 1
         return last_result
     def _run_one(eng: str) -> tuple[str, list[dict[str, Any]], dict[str, Any], int]:
@@ -187,14 +191,16 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             return eng, [], outcome, lat
         _allow_reason = ""
         _bypass_cache = no_cache_enabled(skip_cache)
+        eng_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=(eng == "deepseek_search"))
+        eng_neg_query = neg_query if eng_op_sig == pushed_op_sig else "\x1f".join((query, since_iso or "", until_iso or "", *(f"{k}={v}" for k, v in cache_key_vdom({"engine_domain": engine_domain, "engine_sub_domain": engine_sub_domain, "engine_params": engine_params, "as_of": as_of, "op_sig": eng_op_sig}))))
         if breaker is not None:
             allowed, _allow_reason = breaker.allow(eng)
             if not allowed: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_SKIPPED_CIRCUIT_OPEN); outcome["detail"] = _allow_reason; return eng, [], outcome, lat
             if not _bypass_cache:
-                neg = breaker.get_negative(neg_query, eng)
+                neg = breaker.get_negative(eng_neg_query, eng)
                 if neg: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_NO_RESULTS_CACHED); outcome["detail"] = neg.get("status", _s.OUTCOME_NO_RESULTS); return eng, [], outcome, lat
         if not _bypass_cache:
-            eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig)
+            eng_hit = cache.get_engine(retrieval_query, eng, max_results, domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=eng_op_sig)
             if eng_hit is not None:
                 lat = int((_now() - t_eng) * 1000)
                 for r in eng_hit:
@@ -243,12 +249,12 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             _attr = {"category": _non_fault, "reason": _reason, "evidence": str(outcome.get("detail") or (_note or {}).get("detail") or "")[:200], "action": _FAIL_ACTIONS.get(_non_fault, ""), "confidence": "high", "engine_id": eng}
         if breaker is not None:
             st = outcome["status"]
-            if st in _CONTRIBUTING_STATUS: breaker.record_success(eng); breaker.clear_negative(neg_query, eng)
+            if st in _CONTRIBUTING_STATUS: breaker.record_success(eng); breaker.clear_negative(eng_neg_query, eng)
             elif st == _s.OUTCOME_QUOTA_EXHAUSTED or _non_fault: breaker.record_note(eng, _attr)
             elif st != _s.OUTCOME_SKIPPED_QUOTA:
                 breaker.record_failure(eng, kind=_BREAKER_FAIL_KIND.get(st, _s.BREAKER_KIND_ERROR), attribution=_attr, query=retrieval_query)
-                if not is_state_failure_outcome(outcome): breaker.set_negative(neg_query, eng, status=st)
-        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=pushed_op_sig), context=f"dispatch.cache_set_engine({eng})")
+                if not is_state_failure_outcome(outcome): breaker.set_negative(eng_neg_query, eng, status=st)
+        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=eng_op_sig), context=f"dispatch.cache_set_engine({eng})")
         return eng, goods, outcome, lat
     def _ingest(eng: str, res: list, outcome: dict, lat: int) -> None:
         raw_results[eng] = res; engine_outcomes.append(outcome); engine_latency[eng] = lat; engine_done_ms[eng] = (_now() - _budget_base) * 1000.0

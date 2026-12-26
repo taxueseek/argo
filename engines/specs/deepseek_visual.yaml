@@ -1,0 +1,35 @@
+# DeepSeek Search 引擎（官方 API · 以图搜图 type=image_to_image）
+#
+# 文档：https://api-docs.deepseek.com/zh-cn/guides/search/
+# 与 deepseek_search / deepseek_image 共用 POST https://api.deepseek.com/v1/tools/search、
+# DEEPSEEK_API_KEY、计费口径（¥5/千次成功非空请求）与账号级 100 QPS 限速。
+# 输入契约：
+#   - query 为公网图片 HTTP(S) URL（≤8192 字符，不含 userinfo）或本地图片路径（JPEG/PNG/GIF/WebP，≤32 MiB，自动转纯 Base64）
+#   - 可选辅助检索文本：直接写在图片地址后（"<url_or_path> 同风格海报"）或 --engine-param query=...
+#   - 可选裁剪区域：--engine-param region="0.15,0.10,0.85,0.90"（相对坐标 [0,1]，x_max>x_min 且 y_max>y_min）
+#   - 可选正文与本地化：--engine-param need_content=true / ori_question=... / localization=...
+# 除显式 --engine deepseek_visual 外，--intent image-reverse 在付费策略允许且密钥、预算可用时优先选用本源。
+# 专用构建器见 scripts/engines_builders_deepseek.py。
+engine_id: deepseek_visual
+type: deepseek_visual
+enabled: true
+explicit_only: true
+input_kinds: [image_url, image_local]
+cost_tier: paid
+method: POST
+url: https://api.deepseek.com/v1/tools/search
+timeout: 20
+canary_query: "https://api-docs.deepseek.com/zh-cn/img/deepseek-social-card.jpeg"
+label: DeepSeek Search（以图搜图）
+desc: "DeepSeek 官方以图搜图（type=image_to_image，支持公网 URL/本地 Base64、region 区域裁剪与辅助文本检索）"
+family: misc_vertical
+coverage:
+  - image
+  - reverse_image
+priority: 58
+qps: 5
+period: second
+cost_per_call: 0.005
+cost_unit: cny
+required_env:
+  - DEEPSEEK_API_KEY

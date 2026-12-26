@@ -2633,8 +2633,20 @@
     "boost_keywords": {},
     "boost_combos": {}
   },
+  "deepseek_image": {
+    "label": "DeepSeek Search（以文搜图）",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
   "deepseek_search": {
     "label": "DeepSeek Search",
+    "documents": [],
+    "boost_keywords": {},
+    "boost_combos": {}
+  },
+  "deepseek_visual": {
+    "label": "DeepSeek Search（以图搜图）",
     "documents": [],
     "boost_keywords": {},
     "boost_combos": {}

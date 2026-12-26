@@ -714,7 +714,9 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         from plan import (URL_INPUT_ENGINES, build_plan, classify_input_kind, execution_tier, should_attach_plan)
         kind = classify_input_kind(query, input_kind); tier = execution_tier(mode, depth, context)
         if plan_only: return build_plan(query, mode=mode, depth=depth, max_results=n, engine=engine if not local_first else "local_search", input_kind=input_kind, context=context, timing=timing)
-        if kind == "known-url" and not grok and not force_search and (engine or "").strip() not in URL_INPUT_ENGINES:
+        _eng_parts = [e.strip() for e in (engine or "").split(",") if e.strip()]
+        _all_url_input = bool(_eng_parts) and all(e in URL_INPUT_ENGINES for e in _eng_parts)
+        if kind == "known-url" and not grok and not force_search and not _all_url_input:
             plan_info = build_plan(query, mode=mode, depth=depth, max_results=n, engine=engine, input_kind="known-url", context=context)
             out = {
                 "query": query,
@@ -820,6 +822,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     decision.update(video_only=video_only, min_duration=min_duration, max_duration=max_duration)
     if declared_intent: decision["declared_domain"] = declared_intent
     if decision_operators: decision["operators"] = decision_operators
+    if original_query and original_query.strip() and original_query.strip() != (search_query or "").strip():
+        decision["ori_question"] = original_query.strip()
     if context == "research": decision["no_early_stop"] = True
     if explain:
         combo = decision.get('engines_combo', decision.get('engines', []))

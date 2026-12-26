@@ -240,7 +240,7 @@ python3 scripts/search.py "查询词" \
 
 **时间点检索**：`--as-of` 以过去某个时刻的世界状态检索（Time Portal），区别于 `--since/--until` 的结果后过滤；仅支持声明 `supports_as_of` 的引擎，例如 `argo search "battery delays" --engine epochal_time_portal --as-of 2026-03-01T00:00:00Z`。`--engine auto` 或任何不支持该能力的引擎会直接报错，不会静默忽略时间点；各引擎输入类型、`as_of` 支持与停用原因见 `docs/ENGINE_CAPABILITIES.md`。
 
-**按场景选引擎**（唯一真源，SKILL.md 只留指针）：时事新闻/实体人物/带时间窗的查询 → `--engine deepseek_search`（默认开、按次计费；结果带 authority 权威分级与发布时间，`--since/--until` 只对它真过滤——另两家无日期字段；多语言与 anysearch 持平，exa 韩语查询会空手）；学术 → `--academic-deep` 或 exa；社交 UGC → anysearch。
+**按场景选引擎**（唯一真源，SKILL.md 只留指针）：时事新闻/实体人物/带时间窗的查询 → `--engine deepseek_search`（默认开、按次计费；原生编译 `site:`/`-site:`/`-词`/`-"短语"`/`lang:`/`after:`/`before:` 操作符，返回长摘要 `summary`、authority 权威分级、rerank_score 与东八区发布时间，支持 `--engine-param ori_question=...`、`localization=<IP>` 与 `need_content=true` / `--raw-content` / `depth=deep` 正文直达）；以文搜图 → `--engine deepseek_image`（7 天临时直链 + 缩略图 + 来源页 + 长摘要）；以图搜图 → `--engine deepseek_visual`（公网 URL / 本地 Base64 + `--engine-param region="x1,y1,x2,y2"` + 辅助文本）；学术 → `--academic-deep` 或 exa；社交 UGC → anysearch。
 
 **Context.dev 搜索**（搜索源 `contextdev`，`POST https://api.context.dev/v1/search`）：进入 `config.yaml` 通用兜底池（daily_support，普通候选源，不强制路由），也进入 recovery 兜底常量。免 Key 可搜 web 最多 10 条、不请求 highlights；配置 `CONTEXT_DEV_API_KEY` 或 `ARGO_CONTEXT_DEV_API_KEY` 后最多 100 条，并自动请求 `index.highlights`（每结果 600 字符相关段落写入 `snippet`，无 highlights 时回退 `description`）。`includeDomains`/`excludeDomains`/`languages`/`date` 由统一操作符下发；显式调用 `argo search "查询" --engine contextdev`，关闭用 `ARGO_DISABLE_ENGINES=contextdev`。
 
@@ -293,7 +293,7 @@ argo code snippet "license" --repo pallets/flask --lang Python --full  # 二跳�
 | `news` | 有 key 且未超预算 → 单引擎 `deepseek_search`；`mode=fast` 或不可用 → 自动路由 + `news_fallback` 引擎前置 | `degraded=true` |
 | `academic` | `depth=deep` + 学术源前置（arxiv/openalex/semantic_scholar/local_pubmed） | 无（boost 只是前置，不影响可达性） |
 | `social` | 社交源前置（anysearch/reddit/zhihu/hackernews） | 无 |
-| `image-reverse` | 从 animetrace/tracemoe/saucenao/google_lens 选可用源（至多 2 个） | 全部不可用 → `degraded=true`，回落自动路由 |
+| `image-reverse` | 付费允许且密钥/预算可用时优先 `deepseek_visual`，并从 animetrace/tracemoe/saucenao/google_lens/byted_global_visual 补齐可用源（至多 2 个） | 全部不可用 → `degraded=true`，回落自动路由 |
 | `calc` | 有 `ARGO_WOLFRAM_APPID` 时走 wolframalpha | 缺 key → `degraded=true`，**回落结果是通用网页搜索**，不是计算结果；拿到的引用不可当精确值 |
 
 显式给 `--engine` 会覆盖同一意图的引擎选择，并在 `warnings[]` 留痕。
@@ -813,7 +813,7 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 | 字段 | 含义 |
 |---|---|
 | `authority_level` | 离散权威等级 0-4（≥3 极权威，对齐 DeepSeek Search 语义；上游原生值优先，否则由连续 authority 分映射） |
-| `summary` | Agent 档摘要（≤800 字，核验过的结果才有：`--verify` 当轮产出、之后经证据缓存回填，不重新抓取也有） |
+| `summary` | 模型阅读长摘要（`deepseek_search`/`deepseek_image`/`deepseek_visual` 原生返回 600–800+ 字；其它源在 `--verify` 当轮产出或经证据缓存回填） |
 | `upstream_authority` / `upstream_score` | 上游源原生信号透传（deepseek_search 等，不覆盖 Argo 自己的 authority/score） |
 
 ## 多语言检索与输出纪律

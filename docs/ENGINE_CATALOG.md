@@ -6,14 +6,14 @@
 
 ## 一、总量与口径
 
-- **收录 322 个源**（`engines/specs/*.yaml` 声明总数）
+- **收录 324 个源**（`engines/specs/*.yaml` 声明总数）
 - **配置就绪 267 个**：不需要你配任何密钥或装额外工具（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）
-- **最近 24 小时实测通过 187 个**（快照 2026-12-17：共测 237 个，通过 187、失败 36、跳过 14；其余 85 个未测）：配置就绪只说明不需要配密钥或装工具，不等于此刻真能出结果。实测是对每个带探针的源真发一次请求，按 `canary_expect` 验收（最少条数、结果域名命中）。换台机器或密钥失效结果会不同，重跑 `python3 scripts/source_canary.py --all --write-report` 刷新快照
-- **需自备密钥 46 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`byted_global`、`byted_global_image`、`byted_global_visual`、`deepseek_search`、`em_miaoxiang`、`epochal`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
+- **最近 24 小时实测通过 187 个**（快照 2026-12-17：共测 237 个，通过 187、失败 36、跳过 14；其余 87 个未测）：配置就绪只说明不需要配密钥或装工具，不等于此刻真能出结果。实测是对每个带探针的源真发一次请求，按 `canary_expect` 验收（最少条数、结果域名命中）。换台机器或密钥失效结果会不同，重跑 `python3 scripts/source_canary.py --all --write-report` 刷新快照
+- **需自备密钥 48 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`byted_global`、`byted_global_image`、`byted_global_visual`、`deepseek_image`、`deepseek_search`、`deepseek_visual`、`em_miaoxiang`、`epochal`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
 - **需装后端工具 6 个**：`digup`、`reddit`、`twitter`、`twitter_cli`、`xiaohongshu`、`youtube`（装好并登录后即可用）
 - **已停用 3 个**：`epochal_free`、`epochal_time_portal`、`realtime_index`
-- **显式专用 50 个**（默认不进自动路由候选池）：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_search`、`digup`、`doi`、`epochal`、`epochal_time_portal`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`
-  - 仅 `--engine` 显式调用 30 个：`animetrace`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_search`、`digup`、`epochal`、`feed`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`wolframalpha`、`x_trending`
+- **显式专用 52 个**（默认不进自动路由候选池）：`ai_labs`、`animetrace`、`appstore`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_image`、`deepseek_search`、`deepseek_visual`、`digup`、`doi`、`epochal`、`epochal_time_portal`、`europeana`、`feed`、`felo`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`unpaywall`、`wolframalpha`、`x_trending`、`zbmath`、`zhihu_kb`、`zhihu_questions`
+  - 仅 `--engine` 显式调用 32 个：`animetrace`、`bing_rss`、`brave`、`byted_global`、`byted_global_image`、`byted_global_visual`、`datagov_uk`、`deepseek_image`、`deepseek_search`、`deepseek_visual`、`digup`、`epochal`、`feed`、`fourget`、`gdelt`、`google_lens`、`grepapp_mcp`、`grok_web`、`grok_x`、`helve`、`pixiv`、`saucenao`、`sciverse`、`searxng`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`tracemoe`、`twitter_cli`、`twitter_syndication`、`wolframalpha`、`x_trending`
   - 命中确定性模式可自动带入 19 个：`ai_labs`、`appstore`、`doi`、`europeana`、`felo`、`local_baidu`、`local_npm`、`local_seek`、`local_yandex`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`ncpssd`、`unpaywall`、`zbmath`、`zhihu_kb`、`zhihu_questions`
   - 已停用 1 个：`epochal_time_portal`
 
@@ -31,11 +31,13 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 二、费用与密钥：哪些白用、哪些要钱
 
 - **免费档 292 个**（含已停用）：无需密钥，或只需免费注册的密钥；其中 18 个要自备密钥（免费额度）：em_miaoxiang、fourget、keenable、opencorporates、qweather、saucenao、searxng、tinyfish、tinyfish_news、tinyfish_paper、unpaywall、weread、wolframalpha、zhihu、zhihu_hot、zhihu_kb、zhihu_questions、zhihu_user
-- **计费档 30 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
+- **计费档 32 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
 
 | 引擎 | 档位 | 是否进自动路由 | 需自备密钥 |
 |---|---|---|---|
+| `deepseek_image` | 付费 | 否，仅显式调用 | DEEPSEEK_API_KEY |
 | `deepseek_search` | 付费 | 否，仅显式调用 | DEEPSEEK_API_KEY |
+| `deepseek_visual` | 付费 | 否，仅显式调用 | DEEPSEEK_API_KEY |
 | `felo` | 付费 | 是 | ARGO_FELO_API_KEY |
 | `google_lens` | 付费 | 否，仅显式调用 | ARGO_SERPAPI_API_KEY |
 | `grok_web` | 付费 | 否，仅显式调用 | XAI_API_KEY、ARGO_GROK_API_KEY |
@@ -127,7 +129,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `brave` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_BRAVE_API_KEY | 显式调用（--engine） | Brave Search API（需自备 API key，显式指定 --engine brave 时生效） |
 | `byted` | 需自备密钥 | 低价计费 | 不限 | ARGO_BYTED_API_KEY | 域 chinese_general、域 chinese_tech_deep、域 fact_check、域 financial_news、域 legal、域 local_news、域 news_realtime、域 weather_query、语义画像命中 | 字节搜索 API，中文通用/news |
 | `byted_global` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_BYTED_API_KEY | 显式调用（--engine） | 豆包搜索 Global 版（global_search，SearchType=web，支持 site/filetype/recency 语法） |
-| `deepseek_search` | 需自备密钥 + 显式专用 | 付费 | 不限 | DEEPSEEK_API_KEY | 显式调用（--engine） | DeepSeek Search |
+| `deepseek_search` | 需自备密钥 + 显式专用 | 付费 | 不限 | DEEPSEEK_API_KEY | 显式调用（--engine） | DeepSeek 官方文本搜索（type=text，支持操作符编译、长摘要 summary、ori_question、localization 与 need_content 正文直达） |
 | `epochal` | 需自备密钥 + 显式专用 | 按调用计费 | 不限 | EPOCHAL_API_KEY | 显式调用（--engine） | Epochal Live Search（自建索引，返回正文摘要 + published_at；垂类参数未启用） |
 | `epochal_free` | 已停用 | 免费 | 不限 | — | 已停用 | Epochal Live Search 免 key 通道（按 IP 限流，最多 10 条） |
 | `epochal_time_portal` | 已停用 | 按调用计费 | 不限 | EPOCHAL_API_KEY | 已停用 | Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY） |
@@ -148,7 +150,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `yuanbao` | 需自备密钥 | 按调用计费 | 2000/月 | ARGO_YUANBAO_API_KEY | 域 chinese_general、域 company_search | 腾讯元宝搜索 |
 | `zhihu_global` | 需自备密钥 | 按调用计费 | 5000/天 | ARGO_ZHIHU_ACCESS_SECRET | 域 chinese_general、域 news_realtime、域 zhihu_content | 知乎开放平台全网搜索（SearchDB=all 全网索引 + Filter host== 站点限定；需 ZHIHU_ACCESS_SECRET） |
 
-### 其他垂直（43）
+### 其他垂直（45）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
@@ -185,6 +187,8 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `byted_global_image` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_BYTED_API_KEY | 显式调用（--engine） | 豆包搜索 Global 文搜图（SearchType=image，按 Type=image 过滤 Snippet 图片项，最多返回 n 张） |
 | `byted_global_visual` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_BYTED_API_KEY | 显式调用（--engine） | 豆包搜索 Global 图搜图（SearchType=visual；query 为图片 URL 或本地图片路径，返回相似商品/图片页与结果图） |
 | `datagov_uk` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | data.gov.uk 英国政府开放数据目录（CKAN，免 key） |
+| `deepseek_image` | 需自备密钥 + 显式专用 | 付费 | 不限 | DEEPSEEK_API_KEY | 显式调用（--engine） | DeepSeek 官方以文搜图（type=text_to_image，返回 7 天临时图片直链、缩略图、来源页、长摘要与权威等级） |
+| `deepseek_visual` | 需自备密钥 + 显式专用 | 付费 | 不限 | DEEPSEEK_API_KEY | 显式调用（--engine） | DeepSeek 官方以图搜图（type=image_to_image，支持公网 URL/本地 Base64、region 区域裁剪与辅助文本检索） |
 | `feed` | 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | RSS 种子注册表（美联储新闻稿、Nature 期刊新闻、Lobsters、Solidot；固定窗口本地过滤，显式调用） |
 | `google_lens` | 需自备密钥 + 显式专用 | 付费 | 不限 | ARGO_SERPAPI_API_KEY | 显式调用（--engine） | Google Lens 通用视觉反查（query 为公网图片 URL 或本地图片路径，本地图经 SerpAPI Image API 上传，付费档 250 次/月免费额度，回精确匹配/视觉相似/相关网页三档）；cost_per_call ¥0.11 按 Developer 计划 $75/5000 次折算，仅面板估算，不代表实扣 |
 | `metaso_image` | 需自备密钥 + 显式专用 | 低价计费 | 不限 | ARGO_METASO_API_KEY | 语义画像命中；命中模式可自动带入 | 秘塔搜索（图片） |
@@ -650,7 +654,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 七、怎么自己查当前状态
 
 ```bash
-argo search --list-engines --detail | python3 -m json.tool | less   # 全部 322 个源的详情
+argo search --list-engines --detail | python3 -m json.tool | less   # 全部 324 个源的详情
 argo search --list-engines --detail --routable-only              # 只看现在能用的
 python3 scripts/matrix_search_eval.py --offline                   # 可达性门：有没有死源
 python3 scripts/engine_validate.py --engine <名> --stage all       # 单个源的健康+质量双阶段体检

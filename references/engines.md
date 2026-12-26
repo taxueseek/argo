@@ -105,7 +105,9 @@ key 缺失/额度耗尽/REST 失败时由它接住，自带 excerpts 长摘录�
 python3 scripts/search.py "查询词" --json
 python3 scripts/search.py "查询词" --engine anysearch          # 指定引擎
 python3 scripts/search.py "查询词" --engine zhihu              # 知乎站内
-python3 scripts/search.py "美联储 降息" --engine deepseek_search  # 官方 DeepSeek 搜索（需 key；时事/实体优先）
+python3 scripts/search.py "美联储 降息" --engine deepseek_search  # 官方 DeepSeek 文本搜索（需 key；操作符/长摘要/正文直达）
+python3 scripts/search.py "DeepSeek V4 海报" --engine deepseek_image  # 官方 DeepSeek 以文搜图（需 key）
+python3 scripts/search.py "https://example.com/a.png 同风格" --engine deepseek_visual  # 官方 DeepSeek 以图搜图（需 key，支持本地图与 region）
 python3 scripts/search.py "from:xai Grok" --engine grok_x --json  # X 帖子（付费）
 python3 scripts/search.py "Python documentation" --engine grok_web --json  # 网页（付费）
 python3 scripts/search.py "阿里 财报 研报" --engine eastmoney

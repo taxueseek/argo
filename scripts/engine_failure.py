@@ -52,11 +52,14 @@ def classify(*, error: BaseException | None = None, status_code: int | None = No
     if status_code is not None:
         if status_code == 0: return {"category": NETWORK, "reason": "connection-failed", "evidence": "未收到 HTTP 响应", "action": _ACTIONS[NETWORK], "confidence": "high"}
         if status_code in (429, 503): return {"category": RATE_LIMITED, "reason": f"http-{status_code}", "evidence": f"HTTP {status_code}", "action": _ACTIONS[RATE_LIMITED], "confidence": "high"}
+        if status_code == 400 and "content exists risk" in blob_probe.lower():
+            return {"category": BLOCKED, "reason": "http-400+content-risk", "evidence": blob_probe[:200], "action": "输入或查询图片未通过上游内容审核（非引擎故障），请调整查询后重试", "confidence": "high"}
         if status_code == 408: return {"category": NETWORK, "reason": "http-408", "evidence": "HTTP 408 请求超时", "action": _ACTIONS[NETWORK], "confidence": "high"}
         if status_code in (401, 402, 403) and blob_probe:
             if _matches(_QUOTA_EXHAUSTED_PATTERNS, blob_probe): return {"category": QUOTA_EXHAUSTED, "reason": f"http-{status_code}+quota-exhausted", "evidence": blob_probe[:200], "action": _ACTIONS[QUOTA_EXHAUSTED], "confidence": "high"}
             hit = _matches(_RATE_LIMITED_PATTERNS, blob_probe)
             if hit: return {"category": RATE_LIMITED, "reason": f"http-{status_code}+quota-sign", "evidence": blob_probe[:200], "action": _ACTIONS[RATE_LIMITED], "confidence": "high"}
+        if status_code == 402: return {"category": QUOTA_EXHAUSTED, "reason": "http-402", "evidence": blob_probe[:200] or "HTTP 402 Payment Required", "action": _ACTIONS[QUOTA_EXHAUSTED], "confidence": "high"}
         if status_code == 401: return {"category": AUTH, "reason": "http-401", "evidence": "HTTP 401", "action": _ACTIONS[AUTH], "confidence": "high"}
         if status_code == 403:
             if _looks_blocked(blob_probe): return {"category": BLOCKED, "reason": "http-403+block-sign", "evidence": blob_probe[:200], "action": _ACTIONS[BLOCKED], "confidence": "high"}

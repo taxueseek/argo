@@ -155,10 +155,16 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         # （如 "DeepSeek-AI arXiv 2026" 经 arxiv 引擎返回竞赛论文噪声）
         # 完整放行。弱语言（mixed/other/空）仍跳过：期望语言本身不可靠。
         if _q_lang and _q_lang not in WEAK_QUERY_LANGS:
+            from plan import REVERSE_IMAGE_ENGINES as _REV_IMG_ENGINES
             _kept = []
             for _lst in clean_lists:
                 if not _lst: continue
-                _eng = _lst[0].get("_engine") or _lst[0].get("source") or "?"; _a = _assess_lang(query, _lst, expected_lang=_q_lang)
+                _eng = _lst[0].get("_engine") or _lst[0].get("source") or "?"
+                # 反搜图引擎以图片 URL / 本地路径作输入，结果是视觉相似页，不应按 URL/文件名做词面相关度噪声过滤。
+                if _eng in _REV_IMG_ENGINES:
+                    _kept.append(_lst)
+                    continue
+                _a = _assess_lang(query, _lst, expected_lang=_q_lang)
                 if _a["verdict"] == "noise":
                     _noise_dropped.append({"engine": _eng, "lang": _a["lang"], "relevance": _a["relevance"], "reason": (_a["reasons"][0] if _a.get("reasons") else "low relevance")})
                     continue
@@ -167,7 +173,8 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except Exception as _e:  # 噪声门是质量增强，失败不得拖垮主流程
         import logging as _lg
         _lg.getLogger("unified_search.search").debug(f"噪声门跳过: {_e}")
-    _narrow_pool_skip = _is_narrow_pool_skip(decision, domain)
+    from plan import REVERSE_IMAGE_ENGINES as _REV_IMG_FOR_SKIP
+    _narrow_pool_skip = _is_narrow_pool_skip(decision, domain) or (bool(engines) and set(engines) <= _REV_IMG_FOR_SKIP)
     if not clean_lists and _noise_dropped and not _narrow_pool_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         try:
             _fb = _fallback_candidates(already=set(raw_results.keys()), available=set(available_engines()), breaker=breaker, mode=mode)

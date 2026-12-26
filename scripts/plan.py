@@ -10,8 +10,8 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 ExecutionTier = Literal["daily", "professional", "deep_research"]
-URL_INPUT_ENGINES = frozenset({"twitter_syndication", "saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual"})
-REVERSE_IMAGE_ENGINES = frozenset({"saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual"})
+URL_INPUT_ENGINES = frozenset({"twitter_syndication", "saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual", "deepseek_visual"})
+REVERSE_IMAGE_ENGINES = frozenset({"saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual", "deepseek_visual"})
 def execution_tier(mode: str = "auto", depth: str = "fast", context: str = "search") -> ExecutionTier:
     """判定执行分层。"""
     ctx = (context or "search").lower()

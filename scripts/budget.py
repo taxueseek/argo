@@ -5,11 +5,15 @@ import json, os
 from pathlib import Path
 from typing import Any
 __all__ = ["DEFAULT_BUDGETS", "budget_file", "budget_signature", "load_budgets", "budget_for", "apply_to_profiles", "set_budget", "unset_budget"]
-DEFAULT_BUDGETS: dict[str, dict[str, Any]] = {"deepseek_search": {"amount": 5.0, "currency": "CNY", "period": "month"}}
+DEFAULT_BUDGETS: dict[str, dict[str, Any]] = {
+    "deepseek_search": {"amount": 5.0, "currency": "CNY", "period": "month"},
+    "deepseek_image": {"amount": 5.0, "currency": "CNY", "period": "month"},
+    "deepseek_visual": {"amount": 5.0, "currency": "CNY", "period": "month"},
+}
 _ENV_JSON = "ARGO_BUDGETS_JSON"
 _ENV_FILE = "ARGO_BUDGET_FILE"
 _ENV_PREFIX = "ARGO_" + "BUDGET_"
-_ENV_CURRENCY = {"deepseek_search": "CNY", "exa": "USD", "tavily": "USD"}
+_ENV_CURRENCY = {"deepseek_search": "CNY", "deepseek_image": "CNY", "deepseek_visual": "CNY", "exa": "USD", "tavily": "USD"}
 def budget_file() -> Path:
     """预算文件路径（不保证存在）。"""
     override = (os.environ.get(_ENV_FILE) or "").strip()

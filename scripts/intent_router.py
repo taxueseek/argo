@@ -3,7 +3,8 @@
 from __future__ import annotations
 from typing import Any, Callable
 SUPPORTED_INTENTS: tuple[str, ...] = ("news", "academic", "social", "image-reverse", "calc")
-_REVERSE_IMAGE_CANDIDATES: tuple[str, ...] = ("animetrace", "tracemoe", "saucenao", "google_lens", "byted_global_visual")
+_REVERSE_IMAGE_CANDIDATES: tuple[str, ...] = ("deepseek_visual", "animetrace", "tracemoe", "saucenao", "google_lens", "byted_global_visual")
+_PAID_REVERSE_IMAGE_ENGINES: frozenset[str] = frozenset({"deepseek_visual"})
 _INTENT_BOOST: dict[str, list[str]] = {"academic": ["arxiv", "openalex", "semantic_scholar", "local_pubmed"], "social": ["anysearch", "reddit", "zhihu", "hackernews"], "news_fallback": ["anysearch", "google_news", "em_global_news", "cn_ai_news"]}
 def _default_get_engines() -> dict[str, dict[str, Any]]:
     from config import get_engines
@@ -59,9 +60,15 @@ def resolve_intent(intent: str, *, engine: str = "auto", domain: str | None = No
                 degraded = True; resolved_domain = resolved_domain or "news"; engines_boost = list(_INTENT_BOOST["news_fallback"]); reason = f"{why}，已降级为新闻优先自动路由（domain=news）"
                 warnings.append(f"[intent:news] {reason}")
     elif intent == "image-reverse":
+        from paid_policy import paid_search_enabled
+        allow_paid = mode not in ("fast", "budget") and paid_search_enabled()
         usable: list[str] = []
         block_reasons: list[str] = []
         for cand in _REVERSE_IMAGE_CANDIDATES:
+            if cand in _PAID_REVERSE_IMAGE_ENGINES and not allow_paid:
+                policy = f"mode={mode}" if mode in ("fast", "budget") else "ARGO_PAID_SEARCH=off"
+                block_reasons.append(f"{policy} 跳过付费反搜图源 {cand}")
+                continue
             ok, why = _engine_ready(cand, engines_cfg, mode, check_env, check_quota)
             if ok: usable.append(cand)
             elif why: block_reasons.append(why)

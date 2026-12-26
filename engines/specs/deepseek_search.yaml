@@ -1,47 +1,45 @@
-# DeepSeek Search 引擎（官方 API）——默认开启（需 DEEPSEEK_API_KEY，无 key 时自动停用）
+# DeepSeek Search 引擎（官方 API · 文本搜索 type=text）——默认开启（需 DEEPSEEK_API_KEY，无 key 时自动停用）
 #
-# 它是什么：DeepSeek 官方网页搜索（POST api.deepseek.com/v1/tools/search），
-# 每千次成功请求 5 元。官方账号级上限为 Search 100 QPS、Fetch 25 QPS，
+# 它是什么：DeepSeek 官方网页搜索（POST https://api.deepseek.com/v1/tools/search，type=text），
+# 每千次成功请求 5 元。官方账号级上限为 Search 100 QPS（文本与图片搜索共用该额度），
 # 本引擎的客户端限速为 5 QPS。计费与限速见 https://api-docs.deepseek.com/zh-cn/guides/search/
-# 返回结果包含以下结构化字段：
-#   - authority：0-4 权威分级（-1 未知，≥3 极权威）
-#   - rerank_score：0-3 排序分（≥1.5 优质，综合相关性/权威性/时效）
-#   - date：发布时间，RFC 3339 UTC
-#   - site_name / site_icon：站点名与图标
-# 前两样经 output_map 的 item_upstream_* 透传进结果（upstream_authority/
-# upstream_score），输出层的 authority_level（0-4 离散等级，DeepSeek 语义）
-# 优先采信上游原生 authority，没有再回退 Argo 自己的连续 authority 映射。
 #
-# 计费口径与 Argo 自适应学习天然对齐：DeepSeek 只对 HTTP 200 且 results
-# 非空的请求收费；Argo 的 classify_engine_outcome 对 no-results/timeout/
-# error 一律不计成功——两边同口径，不存在「失败也扣分」的错位。
+# 专用构建器（scripts/engines_builders_deepseek.py）释放的全部官方能力：
+#   - 搜索语法编译：原生编译 site:/-site:/-词/-"短语"/"短语"/lang:/after:/before:（含 --since/--until/--include-domains/--exclude-domains）
+#   - 双档摘要：snippet（100-200 字展示摘要）+ summary（600-800+ 字模型长摘要，零额外成本）
+#   - 正文直达：need_content=true 在 depth=deep / --raw-content / --engine-param need_content=true 时同次返回 Markdown 正文（raw_content）
+#   - 意图与本地化：支持 ori_question（原始用户问题）与 localization（本地化 IP）
+#   - 结构化质量信号：authority（0-4 离散权威，-1 未知回退自有映射）、rerank_score（0-3 排序分）、date（东八区 RFC 3339 +08:00）、site_name/site_icon
 #
-# 搜索语法（DeepSeek 原样透传给上游，本引擎可吃用户查询里的 site:/-词/
-# -"短语"/"短语"/lang:zh,en/after:/before: 操作符）——查询级操作符契约层
-# 见 scripts/query_operators.py（2026-10-17 同期落地）。
+# 三模态分工（MECE）：
+#   - deepseek_search（本文件）：type=text 文本网页搜索
+#   - deepseek_image ：type=text_to_image 以文搜图
+#   - deepseek_visual：type=image_to_image 以图搜图（支持 URL/本地 Base64/region 裁剪/辅助 query）
+#
+# 计费口径与 Argo 自适应学习天然对齐：DeepSeek 只对 HTTP 200 且 results 非空的请求收费；
+# Argo 的 classify_engine_outcome 对 no-results/timeout/error 一律不计成功。
 #
 # 启用前提：
-#   1. export DEEPSEEK_API_KEY=<key>（DeepSeek 开放平台申请；只进 env，
-#      与 {ENV} 占位纪律一致，不写进任何仓库文件）——无 key 时引擎不可用，
-#      路由自动跳过，不影响其他源
+#   1. export DEEPSEEK_API_KEY=<key>（DeepSeek 开放平台申请；只进 env，不写进任何仓库文件）
 #   2. 健康门：python3 scripts/engine_validate.py --engine deepseek_search --stage all --admit
 #   3. 显式调用：argo search "查询" --engine deepseek_search
 # 除显式点名外，新闻意图、付费对冲和通用候选池可按策略选用该引擎。
 # ARGO_PAID_SEARCH=off 关闭这些自动选择路径，显式 --engine 的优先级不变。
-#
-# 配套 Fetch 接口（api.deepseek.com/v1/tools/fetch，返回 Markdown 正文）
-# 留作抓取链备选，本 spec 只接 search。
 engine_id: deepseek_search
-type: http
+type: deepseek_search
 enabled: true          # 默认开；无 DEEPSEEK_API_KEY 时不可用，路由自动跳过
 explicit_only: true    # 常规自动路由排除，付费策略可单独选用
+input_kinds: [text]
 cost_tier: paid
 method: POST
 url: https://api.deepseek.com/v1/tools/search
 timeout: 12
 canary_query: "DeepSeek"
 label: DeepSeek Search
+desc: "DeepSeek 官方文本搜索（type=text，支持操作符编译、长摘要 summary、ori_question、localization 与 need_content 正文直达）"
 family: web_general
+coverage:
+  - general
 priority: 60
 qps: 5
 period: second
@@ -50,18 +48,7 @@ cost_unit: cny
 required_env:
   - DEEPSEEK_API_KEY
 
-headers:
-  Authorization: Bearer {DEEPSEEK_API_KEY}
-  Content-Type: application/json
-
-# POST body：{query} 查询词，{n} 结果数（DeepSeek count 1-50，渲染时自动 int 化）
-body:
-  query: "{query}"
-  count: "{n}"
-
-# DeepSeek 返回 {results:[{rerank_score,title,url,snippet,summary,content,
-# site_name,site_icon,date,authority}]}。snippet 100-200 字走 snippet 档；
-# summary/content 不接（正文按需走 fetch/verify 链，不在 search 层拉全量）。
+# 声明式字段契约元数据（供审计与 test_authority_level 核对；实际请求与映射由 engines_builders_deepseek.py 执行）
 output_map:
   items: results
   item_title: title

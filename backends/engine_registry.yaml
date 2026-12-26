@@ -626,9 +626,22 @@ engines:
   recommended: true
   explicit_only: false
   desc: DSH 插件目录（13855 条，免认证，带安装命令与安装量/星数/增长口径）
+- name: deepseek_image
+  tier: T1
+  type: deepseek_image
+  coverage:
+  - image
+  - media
+  - web
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: DeepSeek 官方以文搜图（type=text_to_image，返回 7 天临时图片直链、缩略图、来源页、长摘要与权威等级）
 - name: deepseek_search
   tier: T1
-  type: http
+  type: deepseek_search
   coverage:
   - general
   latency_ms: 2000
@@ -636,7 +649,20 @@ engines:
   status: ok
   recommended: true
   explicit_only: true
-  desc: DeepSeek Search（http）
+  desc: DeepSeek 官方文本搜索（type=text，支持操作符编译、长摘要 summary、ori_question、localization 与
+    need_content 正文直达）
+- name: deepseek_visual
+  tier: T1
+  type: deepseek_visual
+  coverage:
+  - image
+  - reverse_image
+  latency_ms: 2000
+  cost: api
+  status: ok
+  recommended: true
+  explicit_only: true
+  desc: DeepSeek 官方以图搜图（type=image_to_image，支持公网 URL/本地 Base64、region 区域裁剪与辅助文本检索）
 - name: deezer
   tier: T1
   type: http

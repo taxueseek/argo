@@ -345,6 +345,38 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if before: clauses.append(f"until-pub-date:{before}")
         if clauses: out["filter"] = ",".join(clauses)
         return out
+    if eng == "deepseek_search":
+        # DeepSeek Search 原生支持查询内操作符：
+        # site:a OR site:b / -site:a / -词 / -"短语" / "短语" / lang:zh,en / after:YYYY-MM-DD / before:YYYY-MM-DD。
+        # Argo 在 search.py 入口把操作符抽到 operators（clean_query 不再含它们），
+        # 故这里按官方文档精确编译回 query，同时兼容直接传入原始含操作符 query 的调用。
+        base_q = str(query or "").strip()
+        lowered_q = base_q.lower()
+        terms: list[str] = []
+        if sites:
+            missing_sites = [s for s in sites if f"site:{s.lower()}" not in lowered_q]
+            if missing_sites:
+                terms.append(" OR ".join(f"site:{s}" for s in missing_sites))
+        for s in excl_sites:
+            tok = f"-site:{s}"
+            if tok.lower() not in lowered_q:
+                terms.append(tok)
+        for raw_term in ops.get("exclude_terms") or []:
+            term = str(raw_term or "").strip()
+            if not term:
+                continue
+            tok = f'-"{term.replace(chr(34), "")}"' if (" " in term or "\t" in term) else f"-{term}"
+            if tok.lower() not in lowered_q:
+                terms.append(tok)
+        if langs and "lang:" not in lowered_q:
+            terms.append(f"lang:{','.join(langs)}")
+        if after and "after:" not in lowered_q:
+            terms.append(f"after:{after}")
+        if before and "before:" not in lowered_q:
+            terms.append(f"before:{before}")
+        if terms and base_q:
+            out["query"] = f"{base_q} " + " ".join(terms)
+        return out
     return out
 def format_exa_notices(notices: Any) -> str | None:
     """将 Exa 3.0 响应中的 notices 扁平化为单行模型可读提示（去重、容错）。"""

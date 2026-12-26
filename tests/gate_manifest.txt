@@ -55,6 +55,7 @@ tests/test_coverage_reason_gate.py
 tests/test_crawl4ai_fallback.py
 tests/test_cross_platform_guards.py
 tests/test_deep_budget_tail_grace.py
+tests/test_deepseek_builders.py
 tests/test_dependency_source_gate.py
 tests/test_deterministic_failure_gate.py
 tests/test_doc_truth_gates.py

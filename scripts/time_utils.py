@@ -15,7 +15,7 @@ TIME_CAPABLE_ENGINES: frozenset[str] = frozenset({
     "local_bing_news", "local_google_news", "local_duckduckgo_news",
     "local_ddgs_news",
     "parallel", "you",
-    "deepseek_search",
+    "deepseek_search", "deepseek_image", "deepseek_visual",
 })
 _SPEC_TIME_ENGINES: frozenset[str] | None = None
 

@@ -249,6 +249,12 @@ def _main():
     _cap_err = _validate_capability_request(resolved_engine, args.as_of, local_first=args.local_first, video_only=args.video)
     if _cap_err:
         parser.error(_cap_err)
+    _deepseek_targeted = bool(
+        resolved_engine
+        and any(e.strip() in ("deepseek_search", "deepseek_image", "deepseek_visual") for e in str(resolved_engine).split(","))
+    )
+    if args.raw_content and _deepseek_targeted and "need_content" not in engine_params:
+        engine_params["need_content"] = True
     results = super_search(
         query=args.query,
         engine=resolved_engine,
