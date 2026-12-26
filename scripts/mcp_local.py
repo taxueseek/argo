@@ -99,7 +99,7 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
             payload = json.loads(proc.stdout)
         except Exception:
             return _local_err("本地搜索输出解析失败")
-    mode = payload.get("mode", "fast"); score = 0.9 if mode == "fast" else 0.7; results = []
+    mode = payload.get("mode", "fast"); score = 0.9 if mode in ("fast", "fts5") else 0.7; results = []
     for r in payload.get("results") or []:
         abspath = os.path.abspath(r.get("path", "")); line = r.get("line") or 0
         results.append({

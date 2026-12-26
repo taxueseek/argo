@@ -4,7 +4,7 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 192 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 193 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
@@ -112,7 +112,7 @@
 | `ARGO_SEARXNG_URL` | SearXNG 自建实例地址（裸名 `SEARXNG_URL` 同样识别） | 缺省=该源跳过；该源已废弃，由 T3 替代 |
 | `ARGO_NITTER_HOSTS` | 覆盖 x_nitter 使用的公开站点列表（逗号分隔主机名） | 不设置时使用内置列表；按各站点最近的可用性结果排序 |
 
-### 行为调参（59）
+### 行为调参（60）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -155,6 +155,7 @@
 | `ARGO_DEDUP_FUZZY_BAND` | minhash 近似去重判定带下限 | 默认 0.55 |
 | `ARGO_NUMBER_CROSSCHECK` | 数字交叉验证信号（多源同指标数值分歧标记） | 默认开；仅 deep/auto 且结果 ≥3；=0 关 |
 | `ARGO_TEXT_LEXICON` | 数字交叉验证的指标词表 JSON 路径 | 默认 backends/text_lexicon.json |
+| `ARGO_LOCAL_DOC_INDEX` | 本地 Markdown/txt 文档检索优先走可重建 SQLite FTS5 索引 | 默认 1（开启）；设 0/false/off 关闭并直接回退 seek.py |
 | `ARGO_LOCAL_SEEK_GRACE_S` | 本地命中并入的宽限窗秒数 | 默认 0.25；覆盖 seek 常规 60~140ms |
 | `ARGO_LOCAL_SEEK_MAX_HITS` | 单次搜索本机命中条数上限（防本地命中挤压公网结果排序） | 默认 3；=0 关闭本地轨 |
 | `ARGO_MAX_PARALLEL_ENGINES` | 单轮编排并发引擎数上限（config.yaml `execution.max_parallel_engines` 的环境覆盖，供 A/B 对拍/运维应急） | 默认随配置（6）；非法值回落配置不报错 |

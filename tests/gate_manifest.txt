@@ -99,6 +99,7 @@ tests/test_install_script_contract.py
 tests/test_intent_and_agent_cli.py
 tests/test_intl_engines.py
 tests/test_launch_passthrough_alignment.py
+tests/test_local_doc_index.py
 tests/test_local_intent.py
 tests/test_local_search_registry.py
 tests/test_lohosearch_fixes.py

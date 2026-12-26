@@ -302,7 +302,16 @@ def _load_seek_module(seek_py: str):
     if spec is None or spec.loader is None: return None
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); _SEEK_MODULE_CACHE[seek_py] = mod; return mod
 def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False, time_budget: float | None = None, warn: bool = False, echo: bool = True, mode: str = "text") -> dict[str, Any] | None:
-    """H2 公共入口：进程内调 seek.run_query 取 JSON payload（支持 text/structural/multihop）。"""
+    """H2 公共入口：text 非 exact 优先走 SQLite FTS5 文档索引，未命中或关闭时回退 seek.run_query。"""
+    if mode == "text" and not exact and os.environ.get("ARGO_LOCAL_DOC_INDEX", "1").strip().lower() not in ("0", "false", "off"):
+        try:
+            from local_doc_index import search_docs
+            fts_payload = search_docs(query, target, max_results=max(max_n, 1))
+            if fts_payload.get("results"):
+                return fts_payload
+        except Exception as e:
+            if warn:
+                _note_warning(f"  [include-local] FTS5 文档索引不可用（{type(e).__name__}: {e}），回退 seek.py", echo)
     from seek_locator import resolve_seek_py
     seek_py = resolve_seek_py()
     if not seek_py or not os.path.isfile(seek_py): return None
@@ -344,7 +353,7 @@ def _seek_query_subprocess(seek_py: str, query: str, target: str, max_n: int) ->
     except ValueError:
         return None
 def _payload_to_hits(payload: dict[str, Any], max_n: int, cache_key: str) -> list[dict[str, Any]]:
-    hits = payload.get("results") or payload.get("files") or []; seek_mode = payload.get("mode", "fast"); hit_score = 0.9 if seek_mode == "fast" else 0.7; out = []
+    hits = payload.get("results") or payload.get("files") or []; seek_mode = payload.get("mode", "fast"); hit_score = 0.9 if seek_mode in ("fast", "fts5") else 0.7; out = []
     for h in hits[:max_n]:
         if not isinstance(h, dict): continue
         path = h.get("path") or h.get("file") or ""; line = h.get("line") or h.get("lineno") or 1
