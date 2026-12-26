@@ -291,7 +291,8 @@ def test_soft_aliases_backward_compatibility():
         assert data["markdown"] == "# PDF Alias"
 
     # 5. argo_fetch(mode="extract") 结构化提取支持
-    with patch("mcp_handlers._lazy_cached") as mock_lazy:
+    with patch("mcp_handlers._lazy_cached") as mock_lazy, \
+            patch("url_safety.check_url", return_value=(True, "")):
         mock_fetch = MagicMock()
         mock_fetch.fetch_page_v3.return_value = {"success": True, "html": "<table></table>", "url": "https://test.com"}
         mock_extract = MagicMock()

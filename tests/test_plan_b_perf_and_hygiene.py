@@ -163,12 +163,14 @@ def _md_negative_cache_fixture(tmp_path, monkeypatch, *, http_extra=None):
     import fetch_v3
     import http_client
     import robots_guard
+    import url_safety
 
     monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
     monkeypatch.delenv("ARGO_NO_CACHE", raising=False)
     flp.reset_lane_memory()
     monkeypatch.delenv("ARGO_FETCH_MD_VARIANT", raising=False)
     monkeypatch.setattr(robots_guard, "robots_blocked", lambda url, timeout=5.0: False)
+    monkeypatch.setattr(url_safety, "check_url", lambda url: (True, ""))
 
     def fake_http(url, max_chars=8000, timeout=8.0, allow_markdown=True):
         row = {
@@ -276,7 +278,9 @@ def test_fetch_v3_no_cache_env_bypasses_result_cache_read(tmp_path, monkeypatch)
     monkeypatch.setenv("ARGO_NO_CACHE", "1")
     monkeypatch.delenv("ARGO_FETCH_MD_VARIANT", raising=False)
     import robots_guard
+    import url_safety
     monkeypatch.setattr(robots_guard, "robots_blocked", lambda url, timeout=5.0: False)
+    monkeypatch.setattr(url_safety, "check_url", lambda url: (True, ""))
     main_calls: list[str] = []
 
     def fake_http(url, max_chars=8000, timeout=8.0, allow_markdown=True):

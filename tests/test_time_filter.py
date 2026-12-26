@@ -731,10 +731,10 @@ class TestPublishedTsRealWorldFormats(unittest.TestCase):
 
 class TestTimeWindowFollowsDataNotDeclaration(unittest.TestCase):
     _STALE = [
-        {"title": "attention 2017", "url": "https://arxiv.org/abs/1706.03762",
-         "snippet": "attention is all you need", "published_at": "2017-06-12"},
-        {"title": "attention 2025", "url": "https://arxiv.org/abs/2501.00010",
-         "snippet": "attention is all you need", "published_at": "2025-01-10"},
+        {"title": "Attention Is All You Need (Transformer)", "url": "https://arxiv.org/abs/1706.03762",
+         "snippet": "Sequence transduction models based solely on self-attention mechanisms.", "published_at": "2017-06-12"},
+        {"title": "Sparse MoE Routing at Scale", "url": "https://arxiv.org/abs/2501.00010",
+         "snippet": "Dynamic expert capacity balancing improves training throughput for attention layers.", "published_at": "2025-01-10"},
     ]
     _UNDATED = {"title": "attention undated", "url": "https://arxiv.org/abs/2401.00001",
                 "snippet": "attention is all you need"}
