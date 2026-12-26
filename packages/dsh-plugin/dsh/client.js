@@ -162,7 +162,7 @@ window.__ModuleLoader__.load({
     ];
     // <generated:keys> 由 scripts/sync_backends.py 从引擎声明生成，勿手改
     const KEYS = [
-      { ref: "DEEPSEEK_API_KEY", common: true, label: "DeepSeek Search（以文搜图）", en: "DeepSeek Search", engines: ["deepseek_image", "deepseek_search", "deepseek_visual"] },
+      { ref: "DEEPSEEK_API_KEY", common: true, label: "DeepSeek Search", en: "DeepSeek Search", engines: ["deepseek_image", "deepseek_search", "deepseek_visual"] },
       { ref: "ARGO_YUANBAO_API_KEY", common: true, label: "腾讯元宝搜索", en: "Tencent Yuanbao", engines: ["yuanbao"] },
       { ref: "TAVILY_API_KEY", common: true, label: "Tavily", en: "Tavily", engines: ["tavily"] },
       { ref: "EXA_API_KEY", common: true, label: "Exa语义搜索", en: "Exa Semantic Search", engines: ["exa"] },

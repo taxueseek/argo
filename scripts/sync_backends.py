@@ -28,7 +28,7 @@ _ENV_TOGGLES_BEGIN = "    // <generated:env-toggles> 由 scripts/sync_backends.p
 _ENV_TOGGLES_END = "    // </generated:env-toggles>\n"
 DSH_LEGACY_REFS = {"ARGO_BYTED_API_KEY": "WEB_SEARCH_API_KEY"}
 DSH_KEEP_PREFIX_REFS = frozenset({"ARGO_GROK_API_KEY"})
-GROK_LABELS = {"XAI_API_KEY": "Grok (api.x.ai)", "ARGO_GROK_API_KEY": "Grok (自定义地址)"}
+GROK_LABELS = {"XAI_API_KEY": "Grok (api.x.ai)", "ARGO_GROK_API_KEY": "Grok (自定义地址)", "DEEPSEEK_API_KEY": "DeepSeek Search"}
 DSH_SEMANTIC_KEYS = [
     {"ref": "GEMINI_API_KEY", "label": "语义证据·Gemini 决策", "en": "Semantic Evidence · Gemini Decision"},
     {"ref": "TYPESAFE_API_KEY", "label": "语义证据·JEV（TypeSafe）", "en": "Semantic Evidence · JEV (TypeSafe)"},
