@@ -65,12 +65,19 @@ def published_ts(r: dict[str, Any]) -> float | None:
         return None
     text = str(raw).strip()
     if text.isdigit():
-        # 四位数字是日历年（书目类引擎给 "1998"），不是 epoch 秒：按秒算会落到 1970 年初，
-        # 任何 --since 都会把它判成超窗。
+        # 四位数字是日历年（书目类引擎给 "1998"），八位数字是紧凑日期（"20261226"），
+        # 13 位是毫秒 epoch：按秒直接算会落到 1970 年初或公元 55834 年被时间窗误删。
         if len(text) == 4:
             return _calendar_ts(int(text), 1, 1)
+        if len(text) == 8:
+            yr, mo, dy = int(text[:4]), int(text[4:6]), int(text[6:8])
+            if 1900 <= yr <= 2100 and 1 <= mo <= 12 and 1 <= dy <= 31:
+                return _calendar_ts(yr, mo, dy)
         try:
-            return float(text)
+            val = float(text)
+            if len(text) >= 13 and val > 1e11:
+                val /= 1000.0
+            return val
         except ValueError:
             return None
     try:
@@ -168,13 +175,28 @@ def normalize_time_window(
     since: str | None, until: str | None
 ) -> tuple[str | None, str | None, float | None, float | None]:
     """归一化时间窗 → (since_iso, until_iso, since_ts, until_ts)。"""
+    import calendar
     s_iso, s_ts = parse_time_value(since); u_iso, u_ts = parse_time_value(until)
+    u_raw_str = str(until).strip() if until not in (None, "") else ""
+    # 粗粒度 until 上界（YYYY / YYYY-MM）应锚定到年末/月末，而非 1 月 1 日 / 当月 1 日。
+    if u_raw_str:
+        ym_only = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", u_raw_str)
+        if ym_only:
+            yr = int(ym_only.group(1))
+            mo = int(ym_only.group(2)) if ym_only.group(2) else 12
+            if 1 <= yr <= 9999 and 1 <= mo <= 12:
+                try:
+                    last_day = calendar.monthrange(yr, mo)[1]
+                    u_iso = f"{yr:04d}-{mo:02d}-{last_day:02d}"
+                    u_ts = datetime(yr, mo, last_day, 23, 59, 59, 999999).timestamp()
+                except (ValueError, OSError):
+                    pass
     if u_iso and _DATE_ONLY_RE.fullmatch(u_iso):
         try:
             d = datetime.fromisoformat(u_iso).date(); u_ts = datetime(d.year, d.month, d.day, 23, 59, 59, 999999).timestamp()
         except ValueError:
             pass
-    s_raw = str(since).strip() if since not in (None, "") else None; u_raw = str(until).strip() if until not in (None, "") else None; return (s_iso or s_raw, u_iso or u_raw, s_ts, u_ts)
+    s_raw = str(since).strip() if since not in (None, "") else None; u_raw = u_raw_str or None; return (s_iso or s_raw, u_iso or u_raw, s_ts, u_ts)
 
 def apply_time_window(
     results: list[dict[str, Any]], since_ts: float | None, until_ts: float | None

@@ -35,7 +35,7 @@ def site_parts(value: Any) -> tuple[str, str, str]:
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
 _DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{4}(?:-\d{2}-\d{2})?)")
-_COUNTRY_RE = re.compile(r"(?<![\w-])(?:country|region)[:=]([A-Za-z][A-Za-z\- ]{0,32})")
+_COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\- ]{0,32})")
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
 _COUNTRY_ALIASES: dict[str, str] = {
@@ -69,21 +69,32 @@ def resolve_country_code(raw: str) -> str | None:
     """将 ISO-2 代码或常见英文国名归一化为大写 alpha-2，无法识别返回 None。"""
     key = re.sub(r"\s+", " ", (raw or "").strip().lower()); return _COUNTRY_ALIASES.get(key)
 def _strip_country_directive(text: str, ops: dict[str, Any]) -> str:
-    m = _COUNTRY_RE.search(text)
-    if not m: return text
-    tokens = m.group(1).strip().split()[:3]
-    matched_val = ""
-    resolved: str | None = None
-    for n in range(len(tokens), 0, -1):
-        cand = " ".join(tokens[:n])
-        code = resolve_country_code(cand)
-        if code: matched_val = cand; resolved = code; break
-    if not matched_val: matched_val = tokens[0] if tokens else ""
-    prefix_end = m.start(1); cut_end = prefix_end + len(matched_val)
-    raw_directive = text[m.start():cut_end].strip()
-    ops["dropped"].append(raw_directive)
-    if resolved: ops["country"] = resolved
-    return text[:m.start()] + " " + text[cut_end:]
+    pos = 0
+    while True:
+        m = _COUNTRY_RE.search(text, pos)
+        if not m:
+            return text
+        kind = m.group(1).lower()
+        tokens = m.group(2).strip().split()[:3]
+        matched_val = ""
+        resolved: str | None = None
+        for n in range(len(tokens), 0, -1):
+            cand = " ".join(tokens[:n])
+            code = resolve_country_code(cand)
+            if code: matched_val = cand; resolved = code; break
+        if not resolved:
+            # `region:us-east-1` 等云区域/技术标识跳过并只前进到首 token 末尾，
+            # 防止贪婪 group(2) 吃掉紧随其后的合法 `country:XX` 指令；
+            # 显式 `country:<词>` 无数字时仍按旧契约剥离无效国家指令。
+            if kind != "country" or not tokens or any(ch.isdigit() for ch in tokens[0]):
+                pos = (m.start(2) + len(tokens[0])) if tokens else m.end()
+                continue
+            matched_val = tokens[0]
+        prefix_end = m.start(2); cut_end = prefix_end + len(matched_val)
+        raw_directive = text[m.start():cut_end].strip()
+        ops["dropped"].append(raw_directive)
+        if resolved: ops["country"] = resolved
+        return text[:m.start()] + " " + text[cut_end:]
 PUSHED_OPERATOR_KEYS: tuple[str, ...] = ("sites", "exclude_sites", "country", "langs", "after", "before")
 
 
@@ -129,7 +140,11 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     text = _EXCL_PHRASE_RE.sub(_excl_phrase_sub, text)
     def _excl_term_sub(m: re.Match) -> str:
         term = m.group(1).strip()
-        if term: ops["exclude_terms"].append(term)
+        # 放行 CLI 开关（`--amend` / `-m` / `-s`）与纯单 ASCII 字符：否则 `"python -m pytest"`
+        # 会生成 `exclude_terms=["m"]`，子串过滤击穿所有 `.com` 结果。
+        if not term or term.startswith("-") or (len(term) == 1 and term.isascii()):
+            return m.group(0)
+        ops["exclude_terms"].append(term)
         return _take(m)
     text = _EXCL_TERM_RE.sub(_excl_term_sub, text); clean = re.sub(r"\s+", " ", text).strip(); return clean, ops
 def _host_matches(host: str, site: str) -> bool:
@@ -263,7 +278,7 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if before: out["endPublishedDate"] = f"{before}T23:59:59.999Z"
         if country: out["userLocation"] = country
         return out
-    if eng == "tavily":
+    if eng in ("tavily", "tavily_free"):
         if topic in ("news", "finance"): out["topic"] = topic
         if site_domains: out["include_domains"] = site_domains
         if excl_domains: out["exclude_domains"] = excl_domains
@@ -284,6 +299,10 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if site_domains: out["boost_domains"] = site_domains
         if country: out["country"] = country
         if langs: out["language"] = langs[0]
+        if after or before:
+            lo = after or "1970-01-01"
+            hi = before or time.strftime("%Y-%m-%d")
+            out["freshness"] = f"{lo}to{hi}"
         return out
     if eng == "contextdev":
         if site_domains: out["includeDomains"] = site_domains
@@ -325,6 +344,12 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if after: out["published_after"] = after
         if before: out["published_before"] = before
         return out
+    if eng in ("bocha", "bocha_ai"):
+        if after or before:
+            lo = after or "1970-01-01"
+            hi = before or time.strftime("%Y-%m-%d")
+            out["freshness"] = f"{lo}..{hi}"
+        return out
     if eng == "brave":
         if after or before:
             lo = after or "1970-01-01"
@@ -356,7 +381,8 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if sites:
             missing_sites = [s for s in sites if f"site:{s.lower()}" not in lowered_q]
             if missing_sites:
-                terms.append(" OR ".join(f"site:{s}" for s in missing_sites))
+                joined = " OR ".join(f"site:{s}" for s in missing_sites)
+                terms.append(f"({joined})" if len(missing_sites) > 1 else joined)
         for s in excl_sites:
             tok = f"-site:{s}"
             if tok.lower() not in lowered_q:

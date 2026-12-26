@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """fetch_v3.py — 抓取降级链（零外部依赖，纯 stdlib + 系统 Chrome）"""
 from __future__ import annotations
-import json, os, re, signal, sys, threading, traceback, urllib.parse, uuid
+import json, os, re, signal, sys, threading, urllib.parse, uuid
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlparse
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
-import fetch_render_tinyfish as _render_tinyfish
-import fetch_crawl4ai as _fetch_crawl4ai, fetch_contextdev as _fetch_contextdev, fetch_keenable as _fetch_keenable
-import fetch_jina as _fetch_jina
 import fetch_lane_planner as _lane_planner
+_render_tinyfish = _lane_planner.LazyModule("fetch_render_tinyfish")
+_fetch_crawl4ai, _fetch_contextdev, _fetch_keenable, _fetch_jina = (
+    _lane_planner.LazyModule(m) for m in ("fetch_crawl4ai", "fetch_contextdev", "fetch_keenable", "fetch_jina")
+)
 import engine_states
 from except_sets import IO_BENIGN, OPT_IMPORT, SHAPE_BENIGN  # 收窄词汇表（2026-11-13 裸吞收口）
 try:
@@ -574,7 +575,7 @@ def _parallel_mcp_fetch(url: str, max_chars: int = 8000,
                 "success": False, "error": f"parallel_mcp: HTTP {resp.get('status')}",
                 "fetch_method": engine_states.FETCH_PARALLEL_MCP}
     try:
-        data = json.loads(resp["text"])
+        data = _lane_planner.parse_sse_json(resp["text"])
     except (ValueError, TypeError):
         return {"url": url, "title": "", "content": "", "html": "", "length": 0,
                 "success": False, "error": "parallel_mcp: 响应非 JSON",
@@ -773,7 +774,9 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                         out = _quality.assess(out); out["quality_basis"] = "rescored"
                 except SHAPE_BENIGN:
                     pass
-                out["cached"] = True; out["cache_level"] = hit.get("_cache_level", engine_states.CACHE_LEVEL_UNKNOWN); out["url"] = url; return _strip_html_unless_needed(out, need_html)
+                out["cached"] = True; out["cache_level"] = hit.get("_cache_level", engine_states.CACHE_LEVEL_UNKNOWN); out["url"] = url
+                _lane_planner.emit_fetch_usage(url, out, int((clock() - _t_fetch0) * 1000), True)
+                return _strip_html_unless_needed(out, need_html)
         except Exception:
             pass
     try:
@@ -808,7 +811,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         result = None; _is_clean_win = lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r); _is_cloud_win = lambda r: bool(r.get("success")) and len((r.get("content") or "").strip()) >= 100
         # 声明式车道：层级/成本/预算见 fetch_lane_planner._LANE_DECLS，此处只给可用性与执行函数。
         _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host),
-            "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _is_public_host(host), "keenable": not gated and not need_html and _fetch_keenable.enabled() and _is_public_host(host), "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled(), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
+            "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _is_public_host(host), "keenable": not gated and not need_html and _fetch_keenable.enabled() and _is_public_host(host), "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled() and _is_public_host(host), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
         _lane_fns = {"mobile": lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), "tls_spoof": lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), "jina": lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)),
             "contextdev": lambda: _fetch_contextdev.fetch(url, max_chars, timeout=_level_timeout(timeout)), "keenable": lambda: _fetch_keenable.fetch(url, max_chars, timeout=_level_timeout(timeout)), "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0), **_ego_budget_kw(deadline_s, clock() - _t_fetch0))}
         _lane_specs = _lane_planner.build_lane_specs(_lane_eligible, _lane_fns, _is_clean_win, {"tinyfish": _is_cloud_win, "crawl4ai": _is_cloud_win, "browser": lambda r: bool(r.get("success"))})
@@ -903,19 +906,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         except Exception:
             pass
     result["cached"] = False
-    # 记账（供 `argo stats domains` 聚合）：与搜索同走 usage_log 管道，
-    # 脱敏失败拒写；只记成功抓取的域名与方法，不记正文、不记查询串参数值。
-    try:
-        from usage_log import emit as _emit_fetch_log
-        if result.get("success") and result.get("url"):
-            _emit_fetch_log("fetch", {
-                "url": result["url"],
-                "fetch_method": str(result.get("fetch_method") or ""),
-                "length": result.get("length", 0),
-                "cached": bool(result.get("cached")),
-            })
-    except (ImportError, OSError, ValueError, TypeError):
-        pass  # 记账失败不影响抓取结果（日志是旁路，不是主链路）
+    if result.get("success") and result.get("url"):
+        _lane_planner.emit_fetch_usage(result["url"], result, int((clock() - _t_fetch0) * 1000), False)
     return _strip_html_unless_needed(result, need_html)
 
 def fetch_page_v3(url: str, max_chars: int = 3000,

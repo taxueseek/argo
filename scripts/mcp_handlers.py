@@ -372,7 +372,21 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 except ImportError:
                     pass
                 return payload
-            if "mp.weixin.qq.com" in url or mode == "article":
+            from urllib.parse import urlparse as _urlparse
+            from url_safety import check_url as _check_url
+            _is_pdf_req = url.lower().endswith(".pdf") or ".pdf?" in url.lower() or mode == "pdf"
+            if not _is_pdf_req:
+                # 先校验数值参数类型（守住 -32602 参数契约），再执行 SSRF 边界校验。
+                _int_param(arguments, "timeout", 15)
+                _int_param(arguments, "max_chars", 8000)
+                _url_ok, _url_err = _check_url(url)
+                if not _url_ok:
+                    return {"content": [{"type": "text", "text": _dumps({"success": False, "error": f"URL 被安全边界拦截: {_url_err}"})}], "isError": True}
+            elif "://" in url:
+                _url_ok, _url_err = _check_url(url)
+                if not _url_ok:
+                    return {"content": [{"type": "text", "text": _dumps({"success": False, "error": f"URL 被安全边界拦截: {_url_err}"})}], "isError": True}
+            if (_urlparse(url).hostname or "").lower() == "mp.weixin.qq.com" or mode == "article":
                 article_mod = _lazy_cached("article")
                 try:
                     out = article_mod.fetch_article(url, timeout=_env_int("ARGO_MCP_TIMEOUT_FETCH", _int_param(arguments, "timeout", 30)))
@@ -395,7 +409,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 if emode in ("jsonld", "all"): output["jsonld"] = extract_mod.extract_jsonld(html)
                 output["url"] = fetch_result["url"]; return _ok(_wrap_fetch(_cap_extract_output(output)), pretty=pretty)
             focus_query = arguments.get("focus"); fetch_v3_mod = _lazy_cached("fetch_v3")
-            result = fetch_v3_mod.fetch_v3(url=url, max_chars=fetch_v3_mod._focus_fetch_chars(_clamp_int(_int_param(arguments, "max_chars", 8000), 8000, 500, 50000), focus_query), timeout=_env_int("ARGO_MCP_TIMEOUT_FETCH", _int_param(arguments, "timeout", 15)), use_browser_fallback=True, force_browser=arguments.get("use_browser", False), answer_offset=arguments.get("answer_offset"))
+            result = fetch_v3_mod.fetch_v3(url=url, max_chars=fetch_v3_mod._focus_fetch_chars(_clamp_int(_int_param(arguments, "max_chars", 8000), 8000, 500, 50000), focus_query), timeout=_env_int("ARGO_MCP_TIMEOUT_FETCH", _int_param(arguments, "timeout", 15)), skip_cache=bool(arguments.get("skip_cache", False)), use_browser_fallback=True, force_browser=arguments.get("use_browser", False), answer_offset=arguments.get("answer_offset"))
             if focus_query and result.get("success"):
                 focus_mod = _lazy_cached("focus_extract"); focus_mod.apply_focus(result, focus_query, max_chars=_clamp_int(_int_param(arguments, "max_chars", 8000), 8000, 500, 50000))
                 from zhihu_answer_fetch import finish_focus
@@ -418,6 +432,10 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         elif name == "argo_screenshot":
             import time as _time
             import tempfile
+            from url_safety import check_url as _check_url
+            _ss_ok, _ss_err = _check_url(str(arguments.get("url") or ""))
+            if not _ss_ok:
+                return {"content": [{"type": "text", "text": _dumps({"success": False, "error": f"URL 被安全边界拦截: {_ss_err}"})}], "isError": True}
             raw_out = arguments.get("output_path")
             if raw_out:
                 import argo_paths as _ap

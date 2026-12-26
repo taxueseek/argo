@@ -3,25 +3,95 @@
 from __future__ import annotations
 import hashlib, os, sys, threading, time
 from pathlib import Path
+from typing import Any
 _SKILL_DIR = Path(__file__).resolve().parent.parent
-_CODE_GLOBS = ("scripts/**/*.py", "scripts/mcp_launch.sh", "config.yaml", "backends/*.json", "backends/*.yaml", "engines/specs/*.yaml", "sub-skills/local-search/parse_maps.yaml")
+_CODE_DIRS = (
+    ("scripts", ".py", True),
+    ("backends", ".json", False),
+    ("backends", ".yaml", False),
+    ("engines/specs", ".yaml", False),
+)
+_CODE_FILES = ("scripts/mcp_launch.sh", "config.yaml", "sub-skills/local-search/parse_maps.yaml")
+_DIR_MTIME_CACHE: dict[str, Any] = {"sig": None, "paths": None, "dirs": None}
+
+
+def _scan_dir_fast(base: Path, suffix: str, recursive: bool, out: list[Path], visited_dirs: list[Path] | None = None) -> None:
+    if visited_dirs is not None:
+        visited_dirs.append(base)
+    try:
+        with os.scandir(base) as it:
+            for entry in it:
+                name = entry.name
+                if name == "__pycache__" or name.startswith("."):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if recursive:
+                        _scan_dir_fast(Path(entry.path), suffix, True, out, visited_dirs)
+                elif name.endswith(suffix) and entry.is_file(follow_symlinks=True):
+                    out.append(Path(entry.path))
+    except OSError:
+        pass
+
+
 def fingerprint(paths: list[Path]) -> str:
-    """路径集合的指纹：(相对路径, mtime_ns, size) 排序后 sha1 前 16 位。"""
+    """路径集合的指纹：(文件名, mtime_ns, size) 排序后 sha1 前 16 位。"""
     items = []
     for p in sorted(set(paths)):
         try:
-            st = p.stat()
+            st = os.stat(p)
         except OSError:
             continue
         items.append(f"{p.name}|{st.st_mtime_ns}|{st.st_size}")
     return hashlib.sha1("\n".join(items).encode()).hexdigest()[:16]
-def code_paths() -> list[Path]:
+
+
+def _scan_all_code() -> tuple[list[Path], list[Path]]:
     out: list[Path] = []
-    for g in _CODE_GLOBS: out.extend(p for p in _SKILL_DIR.glob(g) if p.is_file())
-    return out
+    dirs: list[Path] = [_SKILL_DIR]
+    for rel, suffix, rec in _CODE_DIRS:
+        _scan_dir_fast(_SKILL_DIR / rel, suffix, rec, out, dirs)
+    for rel in _CODE_FILES:
+        p = _SKILL_DIR / rel
+        if p.parent not in dirs:
+            dirs.append(p.parent)
+        if p.is_file():
+            out.append(p)
+    return out, dirs
+
+
 _lock = threading.Lock()
 _last_fingerprint: str | None = None
 _last_check: float = 0.0
+
+
+def code_paths() -> list[Path]:
+    """用 os.scandir 枚举代码/配置监控集，并按监控目录 mtime 缓存路径列表（跳过 __pycache__）。"""
+    with _lock:
+        watch_dirs: list[Path] | None = _DIR_MTIME_CACHE["dirs"]
+        if watch_dirs is not None:
+            sig_parts = []
+            for d in watch_dirs:
+                try:
+                    sig_parts.append(os.stat(d).st_mtime_ns)
+                except OSError:
+                    sig_parts.append(-1)
+            dir_sig = tuple(sig_parts)
+            if _DIR_MTIME_CACHE["sig"] == dir_sig and _DIR_MTIME_CACHE["paths"] is not None:
+                return list(_DIR_MTIME_CACHE["paths"])
+        paths, new_dirs = _scan_all_code()
+        _DIR_MTIME_CACHE["paths"] = paths
+        _DIR_MTIME_CACHE["dirs"] = new_dirs
+        _DIR_MTIME_CACHE["sig"] = tuple(
+            os.stat(d).st_mtime_ns if d.exists() else -1 for d in new_dirs
+        )
+        return list(paths)
+
+
+def _fast_code_fingerprint() -> str:
+    """计算当前监控代码/配置集的指纹（经由 code_paths 目录 mtime 缓存）。"""
+    return fingerprint(code_paths())
+
+
 def should_reload(min_interval: float = 1.0) -> bool:
     """距上次检查超过 min_interval 才真正 stat 一轮；指纹变化返回 True。"""
     global _last_fingerprint, _last_check

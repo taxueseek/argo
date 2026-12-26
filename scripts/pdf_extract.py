@@ -169,16 +169,28 @@ def _ocr_pdf_pages(body: bytes, page_nums: list[int], password: str | None = Non
             text = ""
         page_texts.append(f"--- Page {n} ---\n\n{text.strip()}")
     pdf.close(); content = "\n\n".join(page_texts); return content, not truncated
+_MAX_PDF_BYTES = 50 * 1024 * 1024
+
 def extract_pdf(url_or_path: str, pages: str | None = None, password: str | None = None, force_ocr: bool = False, use_cache: bool = True, timeout: float = 30.0) -> dict[str, Any]:
     """提取 PDF 内容为结构化 Markdown（带自动 OCR 修复 + 分节大纲 + 提取缓存）。"""
+    from cache_guard import no_cache_enabled
     is_url = url_or_path.startswith(("http://", "https://"))
-    cache_key = (_pdf_cache_key(url_or_path, pages, password, force_ocr) if is_url else ""); cache = _cache() if (is_url and use_cache) else None
+    if is_url:
+        from url_safety import check_url
+        ok_u, err_u = check_url(url_or_path)
+        if not ok_u:
+            return {"error": f"PDF URL 被 SSRF 防护拦截: {err_u}", "content_ok": False}
+    effective_cache = bool(use_cache) and not no_cache_enabled(False)
+    cache_key = (_pdf_cache_key(url_or_path, pages, password, force_ocr) if is_url else ""); cache = _cache() if (is_url and effective_cache) else None
     if cache is not None:
         hit = cache.get_fetch(cache_key)
         if isinstance(hit, dict) and hit.get("content_ok"): hit["_cached"] = True; return hit
     if is_url:
         # timeout 由上层总预算传入（fetch 分发层）；默认 30s 保持 CLI 直调口径不变。
-        with open_url(url_or_path, timeout=max(float(timeout or 30.0), 2.0)) as resp: body = resp.read()
+        with open_url(url_or_path, timeout=max(float(timeout or 30.0), 2.0)) as resp:
+            body = resp.read(_MAX_PDF_BYTES + 1)
+        if len(body) > _MAX_PDF_BYTES:
+            return {"error": f"PDF 超过体积上限（{_MAX_PDF_BYTES // (1024 * 1024)} MB）", "content_ok": False}
     else:
         with open(url_or_path, "rb") as f: body = f.read()
     if not body or not body[:5].startswith(b"%PDF"): return {"error": "不是有效的 PDF 文件（缺少 %PDF 头）", "content_ok": False}

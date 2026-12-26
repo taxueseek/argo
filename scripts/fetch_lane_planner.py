@@ -622,3 +622,60 @@ def run_parallel_wayback_race(
             wb["http_fallback"] = True
             return wb
     return None
+
+
+class LazyModule:
+    """惰性模块代理：冷启动 `import fetch_v3` 不急切加载重型云端抓取模块，同时兼容 patch.object。"""
+
+    def __init__(self, mod_name: str) -> None:
+        object.__setattr__(self, "_mod_name", mod_name)
+        object.__setattr__(self, "_mod", None)
+
+    def _load(self):
+        mod = object.__getattribute__(self, "_mod")
+        if mod is None:
+            import importlib
+            mod = importlib.import_module(object.__getattribute__(self, "_mod_name"))
+            object.__setattr__(self, "_mod", mod)
+        return mod
+
+    def __getattr__(self, name: str):
+        return getattr(self._load(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._load(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        delattr(self._load(), name)
+
+
+def parse_sse_json(text: str) -> Any:
+    """解析 JSON 或 text/event-stream（提取最后一条非 [DONE] data 帧）。"""
+    import json as _json
+    raw = (text or "").strip()
+    if raw.startswith(("event:", "data:")):
+        sse_json = None
+        for line in raw.splitlines():
+            if line.startswith("data:"):
+                cand = line[5:].strip()
+                if cand and cand != "[DONE]":
+                    sse_json = cand
+        if sse_json is not None:
+            raw = sse_json
+    return _json.loads(raw)
+
+
+def emit_fetch_usage(url: str, result: dict[str, Any], elapsed_ms: int, cached: bool) -> None:
+    """统一抓取日志记账（含缓存命中与耗时，旁路失败不影响主链路）。"""
+    try:
+        from usage_log import emit as _emit_fetch_log
+        if url:
+            _emit_fetch_log("fetch", {
+                "url": url,
+                "fetch_method": str(result.get("fetch_method") or ""),
+                "length": result.get("length", 0),
+                "cached": bool(cached),
+                "elapsed_ms": int(elapsed_ms),
+            })
+    except (ImportError, OSError, ValueError, TypeError):
+        pass

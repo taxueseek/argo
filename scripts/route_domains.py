@@ -178,8 +178,24 @@ def _get_candidate_domain_indices(query: str) -> set[int] | None:
                     candidates.update(doms)
     return candidates
 
+class _LazyRegex:
+    """惰性正则包装：仅在 match 命中后首次 .search() 时编译并缓存，兼容 re.Pattern.search 契约。"""
+    __slots__ = ("pattern", "_compiled", "_ready")
+
+    def __init__(self, src: str) -> None:
+        self.pattern = src
+        self._compiled: Any = None
+        self._ready = False
+
+    def search(self, text: str) -> Any:
+        if not self._ready:
+            self._compiled = _try_compile(self.pattern)
+            self._ready = True
+        return self._compiled.search(text) if self._compiled is not None else None
+
+
 def _ensure_domain_compiled(domain: dict[str, Any]) -> list[tuple[Any, Any]]:
-    """按需编译单个域的触发词与意图正则（扫到哪个域才编译哪个域）。"""
+    """按需编译单个域的触发词正则（unless 宏经 _LazyRegex 延后到 match 命中时编译）。"""
     rules = domain.get("_rules")
     if rules is not None:
         return rules
@@ -188,10 +204,11 @@ def _ensure_domain_compiled(domain: dict[str, Any]) -> list[tuple[Any, Any]]:
         match_src, unless_src = _split_pattern_entry(p); match_re = _try_compile(match_src)
         if match_re is None:
             continue  # 触发词写坏 → 丢这一条（与旧行为一致）
-        rules.append((match_re, _try_compile(unless_src)))
+        unless_obj = _LazyRegex(unless_src) if isinstance(unless_src, str) and unless_src else None
+        rules.append((match_re, unless_obj))
     intent_src = domain.get("intent_required")
     domain["_intent"] = (
-        _try_compile(intent_src) if isinstance(intent_src, str) and intent_src else None
+        _LazyRegex(intent_src) if isinstance(intent_src, str) and intent_src else None
     )
     domain["_rules"] = rules; return rules
 
@@ -449,11 +466,12 @@ def _domain_fires_with_span(
 ) -> tuple[bool, int, int]:
     """一个域是否成立，并返回命中的 (是否成立, match_span_start, match_span_len)。"""
     for match_re, unless_re in _ensure_domain_compiled(domain):
+        m = match_re.search(query)
+        if m is None:
+            continue
         if unless_re is not None and unless_re.search(query):
             continue
-        m = match_re.search(query)
-        if m is not None:
-            start, end = m.span(); return True, start, end - start
+        start, end = m.span(); return True, start, end - start
     return False, 0, 0
 
 def _domain_fires(domain: dict[str, Any], query: str) -> bool:

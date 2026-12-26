@@ -813,3 +813,92 @@ test('workbench /stream sends cards before evidence and reuses cached evidence o
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('workbench /stream forwards domainPack intent and honors ARGO_NO_CACHE=y', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'argo-dsh-intent-'))
+  const argsLog = join(dir, 'args.log')
+  const fakeBin = join(dir, 'fake-argo')
+  writeFileSync(fakeBin, [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> "${argsLog}"`,
+    'if [ "$1" = "evidence" ]; then cat >/dev/null 2>&1; fi',
+    'case "$1" in',
+    `  search) printf '%s\\n' '{"query":"q","engine":"mock","results":[{"title":"Paper","url":"https://arxiv.org/abs/1706.03762","snippet":"attention","source":"arxiv"}]}' ;;`,
+    `  evidence) printf '%s\\n' '{"summary":"ok","results":[]}' ;;`,
+    `  *) printf '%s\\n' '{}' ;;`,
+    'esac',
+  ].join('\n') + '\n', 'utf8')
+  chmodSync(fakeBin, 0o755)
+  const prevBin = process.env.ARGO_BIN
+  const prevState = process.env.ARGO_STATE_DIR
+  const prevNoCache = process.env.ARGO_NO_CACHE
+  process.env.ARGO_BIN = fakeBin
+  process.env.ARGO_STATE_DIR = join(dir, 'state')
+  process.env.ARGO_NO_CACHE = 'y'
+  const handler = createWorkbenchHandler({}, {}, () => ({}))
+  const url = '/argo/api/stream?q=attention%20transformer&mode=general&depth=search&domain=academic&scope=web&refresh=0'
+  try {
+    const r1 = mockRes()
+    await handler(mockReq('GET', url), r1)
+    const r2 = mockRes()
+    await handler(mockReq('GET', url), r2)
+    const lines = readFileSync(argsLog, 'utf8').trim().split('\n').filter(l => l.startsWith('search '))
+    assert.equal(lines.length, 2, `ARGO_NO_CACHE=y must bypass 5m workbench cache, got: ${lines.length}`)
+    assert.ok(lines[0].includes('--intent academic'), `academic domainPack intent must reach argo search CLI, got: ${lines[0]}`)
+  } finally {
+    handler.dispose()
+    if (prevBin === undefined) delete process.env.ARGO_BIN; else process.env.ARGO_BIN = prevBin
+    if (prevState === undefined) delete process.env.ARGO_STATE_DIR; else process.env.ARGO_STATE_DIR = prevState
+    if (prevNoCache === undefined) delete process.env.ARGO_NO_CACHE; else process.env.ARGO_NO_CACHE = prevNoCache
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('workbench socialSupplement preserves --intent social over domainPack intent and gate catches bad [99] citation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'argo-dsh-social-'))
+  const argsLog = join(dir, 'args.log')
+  const fakeBin = join(dir, 'fake-argo')
+  writeFileSync(fakeBin, [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> "${argsLog}"`,
+    'if [ "$1" = "evidence" ]; then cat >/dev/null 2>&1; fi',
+    'case "$1" in',
+    `  search) printf '%s\\n' '{"query":"q","engine":"mock","results":[{"title":"Post","url":"https://example.org/p1","snippet":"discussion","source":"reddit"}]}' ;;`,
+    `  evidence) printf '%s\\n' '{"summary":"ok","results":[]}' ;;`,
+    `  *) printf '%s\\n' '{}' ;;`,
+    'esac',
+  ].join('\n') + '\n', 'utf8')
+  chmodSync(fakeBin, 0o755)
+  const prevBin = process.env.ARGO_BIN
+  const prevState = process.env.ARGO_STATE_DIR
+  process.env.ARGO_BIN = fakeBin
+  process.env.ARGO_STATE_DIR = join(dir, 'state')
+  const handler = createWorkbenchHandler({}, {}, () => ({}))
+  try {
+    const r = mockRes()
+    await handler(mockReq('GET', '/argo/api/stream?q=LLM%20scaling%20analysis&mode=hotspot&depth=search&domain=academic&scope=web&refresh=1'), r)
+    const lines = readFileSync(argsLog, 'utf8').trim().split('\n').filter(l => l.startsWith('search '))
+    assert.ok(lines.some(l => l.includes('--intent social')), `socialSupplement must keep --intent social, got: ${lines.join(' | ')}`)
+
+    const { evaluateGates } = await import('../dsh/wide-research.js')
+    const normBad = '结论引用了不存在的来源 [99]。'.replace(/\[(\d+)\]/g, '[S$1]')
+    const badGate = evaluateGates({
+      answer: normBad,
+      sources: [
+        { key: 'S1', url: 'https://a.example/1', title: 'A', domain: 'a.example' },
+        { key: 'S2', url: 'https://b.example/2', title: 'B', domain: 'b.example' },
+        { key: 'S3', url: 'https://c.example/3', title: 'C', domain: 'c.example' },
+      ],
+      tracks: [{ id: 't1', title: 'T1' }],
+      warnings: [],
+      stats: { total: 1, completed: 1, failed: 0 },
+    })
+    assert.equal(badGate.passed, false)
+    assert.ok((badGate.failedGates || badGate.failures || []).some(f => /citation|S99|引用/i.test(JSON.stringify(f))))
+  } finally {
+    handler.dispose()
+    if (prevBin === undefined) delete process.env.ARGO_BIN; else process.env.ARGO_BIN = prevBin
+    if (prevState === undefined) delete process.env.ARGO_STATE_DIR; else process.env.ARGO_STATE_DIR = prevState
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -1,6 +1,7 @@
 engine_id: zhihu_global
 type: zhihu_global
 enabled: true
+site_filter: true
 label: 知乎全网搜索
 cost_tier: api
 qps: 2

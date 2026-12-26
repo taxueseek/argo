@@ -1,29 +1,80 @@
 #!/usr/bin/env python3
 """local_seek.py — 本地文件命中（--include-local 用；或用 local-seek 的 seek.py --path <目录>）。"""
 from __future__ import annotations
-import json, os, re, sys, time
+import contextlib, contextvars, json, os, re, sys, threading, time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 _LOCAL_SEEK_TIMEOUT_S = 3.0
+_TLS = threading.local()
+_REQ_STATE: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("argo_local_seek_state", default=None)
+_STATE_LOCK = threading.Lock()
 _LAST_LOCAL_SEEK_MS = 0
 _LAST_LOCAL_SEEK_COUNT = 0
 _LAST_LOCAL_SEEK_SKIPPED = False
 _LAST_LOCAL_SEEK_QUERY = ""
-def local_seek_last_skipped() -> bool: return _LAST_LOCAL_SEEK_SKIPPED
-def local_seek_last_query() -> str: return _LAST_LOCAL_SEEK_QUERY
+_LAST_WRITTEN_GLOBALS = (0, 0, False, "")
+def _new_state() -> dict[str, Any]:
+    return {"ms": 0, "count": 0, "skipped": False, "query": "", "warnings": [], "written": False}
+def _tls_state() -> dict[str, Any]:
+    st = getattr(_TLS, "state", None)
+    if st is None:
+        st = _new_state(); _TLS.state = st
+    return st
+def _active_state() -> dict[str, Any]:
+    req = _REQ_STATE.get()
+    return req if req is not None else _tls_state()
+@contextlib.contextmanager
+def local_seek_scope() -> Iterator[dict[str, Any]]:
+    """按单次搜索请求隔离 local_seek 记账与告警，支持跨工作线程透传（配合 copy_context().run）。"""
+    st = _new_state()
+    tok = _REQ_STATE.set(st)
+    try:
+        yield st
+    finally:
+        _REQ_STATE.reset(tok)
+def _record_globals(ms: int, count: int, skipped: bool, query: str) -> None:
+    global _LAST_LOCAL_SEEK_MS, _LAST_LOCAL_SEEK_COUNT, _LAST_LOCAL_SEEK_SKIPPED, _LAST_LOCAL_SEEK_QUERY, _LAST_WRITTEN_GLOBALS
+    with _STATE_LOCK:
+        _LAST_LOCAL_SEEK_MS = ms; _LAST_LOCAL_SEEK_COUNT = count
+        _LAST_LOCAL_SEEK_SKIPPED = skipped; _LAST_LOCAL_SEEK_QUERY = query
+        _LAST_WRITTEN_GLOBALS = (ms, count, skipped, query)
+def _read_accounting_state() -> dict[str, Any]:
+    req = _REQ_STATE.get()
+    if req is not None:
+        with _STATE_LOCK:
+            return {"ms": req["ms"], "count": req["count"], "skipped": req["skipped"], "query": req["query"]}
+    with _STATE_LOCK:
+        cur = (_LAST_LOCAL_SEEK_MS, _LAST_LOCAL_SEEK_COUNT, _LAST_LOCAL_SEEK_SKIPPED, _LAST_LOCAL_SEEK_QUERY)
+        ext_override = cur != _LAST_WRITTEN_GLOBALS
+    if not ext_override:
+        st = getattr(_TLS, "state", None)
+        if st is not None and st.get("written"):
+            return st
+    return {"ms": cur[0], "count": cur[1], "skipped": cur[2], "query": cur[3]}
+def local_seek_last_skipped() -> bool:
+    return bool(_read_accounting_state()["skipped"])
+def local_seek_last_query() -> str:
+    return str(_read_accounting_state()["query"])
 def local_seek_accounting() -> dict[str, Any]:
-    """最近一次本机检索的账（读侧唯一入口）。"""
-    if _LAST_LOCAL_SEEK_SKIPPED: return {"local_seek_skipped": True}
-    return {"local_seek_ms": _LAST_LOCAL_SEEK_MS, "local_seek_count": _LAST_LOCAL_SEEK_COUNT}
+    """最近一次本机检索的账（请求作用域优先，其次线程局部，兼顾直接写模块变量的单测钩子）。"""
+    st = _read_accounting_state()
+    if st["skipped"]: return {"local_seek_skipped": True}
+    return {"local_seek_ms": st["ms"], "local_seek_count": st["count"]}
 _LOCAL_SEEK_MAX_HITS = 3
 _SEARCH_WARNINGS: list[str] = []
 def _note_warning(msg: str, echo: bool = True) -> None:
-    _SEARCH_WARNINGS.append(msg)
+    with _STATE_LOCK:
+        _active_state()["warnings"].append(msg)
     if echo: sys.stderr.write(msg + "\n")
 def drain_search_warnings() -> list[str]:
-    """取出并清空搜索期告警（search.py 在响应组装完后合并进 warnings[]）。"""
-    out = _SEARCH_WARNINGS[:]
-    _SEARCH_WARNINGS.clear(); return out
+    """取出并清空当前请求/线程搜索期告警（search.py 在响应组装完后合并进 warnings[]）。"""
+    with _STATE_LOCK:
+        st = _active_state()
+        out = st["warnings"][:]
+        st["warnings"].clear()
+        if _SEARCH_WARNINGS:
+            out.extend(_SEARCH_WARNINGS); _SEARCH_WARNINGS.clear()
+    return out
 _BROAD_LOCAL_ROOTS = ("/", "/tmp", "/private/tmp", "/var", "/usr", "/System", "/Library", "/Applications", "/Volumes", "/Network", "/mnt", "/cygdrive")
 _WIN_DRIVE_ROOT_RE = re.compile(r"^[A-Za-z]:[\\/]?$")
 _OWN_INSTALL_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -79,7 +130,7 @@ def _seek_disk_cache_put(key: str, results: list[dict[str, Any]]) -> None:
         except (ImportError, AttributeError):
             tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
             with tmp.open("w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
-            argo_paths._replace_with_retry(tmp, p)  # 原子替换：并发写不会留下半截文件
+            os.replace(tmp, p)  # 原子替换：ImportError 分支不依赖未绑定的 argo_paths
     except Exception:
         pass
 def resolve_include_local(include_local: bool | None, mode: str, query: str = "", domain: str | None = None) -> bool:
@@ -166,20 +217,25 @@ def _candidate_targeted_roots() -> list[str]:
         if os.path.isdir(real_c) and not _is_broad_local_root(real_c) and not _is_own_install_root(real_c): valid_roots.append(real_c)
     _CACHED_TARGETED_ROOTS = (env_key, time.time(), list(valid_roots)); return valid_roots
 def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, warn: bool = True, echo: bool = True) -> list[dict[str, Any]]:
-    global _LAST_LOCAL_SEEK_MS, _LAST_LOCAL_SEEK_COUNT, _LAST_LOCAL_SEEK_SKIPPED, _LAST_LOCAL_SEEK_QUERY
-    _t0 = time.time(); _LAST_LOCAL_SEEK_SKIPPED = False
+    _t0 = time.time()
     try:
         from local_intent import extract_local_search_query
     except ImportError:
         effective_query = query
     else:
         effective_query = extract_local_search_query(query)
-    _LAST_LOCAL_SEEK_QUERY = effective_query if effective_query != query else ""
+    _ls_query = effective_query if effective_query != query else ""
+    _st = _active_state()
+    with _STATE_LOCK:
+        _st.update(query=_ls_query, skipped=False, ms=0, count=0, written=True)
     target = search_dir or _local_seek_dir(); is_targeted_fallback = not target; targets = [target] if target else _candidate_targeted_roots()
     if not targets:
-        _LAST_LOCAL_SEEK_SKIPPED = True
         if warn: _note_warning("  [include-local] 当前目录处于宽泛根且未发现预设私域资产目录，已跳过本地检索；" "要搜特定目录请指定 --path 或切换到目标目录重试", echo)
-        _LAST_LOCAL_SEEK_MS = int((time.time() - _t0) * 1000); return []
+        _ms = int((time.time() - _t0) * 1000)
+        with _STATE_LOCK:
+            _st.update(skipped=True, ms=_ms, count=0, written=True)
+        _record_globals(_ms, 0, True, _ls_query)
+        return []
     from seek_locator import resolve_seek_py
     seek_py = resolve_seek_py(); _seek_py_ok = bool(seek_py) and os.path.isfile(seek_py)
     combined_hits: list[dict[str, Any]] = []
@@ -189,13 +245,22 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
     bypass_cache = no_cache_enabled()
     for tgt in targets:
         if _targeted_deadline and time.time() >= _targeted_deadline: break
+        # 缓存值内嵌目录与 git 索引 mtime 戳：保持原有 key 形态兼容既有单测，同时文件变动立即失效。
+        _dir_m = 0
+        try: _dir_m = os.stat(tgt).st_mtime_ns
+        except OSError: pass
+        for _rel in (".git/index", ".git/HEAD"):
+            try: _dir_m = max(_dir_m, os.stat(os.path.join(tgt, _rel)).st_mtime_ns)
+            except OSError: pass
         cache_key = f"{effective_query}|{max_n}|{tgt}"; cached = None if bypass_cache else _LOCAL_SEEK_CACHE.get(cache_key)
-        if cached is not None and time.time() - cached[0] < _LOCAL_SEEK_TTL_S: hits = cached[1]
+        _mem_ok = (cached is not None and time.time() - cached[0] < _LOCAL_SEEK_TTL_S and (len(cached) < 3 or cached[2] == _dir_m))
+        if _mem_ok: hits = cached[1]
         else:
-            disk_hit = None if bypass_cache else _seek_disk_cache_get(cache_key)
+            disk_key = f"{cache_key}|{_dir_m}"
+            disk_hit = None if bypass_cache else _seek_disk_cache_get(disk_key)
             if disk_hit is not None:
                 if len(_LOCAL_SEEK_CACHE) >= _LOCAL_SEEK_CACHE_MAX: _LOCAL_SEEK_CACHE.clear()
-                _LOCAL_SEEK_CACHE[cache_key] = (time.time(), disk_hit); hits = disk_hit
+                _LOCAL_SEEK_CACHE[cache_key] = (time.time(), disk_hit, _dir_m); hits = disk_hit
             else:
                 if not _seek_py_ok: continue
                 payload = None; _budget = (min(_LOCAL_SEEK_TIMEOUT_S, max(0.1, _targeted_deadline - time.time())) if _targeted_deadline else _LOCAL_SEEK_TIMEOUT_S)
@@ -203,21 +268,29 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
                     payload = seek_query_payload(effective_query, tgt, max_n, time_budget=_budget, warn=warn, echo=echo)
                 except Exception:
                     payload = None
-                if payload is None: payload = _seek_query_subprocess(seek_py, effective_query, tgt, max_n)
+                # 定向回退模式有 0.35s 紧预算：进程内超时后不得反向回退 3.0s 子进程击穿延迟预算。
+                if payload is None and not is_targeted_fallback:
+                    payload = _seek_query_subprocess(seek_py, effective_query, tgt, max_n)
                 if payload is None or payload.get("_error"): hits = []
                 else:
                     hits = _payload_to_hits(payload, max_n, cache_key)
-                    if not bypass_cache: _seek_disk_cache_put(cache_key, hits)
+                    if cache_key in _LOCAL_SEEK_CACHE:
+                        _LOCAL_SEEK_CACHE[cache_key] = (_LOCAL_SEEK_CACHE[cache_key][0], hits, _dir_m)
+                    if not bypass_cache: _seek_disk_cache_put(disk_key, hits)
         for h in hits:
             u = h.get("url")
             if u not in seen_urls:
                 seen_urls.add(u); combined_hits.append(h)
                 if len(combined_hits) >= _cap: break
         if len(combined_hits) >= _cap: break
+    _skipped = False
     if not _seek_py_ok and not combined_hits:
-        _LAST_LOCAL_SEEK_SKIPPED = True
+        _skipped = True
         if warn: _note_warning("  [include-local] 未找到 local-seek 的 seek.py 且无缓存命中，" "本机文件检索未执行", echo)
-    _LAST_LOCAL_SEEK_MS = int((time.time() - _t0) * 1000); _LAST_LOCAL_SEEK_COUNT = len(combined_hits)
+    _ms = int((time.time() - _t0) * 1000); _cnt = len(combined_hits)
+    with _STATE_LOCK:
+        _st.update(ms=_ms, count=_cnt, skipped=_skipped, written=True)
+    _record_globals(_ms, _cnt, _skipped, _ls_query)
     return combined_hits[:_cap]
 def _load_seek_module(seek_py: str):
     mod = _SEEK_MODULE_CACHE.get(seek_py)

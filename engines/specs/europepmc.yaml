@@ -22,6 +22,8 @@ output_map:
   item_title: title
   item_url: doi
   item_summary: authorString
+  item_published_at: firstPublicationDate
+  item_upstream_authority: citedByCount
   url_template: https://doi.org/{doi}
 timeout: 12
 url: https://www.ebi.ac.uk/europepmc/webservices/rest/search

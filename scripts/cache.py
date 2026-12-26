@@ -455,7 +455,7 @@ class SQLiteCache:
         if self._degraded_reason is not None:
             return []
         with self._lock:
-            with self._conn() as conn:
+            with self._conn(readonly=True) as conn:
                 rows = conn.execute(
                     "SELECT key, query, engine, domain, ttl, created_at "
                     "FROM search_cache "
@@ -497,7 +497,7 @@ class SQLiteCache:
                 "degraded_reason": self._degraded_reason,
             }
         with self._lock:
-            with self._conn() as conn:
+            with self._conn(readonly=True) as conn:
                 row = conn.execute("SELECT COUNT(*), SUM(LENGTH(value_blob)) FROM search_cache").fetchone()
             return {
                 "hits": self._hits,
@@ -510,7 +510,7 @@ class SQLiteCache:
     def size_mb(self) -> float:
         if self._degraded_reason is not None:
             return 0.0
-        with self._conn() as conn:
+        with self._conn(readonly=True) as conn:
             row = conn.execute(
                 "SELECT (SELECT page_count FROM pragma_page_count)"
                 "      * (SELECT page_size  FROM pragma_page_size)"

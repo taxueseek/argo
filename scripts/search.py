@@ -122,6 +122,7 @@ from local_seek import (  # noqa: E402
     _run_local_seek,
     _LOCAL_SEEK_TIMEOUT_S,
     local_seek_accounting,
+    local_seek_scope,
 )
 def _local_seek_grace_s() -> float:
     try:
@@ -702,12 +703,13 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         from query_operators import site_parts
         if not isinstance(decision_operators, dict):
             decision_operators = {"sites": [], "exclude_sites": [], "exclude_terms": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
+        from query_operators import _append_unique_ci
         for d in (include_domains or []):
             _h, ds, _p = site_parts(d)
-            if ds and ds not in decision_operators["sites"]: decision_operators["sites"].append(ds)
+            if ds: _append_unique_ci(decision_operators["sites"], ds)
         for d in (exclude_domains or []):
             _h, ds, _p = site_parts(d)
-            if ds and ds not in decision_operators["exclude_sites"]: decision_operators["exclude_sites"].append(ds)
+            if ds: _append_unique_ci(decision_operators["exclude_sites"], ds)
     rewrite_result = None; search_query = original_query; kind = "keyword"; tier = "daily"
     plan_info: dict[str, Any] | None = None
     try:
@@ -848,93 +850,97 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     x_route = not local_first and not video_only and is_x_request(engine, query, decision)
     if x_route or grok or as_of:
         include_local = _local_seek_intent_skipped = False
-    _local_seek_future = None
-    if include_local: _local_seek_future = _get_local_seek_executor().submit(_run_local_seek, query, n, warn=_local_seek_explicit, echo=not quiet)
-    if x_route or engine == "grok_web":
-        if x_route:
-            result = search_x_keywords(query, n, engine=engine, since=since, until=until, timeout=timeout)
+    import contextvars as _contextvars
+    with local_seek_scope():
+        _local_seek_future = None
+        if include_local:
+            _ls_ctx = _contextvars.copy_context()
+            _local_seek_future = _get_local_seek_executor().submit(_ls_ctx.run, _run_local_seek, original_query or query, n, warn=_local_seek_explicit, echo=not quiet)
+        if x_route or engine == "grok_web":
+            if x_route:
+                result = search_x_keywords(query, n, engine=engine, since=since, until=until, timeout=timeout)
+            else:
+                result = _search_grok_web(query, n, timeout, since, until, include_domains, exclude_domains)
+            from time_utils import sort_results_by_time
+            result['results'] = sort_results_by_time(result['results'], sort); result.update(mode=mode, depth=depth)
         else:
-            result = _search_grok_web(query, n, timeout, since, until, include_domains, exclude_domains)
-        from time_utils import sort_results_by_time
-        result['results'] = sort_results_by_time(result['results'], sort); result.update(mode=mode, depth=depth)
-    else:
-        result = execute_search(query=search_query, decision=decision, max_results=n, timeout=timeout, depth=depth, cache=cache, skip_cache=skip_cache, mode=mode, on_progress=on_progress, since=since, until=until, sort=sort, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of)
-    _local_wait_cached = isinstance(result, dict) and bool(result.get("cached")); _local_deadline = time.monotonic() + (_local_seek_grace_s() if _local_wait_cached else _LOCAL_SEEK_TIMEOUT_S)
-    _local_seek_results: list | None = None
-    if _local_seek_future is not None:
+            result = execute_search(query=search_query, decision=decision, max_results=n, timeout=timeout, depth=depth, cache=cache, skip_cache=skip_cache, mode=mode, on_progress=on_progress, since=since, until=until, sort=sort, timing=timing, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of)
+        _local_wait_cached = isinstance(result, dict) and bool(result.get("cached")); _local_deadline = time.monotonic() + (_local_seek_grace_s() if _local_wait_cached else _LOCAL_SEEK_TIMEOUT_S)
+        _local_seek_results: list | None = None
+        if _local_seek_future is not None:
+            try:
+                _local_seek_results = _local_seek_future.result(timeout=max(_local_deadline - time.monotonic(), 0))
+            except Exception:
+                _local_seek_results = []  # 本地搜索失败不影响主结果
+        result["query"] = original_query
+        if since: result["since"] = since
+        if until: result["until"] = until
+        if as_of: result["as_of"] = as_of
+        if sort and sort != "relevance": result["sort"] = sort
+        if rewrite_result and rewrite_result.get("rewritten"): result["rewritten_query"] = {"original": rewrite_result["original"], "rewritten": rewrite_result["rewritten"], "confidence": rewrite_result["confidence"], "reason": rewrite_result["reason"]}
+        result["input_kind"] = kind; result["status"] = "completed"; result["execution_tier"] = tier
+        result["requires_confirmation"] = False  # 日常/专业热路径永不阻塞等确认
+        if search_query != original_query: result["query_original"] = original_query
         try:
-            _local_seek_results = _local_seek_future.result(timeout=max(_local_deadline - time.monotonic(), 0))
+            from plan import build_plan, should_attach_plan
+            if should_attach_plan(mode, depth, context, plan_only=False): result["plan"] = build_plan(original_query, mode=mode, depth=depth, max_results=n, engine=engine if not local_first else "local_search", input_kind=kind if kind != "auto" else "auto", context=context, decision=decision)
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        extra_lim: list[str] = []
+        if kind == "url-seed": extra_lim.append("url-seed: seed URL was not fetched; results are related discovery only")
+        _rec_info = result.get("recovery") or {}
+        from search_attribution import zero_result_recovery_note
+        _rec_note = zero_result_recovery_note(_rec_info, result.get("engine_outcomes"))
+        if _rec_note is not None: extra_lim.append(_rec_note)
+        elif result.get("recovery"): extra_lim.append("recovery used; engine fallback may differ from primary route")
+        _fn = result.get("funnel")
+        if isinstance(_fn, dict):
+            _routed, _called = _fn.get("routed"), _fn.get("called")
+            if isinstance(_routed, int) and isinstance(_called, int) \
+                    and _called < _routed:
+                extra_lim.append(f"early_stopped: only {_called} of {_routed} routed engines " "were queried; coverage may be narrower than the route implies")
+            if result.get("count") == 0:
+                _stage = funnel_collapse(_fn)
+                if _stage: extra_lim.append(f"no results: pipeline emptied at '{_stage}' " f"[{describe_funnel(_fn)}]")
+        _unknown_engines: list[str] = []
+        if not local_first and engine and engine != "auto":
+            from engines import unknown_requested_engines as _unknown_requested
+            _unknown_engines = _unknown_requested(engine)
+        if _unknown_engines: extra_lim.append("unknown engine name(s) requested: " + ", ".join(_unknown_engines) + "; results may come only from the remaining engines")
+        def _local_seek_wrapper(q, max_n, search_dir=None):
+            if _local_seek_results is not None:
+                return _local_seek_results
+            return _run_local_seek(q, max_n, search_dir, echo=not quiet)
+        if academic_pipe and engine in (None, "auto"):
+            try:
+                result = _annotate_academic_result(result, original_query, decision)
+            except Exception as _ae:
+                import logging as _lg2
+                _lg2.getLogger("unified_search").debug(f"学术后处理跳过: {type(_ae).__name__}")
+        result = shape_response(_ShapeContext(query=original_query, kind=kind, tier=tier, envelope=envelope, decision=decision, extra_lim=extra_lim, cache=cache, include_domains=include_domains, exclude_domains=exclude_domains, include_local=include_local, n=n, run_local_seek=_local_seek_wrapper), result)
+        try:
+            from serp_kill_log import drain_serp_guard_kills
+            for _kill in drain_serp_guard_kills(): result.setdefault("errors", []).append(f"serp_guard: {_kill['engine']} 头部结果均未覆盖 20% 查询词，" f"整页按答非所问丢弃（{_kill['results']} 条）——" "如需复核可设 ARGO_SERP_GUARD=0 重跑")
+        except ImportError:
+            pass
+        for _name in _unknown_engines: result.setdefault("errors", []).append(f"{_name}: registry 查无此引擎（拼写错误，或该源未随本版发布）")
+        try:
+            if _local_seek_intent_skipped:
+                _li_trace = ((decision.get("route_trace") or {}).get("local_intent") or {}) if isinstance(decision, dict) else {}
+                _skip_reason = "academic_pipe" if (academic_pipe and engine in (None, "auto")) else (str(_li_trace.get("decision") or "") or "public_domain_intent")
+                _ls_acct = {"local_seek_skipped": True, "local_seek_skip_reason": _skip_reason, "skip_reason": _skip_reason}
+            else:
+                _ls_acct = local_seek_accounting()
+            result.update(_ls_acct)
+            from usage_log import emit as _emit_usage_log
+            from search_attribution import is_synthetic_run as _is_syn
+            if include_local and not _local_seek_intent_skipped \
+                    and not _is_syn(result.get("engines_used")):
+                _ls_acct.update(query=(original_query or "")[:60], elapsed_ms=result.get("elapsed_ms"), count=result.get("count"))
+                _emit_usage_log("local_seek", _ls_acct)
         except Exception:
-            _local_seek_results = []  # 本地搜索失败不影响主结果
-    result["query"] = original_query
-    if since: result["since"] = since
-    if until: result["until"] = until
-    if as_of: result["as_of"] = as_of
-    if sort and sort != "relevance": result["sort"] = sort
-    if rewrite_result and rewrite_result.get("rewritten"): result["rewritten_query"] = {"original": rewrite_result["original"], "rewritten": rewrite_result["rewritten"], "confidence": rewrite_result["confidence"], "reason": rewrite_result["reason"]}
-    result["input_kind"] = kind; result["status"] = "completed"; result["execution_tier"] = tier
-    result["requires_confirmation"] = False  # 日常/专业热路径永不阻塞等确认
-    if search_query != original_query: result["query_original"] = original_query
-    try:
-        from plan import build_plan, should_attach_plan
-        if should_attach_plan(mode, depth, context, plan_only=False): result["plan"] = build_plan(original_query, mode=mode, depth=depth, max_results=n, engine=engine if not local_first else "local_search", input_kind=kind if kind != "auto" else "auto", context=context, decision=decision)
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
-    extra_lim: list[str] = []
-    if kind == "url-seed": extra_lim.append("url-seed: seed URL was not fetched; results are related discovery only")
-    _rec_info = result.get("recovery") or {}
-    from search_attribution import zero_result_recovery_note
-    _rec_note = zero_result_recovery_note(_rec_info, result.get("engine_outcomes"))
-    if _rec_note is not None: extra_lim.append(_rec_note)
-    elif result.get("recovery"): extra_lim.append("recovery used; engine fallback may differ from primary route")
-    _fn = result.get("funnel")
-    if isinstance(_fn, dict):
-        _routed, _called = _fn.get("routed"), _fn.get("called")
-        if isinstance(_routed, int) and isinstance(_called, int) \
-                and _called < _routed:
-            extra_lim.append(f"early_stopped: only {_called} of {_routed} routed engines " "were queried; coverage may be narrower than the route implies")
-        if result.get("count") == 0:
-            _stage = funnel_collapse(_fn)
-            if _stage: extra_lim.append(f"no results: pipeline emptied at '{_stage}' " f"[{describe_funnel(_fn)}]")
-    _unknown_engines: list[str] = []
-    if not local_first and engine and engine != "auto":
-        from engines import unknown_requested_engines as _unknown_requested
-        _unknown_engines = _unknown_requested(engine)
-    if _unknown_engines: extra_lim.append("unknown engine name(s) requested: " + ", ".join(_unknown_engines) + "; results may come only from the remaining engines")
-    def _local_seek_wrapper(q, max_n, search_dir=None):
-        if _local_seek_results is not None:
-            return _local_seek_results
-        return _run_local_seek(q, max_n, search_dir, echo=not quiet)
-    if academic_pipe and engine in (None, "auto"):
-        try:
-            result = _annotate_academic_result(result, original_query, decision)
-        except Exception as _ae:
-            import logging as _lg2
-            _lg2.getLogger("unified_search").debug(f"学术后处理跳过: {type(_ae).__name__}")
-    result = shape_response(_ShapeContext(query=original_query, kind=kind, tier=tier, envelope=envelope, decision=decision, extra_lim=extra_lim, cache=cache, include_domains=include_domains, exclude_domains=exclude_domains, include_local=include_local, n=n, run_local_seek=_local_seek_wrapper), result)
-    try:
-        from serp_kill_log import drain_serp_guard_kills
-        for _kill in drain_serp_guard_kills(): result.setdefault("errors", []).append(f"serp_guard: {_kill['engine']} 头部结果均未覆盖 20% 查询词，" f"整页按答非所问丢弃（{_kill['results']} 条）——" "如需复核可设 ARGO_SERP_GUARD=0 重跑")
-    except ImportError:
-        pass
-    for _name in _unknown_engines: result.setdefault("errors", []).append(f"{_name}: registry 查无此引擎（拼写错误，或该源未随本版发布）")
-    try:
-        if _local_seek_intent_skipped:
-            _li_trace = ((decision.get("route_trace") or {}).get("local_intent") or {}) if isinstance(decision, dict) else {}
-            _skip_reason = "academic_pipe" if (academic_pipe and engine in (None, "auto")) else (str(_li_trace.get("decision") or "") or "public_domain_intent")
-            _ls_acct = {"local_seek_skipped": True, "local_seek_skip_reason": _skip_reason, "skip_reason": _skip_reason}
-        else:
-            _ls_acct = local_seek_accounting()
-        result.update(_ls_acct)
-        from usage_log import emit as _emit_usage_log
-        from search_attribution import is_synthetic_run as _is_syn
-        if include_local and not _local_seek_intent_skipped \
-                and not _is_syn(result.get("engines_used")):
-            _ls_acct.update(query=(original_query or "")[:60], elapsed_ms=result.get("elapsed_ms"), count=result.get("count"))
-            _emit_usage_log("local_seek", _ls_acct)
-    except Exception:
-        pass
-    return result
+            pass
+        return result
 def main():
     """CLI 入口：供 daemon 直接调用，避免每次 search 触发 runpy.run_module 重执行。"""
     from search_cli import main as _cli_main  # 反向导入放这里：CLI 依赖本模块，模块级会成环

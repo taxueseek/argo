@@ -80,8 +80,10 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
     if (decision or {}).get("video_only"): cache_engine_key += "|video=1"
     _min_d = (decision or {}).get("min_duration"); _max_d = (decision or {}).get("max_duration")
     if _min_d is not None or _max_d is not None: cache_engine_key += f"|dur={_min_d or 0}-{_max_d or 0}"
+    from cache_guard import no_cache_enabled
+    _bypass_cache = no_cache_enabled(skip_cache)
     if on_progress: on_progress(Stage.ROUTING, {"domain": domain, "engine": engine_label, "engines": engines})
-    if not skip_cache:
+    if not _bypass_cache:
         t_cache_start = time.time(); _tk_cache = _tick(timing); hit = cache.get(query, cache_engine_key, max_results, domain=domain, mode=mode, depth=depth); _tock(timing, "cache_lookup", _tk_cache)
         if hit:
             cache_elapsed = int((time.time() - t_cache_start) * 1000)
@@ -118,14 +120,16 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
     retrieval_query = query; qu = None
     try:
         from query_understanding import _understand_cached as understand
-        qu = understand(query); exclude_terms = qu.exclude_terms; _op_excl = ((decision or {}).get("operators") or {}).get("exclude_terms") or []
-        for t in _op_excl:
-            if t and t not in exclude_terms: exclude_terms.append(t)
+        qu = understand(query); exclude_terms = list(qu.exclude_terms or [])
         if qu.clean_query and qu.clean_query.strip(): retrieval_query = qu.clean_query
     except ImportError:
         pass
     except Exception as e:
         _log(f"查询理解跳过: {type(e).__name__}")
+    # 显式 `-term` 操作符独立于 query_understanding，避免理解模块异常时静默吞掉用户排除词。
+    _op_excl = ((decision or {}).get("operators") or {}).get("exclude_terms") or []
+    for t in _op_excl:
+        if t and t not in exclude_terms: exclude_terms.append(t)
     try:
         from query_enhance import normalize_query
         retrieval_query = normalize_query(retrieval_query)

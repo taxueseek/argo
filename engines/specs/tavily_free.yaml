@@ -16,6 +16,7 @@
 engine_id: tavily_free
 type: http
 enabled: true
+site_filter: true
 cost_tier: free
 label: Tavily (keyless)
 family: web_general

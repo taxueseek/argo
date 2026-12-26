@@ -13,6 +13,9 @@ desc: Semantic Scholar API（备选）
 format: json
 method: GET
 query_param: query
+extra_params:
+  fields: paperId,title,abstract,year,authors,citationCount,openAccessPdf,externalIds,url,publicationDate
+  limit: '{n}'
 timeout: 10
 type: http
 url: https://api.semanticscholar.org/graph/v1/paper/search

@@ -84,7 +84,9 @@ def _build_exa_engine(spec: dict[str, Any]) -> Any:
         to = _timeout or timeout; api_key = get_env(["ARGO_EXA_API_KEY", "EXA_API_KEY"])
         if not api_key: return _exa_mcp_keyless(query, n, to, spec)
         url = "https://api.exa.ai/search"
-        payload: dict[str, Any] = {"query": query, "type": "auto", "numResults": min(n, 10), "contents": {"text": {"maxCharacters": 400}}}
+        _hl_cap = 600 if depth == "deep" else 400
+        # 官方文档（docs.exa.ai）推荐 Agent 默认用 query-focused highlights（500 字精度持平 8000 字正文）。
+        payload: dict[str, Any] = {"query": query, "type": "auto", "numResults": min(n, 10), "contents": {"highlights": {"maxCharacters": _hl_cap}}}
         from query_operators import compile_provider_params, format_exa_notices
         payload.update(compile_provider_params("exa", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth)); body = json.dumps(payload).encode("utf-8")
         headers = {"x-api-key": api_key, "Content-Type": "application/json"}
@@ -93,7 +95,12 @@ def _build_exa_engine(spec: dict[str, Any]) -> Any:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp:
                 data = json.loads(resp.read().decode("utf-8")); notices = format_exa_notices(data.get("notices")); results = []
                 for r in data.get("results", []):
-                    snippet = (r.get("text") or r.get("snippet") or "")[:300]
+                    hls = r.get("highlights")
+                    if isinstance(hls, list) and hls:
+                        raw_snip = " … ".join(str(h).strip() for h in hls if str(h).strip())
+                    else:
+                        raw_snip = str(r.get("text") or r.get("snippet") or "")
+                    snippet = raw_snip[:_hl_cap]
                     if snippet.startswith("---"):
                         idx = snippet.find("---", 3)
                         if idx != -1: snippet = snippet[idx + 3:].strip()

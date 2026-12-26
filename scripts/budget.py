@@ -14,6 +14,8 @@ _ENV_JSON = "ARGO_BUDGETS_JSON"
 _ENV_FILE = "ARGO_BUDGET_FILE"
 _ENV_PREFIX = "ARGO_" + "BUDGET_"
 _ENV_CURRENCY = {"deepseek_search": "CNY", "deepseek_image": "CNY", "deepseek_visual": "CNY", "exa": "USD", "tavily": "USD"}
+# 文档/插件白名单静态对账锚点（运行期 budget_signature 动态覆盖全部 ARGO_BUDGET_* 前缀变量）。
+_DOCUMENTED_BUDGET_ENVS = ("ARGO_BUDGET_DEEPSEEK_SEARCH", "ARGO_BUDGET_EXA")
 def budget_file() -> Path:
     """预算文件路径（不保证存在）。"""
     override = (os.environ.get(_ENV_FILE) or "").strip()
@@ -71,14 +73,21 @@ def _read_env() -> dict[str, dict[str, Any]]:
         out[engine] = entry
     return out
 def budget_signature() -> tuple[Any, ...]:
-    """预算配置源的轻量签名（文件 mtime/size + 环境变量覆盖），供热读与路由缓存换键。"""
+    """预算配置源的轻量签名（文件 mtime/size + 全部 ARGO_BUDGET_* 环境变量），供热读与路由缓存换键。"""
     p = budget_file()
     try:
         st = p.stat()
         f_sig: tuple[Any, ...] = (st.st_mtime_ns, st.st_size)
     except OSError:
         f_sig = (0, 0)
-    return (f_sig, os.environ.get(_ENV_JSON, ""), os.environ.get("ARGO_BUDGET_DEEPSEEK_SEARCH", ""), os.environ.get("ARGO_BUDGET_EXA", ""))
+    env_overrides = tuple(
+        sorted(
+            (k, v)
+            for k, v in os.environ.items()
+            if k.startswith(_ENV_PREFIX) and k not in (_ENV_JSON, _ENV_FILE)
+        )
+    )
+    return (f_sig, os.environ.get(_ENV_JSON, ""), env_overrides)
 def load_budgets() -> dict[str, dict[str, Any]]:
     """默认 → 文件 → env，逐层覆盖。"""
     merged: dict[str, dict[str, Any]] = {k: dict(v) for k, v in DEFAULT_BUDGETS.items()}

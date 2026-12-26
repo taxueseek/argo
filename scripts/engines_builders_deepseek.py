@@ -473,6 +473,10 @@ def _build_deepseek_search_engine(spec: dict[str, Any]) -> Any:
         if ori_q:
             body["ori_question"] = ori_q
         localization = _resolve_localization(engine_params)
+        if not localization and isinstance(kwargs.get("operators"), dict):
+            _cc = str(kwargs["operators"].get("country") or "").strip().upper()
+            if _cc:
+                localization = _cc
         if localization:
             body["localization"] = localization
 
@@ -490,6 +494,28 @@ def _build_deepseek_search_engine(spec: dict[str, Any]) -> Any:
             if not (row.get("title") or row.get("url")):
                 continue
             rows.append(row)
+        # need_content=true 随搜索已取回正文时，静默回灌本地 fetch 缓存，避免后续 argo fetch / --verify 二次联网。
+        if need_content and rows:
+            try:
+                from cache_guard import no_cache_enabled
+                if not no_cache_enabled():
+                    from cache import get_shared_cache, FETCH_DEFAULT_TTL
+                    _sc = get_shared_cache()
+                    for _row in rows:
+                        _rc = str(_row.get("raw_content") or "").strip()
+                        _u = str(_row.get("url") or "").strip()
+                        if _u and len(_rc) >= 200:
+                            _sc.set_fetch(_u, {
+                                "url": _u,
+                                "title": str(_row.get("title") or "")[:200],
+                                "content": _rc,
+                                "length": len(_rc),
+                                "success": True,
+                                "fetch_method": "deepseek_raw_content",
+                                "_max_chars": len(_rc),
+                            }, ttl=FETCH_DEFAULT_TTL)
+            except Exception:
+                pass
         return rows
 
     return _engine

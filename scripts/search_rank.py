@@ -52,12 +52,14 @@ _ENGINE_FUSION_WEIGHTS: dict[str, float] = {
     "egov_law": 1.3, "openstd": 1.3, "who_gho": 1.3, "usgs": 1.3, "nasa_cmr": 1.3,
     "dshopen": 1.2, "deepseek1024": 1.2, "dsh_hub": 1.15,  # DSH 插件目录三源（答案型；理由见 config.yaml dsh_plugin_search.score_floors）
     "duckduckgo": 1.0, "local_bing": 1.0, "local_duckduckgo": 1.0,
-    "local_google": 1.0, "anysearch": 1.05, "byted": 1.1, "bocha": 1.0,
+    "local_google": 1.0, "anysearch": 1.05, "byted": 1.1, "byted_global": 1.1, "bocha": 1.0,
     "bocha_ai": 1.3,  # 垂直结构化模态卡（实时值）
+    "yuanbao": 1.15, "deepseek_search": 1.15, "keenable": 1.1, "keenable_free": 1.05,
+    "exa": 1.15, "tavily": 1.1, "parallel": 1.15, "seltz": 1.05, "you": 1.05, "contextdev": 1.05,
     "brave": 1.0, "uapi": 1.0, "local_search": 1.0, "octen": 1.0,
     "gdelt": 1.0, "opencorporates": 1.2, "google_patents": 1.2,
     "twitter": 0.7, "reddit": 0.7, "xiaohongshu": 0.7, "bilibili": 0.7,
-    "weibo": 0.7, "v2ex": 0.8, "zhihu": 0.8, "hackernews": 0.8, "zhihu_hot": 0.8,
+    "weibo": 0.7, "v2ex": 0.8, "zhihu": 0.8, "zhihu_global": 0.9, "hackernews": 0.8, "zhihu_hot": 0.8,
     "baidu_hot": 0.8, "toutiao_hot": 0.8, "bilibili_hot": 0.8,
 }
 _REL_FACTOR_TTL = 30.0
@@ -323,11 +325,15 @@ _LANG_SCRIPT: dict[str, tuple[str, str | None]] = {
     "th": (r"[\u0e00-\u0e7f]", None),                      # 泰
     "hi": (r"[\u0900-\u097f]", None),                      # 天城文
 }
+_LANG_SCRIPT_COMPILED: dict[str, tuple[re.Pattern[str], re.Pattern[str] | None]] = {
+    lang: (re.compile(hit_src), re.compile(excl_src) if excl_src else None)
+    for lang, (hit_src, excl_src) in _LANG_SCRIPT.items()
+}
 def _lang_prefer_rerank(results: list[dict[str, Any]], primary_lang: str | None) -> list[dict[str, Any]]:
     if not results: return results
-    spec = _LANG_SCRIPT.get(primary_lang or "")
-    if not spec: return results
-    hit_src, excl_src = spec; pat = re.compile(hit_src); excl = re.compile(excl_src) if excl_src else None
+    compiled = _LANG_SCRIPT_COMPILED.get(primary_lang or "")
+    if not compiled: return results
+    pat, excl = compiled
     def _key(r: dict[str, Any]) -> int:
         hay = f"{r.get('title', '')} {r.get('snippet', '')}"
         if not pat.search(hay): return 1
@@ -536,7 +542,14 @@ def _apply_consensus_and_sort(merged: list[dict[str, Any]], max_results: int) ->
     merged.sort(key=lambda r: abs(r.get("score", 0) or 0), reverse=True)
     return merged[:max(0, int(max_results or 0))]
 def _attach_selection_signals(merged: list[dict[str, Any]], mode: str, depth: str) -> None:
-    if not merged or mode == "fast" or depth == "fast": return
+    if not merged: return
+    if mode == "fast" or depth == "fast":
+        # local_five_dim_rerank 在 depth="fast" 下会写入内部缓存字段，早退前必须清掉防泄漏进公开 JSON 与 SQLite 缓存。
+        for r in merged:
+            if isinstance(r, dict):
+                r.pop("_auth_cache", None)
+                r.pop("_fresh_cache", None)
+        return
     try:
         from evidence import score_authority, score_freshness, score_traceability
         from content_signals import score_evidence_density

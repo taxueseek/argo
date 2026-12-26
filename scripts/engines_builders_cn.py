@@ -587,14 +587,14 @@ def _bocha_http_error(exc: Exception, source: str) -> list[dict[str, Any]]:
     return make_error_outcome(source, f"{type(exc).__name__}: {str(exc)[:160]}", source=source)
 def _bocha_key() -> str: return get_env(["ARGO_BOCHA_API_KEY", "BOCHA_API_KEY"])
 def _bocha_web_item(item: dict[str, Any]) -> dict[str, Any]:
-    _pub = item.get("datePublished") or ""; return {"title": str(item.get("name") or item.get("title") or "")[:200], "url": str(item.get("url") or ""), "snippet": str(item.get("summary") or item.get("snippet") or item.get("description") or "")[:300], "source": "bocha", "score": 0.7, "published_at": _pub, "date": _pub, "site_name": item.get("siteName") or ""}
+    _pub = item.get("datePublished") or ""; return {"title": str(item.get("name") or item.get("title") or "")[:200], "url": str(item.get("url") or ""), "snippet": str(item.get("summary") or item.get("snippet") or item.get("description") or "")[:600], "source": "bocha", "score": 0.7, "published_at": _pub, "date": _pub, "site_name": item.get("siteName") or ""}
 def _build_bocha_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 8)
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; key = _bocha_key()
         if not key: return make_error_outcome("bocha", "BOCHA_API_KEY 未设置", source="bocha")
-        body = {"query": query or "", "summary": True, "freshness": _bocha_freshness(query), "count": max(1, min(int(n or 5), 50))}
+        from query_operators import compile_provider_params as _cpp; body = {"query": query or "", "summary": True, "freshness": _cpp("bocha", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until")).get("freshness") or _bocha_freshness(query), "count": max(1, min(int(n or 5), 50))}
         req = urllib.request.Request("https://api.bochaai.com/v1/web-search", data=json.dumps(body).encode("utf-8"), headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8"))
@@ -608,7 +608,7 @@ def _build_bocha_ai_engine(spec: dict[str, Any]) -> Any:
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout; key = _bocha_key()
         if not key: return make_error_outcome("bocha_ai", "BOCHA_API_KEY 未设置", source="bocha_ai")
-        body = {"query": query or "", "freshness": _bocha_freshness(query), "count": max(1, min(int(n or 5), 50)), "answer": False, "stream": False}
+        from query_operators import compile_provider_params as _cpp; body = {"query": query or "", "freshness": _cpp("bocha_ai", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until")).get("freshness") or _bocha_freshness(query), "count": max(1, min(int(n or 5), 50)), "answer": False, "stream": False}
         req = urllib.request.Request("https://api.bochaai.com/v1/ai-search", data=json.dumps(body).encode("utf-8"), headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8"))

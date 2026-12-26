@@ -25,14 +25,14 @@ def _on_process_exit() -> None:
     """进程退出钩子：仅常驻 Daemon 阻塞收尾，冷 CLI 立即返回以保留早停延迟收益。"""
     if _should_wait_on_exit():
         wait_for_completion()
-def hand_off(stranded, *, query, cache_engine_key, max_results, domain, mode, depth, decision, skip_cache=False, cache_instance=None, since_ts=None, until_ts=None) -> None:
+def hand_off(stranded, *, query, cache_engine_key, max_results, domain, mode, depth, decision, skip_cache=False, cache_instance=None, since_ts=None, until_ts=None, exclude_terms=None) -> None:
     """把早停弃置的引擎交给后台收割。"""
     grace = grace_seconds()
     if grace <= 0 or not stranded: return
     global _ATEXIT_REGISTERED
     with _LOCK:
         if not _ATEXIT_REGISTERED: atexit.register(_on_process_exit); _ATEXIT_REGISTERED = True
-        _JOBS.append({"stranded": list(stranded), "deadline": _now_wall() + grace, "query": query, "cache_engine_key": cache_engine_key, "max_results": max_results, "domain": domain, "mode": mode, "depth": depth, "decision": decision or {}, "skip_cache": bool(skip_cache) or cache_instance is None, "cache": cache_instance, "since_ts": since_ts, "until_ts": until_ts})
+        _JOBS.append({"stranded": list(stranded), "deadline": _now_wall() + grace, "query": query, "cache_engine_key": cache_engine_key, "max_results": max_results, "domain": domain, "mode": mode, "depth": depth, "decision": decision or {}, "skip_cache": bool(skip_cache) or cache_instance is None, "cache": cache_instance, "since_ts": since_ts, "until_ts": until_ts, "exclude_terms": list(exclude_terms or [])})
         _start_worker_locked()
 def wait_for_completion(timeout_s: float | None = None) -> None:
     """等收割线程收尾（atexit 出口 / 测试用）。宽限耗尽即返回，不无限等。"""
@@ -49,10 +49,14 @@ def _start_worker_locked() -> None:
     if _WORKER is not None and _WORKER.is_alive(): return
     _WORKER = threading.Thread(target=_worker, daemon=True, name="argo-tail-completion"); _WORKER.start()
 def _worker() -> None:
+    global _WORKER
     import time
     while True:
         with _LOCK:
-            if not _JOBS: return
+            if not _JOBS:
+                # 持锁清空 _WORKER 再退出，消除「旧线程未死但已离队」时新 hand_off 误以为存活而孤立任务的竞态。
+                _WORKER = None
+                return
             job = _JOBS.pop(0)
         for eng, holder, now_fn in job["stranded"]:
             remaining = job["deadline"] - _now_wall()
@@ -116,12 +120,16 @@ def _merge_into_cache(eng, goods, job) -> None:
         goods,
         query=str(job.get("query") or ""),
         operators=ops if isinstance(ops, dict) else None,
+        exclude_terms=job.get("exclude_terms") or None,
         since_ts=job.get("since_ts"),
         until_ts=job.get("until_ts"),
     )
     if not goods: return
     cache = job["cache"]; cur = cache.get(job["query"], job["cache_engine_key"], job["max_results"], domain=job["domain"], mode=job["mode"], depth=job["depth"])
     if not cur or not isinstance(cur.get("results"), list): return
+    existing_scores = [float(r["score"]) for r in cur["results"] if isinstance(r, dict) and isinstance(r.get("score"), (int, float))]
+    # 防止迟到单源用 0~1 的词面相关度直接覆盖低尺度 RRF/五维精排榜首：对齐到既有分数的合理尺度内。
+    score_ceiling = max(existing_scores) if existing_scores else 1.0
     existing = {_canonical_url_key(r.get("url")) for r in cur["results"] if isinstance(r, dict)}
     new: list[dict] = []
     new_keys: set[str] = set()
@@ -133,9 +141,10 @@ def _merge_into_cache(eng, goods, job) -> None:
         item = dict(r)
         if "score" not in item:
             try:
-                item["score"] = round(float(result_relevance(job["query"], [r])), 4)
+                raw_rel = float(result_relevance(job["query"], [r]))
             except (ValueError, TypeError):
-                item["score"] = 0.3
+                raw_rel = 0.3
+            item["score"] = round(min(raw_rel * score_ceiling, score_ceiling * 0.99), 4)
         new.append(item)
     if not new: return
     merged = list(cur["results"]) + new

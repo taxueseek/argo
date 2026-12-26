@@ -23,6 +23,7 @@ headers:
   X-Traffic-Tag: skill_web_search
 method: POST
 output_map:
+  item_published_at: PublishTime
   item_source: SiteName
   item_summary: Summary
   item_title: Title

@@ -286,9 +286,9 @@ def _search_one(engine_name: str, query: str, n: int = 5, timeout: float | None 
                         elif fmt in ("rss", "xml"): results = _parse_xml(engine_name, text, maps, is_rss=(fmt=="rss"))
                 except Exception as e:
                     fb_err = f"{engine_name} fallback 抓取失败: {e}"
-                if time_aware and (since or until) and results: results = _apply_time_window(results, since, until)
+                if (since or until) and results: results = _apply_time_window(results, since, until)
         if not results: combined_err = "; ".join(x for x in (err, fb_err) if x); return results, combined_err or f"{engine_name} CLI and fallback both failed"
-        if time_aware and (since or until) and results: results = _apply_time_window(results, since, until)
+        if (since or until) and results: results = _apply_time_window(results, since, until)
         for r in results: r["_engine"] = engine_name; r["_elapsed"] = 0
         return results[:n], ""
     url = _build_url(spec, query, n, since=since, until=until); spec["_base"] = spec.get("url", ""); t0 = time.time()
@@ -305,7 +305,7 @@ def _search_one(engine_name: str, query: str, n: int = 5, timeout: float | None 
     else:
         results = []
     if results and spec.get("resolve_redirects"): results = _resolve_redirect_results(results, n, to)
-    if time_aware and (since or until): results = _apply_time_window(results, since, until)
+    if (since or until): results = _apply_time_window(results, since, until)
     for r in results: r["_engine"] = engine_name; r["_elapsed"] = elapsed
     return results[:n], ""
 def _cache_key(engines: list[str]) -> str: return "local_search+" + "+".join(sorted(engines)) if engines else "local_search"
@@ -352,11 +352,16 @@ def search_engines(query: str, engines: list[str] | None = None, n: int = 5, tim
             except (ImportError, OSError, RuntimeError, AttributeError):
                 pass
         engines = cand[:3]
-    time_aware = any(e in _TIME_CAPABLE_ENGINES for e in engines); cache = _get_search_cache(); cache_key = _cache_key(engines)
-    if since and time_aware: cache_key += f"|since={since}"
-    if until and time_aware: cache_key += f"|until={until}"
+    has_time_window = bool(since or until); cache = _get_search_cache(); cache_key = _cache_key(engines)
+    if since: cache_key += f"|since={since}"
+    if until: cache_key += f"|until={until}"
     cache_domain = _cache_domain(domain)
-    if not skip_cache and cache is not None:
+    try:
+        from cache_guard import no_cache_enabled
+        _bypass_cache = no_cache_enabled(skip_cache)
+    except ImportError:
+        _bypass_cache = bool(skip_cache) or str(os.environ.get("ARGO_NO_CACHE", "")).strip().lower() in ("1", "true", "yes", "on", "y", "t")
+    if not _bypass_cache and cache is not None:
         hit = cache.get(query, engine=cache_key, max_results=n, domain=cache_domain, mode=mode, depth="fast")
         if hit:
             hit_results = _sort_results([{k: v for k, v in r.items() if k != "relevance"} if isinstance(r, dict) else r for r in hit.get("results", [])], sort)
@@ -452,7 +457,7 @@ def search_engines(query: str, engines: list[str] | None = None, n: int = 5, tim
     elapsed = int((time.time() - t0_all) * 1000); all_results = _dedup_near_duplicates(all_results)
     final_results = all_results[: n * len(engines)] if engines else all_results[:n]
     payload = {"results": final_results, "engines_used": engines_used}
-    if not skip_cache and cache is not None:
+    if not _bypass_cache and cache is not None:
         cache_payload = {"results": [{**r, "relevance": r.get("score", 0.0)} for r in payload.get("results", []) if isinstance(r, dict)], "engines_used": engines_used}
         try:
             cache.set(query, engine=cache_key, max_results=n, results=cache_payload, domain=cache_domain, mode=mode, depth="fast")

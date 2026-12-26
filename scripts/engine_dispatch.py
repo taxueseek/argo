@@ -254,7 +254,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             elif st != _s.OUTCOME_SKIPPED_QUOTA:
                 breaker.record_failure(eng, kind=_BREAKER_FAIL_KIND.get(st, _s.BREAKER_KIND_ERROR), attribution=_attr, query=retrieval_query)
                 if not is_state_failure_outcome(outcome): breaker.set_negative(eng_neg_query, eng, status=st)
-        if not skip_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=eng_op_sig), context=f"dispatch.cache_set_engine({eng})")
+        if not _bypass_cache and not is_state_failure_outcome(outcome): attempt_cache_write(lambda: cache.set_engine(retrieval_query, eng, max_results, goods if goods else [], domain=domain, mode=mode, depth=depth, since=cache_since, until=cache_until, engine_domain=engine_domain, engine_sub_domain=engine_sub_domain, engine_params=engine_params, as_of=as_of, op_sig=eng_op_sig), context=f"dispatch.cache_set_engine({eng})")
         return eng, goods, outcome, lat
     def _ingest(eng: str, res: list, outcome: dict, lat: int) -> None:
         raw_results[eng] = res; engine_outcomes.append(outcome); engine_latency[eng] = lat; engine_done_ms[eng] = (_now() - _budget_base) * 1000.0
@@ -403,11 +403,14 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         rest = to_run[2:]
         if (not early_stopped and rest and not (budget_s is not None and _now() >= _deadline)):
             w2_wait = min(net_timeout + 2, max(0.1, _deadline - _now()))
-            if _run_engines_bounded(rest, w2_wait, stop=_cumulative_stop, tail_grace_s=straggler_grace_s): early_stopped = True
+            if _run_engines_bounded(rest, w2_wait, stop=_cumulative_stop, tail_grace_s=0.0 if no_early else straggler_grace_s): early_stopped = True
     elif parallel and to_run:
         _wait = net_timeout + 2
         if budget_s is not None: _wait = min(_wait, max(0.1, _deadline - _now()))
-        _run_engines_bounded(to_run, _wait, tail_grace_s=straggler_grace_s)
+        if no_early:
+            _run_engines_bounded(to_run, _wait, tail_grace_s=0.0)
+        else:
+            _run_engines_bounded(to_run, _wait, tail_grace_s=straggler_grace_s)
     else:
         if to_run:
             def _serial_stop(eng: str, goods: list[dict[str, Any]]) -> bool:
@@ -418,7 +421,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             stagger = max(0.0, serial_stagger_s)
             if stagger <= primary_grace_s: stagger = _adaptive_grace(to_run[0], stagger)
             _serial_wait = (len(to_run) - 1) * stagger + _budget_cfg; _start_before = max(0.0, _deadline - _now()) if budget_s is not None else None
-            if _run_engines_bounded(to_run, _serial_wait, stop=_serial_stop if allow_early else None, stagger_s=stagger, start_before_s=_start_before, tail_grace_s=straggler_grace_s, max_concurrency_cap=_DEFAULT_MAX_PARALLEL): early_stopped = True
+            if _run_engines_bounded(to_run, _serial_wait, stop=_serial_stop if allow_early else None, stagger_s=stagger, start_before_s=_start_before, tail_grace_s=0.0 if no_early else straggler_grace_s, max_concurrency_cap=_DEFAULT_MAX_PARALLEL): early_stopped = True
     budget_total_ms = int(budget_s * 1000) if budget_s is not None else None; wall_ms = int((_now() - _budget_base) * 1000)
     _acc = summarize_dispatch(wall_ms=wall_ms, contributed_ms=contributed_ms, first_result_at=first_result_at, first_sufficient_at=first_sufficient_at, base=_budget_base, abandoned_ms=abandoned_ms)
     return DispatchResult(raw_results, engine_outcomes, engine_latency, _acc["abandoned_engine_ms"], early_stopped, _run_one, _ingest, budget_used_ms=wall_ms, budget_total_ms=budget_total_ms, useful_ms=_acc["useful_ms"], first_sufficient_ms=_acc["first_sufficient_ms"], tail_wait_ms=_acc["tail_wait_ms"], abandoned_engine_ms=_acc["abandoned_engine_ms"], stranded=stranded)

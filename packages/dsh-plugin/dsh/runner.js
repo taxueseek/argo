@@ -189,28 +189,43 @@ export function createMcpConnection(options) {
       try { proc.kill() } catch {  }
       proc = null
     }
-    const err = new Error('argo MCP connection closed'); for (const entry of pending.values()) entry.rej(err); pending.clear(); dropFromPool(conn)
+    const err = new Error('argo MCP connection closed'); err.code = 'ARGO_MCP_CLOSED'
+    for (const entry of pending.values()) entry.rej(err); pending.clear(); dropFromPool(conn)
   }
-  const send = (method, params, timeoutMs = 0) => {
+  const send = (method, params, timeoutMs = 0, signal = undefined) => {
     touchIdle()
+    const effTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 0
     return new Promise((res, rej) => {
       if (proc === null || proc.stdin.destroyed) {
         rej(new Error('argo MCP process not running'))
         return
       }
+      if (signal?.aborted) {
+        rej(argoAborted())
+        return
+      }
       const id = nextId; nextId += 1
       const entry = { res, rej }
       pending.set(id, entry); let reqTimer = null
-      if (timeoutMs > 0) {
+      const cleanup = () => {
+        if (reqTimer !== null) { clearTimeout(reqTimer); reqTimer = null }
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+      }
+      const onAbort = () => {
+        if (!pending.delete(id)) return
+        cleanup(); rej(argoAborted())
+      }
+      if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
+      if (effTimeoutMs > 0) {
         reqTimer = setTimeout(() => {
-          pending.delete(id)
-          const err = new Error(`argo MCP request timed out after ${timeoutMs}ms: ${method}`)
+          pending.delete(id); cleanup()
+          const err = new Error(`argo MCP request timed out after ${effTimeoutMs}ms: ${method}`)
           err.code = 'ARGO_TIMEOUT'; rej(err)
           if (pending.size === 0 || method === 'initialize') close()
-        }, timeoutMs)
+        }, effTimeoutMs)
         if (reqTimer.unref) reqTimer.unref()
       }
-      const settle = (fn, value) => { if (reqTimer !== null) clearTimeout(reqTimer); fn(value) }
+      const settle = (fn, value) => { cleanup(); fn(value) }
       entry.res = (v) => settle(res, v); entry.rej = (e) => settle(rej, e)
       Promise.resolve().then(() => {
         if (!pending.has(id)) return
@@ -238,7 +253,9 @@ export function createMcpConnection(options) {
         proc.stderr.on('data', () => {  })
         proc.stdout.setEncoding('utf8')
         proc.stdout.on('data', (chunk) => {
-          buffer += chunk; let nl
+          buffer += chunk
+          if (buffer.length > 16 * 1024 * 1024) { buffer = ''; close(); return }
+          let nl
           while ((nl = buffer.indexOf('\n')) >= 0) {
             const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1); if (line === '') continue; let msg
             try {
@@ -259,7 +276,7 @@ export function createMcpConnection(options) {
       })()
       return initPromise
     },
-    request: (method, params, timeoutMs = 0) => { const p = send(method, params, timeoutMs); if (claims > 0) claims -= 1; return p },
+    request: (method, params, timeoutMs = 0, signal = undefined) => { const p = send(method, params, timeoutMs, signal); if (claims > 0) claims -= 1; return p },
     claim: () => { claims += 1; touchIdle() },
     release: () => { if (claims > 0) claims -= 1; touchIdle() },
     load: () => pending.size + claims,
@@ -390,31 +407,21 @@ export async function fetchViaArgo(url, signal, options = {}, deps = {}) {
     config: options.config,
   }
   let raw
+  const safeTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULTS.fetchTimeoutMs
   try {
-    const conn = await acquireMcp(acquireOptions, signal)
-    raw = await new Promise((resolve, reject) => {
-      const onAbort = () => reject(argoAborted())
-      if (signal?.aborted) {
-        conn.release(); reject(argoAborted())
-        return
-      }
-      if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
-      conn.request('tools/call', { name: 'argo_fetch', arguments: argsObj }, timeoutMs).then((value) => {
-        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
-        if (value?.isError) {
-          const body = value?.content?.[0]?.text; reject(argoToolError(typeof body === 'string' && body !== ''
-            ? body
-            : `argo tool argo_fetch returned an error`))
-          return
-        }
-        const text = value?.content?.[0]?.text
-        try {
-          resolve(typeof text === 'string' ? JSON.parse(text) : {})
-        } catch (parseErr) {
-          reject(argoToolError(`argo_fetch returned invalid JSON: ${parseErr.message}`))
-        }
-      }, (err) => { if (signal !== undefined) signal.removeEventListener('abort', onAbort); reject(err) })
-    })
+    const conn = await acquireMcp({ ...acquireOptions, initMs: safeTimeoutMs }, signal)
+    if (signal?.aborted) { conn.release(); throw argoAborted() }
+    const value = await conn.request('tools/call', { name: 'argo_fetch', arguments: argsObj }, safeTimeoutMs, signal)
+    if (value?.isError) {
+      const body = value?.content?.[0]?.text
+      throw argoToolError(typeof body === 'string' && body !== '' ? body : 'argo tool argo_fetch returned an error')
+    }
+    const text = value?.content?.[0]?.text
+    try {
+      raw = typeof text === 'string' ? JSON.parse(text) : {}
+    } catch (parseErr) {
+      throw argoToolError(`argo_fetch returned invalid JSON: ${parseErr.message}`)
+    }
   } catch (err) {
     if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') { throw classifyFetchError(err, url) }
     try {
@@ -436,31 +443,21 @@ export async function fetchViaArgo(url, signal, options = {}, deps = {}) {
 export async function searchViaArgoMCP(query, maxResults = 5, signal, options = {}) {
   const command = options.command ?? DEFAULTS.searchCommand; const args = options.args ?? DEFAULTS.searchArgs; const timeoutMs = options.timeoutMs ?? DEFAULTS.searchTimeoutMs
   const count = clamp(maxResults ?? 5, 5, 1, 20)
+  const safeTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULTS.searchTimeoutMs
   const conn = await acquireMcp({
     command,
     args,
     idleMs: options.idleMs ?? DEFAULTS.searchIdleMs,
     max: options.max ?? DEFAULTS.searchConcurrency,
-    initMs: timeoutMs,
+    initMs: safeTimeoutMs,
     credentials: options.credentials ?? options.config?.credentials,
     config: options.config,
   }, signal)
-  const result = await new Promise((resolve, reject) => {
-    const onAbort = () => reject(argoAborted())
-    if (signal !== undefined) {
-      if (signal.aborted) {
-        conn.release(); reject(argoAborted())
-        return
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-    }
-    conn.request('tools/call', {
-      name: 'argo_search',
-      arguments: { query, max_results: count, summary: true }
-    }, timeoutMs).then((value) => {
-      if (signal !== undefined) signal.removeEventListener('abort', onAbort); resolve(value)
-    }, (err) => { if (signal !== undefined) signal.removeEventListener('abort', onAbort); reject(err) })
-  })
+  if (signal?.aborted) { conn.release(); throw argoAborted() }
+  const result = await conn.request('tools/call', {
+    name: 'argo_search',
+    arguments: { query, max_results: count, summary: true }
+  }, safeTimeoutMs, signal)
   let payload
   try {
     const raw = result?.content?.[0]?.text
@@ -557,28 +554,18 @@ export function pickArgs(args, allowed) {
 }
 export async function nativeViaMcpPool(config, kind, argsObj, timeoutMs, signal) {
   const { command, args } = resolveEntry(config)
+  const safeTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULTS.nativeTimeoutMs
   const conn = await acquireMcp({
     command,
     args,
     idleMs: config.searchIdleMs ?? DEFAULTS.searchIdleMs,
     max: config.searchConcurrency ?? DEFAULTS.searchConcurrency,
-    initMs: timeoutMs,
+    initMs: safeTimeoutMs,
     credentials: config.credentials,
     config,
   }, signal)
-  const result = await new Promise((resolve, reject) => {
-    const onAbort = () => reject(argoAborted())
-    if (signal !== undefined) {
-      if (signal.aborted) {
-        conn.release(); reject(argoAborted())
-        return
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-    }
-    conn.request('tools/call', { name: kind, arguments: argsObj }, timeoutMs).then((value) => {
-      if (signal !== undefined) signal.removeEventListener('abort', onAbort); resolve(value)
-    }, (err) => { if (signal !== undefined) signal.removeEventListener('abort', onAbort); reject(err) })
-  })
+  if (signal?.aborted) { conn.release(); throw argoAborted() }
+  const result = await conn.request('tools/call', { name: kind, arguments: argsObj }, safeTimeoutMs, signal)
   if (result?.isError) {
     const body = result?.content?.[0]?.text; throw argoToolError(typeof body === 'string' && body !== ''
       ? body
@@ -642,8 +629,9 @@ export function makeNativeTool(config, kind, deps = {}) {
         try {
           return { stdout: await mcpCall(config, kind, argsObj, timeoutMs, signal) }
         } catch (err) {
-          // 丢失响应并不表示上游未计费，不能再通过单发进程重放。
-          if (kind === 'argo_search' && (argsObj.engine === 'grok_x' || argsObj.engine === 'grok_web')) throw err
+          // 丢失响应并不表示上游未计费，按次付费引擎连接断开后不能再通过单发进程重放。
+          const paidEngs = new Set(['grok_x', 'grok_web', 'deepseek_search', 'deepseek_image', 'deepseek_visual', 'exa', 'tavily', 'bocha', 'bocha_ai', 'firecrawl', 'metaso'])
+          if (kind === 'argo_search' && paidEngs.has(String(argsObj.engine || ''))) throw err
           // 口令不得落进子进程命令行（ps 可见），连接失败直接上报。
           if (kind === 'argo_fetch' && argsObj.password) throw err
           if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err

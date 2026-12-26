@@ -39,6 +39,7 @@ def run_pipeline_recovery(
     recovery_deadline_s: float | None = None,
     tried_engines: frozenset[str] | set[str] | None = None,
     tried_query: str | None = None,
+    exclude_terms: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """执行恢复链（L0 补跑同域 / L1 放宽 / L2 变体 / L3 换引擎）：有界并发对冲跑候选引擎并复检壳。"""
     # 请求时间窗与主管线走同一个归一化入口：since_iso / until_iso 既是下推给引擎的参数，
@@ -53,12 +54,16 @@ def run_pipeline_recovery(
         2026-12 的时间窗里被当作恢复成功返回）。"""
         ops = (engine_domain_extra or {}).get("operators")
         ops = ops if isinstance(ops, dict) else {}
+        has_phrase = '"' in str(q or "") or "“" in str(q or "")
         if not (ops.get("sites") or ops.get("exclude_sites") or ops.get("exclude_terms")
-                or since_ts is not None or until_ts is not None):
+                or exclude_terms or has_phrase or since_ts is not None or until_ts is not None):
             return rows
         from pipeline_stages import apply_request_filters
         try:
-            return apply_request_filters(rows, query=q, operators=ops, since_ts=since_ts, until_ts=until_ts)[0]
+            return apply_request_filters(
+                rows, query=q, operators=ops, exclude_terms=exclude_terms,
+                since_ts=since_ts, until_ts=until_ts,
+            )[0]
         except OPT_IMPORT + SHAPE_BENIGN as e:
             # 过滤器自身出错不吞恢复结果（恢复链尽力而为）；交付前主管线还有站点/时间窗兜底。
             sys.stderr.write(f"[recovery] 恢复结果过滤跳过（{type(e).__name__}）\n")

@@ -27,7 +27,14 @@ def _sock_alive(conn: Any) -> bool:
     sock = getattr(conn, "sock", None)
     if sock is None: return False
     try:
-        return sock.fileno() != -1
+        fd = sock.fileno()
+        if fd == -1: return False
+        # 仅对真实 socket.socket 做非阻塞 FIN 探活，避免单测假 socket（返回任意整数 fd）误撞宿主 fd。
+        import select, socket as _socket
+        if isinstance(sock, _socket.socket):
+            r, _, _ = select.select([sock], [], [], 0.0)
+            return not r
+        return True
     except Exception:
         return False
 def borrow(parsed: Any, timeout: float, proxy_url: str | None, factory: Any) -> tuple[Any, tuple, bool]:
@@ -47,9 +54,14 @@ def borrow(parsed: Any, timeout: float, proxy_url: str | None, factory: Any) -> 
                     try:
                         conn, t = q.get_nowait()
                     except queue.Empty:
+                        if _live.get(key, 0) <= 0:
+                            _pools.pop(key, None); _live.pop(key, None)
                         break
                     _total_idle -= 1; stale = (not _sock_alive(conn) or (time.monotonic() - t) > _IDLE_TTL_S)
-                    if stale: _close(conn); _live[key] = _live.get(key, 1) - 1; continue
+                    if stale:
+                        _close(conn); _live[key] = _live.get(key, 1) - 1
+                        if _live[key] <= 0: _live.pop(key, None)
+                        continue
                     reused = conn; break
     if reused is not None:
         sock = getattr(reused, "sock", None)
@@ -89,7 +101,10 @@ def discard(key: tuple, conn: Any) -> None:
     with _lock:
         if key in _live:
             _live[key] -= 1
-            if _live[key] <= 0: _live.pop(key, None)
+            if _live[key] <= 0:
+                _live.pop(key, None)
+                q = _pools.get(key)
+                if q is not None and q.empty(): _pools.pop(key, None)
 def stats() -> dict:
     with _lock: return {"keys": len(_pools), "idle": _total_idle, "live": dict(_live), "enabled": _pool_enabled()}
 def clear() -> None:
@@ -140,7 +155,7 @@ _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _STALE_CONN_ERRORS = (BrokenPipeError, ConnectionResetError)
 
 
-def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
+def pooled_open(req: Any, timeout: float = 10.0, *, engine: str = "") -> Any | None:
     """尝试经 keep-alive 连接池执行 urllib.request.Request；不适用时返回 None 由调用方回退 open_url。"""
     if not _pool_enabled():
         return None
@@ -152,9 +167,9 @@ def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
     try:
-        from url_safety import host_is_private_name
-        if host_is_private_name(parsed.hostname):
-            return None  # localhost / .local / 内网自托管引擎交回 open_url，避免误触公网 SSRF 校验
+        from url_safety import host_is_private_name, is_private_ip
+        if host_is_private_name(parsed.hostname) or is_private_ip(parsed.hostname):
+            return None  # localhost / .local / 内网 IP 自托管引擎交回 open_url，避免误触公网 SSRF 校验
     except ImportError:
         pass
     px = None if explicit_direct(url) else resolve_proxy(url, include_standard_env=True)
@@ -181,6 +196,11 @@ def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
     can_retry_stale = method in _IDEMPOTENT_METHODS
+    try:
+        from engine_budget import clamp_timeout
+        timeout = clamp_timeout(timeout, engine=engine)
+    except ImportError:
+        pass
     for attempt in range(2):
         conn, key, reused = borrow_via_net_proxy(parsed, timeout, px)
         settled = False
@@ -193,6 +213,36 @@ def pooled_open(req: Any, timeout: float = 10.0) -> Any | None:
                 discard(key, conn); settled = True
                 return None if can_retry_stale else _PooledResponse(body[:_MAX_POOLED_BODY_BYTES], int(resp.status), resp.headers, url)
             status = int(resp.status); hdrs = resp.headers
+            ce = (hdrs.get("Content-Encoding") or "").strip().lower()
+            if ce in ("gzip", "deflate") and body:
+                import zlib
+                wbits = (16 + zlib.MAX_WBITS) if ce == "gzip" else zlib.MAX_WBITS
+                decompressed = None
+                try:
+                    d = zlib.decompressobj(wbits)
+                    out_b = d.decompress(body, _MAX_POOLED_BODY_BYTES + 1)
+                    if len(out_b) <= _MAX_POOLED_BODY_BYTES:
+                        decompressed = out_b + d.flush(max(0, _MAX_POOLED_BODY_BYTES - len(out_b)))
+                except zlib.error:
+                    if ce == "deflate":
+                        try:
+                            d = zlib.decompressobj(-zlib.MAX_WBITS)
+                            out_b = d.decompress(body, _MAX_POOLED_BODY_BYTES + 1)
+                            if len(out_b) <= _MAX_POOLED_BODY_BYTES:
+                                decompressed = out_b + d.flush(max(0, _MAX_POOLED_BODY_BYTES - len(out_b)))
+                        except zlib.error:
+                            decompressed = None
+                if decompressed is not None:
+                    body = decompressed
+                    # 剥离 Content-Encoding 与旧 Content-Length，防止下游 engines_http 二次 gzip.decompress 崩溃。
+                    if isinstance(hdrs, dict):
+                        hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ("content-encoding", "content-length")}
+                    else:
+                        new_hdrs = http.client.HTTPMessage()
+                        for k, v in hdrs.items():
+                            if k.lower() not in ("content-encoding", "content-length"):
+                                new_hdrs.add_header(k, v)
+                        hdrs = new_hdrs
             will_close = getattr(resp, "will_close", False) or (hdrs.get("Connection", "").lower() == "close")
             if will_close:
                 discard(key, conn)

@@ -8,7 +8,9 @@ except ImportError as _e:  # pragma: no cover
     MiniRacer = None; _IMPORT_ERR = _e; JSUndefined = type("_JSUndefinedMissing", (), {}); JSTimeoutException = type("_JSTimeoutMissing", (Exception,), {})
 _SHIM_PATH = Path(__file__).parent / "shim.js"
 _SHIM_CODE: str | None = None
-_TAINT_RE = re.compile(r"\b(?:const|let|class)\b|Object\.definePropert|__proto__|prototype\s*\.")
+_TAINT_RE = re.compile(
+    r"\b(?:const|let|var|class|function)\b|Object\.(?:definePropert|setPrototypeOf)|Reflect\.defineProperty|__proto__|prototype\s*\.|\b(?:window|globalThis|self)\s*\."
+)
 def _get_shim_code() -> str:
     global _SHIM_CODE
     if _SHIM_CODE is None: _SHIM_CODE = _SHIM_PATH.read_text(encoding="utf-8")
@@ -72,9 +74,14 @@ class JsRun:
         except Exception as e:
             self._tainted = True
             raise RuntimeError(f"js-run 执行失败: {e}") from e
-    def advance(self, ms: int) -> int:
-        """推进逻辑时间 ms 毫秒，返回触发的定时器回调数。"""
-        return self._ctx.eval(f"__jsrun__.advance({int(ms)})")
+    def advance(self, ms: int, timeout_ms: int = 5000) -> int:
+        """推进逻辑时间 ms 毫秒，返回触发的定时器回调数（带超时保护防死循环定时器挂死）。"""
+        timeout_sec = (timeout_ms / 1000.0) if timeout_ms and timeout_ms > 0 else None
+        try:
+            return self._ctx.eval(f"__jsrun__.advance({int(ms)})", timeout_sec=timeout_sec)
+        except JSTimeoutException as e:
+            self._tainted = True
+            raise TimeoutError(f"js-run advance 超时（{timeout_ms}ms）") from e
     def set_cookie(self, value: str) -> None: self._ctx.eval(f'document.cookie = {json.dumps(value)};')
     def get_cookie(self) -> str: return self._ctx.eval("document.cookie")
     def close(self) -> None:

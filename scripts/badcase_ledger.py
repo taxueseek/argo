@@ -212,12 +212,25 @@ def _rows_from_breaker(path: Path) -> list[dict[str, Any]]:
     except (json.JSONDecodeError, OSError):
         return []
     out = []
+    import time as _time
+    now_ts = _time.time()
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     for name, st in sorted(engines.items()):
-        if st.get("state") == engine_states.BREAKER_CLOSED:
+        state = st.get("state")
+        if state == engine_states.BREAKER_CLOSED:
             continue
+        # 带时间戳且冷却已过期的历史 open/half_open 记录仅因长期未被调用而留在 JSON 中，
+        # 并非今日新故障；仅保留仍在活跃冷却期内、无时间戳（待核实）或明确 disabled 的引擎。
+        if state != engine_states.BREAKER_DISABLED:
+            opened_at = float(st.get("opened_at") or 0)
+            cooldown_until = float(st.get("cooldown_until") or 0)
+            has_ts = opened_at > 0 or cooldown_until > 0
+            if has_ts:
+                active_open = (state == engine_states.BREAKER_OPEN and opened_at > 0 and (now_ts - opened_at) < 60.0)
+                if not active_open and cooldown_until <= now_ts:
+                    continue
         out.append({"kind": "breaker", "ts": now, "query": "", "engine": name,
-                    "detail": (f"state={st.get('state')} "
+                    "detail": (f"state={state} "
                                f"failures={st.get('failures')} "
                                f"opens={st.get('opens')}")})
     return out

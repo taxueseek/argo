@@ -172,12 +172,45 @@ def _preset_items(site: str, data: Any) -> list[dict[str, Any]]:
     return items
 
 
-def _be_browser(channel: Any, action_name: str, params: dict[str, Any], ctx: dict[str, Any]) -> tuple[Any, str | None]:
-    """浏览器后端：search/read 走通用 SERP/正文；细动作走页面 eval 结构化提取。"""
+def _browser_search_with_fallback(engine: str, query: str, n: int, timeout: int) -> dict[str, Any]:
+    """浏览器搜索：browse 优先，未就绪或失败时回退 kaze（避免仅跑 Kaze 时整条通道不可用）。"""
     import browse_adapter as ba  # noqa: PLC0415
+    r = ba.search(query, engine=engine, n=n, timeout=timeout)
+    if r.get("ok"):
+        return r
+    try:
+        import kaze_adapter as ka  # noqa: PLC0415
+        if (ka.available() or {}).get("available"):
+            kr = ka.search(query, engine=engine, n=n, timeout=timeout)
+            if kr.get("ok"):
+                return kr
+    except (ImportError, OSError, RuntimeError):
+        pass
+    return r
+
+
+def _browser_fetch_with_fallback(url: str, timeout: int) -> dict[str, Any]:
+    """浏览器抓取：browse 优先，未就绪或失败时回退 kaze。"""
+    import browse_adapter as ba  # noqa: PLC0415
+    r = ba.fetch(url, timeout=timeout)
+    if r.get("ok"):
+        return r
+    try:
+        import kaze_adapter as ka  # noqa: PLC0415
+        if (ka.available() or {}).get("available"):
+            kr = ka.fetch(url, timeout=timeout)
+            if kr.get("ok"):
+                return kr
+    except (ImportError, OSError, RuntimeError):
+        pass
+    return r
+
+
+def _be_browser(channel: Any, action_name: str, params: dict[str, Any], ctx: dict[str, Any]) -> tuple[Any, str | None]:
+    """浏览器后端：search/read 走 browse → kaze 有序回退；细动作走页面 eval 结构化提取。"""
     timeout = int(ctx.get("timeout") or 90)
     if action_name == "search":
-        r = ba.search(str(params.get("query") or ""), engine=channel.name, n=int(params.get("n") or 8), timeout=timeout)
+        r = _browser_search_with_fallback(channel.name, str(params.get("query") or ""), int(params.get("n") or 8), timeout)
         if not r.get("ok"):
             raise ReachError(UPSTREAM_BROKEN, str(r.get("error") or "browser search failed")[:300])
         p = r.get("payload") or {}
@@ -191,7 +224,7 @@ def _be_browser(channel: Any, action_name: str, params: dict[str, Any], ctx: dic
         if action_name == "subtitle":
             text = _channel_subtitle(channel.name, url, timeout)
             return None, text
-        r = ba.fetch(url, timeout=timeout)
+        r = _browser_fetch_with_fallback(url, timeout)
         if not r.get("ok"):
             raise ReachError(UPSTREAM_BROKEN, str(r.get("error") or "browser fetch failed")[:300])
         p = r.get("payload") or {}
@@ -204,12 +237,11 @@ def _be_browser(channel: Any, action_name: str, params: dict[str, Any], ctx: dic
 
 
 def _be_web_body(channel: Any, action_name: str, params: dict[str, Any], ctx: dict[str, Any]) -> tuple[Any, str | None]:
-    """网页正文保底：任意 URL 直取正文（复用浏览器正文提取，不走搜索）。"""
-    import browse_adapter as ba  # noqa: PLC0415
+    """网页正文保底：任意 URL 直取正文（browse → kaze 回退，不走搜索）。"""
     url = str(params.get("url") or "")
     if not url:
         raise ReachError(BAD_INPUT, "web_body 需要 url 参数")
-    r = ba.fetch(url, timeout=int(ctx.get("timeout") or 90))
+    r = _browser_fetch_with_fallback(url, int(ctx.get("timeout") or 90))
     if not r.get("ok"):
         raise ReachError(UPSTREAM_BROKEN, str(r.get("error") or "web fetch failed")[:300])
     p = r.get("payload") or {}
@@ -256,7 +288,8 @@ def _channel_subtitle(site: str, url: str, timeout: int) -> str:
                     "const subs = (((p.data || {}).subtitle || {}).subtitles || []);"
                     "if (!subs.length) return {error: 'no_subtitle_track'};"
                     "const s = subs.find(x => (x.lan || '').startsWith('zh')) || subs[0];"
-                    "const t = await (await fetch(s.subtitle_url)).json();"
+                    "const subUrl = (s.subtitle_url || '').startsWith('//') ? ('https:' + s.subtitle_url) : s.subtitle_url;"
+                    "const t = await (await fetch(subUrl)).json();"
                     "const lines = (t.body || []).map(x => x.content || '').filter(Boolean);"
                     "return {text: lines.join('\\n'), lan: s.lan_doc || s.lan || ''};"
                     f"}})({json.dumps(bvid)})")

@@ -299,11 +299,11 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         from recovery_runner import run_pipeline_recovery
         _dk = {k: v for k in ("domain", "sub_domain") if (v := getattr(req, "engine_" + k, None))}
         if getattr(req, "engine_params", None): _dk["engine_params"] = req.engine_params
-        # 恢复链必须与主调度同一份下推操作符（共用 PUSHED_OPERATOR_KEYS 真源）：
-        # 此前漏传 operators 致 site: 退化成全域召回，补传时又漏掉 after/before。
+        # 恢复链必须与主调度同一份操作符（含 PUSHED_OPERATOR_KEYS 与 exclude_terms）：
+        # 此前漏传 exclude_terms 致纯 `-词` 查询进恢复链后跳过过滤且 deepseek_search 丢下推。
         from query_operators import PUSHED_OPERATOR_KEYS
         _ops = (decision or {}).get("operators")
-        if isinstance(_ops, dict) and any(_ops.get(k) for k in PUSHED_OPERATOR_KEYS):
+        if isinstance(_ops, dict) and any(_ops.get(k) for k in (*PUSHED_OPERATOR_KEYS, "exclude_terms")):
             _dk["operators"] = _ops
         merged, _rec_info = run_pipeline_recovery(
             query=query,
@@ -334,6 +334,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             recovery_deadline_s=((run.budget_total_ms - (run.budget_used_ms or 0)) / 1000.0 if getattr(run, "budget_total_ms", None) is not None else None),
             tried_engines=set(raw_results.keys()) | {o.get("engine") for o in engine_outcomes if isinstance(o, dict) and o.get("engine")},
             tried_query=req.retrieval_query,
+            exclude_terms=exclude_terms,
         )
         if _rec_info:
             recovery_info = _rec_info
@@ -384,18 +385,25 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         merged = merged[:max_results]
     _tock(timing, "rerank", _tk_rerank); _tk_signals = _tick(timing); site_filtered = _early_site_filtered; _site_ops = (decision or {}).get("operators") or {}; _site_include = list(_site_ops.get("sites") or [])
     _site_exclude = list(_site_ops.get("exclude_sites") or [])
-    if recovery_info and merged and (_site_include or _site_exclude):
+    # 恢复召回的结果没走 run_filter_chain：交付前统一过一次请求侧过滤（站点、短语、否定词、时间窗）。
+    if recovery_info and merged:
         try:
-            from query_operators import filter_results_by_sites
-            merged, _rec_site_dropped = filter_results_by_sites(merged, _site_include, _site_exclude)
-            site_filtered += _rec_site_dropped
+            from pipeline_stages import apply_request_filters
+            merged, _rec_fcounts = apply_request_filters(
+                merged,
+                query=query,
+                operators=_site_ops if isinstance(_site_ops, dict) else None,
+                exclude_terms=exclude_terms,
+                since_ts=since_ts if time_aware else None,
+                until_ts=until_ts if time_aware else None,
+                apply_time_window_fn=_apply_time_window,
+            )
+            site_filtered += _rec_fcounts["site_filtered"]
+            _phrase_dropped += _rec_fcounts["phrase_dropped"]
+            excluded_count += _rec_fcounts["excluded_count"]
+            time_filtered += _rec_fcounts["time_filtered"]
         except OPT_IMPORT + SHAPE_BENIGN:
             pass
-    # 恢复召回的结果没走 run_filter_chain：时间窗与站点同为召回边界，交付前同样兜底一遍
-    # （恢复链内部已先过窗再判成败，这里是过滤器自身出错时的最后一道）。
-    if recovery_info and merged and time_aware and (since_ts is not None or until_ts is not None):
-        merged, _rec_time_dropped = _apply_time_window(merged, since_ts, until_ts)
-        time_filtered += _rec_time_dropped
     if merged:
         if domain == "hot_trending":
             from postprocess_signals import interleave_by_source
@@ -433,8 +441,10 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
     reranker_status = run.reranker_status; local_rerank_on = run.local_rerank_on; fact_alignment = run.fact_alignment; number_conflict = run.number_conflict
     _noise_dropped = run.noise_dropped; funnel = run.funnel; result_payload = run.result_payload; wasted_ms, useful_ms = run.wasted_ms, run.useful_ms
     dispatch_tail = run.dispatch_tail; early_stopped = run.early_stopped; budget_used_ms, budget_total_ms = run.budget_used_ms, run.budget_total_ms; elapsed = run.elapsed; exclude_terms = req.exclude_terms; _tk_cache_write = _tick(timing)
+    from cache_guard import no_cache_enabled
+    _bypass_cache = no_cache_enabled(skip_cache)
     cache_write_skip: str | None = None
-    if not skip_cache:
+    if not _bypass_cache:
         effective_ttl = None
         if merged and elapsed > 2000: effective_ttl = _slow_query_ttl(cache.resolve_ttl(domain, query=query), elapsed)
         cache_write_skip = attempt_cache_write(lambda: cache.set(query, cache_engine_key, max_results, result_payload, domain=domain, ttl=effective_ttl, mode=mode, depth=depth, recovered=bool((recovery_info or {}).get("recovered"))), context="finalize.cache_set")
@@ -461,7 +471,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
     if run.stranded:
         try:
             from tail_completion import hand_off
-            hand_off(run.stranded, query=query, cache_engine_key=cache_engine_key, max_results=max_results, domain=domain, mode=mode, depth=depth, decision=decision, skip_cache=skip_cache, cache_instance=cache, since_ts=req.since_ts, until_ts=req.until_ts)
+            hand_off(run.stranded, query=query, cache_engine_key=cache_engine_key, max_results=max_results, domain=domain, mode=mode, depth=depth, decision=decision, skip_cache=_bypass_cache, cache_instance=cache, since_ts=req.since_ts, until_ts=req.until_ts, exclude_terms=exclude_terms)
         except Exception as e:
             _log(f"后台补全移交跳过: {type(e).__name__}")
     lang_pref_info: dict[str, Any] | None = None

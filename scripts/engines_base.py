@@ -353,7 +353,7 @@ def http_open(req: Any, timeout: float = 10.0, engine: str = ""):
         resp = None
         if _use_pool:
             from conn_pool import pooled_open
-            resp = pooled_open(req, timeout=timeout)
+            resp = pooled_open(req, timeout=timeout, engine=engine)
         if resp is None:
             resp = _np.open_url(req, timeout=timeout)
     except urllib.error.HTTPError as e:
@@ -370,9 +370,8 @@ def http_open(req: Any, timeout: float = 10.0, engine: str = ""):
         note_failure(engine, _st.FAILURE_NETWORK, "urlopen", str(e)[:160])
         raise
     except OSError as e:
-        _get_logger().warning(f"HTTP 引擎失败: {e}")
-        note_failure(engine, _st.FAILURE_NETWORK, "exception", f"{type(e).__name__}: {e}")
-        raise
+        if type(e).__name__ == "BudgetExhausted": note_failure(engine, _st.FAILURE_LOCAL_BUDGET, "budget-exhausted", str(e)[:160]); raise
+        _get_logger().warning(f"HTTP 引擎失败: {e}"); note_failure(engine, _st.FAILURE_NETWORK, "exception", f"{type(e).__name__}: {e}"); raise
     except Exception as e:
         _get_logger().warning(f"HTTP 引擎失败: {type(e).__name__} {e}")
         note_failure(engine, _st.FAILURE_NETWORK, "exception", f"{type(e).__name__}: {e}")
@@ -450,12 +449,14 @@ def _parse_http_payload(raw: str, fmt: str, eng: str, n: int, output_map: dict, 
         }, url_template=output_map.get("url_template") or spec.get("url_template"),
             templates={k: output_map.get(k) for k in ("item_title_template", "item_summary_template", "item_image_template")},
             url_item_template=output_map.get("item_url_template"))(data)
-        _lic = spec.get("image_license")
+        _lic = spec.get("image_license"); _raw_smax = spec.get("snippet_max") or (spec.get("body") or {}).get("snippet_max_length") or (spec.get("body") or {}).get("MaxSnippetLength")
+        try: _snippet_cap = min(max(int(_raw_smax), 300), 1500) if _raw_smax else 300
+        except (TypeError, ValueError): _snippet_cap = 300
         for r in parsed:
             r.setdefault("source", eng)
             if r.get("published_at"): r["published_at"] = _normalize_epoch(r["published_at"], precise=eng == "fxtwitter")
             if _lic and r.get("image_url"): r.setdefault("image_license", _lic)
-            for _fk, _cap in (("title", 500), ("snippet", 300)):
+            for _fk, _cap in (("title", 500), ("snippet", _snippet_cap)):
                 _fv = r.get(_fk)
                 if isinstance(_fv, str):
                     if _TAGISH_RE.search(_fv): _fv = _TAGISH_RE.sub("", _fv)

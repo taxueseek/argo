@@ -56,10 +56,17 @@ def is_fake_ip_address(ip_str: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None: ip = ip.ipv4_mapped
     return any(ip in net for net in _FAKE_IP_NETWORKS)
 def host_is_private_name(host: str) -> bool:
-    """主机名级判断：localhost / 裸主机名 / 内网域名后缀。"""
-    h = (host or "").strip().rstrip(".").lower()
+    """主机名级判断：localhost / 裸主机名 / 内网域名后缀（IPv6 字面量按 IP 网段判定）。"""
+    h = (host or "").strip().strip("[]").rstrip(".").lower()
     if not h: return True
     if h in _LOCALHOST_NAMES: return True
+    if ":" in h:
+        # IPv6 字面量不含点号，不能按裸主机名一刀切判私网，交由 ipaddress 精确归属。
+        try:
+            ipaddress.ip_address(h)
+            return is_private_ip(h)
+        except ValueError:
+            return True
     if "." not in h:
         return True  # 裸主机名（如 intranet、router）默认视为内网
     return h.endswith(_PRIVATE_HOST_SUFFIXES)
@@ -76,13 +83,22 @@ def _normalize_numeric_host(host: str) -> str | None:
             return None
     if "." in host:
         segs = host.split(".")
-        if len(segs) != 4: return None
-        parts: list[int] = []
+        if len(segs) not in (2, 3, 4): return None
+        nums: list[int] = []
         for s in segs:
             v = _to_int(s)
-            if v is None or v > 255: return None
-            parts.append(v)
-        return ".".join(str(p) for p in parts)
+            if v is None: return None
+            nums.append(v)
+        if len(nums) == 4:
+            if any(v > 255 for v in nums): return None
+            return ".".join(str(p) for p in nums)
+        if len(nums) == 2:
+            if nums[0] > 255 or nums[1] > 0xFFFFFF: return None
+            v = (nums[0] << 24) | nums[1]
+        else:
+            if nums[0] > 255 or nums[1] > 255 or nums[2] > 0xFFFF: return None
+            v = (nums[0] << 24) | (nums[1] << 16) | nums[2]
+        return ".".join(str((v >> s) & 0xFF) for s in (24, 16, 8, 0))
     v = _to_int(host)
     if v is None or v > 0xFFFFFFFF: return None
     return ".".join(str((v >> s) & 0xFF) for s in (24, 16, 8, 0))

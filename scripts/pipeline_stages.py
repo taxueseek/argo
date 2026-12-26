@@ -75,12 +75,20 @@ def apply_request_filters(
     if not terms and ops.get("exclude_terms"):
         terms = list(ops.get("exclude_terms") or [])
     if items and terms:
+        import re as _re
         low_terms = [t.lower() for t in terms if t]
         if low_terms:
+            # 纯 ASCII 词用词边界匹配（防 `-ad` 误杀 `download`/`thread`），CJK 与含符号词保持子串匹配。
+            term_matchers = [
+                _re.compile(rf"(?<![a-z0-9]){_re.escape(t)}(?![a-z0-9])")
+                if (t.isascii() and t.replace("-", "").replace("_", "").isalnum())
+                else t
+                for t in low_terms
+            ]
             kept: list[dict[str, Any]] = []
             for r in items:
                 hay = f"{r.get('title', '')} {r.get('snippet', '')} {r.get('url', '')}".lower()
-                if any(t in hay for t in low_terms):
+                if any((m.search(hay) if hasattr(m, "search") else (m in hay)) for m in term_matchers):
                     counts["excluded_count"] += 1
                     continue
                 kept.append(r)

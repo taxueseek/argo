@@ -601,22 +601,25 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           })
           const credentials = typeof getCredentials === 'function' ? getCredentials() : undefined
           const env = await resolveArgoEnv(config, { credentials }).catch(() => ({}))
+          const noCacheVal = (env && Object.prototype.hasOwnProperty.call(env, 'ARGO_NO_CACHE')) ? env.ARGO_NO_CACHE : process.env.ARGO_NO_CACHE
+          const noCacheRaw = String(noCacheVal ?? '').trim().toLowerCase()
+          const noCacheActive = refresh || ['1', 'true', 'yes', 'on', 'y', 't'].includes(noCacheRaw)
           const clarifyPromise = runClarifyIfShort(query, effectiveMode, env, ac.signal); let cards; let payload; let trackStats
-          let cached = !refresh ? getCached(cacheKey) : null
+          let cached = !noCacheActive ? getCached(cacheKey) : null
           let evidenceSummary = null; let cachedScored = false
           if (cached) {
             cards = cached.cards; payload = cached.payload; trackStats = cached.trackStats
             cachedScored = Object.prototype.hasOwnProperty.call(cached, 'evidenceSummary')
             evidenceSummary = cached.evidenceSummary || null
           } else {
-            let pending = !refresh ? inflight.get(cacheKey) : null
+            let pending = !noCacheActive ? inflight.get(cacheKey) : null
             if (!pending) {
-              const searchSignal = refresh ? ac.signal : new AbortController().signal
+              const searchSignal = noCacheActive ? ac.signal : new AbortController().signal
               const domainOverride = domainPack?.searchArgs?.intent ? { intent: domainPack.searchArgs.intent } : undefined
               pending = (async () => {
                 if (scope === 'hybrid') {
                   const [webRes, locRes] = await Promise.all([
-                    callArgoSearch(config, env, query, effectiveMode, refresh, searchSignal, researchTracks, domainOverride),
+                    callArgoSearch(config, env, query, effectiveMode, noCacheActive, searchSignal, researchTracks, domainOverride),
                     callLocalSeek(config, env, query, 6, searchSignal),
                   ])
                   return {
@@ -625,9 +628,9 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
                     trackStats: webRes.trackStats,
                   }
                 }
-                return callArgoSearch(config, env, query, effectiveMode, refresh, searchSignal, researchTracks, domainOverride)
+                return callArgoSearch(config, env, query, effectiveMode, noCacheActive, searchSignal, researchTracks, domainOverride)
               })().finally(() => inflight.delete(cacheKey))
-              if (!refresh) inflight.set(cacheKey, pending)
+              if (!noCacheActive) inflight.set(cacheKey, pending)
             }
             const resData = await pending; cards = resData.cards; payload = resData.payload; trackStats = resData.trackStats
           }
@@ -650,7 +653,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           }
           if (evidenceSummary) sendSse(res, 'evidence', evidenceSummary)
           if (!cached || scoredNow) cards = annotateEvidenceTier(cards)
-          if (!cached && cards.length > 0) setCached(cacheKey, { cards, payload, trackStats, evidenceSummary })
+          if (!cached && !noCacheActive && cards.length > 0) setCached(cacheKey, { cards, payload, trackStats, evidenceSummary })
           if (!(firstPaint && !scoredNow)) emitCards()
           if (ac.signal.aborted) return
           sendSse(res, 'status', { stage: 'synthesizing', message: '正在结合检索证据生成结构化分析…' })
@@ -675,12 +678,22 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           if (depth === 'wide' || effectiveMode === 'research') {
             const total = (researchTracks || []).length
             const stats = trackStats || {total, completed: cards.length > 0 ? total : 0, failed: 0,}
-            const domainWarnings = industryWarningsFor(domainId, finalText, [], []).map(w => w.detail)
+            const domainWarnings = industryWarningsFor(domainId, finalText, [], [])
+            // 工作台提示词产出 [1]/[2] 引用号，evaluateGates/cite-rules 认 [S1]/[S2]；在副本上归一化以对齐键制。
+            const gateAnswer = finalText.replace(/\[(\d+)\]/g, '[S$1]')
             const gate = evaluateGates({
-              answer: finalText,
-              sources: cards.map(c => ({ url: c.url, title: c.title, domain: c.domain })),
+              answer: gateAnswer,
+              sources: cards.map((c, idx) => ({
+                key: `S${idx + 1}`,
+                url: c.url,
+                title: c.title,
+                domain: c.domain,
+                confidence: c.verified ? 'high' : 'medium',
+                claim: c.snippet || c.title || '',
+                excerpt: c.snippet || '',
+              })),
               tracks: researchTracks || [],
-              warnings: domainWarnings,
+              extraWarnings: domainWarnings,
               stats: {sourceCount: cards.length, completedTracks: stats.completed, failedTracks: stats.failed,},
             })
             sendSse(res, 'gate', gate)

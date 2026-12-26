@@ -181,9 +181,13 @@ export async function callLocalSeek(config, env, query, maxResults = 16, signal)
 }
 export async function callArgoSearch(config, env, query, mode, refresh, signal, tracks = null, searchOverrides = undefined) {
   if (mode === 'local') { return callLocalSeek(config, env, query, MODE_SPECS.local.searchArgs.max_results, signal) }
-  const domainOverride = searchOverrides && typeof searchOverrides.domain === 'string' && searchOverrides.domain.trim()
-    ? { domain: searchOverrides.domain.trim() }
-    : {}
+  const domainOverride = {}
+  if (searchOverrides && typeof searchOverrides.domain === 'string' && searchOverrides.domain.trim()) {
+    domainOverride.domain = searchOverrides.domain.trim()
+  }
+  if (searchOverrides && typeof searchOverrides.intent === 'string' && searchOverrides.intent.trim()) {
+    domainOverride.intent = searchOverrides.intent.trim()
+  }
   const timeoutMs = mode === 'research'
     ? Math.max(config.searchTimeoutMs ?? 60000, 90000)
     : (config.searchTimeoutMs ?? DEFAULTS.searchTimeoutMs)
@@ -206,7 +210,7 @@ export async function callArgoSearch(config, env, query, mode, refresh, signal, 
   const primaryTask = runArgoCli(buildSearchCliArgs(query, mode, refresh, domainOverride), { env, timeoutMs, signal })
     .then(payload => ({ payload, cards: normalizeCandidates(payload) }))
   const needSocial = Boolean(MODE_SPECS[mode]?.socialSupplement) && !(mode === 'hotspot' && isHotListQuery(query)); const socialTask = needSocial
-    ? runArgoCli(buildSearchCliArgs(query, 'general', refresh, { intent: 'social', max_results: 6, verify: 0, ...domainOverride }), { env, timeoutMs: Math.min(timeoutMs, 15000), signal })
+    ? runArgoCli(buildSearchCliArgs(query, 'general', refresh, { ...domainOverride, intent: 'social', max_results: 6, verify: 0 }), { env, timeoutMs: Math.min(timeoutMs, 15000), signal })
         .then(payload => normalizeCandidates(payload))
         .catch(() => [])
     : Promise.resolve([])

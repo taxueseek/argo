@@ -4,10 +4,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import CancelledError as FuturesCancelledError, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any
 from cache_guard import no_cache_enabled
 from engines_base import http_open, rank_score, safe_search
@@ -19,8 +19,26 @@ _WS_RE = re.compile(r"\s+")
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 _FEED_TTL_S = 300.0
+_FEED_CACHE_MAX = 128
+_FEED_CACHE_LOCK = threading.Lock()
 _feed_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _MIN_ATTEMPT_S = 0.4
+def _mem_cache_get(url: str) -> list[dict[str, Any]] | None:
+    with _FEED_CACHE_LOCK:
+        hit = _feed_cache.get(url)
+        if hit and (time.monotonic() - hit[0]) < _FEED_TTL_S:
+            return hit[1]
+    return None
+def _mem_cache_put(url: str, items: list[dict[str, Any]]) -> None:
+    now = time.monotonic()
+    with _FEED_CACHE_LOCK:
+        if len(_feed_cache) >= _FEED_CACHE_MAX:
+            expired = [k for k, (ts, _) in _feed_cache.items() if (now - ts) >= _FEED_TTL_S]
+            for k in expired: _feed_cache.pop(k, None)
+            if len(_feed_cache) >= _FEED_CACHE_MAX:
+                oldest = sorted(_feed_cache.items(), key=lambda kv: kv[1][0])
+                for k, _ in oldest[:len(oldest) // 2]: _feed_cache.pop(k, None)
+        _feed_cache[url] = (now, items)
 def _read_disk_feed(url: str) -> list[dict[str, Any]] | None:
     """跨进程轻量磁盘缓存（TTL 300s，避免 CLI 进程频繁重拉 RSS）。"""
     try:
@@ -34,9 +52,10 @@ def _read_disk_feed(url: str) -> list[dict[str, Any]] | None:
     except Exception:
         pass
     return None
-def _write_disk_feed(url: str, items: list[dict[str, Any]]) -> None:
-    """原子更新跨进程轻量磁盘缓存（读改写全程持锁，防并发互覆盖）。"""
-    if not items or "example.test" in url: return
+def _write_disk_feeds_batch(batch: dict[str, list[dict[str, Any]]]) -> None:
+    """批量原子更新跨进程磁盘缓存（多源扇出只持锁写盘一次，并用紧凑 JSON 消除写放大）。"""
+    valid = {u: it for u, it in batch.items() if it and "example.test" not in u}
+    if not valid: return
     try:
         import argo_paths
         import json
@@ -48,12 +67,16 @@ def _write_disk_feed(url: str, items: list[dict[str, Any]]) -> None:
                     with open(p, "r", encoding="utf-8") as f: data = json.load(f)
                 except Exception:
                     data = {}
-            data[url] = {"ts": time.time(), "items": items}
             now = time.time()
+            for u, items in valid.items():
+                data[u] = {"ts": now, "items": items}
             data = {k: v for k, v in data.items() if isinstance(v, dict) and (now - float(v.get("ts", 0))) < 86400}
-            argo_paths.atomic_write_json(p, data)
+            argo_paths.atomic_write_json(p, data, indent=None)
     except Exception:
         pass
+def _write_disk_feed(url: str, items: list[dict[str, Any]]) -> None:
+    """单源原子更新跨进程磁盘缓存（兼容既有调用点）。"""
+    _write_disk_feeds_batch({url: items})
 def _clean(text: str) -> str:
     """种子字段 → 纯文本（CDATA 安全）。"""
     if not text: return ""
@@ -155,12 +178,12 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
         title = it["title"]
         if label: title = f"{label} · {title}"
         return {"title": title, "url": it["url"], "snippet": it["text"][:snippet_max], "source": name, "published_at": it["published_at"], "score": rank_score(score, rank)}
-    def _load_one(url: str, one_timeout: float, deadline: float | None = None, *, skip_cache: bool = False) -> list[dict[str, Any]]:
+    def _load_one(url: str, one_timeout: float, deadline: float | None = None, *, skip_cache: bool = False, pending_disk: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
         if not skip_cache:
-            hit = _feed_cache.get(url)
-            if hit and (time.monotonic() - hit[0]) < _FEED_TTL_S: return hit[1]
+            hit = _mem_cache_get(url)
+            if hit is not None: return hit
             disk_hit = _read_disk_feed(url)
-            if disk_hit is not None: _feed_cache[url] = (time.monotonic(), disk_hit); return disk_hit
+            if disk_hit is not None: _mem_cache_put(url, disk_hit); return disk_hit
         if one_timeout <= 0: return []
         last_exc: Exception | None = None
         for attempt in (1, 2):
@@ -181,7 +204,11 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                     with http_open(req, timeout=attempt_to, engine=name) as resp: raw = resp.read().decode("utf-8-sig", "replace")
                 items = _parse_feed(raw)
                 if not skip_cache:
-                    _feed_cache[url] = (time.monotonic(), items); _write_disk_feed(url, items)
+                    _mem_cache_put(url, items)
+                    if pending_disk is not None:
+                        pending_disk[url] = items
+                    else:
+                        _write_disk_feed(url, items)
                 return items
             except Exception as exc:
                 last_exc = exc
@@ -213,43 +240,62 @@ def _build_rss_feed_engine(spec: dict[str, Any]) -> Any:
                 label = src["label"] if stamp else ""
                 for it in _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache): rows.append((it, label))
         else:
-            # 多源 RSS 聚合有界并发扇出（Scatter-Gather）：共享同一单调 deadline，
-            # 仍按 chosen 声明顺序收集结果，保证排序与测试确定性同时把冷拉从串行和压到单源最大值。
-            def _fetch_src(src: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
-                if deadline is None: one_timeout = req_timeout
-                else:
-                    left = deadline - time.monotonic()
-                    if left < _MIN_ATTEMPT_S: return [], ""
-                    one_timeout = min(req_timeout, left)
-                label = src["label"] if stamp else ""
-                return _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache), label
-
-            workers = min(_MAX_FEED_WORKERS, len(chosen))
-            pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="argo-feed")
+            # 多源 RSS 聚合有界守护线程并发扇出：
+            # 1) 守护线程退出不阻塞冷 CLI（原 ThreadPoolExecutor 默认非守护，atexit 会 join 挂起源）；
+            # 2) 透传 engine_budget，防子线程预算上下文丢失；
+            # 3) 收集完成后统一批量写盘一次，消除 6~10 次串行文件锁写放大。
+            pending_disk: dict[str, list[dict[str, Any]]] = {}
+            disk_lock = threading.Lock()
+            sem = threading.Semaphore(min(_MAX_FEED_WORKERS, len(chosen)))
+            slots: list[tuple[list[dict[str, Any]], str]] = [([], "") for _ in chosen]
+            done_events = [threading.Event() for _ in chosen]
             try:
-                futures = [pool.submit(_fetch_src, src) for src in chosen]
-                for fut in futures:
-                    rem = None if deadline is None else deadline - time.monotonic()
-                    if rem is not None and rem <= 0:
-                        # 截止已到：未完成的取消；已完成的不等待、立即取结果。此前一律
-                        # cancel+continue，会把早已成功返回的种子连同卡住的队头一起丢掉。
-                        if not fut.done():
-                            fut.cancel(); continue
-                        rem = None
+                from engine_budget import propagate as _budget_propagate
+            except ImportError:
+                _budget_propagate = lambda fn: fn
+
+            def _worker(idx: int, src: dict[str, Any]) -> None:
+                try:
+                    sem.acquire()
                     try:
-                        items, label = fut.result(timeout=rem)
-                    except (TimeoutError, FuturesTimeoutError):
-                        logger.debug("rss 并发种子超预算跳过 (%s)", name)
+                        if deadline is None:
+                            one_timeout = req_timeout
+                        else:
+                            left = deadline - time.monotonic()
+                            if left < _MIN_ATTEMPT_S:
+                                return
+                            one_timeout = min(req_timeout, left)
+                        label = src["label"] if stamp else ""
+                        local_batch: dict[str, list[dict[str, Any]]] = {}
+                        items = _load_one(src["url"], one_timeout, deadline, skip_cache=no_cache, pending_disk=local_batch)
+                        slots[idx] = (items, label)
+                        if local_batch:
+                            with disk_lock:
+                                pending_disk.update(local_batch)
+                    finally:
+                        sem.release()
+                except Exception as exc:
+                    logger.warning("rss 并发种子异常 (%s): %s", name, exc)
+                finally:
+                    done_events[idx].set()
+
+            for i, src in enumerate(chosen):
+                t = threading.Thread(target=_budget_propagate(lambda _i=i, _s=src: _worker(_i, _s)), daemon=True, name=f"argo-feed-{i}")
+                t.start()
+            for i, ev in enumerate(done_events):
+                rem = None if deadline is None else max(0.0, deadline - time.monotonic())
+                if rem is not None and rem <= 0:
+                    if not ev.is_set():
                         continue
-                    except FuturesCancelledError:
-                        continue
-                    except Exception as exc:
-                        logger.warning("rss 并发种子异常 (%s): %s", name, exc)
-                        continue
+                else:
+                    ev.wait(timeout=rem)
+                if ev.is_set():
+                    items, label = slots[i]
                     for it in items: rows.append((it, label))
-            finally:
-                # 截止时间已到时立即释放返回，不在 shutdown 上阻塞等待卡死的慢种子线程
-                pool.shutdown(wait=False, cancel_futures=True)
+            with disk_lock:
+                disk_snapshot = dict(pending_disk)
+            if disk_snapshot and not no_cache:
+                _write_disk_feeds_batch(disk_snapshot)
         if not rows: return []
         if mode == "hot": return [_row(it, i, hot_base, label) for i, (it, label) in enumerate(rows[:max(1, n)])]
         terms = _query_terms(query)

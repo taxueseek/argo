@@ -313,6 +313,7 @@ def _resp_cache_touch(ckey: tuple) -> None:
     hit = _RESP_CACHE.pop(ckey, None)
     if hit is not None: _RESP_CACHE[ckey] = hit
 _CACHEABLE_SCRIPTS = frozenset({"search", "clarify", "paths", "stats", "budget", "seek", "research", "wide-research"})
+_STATEFUL_BUDGET_SUBCMDS = frozenset({"set", "unset", "clear", "reset"})
 _STATEFUL_RESEARCH_FLAGS = frozenset({"--write-report", "--write-html", "--pointer-only", "--auto-note", "--allow-recompute", "--run-dir", "--archive-dir", "--archive-tag", "--archive-note", "--search-archive", "merge", "followup"})
 _BOOT_NO_CACHE = False
 def _seek_dir_stamp(args: list[str], cwd: str = "") -> tuple[int, int]:
@@ -352,6 +353,7 @@ def _requests_grok_engine(args: list[str]) -> bool:
 def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "", stdin_text: str | None = None) -> tuple | None:
     if script not in _CACHEABLE_SCRIPTS: return None
     if any(a in ("--no-cache", "--refresh", "--live") for a in args): return None
+    if script == "budget" and any(a in _STATEFUL_BUDGET_SUBCMDS for a in args): return None
     if script in ("research", "wide-research") and any(a in _STATEFUL_RESEARCH_FLAGS or a.startswith(("--run-dir=", "--archive-dir=", "--archive-tag=", "--archive-note=", "--search-archive=")) for a in args): return None
     e = env or {}
     if "ARGO_NO_CACHE" in e:
@@ -677,7 +679,10 @@ def _terminate_pid(pid: int) -> None:
 def _redirect_stdio_to_log() -> None:
     log_dir = os.path.dirname(_log_path())
     if log_dir: os.makedirs(log_dir, exist_ok=True)
-    _rotate_log_if_needed(); log = open(_log_path(), "ab", buffering=0); os.dup2(log.fileno(), 0); os.dup2(log.fileno(), 1); os.dup2(log.fileno(), 2)
+    _rotate_log_if_needed(); log = open(_log_path(), "ab", buffering=0)
+    devnull = open(os.devnull, "rb")
+    os.dup2(devnull.fileno(), 0); os.dup2(log.fileno(), 1); os.dup2(log.fileno(), 2)
+    with contextlib.suppress(OSError): devnull.close()
     with contextlib.suppress(OSError): log.close()
 def _wait_ready_and_report(args: argparse.Namespace) -> int:
     deadline = time.time() + 10

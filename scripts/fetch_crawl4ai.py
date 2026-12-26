@@ -121,11 +121,10 @@ def fetch(url: str, max_chars: int = 8000, timeout: float | None = None) -> dict
     title = ""
     html = str(inner.get("html") or "")
     if html:
-        try:
-            import fetch_v3  # 复用同一 HTML 标题提取，避免第二套解析口径
-            _full, title = fetch_v3.extract_content(html, 0)
-        except Exception:
-            title = ""
+        import html as _htmllib, re as _re
+        m_title = _re.search(r"<title[^>]*>(.*?)</title>", html[:16384], _re.I | _re.S)
+        if m_title:
+            title = _htmllib.unescape(_re.sub(r"\s+", " ", m_title.group(1))).strip()[:200]
     extra: dict = {}
     engine = inner.get("engine")
     if engine:

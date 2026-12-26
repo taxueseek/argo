@@ -15,17 +15,24 @@ _TRANSIENT_ERROR_KEYWORDS = (
     "network is unreachable", "temporary failure", "未收到 http 响应",
     "ssl:", "certificate verify failed", "bad gateway", "service unavailable",
     "gateway timeout", "internal server error",
-    "http-408", "http-500", "http-502", "http-503", "http-504",
+    "http-408", "http 408", "http-500", "http-502", "http-503", "http-504",
     "http 500", "http 502", "http 503", "http 504",
     " 500 ", " 502 ", " 503 ", " 504 ",
-    # Cloudflare 52x（源站异常/连接超时）同为瞬时态；此前未覆盖，会落入 error 驱动熔断。
-    *(f"http {code}" for code in range(520, 525)),
-    *(f"http-{code}" for code in range(520, 525)),
+    # Cloudflare 520–526（源站异常/连接超时/SSL 握手失败）同为瞬时态，不驱动熔断。
+    *(f"http {code}" for code in range(520, 527)),
+    *(f"http-{code}" for code in range(520, 527)),
 )
 # "rate" 必须词边界且与限流搭配。旧判据 `"rate" in m` 是裸子串：Keenable HTTP 520 的
 # "failed to generate response" 因 generate 含 rate 被判成 rate-limited（2026-12-25 实测），
 # rating / operate / integrate 等词同理。
 _RATE_LIMIT_RE = re.compile(r"(?<![a-z])rates?[\s_-]*(?:limit|exceed|quota|cap|reached|too)")
+# 认证失败同样必须词边界：旧裸子串 `"auth" in m or "401" in m or "403" in m` 会把
+# "author field missing" 与 "arXiv 2401.12345" 误判成 auth-failed 并触发自动停用。
+_AUTH_FAIL_RE = re.compile(
+    r"(?<![a-z0-9])(?:auth(?:entication|orization)?[\s_-]*(?:fail\w*|error|denied|required|invalid|expired)"
+    r"|unauthori[sz]ed|forbidden|invalid[\s_-]+(?:api[\s_-]+)?key"
+    r"|(?:http[\s:/_-]*|status[\s:=_-]*)?(?:401|403))(?![a-z0-9])"
+)
 NON_RETRYABLE_STATUS = engine_states.NON_RETRYABLE_OUTCOMES
 _DETERMINISTIC_NOTE_CATEGORIES = frozenset(cat for cat, status in _NOTE_STATUS.items() if status in NON_RETRYABLE_STATUS)
 def classify_error_status(message: Any) -> str:
@@ -35,7 +42,7 @@ def classify_error_status(message: Any) -> str:
     if any(k in m for k in _QUOTA_ERROR_KEYWORDS): return engine_states.OUTCOME_QUOTA_EXHAUSTED
     if _RATE_LIMIT_RE.search(m) or "429" in m or "too many requests" in m or "throttl" in m: return engine_states.OUTCOME_RATE_LIMITED
     if any(k in m for k in _BLOCKED_ERROR_KEYWORDS): return engine_states.OUTCOME_BLOCKED
-    if ("auth" in m or "401" in m or "403" in m or "unauthorized" in m or "invalid api key" in m or "invalid key" in m): return engine_states.OUTCOME_AUTH_FAILED
+    if _AUTH_FAIL_RE.search(m): return engine_states.OUTCOME_AUTH_FAILED
     return engine_states.OUTCOME_ERROR
 def is_retryable_failure(res: list[Any] | None, failure_note: dict[str, Any] | None = None) -> bool:
     """这组结果值不值得再试一次（纯函数，门禁可直接打到）。"""

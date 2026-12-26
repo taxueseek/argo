@@ -29,6 +29,7 @@ engine_id: deepseek_search
 type: deepseek_search
 enabled: true          # 默认开；无 DEEPSEEK_API_KEY 时不可用，路由自动跳过
 explicit_only: true    # 常规自动路由排除，付费策略可单独选用
+site_filter: true      # 原生编译 site:/-site:（explicit_only 保持自动路由隔离）
 input_kinds: [text]
 cost_tier: paid
 method: POST

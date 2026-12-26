@@ -26,7 +26,8 @@ def _build_parallel_engine(spec: dict[str, Any]) -> Any:
             queries = generate_query_variations(query)[:3] or [query]
         except Exception:
             queries = [query]
-        body = {"objective": f"Find the latest, most relevant information about: {query}", "search_queries": queries, "mode": _parallel_mode(query, depth), "advanced_settings": {"max_results": min(limit, 20), "excerpt_settings": {"max_chars_per_result": 300}}}
+        _ex_cap = 600 if depth == "deep" else 300
+        body = {"objective": f"Find the latest, most relevant information about: {query}", "search_queries": queries, "mode": _parallel_mode(query, depth), "advanced_settings": {"max_results": min(limit, 20), "excerpt_settings": {"max_chars_per_result": _ex_cap}}}
         from query_operators import compile_provider_params
         _p_hints = compile_provider_params("parallel", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth)
         if _p_hints.get("source_policy"): body["advanced_settings"]["source_policy"] = _p_hints["source_policy"]
@@ -41,8 +42,8 @@ def _build_parallel_engine(spec: dict[str, Any]) -> Any:
             title = str(item.get("title") or "")[:200]
             url = str(item.get("url") or "")
             if not (title or url): continue
-            excerpts = item.get("excerpts") or []
-            snippet = str(excerpts[0])[:300] if excerpts else ""
+            excerpts = [str(e).strip() for e in (item.get("excerpts") or []) if str(e).strip()]
+            snippet = (" … ".join(excerpts[:2]) if depth == "deep" else (excerpts[0] if excerpts else ""))[:_ex_cap]
             results.append({"title": title, "url": url, "snippet": snippet, "source": "parallel", "published_at": str(item.get("publish_date") or "")[:64]})
         return results
     return _engine
@@ -151,7 +152,8 @@ def _build_you_engine(spec: dict[str, Any]) -> Any:
         if not key: return make_error_outcome("you", "YDC_API_KEY 未设置", source="you")
         body: dict[str, Any] = {"query": query, "count": max(1, int(n or 5))}
         from query_operators import compile_provider_params, is_evergreen_tech_query
-        _y_hints = compile_provider_params("you", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until")); freshness = "" if is_evergreen_tech_query(query) else _you_freshness(query)
+        _y_hints = compile_provider_params("you", query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"))
+        freshness = _y_hints.get("freshness") or ("" if is_evergreen_tech_query(query) else _you_freshness(query))
         if freshness: body["freshness"] = freshness
         body["language"] = _y_hints.get("language") or _you_language(query)
         for _k in ("country", "boost_domains"):
@@ -168,7 +170,10 @@ def _build_you_engine(spec: dict[str, Any]) -> Any:
                 title = str(item.get("title") or "")[:200]
                 url = str(item.get("url") or "")
                 if not (title or url): continue
-                results.append({"title": title, "url": url, "snippet": str(item.get("description") or "")[:300], "source": f"you_{kind}", "published_at": str(item.get("page_age") or "")[:10]})
+                desc = str(item.get("description") or "").strip()
+                if len(desc) < 40 and isinstance(item.get("snippets"), list):
+                    desc = " … ".join(str(s).strip() for s in item["snippets"][:2] if str(s).strip()) or desc
+                results.append({"title": title, "url": url, "snippet": desc[:400], "source": f"you_{kind}", "published_at": str(item.get("page_age") or "")[:32]})
         return results
     return _engine
 def _contextdev_key() -> str: return get_env(["ARGO_CONTEXT_DEV_API_KEY", "CONTEXT_DEV_API_KEY"])

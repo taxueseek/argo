@@ -98,7 +98,7 @@ export function createIntelHub(ctx, config, getCredentials, options = {}) {
   const lockFile = `${stateFile}.lock`
   const reportsDir = join(baseDir, 'reports')
 
-  const searchFn = options.searchFn || (async (query, mode, env, signal) => callArgoSearch(config, env, query, mode, true, signal))
+  const searchFn = options.searchFn || (async (query, mode, env, signal, overrides) => callArgoSearch(config, env, query, mode, true, signal, null, overrides))
   const llmFn = options.llmFn || (async (params) => streamLlmAnswer(ctx, params))
   const envFn = options.envFn || (async () => {
     const { resolveArgoEnv } = await import('./specs.js')

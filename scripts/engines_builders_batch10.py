@@ -19,11 +19,15 @@ _KB_LIST_QUERY_RE = re.compile(r"^(?:bases?|list|知识库列表|我的知识库
 _KB_SCOPE_OP_RE = re.compile(r"(?:^|\s)scope:(personal|subscription|public|all|created|subscribed)(?=\s|$)", re.I)
 _KB_ID_OP_RE = re.compile(r"(?:^|\s)kb:(\d+)(?=\s|$)", re.I)
 _DB_OPERATOR_RE = re.compile(r"(?:^|\s)db:(all|realtime|static)(?=\s|$)", re.I)
-def _zhihu_epoch(value: Any) -> int | None:
+def _zhihu_epoch(value: Any, *, end_of_day: bool = False) -> int | None:
     raw = str(value or "").strip()
     if not raw: return None
     try:
-        return int(datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp())
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        # 纯日期作为 until 上界时须覆盖当天 23:59:59，否则会排除 until 当天全部文章。
+        if end_of_day and len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+            dt = dt.replace(hour=23, minute=59, second=59)
+        return int(dt.timestamp())
     except (TypeError, ValueError):
         return None
 def _parse_db_operator(query: str) -> tuple[str, str]:
@@ -31,7 +35,7 @@ def _parse_db_operator(query: str) -> tuple[str, str]:
     if not match: return "all", query
     db = match.group(1).lower(); rest = _DB_OPERATOR_RE.sub(" ", query, count=1).strip(); return db, rest or (query or "")
 def _build_zhihu_publish_filter(since: Any, until: Any) -> str:
-    since_ts = _zhihu_epoch(since); until_ts = _zhihu_epoch(until); parts = []
+    since_ts = _zhihu_epoch(since); until_ts = _zhihu_epoch(until, end_of_day=True); parts = []
     if since_ts is not None: parts.append(f"publish_time>={since_ts}")
     if until_ts is not None: parts.append(f"publish_time<={until_ts}")
     return " AND ".join(parts)
@@ -58,10 +62,16 @@ def _build_zhihu_global_engine(spec: dict[str, Any]) -> Any:
         filter_expr, search_query = _parse_site_filter(query)
         if not filter_expr:
             _op_sites = (kwargs.get("operators") or {}).get("sites") if isinstance(kwargs.get("operators"), dict) else None
-            if isinstance(_op_sites, list) and len(_op_sites) == 1:
+            if isinstance(_op_sites, list) and _op_sites:
                 from query_operators import site_parts
-                _h, _norm, _path = site_parts(_op_sites[0])
-                if _h: filter_expr = f'host=="{_h}"'
+                hosts = []
+                for _s in _op_sites:
+                    _h, _norm, _path = site_parts(_s)
+                    if _h and _h not in hosts: hosts.append(_h)
+                if len(hosts) == 1:
+                    filter_expr = f'host=="{hosts[0]}"'
+                elif len(hosts) > 1:
+                    filter_expr = "(" + " OR ".join(f'host=="{h}"' for h in hosts) + ")"
         db, search_query = _parse_db_operator(search_query or query); _time_filter = _build_zhihu_publish_filter(kwargs.get("since"), kwargs.get("until"))
         if _time_filter: filter_expr = f"{filter_expr} AND {_time_filter}" if filter_expr else _time_filter
         filtered = bool(filter_expr or db != "all")

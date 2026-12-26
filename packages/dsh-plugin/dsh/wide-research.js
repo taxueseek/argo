@@ -521,12 +521,14 @@ export function createWideResearchTool(ctx, config, options = {}) {
       const executionMode = asString(args.execution_mode, 'agent').toLowerCase()
       if (executionMode === 'fast') {
         const deliveryMode = args.delivery_mode === 'inline' ? 'inline' : 'pointer'
-        const cliArgs = ['wide-research', 'run', '--question', question, '--preset', preset || 'general', '--max-tracks', String(maxTracks), '--max-workers', String(workers)]
+        const cliPreset = ['industry', 'tech', 'academic', 'general'].includes(preset) ? preset : 'general'
+        const cliArgs = ['wide-research', 'run', '--question', question, '--preset', cliPreset, '--max-tracks', String(maxTracks), '--max-workers', String(workers)]
         if (stragglerGraceMs >= 0) cliArgs.push('--straggler-grace', String(Math.round(stragglerGraceMs / 1000)))
         if (writeHtml) cliArgs.push('--write-html')
         if (deliveryMode === 'pointer') cliArgs.push('--write-report')
         if ((deliveryMode === 'pointer' || writeHtml) && config.reportDir) cliArgs.push('--run-dir', String(config.reportDir))
-        const fastRaw = await runArgoCli(cliArgs, { timeoutMs: Math.max(30_000, config.searchTimeoutMs || 30_000), signal: exec?.signal })
+        const fastEnv = await resolveEnv(undefined, config)
+        const fastRaw = await runArgoCli(cliArgs, { env: fastEnv, timeoutMs: Math.max(90_000, config.searchTimeoutMs || 90_000), signal: exec?.signal })
         const fast = (fastRaw && typeof fastRaw === 'object') ? fastRaw : {}
         const fastSources = (fast.sources || []).map(s => ({ key: s.key, title: s.title, url: s.url, sourceType: s.source_type || 'web', claim: s.claim, confidence: s.confidence || 'low', limitations: s.limitations || '' }))
         const fastWarnings = Array.isArray(fast.warnings) ? [...fast.warnings] : []

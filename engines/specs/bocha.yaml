@@ -1,7 +1,7 @@
 engine_id: bocha
 body:
   count: '{n}'
-  freshness: oneYear
+  freshness: noLimit
   query: '{query}'
   summary: true
 enabled: true

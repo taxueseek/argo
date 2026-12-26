@@ -20,9 +20,14 @@ export function clearCliCache() { cliResultCache.clear(); cliInflight.clear(); _
 let _cachedSockPointer = null
 let _cachedSockPath = null
 let _cachedSockTs = 0
+const TRUTHY_FLAGS = new Set(['1', 'true', 'yes', 'on', 'y', 't'])
+function isTruthyFlag(env, key) {
+  const raw = Object.prototype.hasOwnProperty.call(env, key) ? env[key] : process.env[key]
+  return TRUTHY_FLAGS.has(String(raw ?? '').trim().toLowerCase())
+}
 function resolveDaemonSockPath(env = {}) {
-  if (process.platform === 'win32') return null; if (env.ARGO_BIN || process.env.ARGO_BIN) return null; const noD = String(env.ARGO_NO_DAEMON || process.env.ARGO_NO_DAEMON || '').trim().toLowerCase()
-  if (noD === '1' || noD === 'true' || noD === 'yes') return null; if (!existsSync(MONOREPO_ARGO_BIN)) return null
+  if (process.platform === 'win32') return null; if (env.ARGO_BIN || process.env.ARGO_BIN) return null
+  if (isTruthyFlag(env, 'ARGO_NO_DAEMON')) return null; if (!existsSync(MONOREPO_ARGO_BIN)) return null
   const now = Date.now()
   if (_cachedSockPath && (now - _cachedSockTs) < 2000 && !env.ARGO_STATE_DIR) return _cachedSockPath
   if (!_cachedSockPointer || env.ARGO_STATE_DIR) {
@@ -94,8 +99,7 @@ function computeCliCacheKey(args, env = {}) {
     if (a === '--no-cache' || a === '--refresh' || a === '--live' || a === '-h' || a === '--help') return null
     if ((sub === 'research' || sub === 'wide-research') && (STATEFUL_RESEARCH_FLAGS.has(a) || a.startsWith('--run-dir=') || a.startsWith('--archive-dir=') || a.startsWith('--archive-tag=') || a.startsWith('--archive-note=') || a.startsWith('--search-archive='))) return null
   }
-  const noCache = String(env.ARGO_NO_CACHE || process.env.ARGO_NO_CACHE || '').trim().toLowerCase()
-  if (noCache === '1' || noCache === 'true' || noCache === 'yes') return null
+  if (isTruthyFlag(env, 'ARGO_NO_CACHE')) return null
   const extraKeys = Object.keys(env)
   const stamp = sub === 'seek' ? `\x02${computeSeekStamp(args)}` : ''
   if (extraKeys.length === 0) return `${args.join('\0')}\x01${getBasePassEnv().sig}${stamp}`
