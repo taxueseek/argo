@@ -391,6 +391,11 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
             site_filtered += _rec_site_dropped
         except OPT_IMPORT + SHAPE_BENIGN:
             pass
+    # 恢复召回的结果没走 run_filter_chain：时间窗与站点同为召回边界，交付前同样兜底一遍
+    # （恢复链内部已先过窗再判成败，这里是过滤器自身出错时的最后一道）。
+    if recovery_info and merged and time_aware and (since_ts is not None or until_ts is not None):
+        merged, _rec_time_dropped = _apply_time_window(merged, since_ts, until_ts)
+        time_filtered += _rec_time_dropped
     if merged:
         if domain == "hot_trending":
             from postprocess_signals import interleave_by_source

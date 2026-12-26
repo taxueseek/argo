@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """cache_guard.py — 公共缓存的写入守卫（登录态 + 上游退化）。"""
 from __future__ import annotations
-import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from except_sets import OPT_IMPORT
+import engine_env
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
-def no_cache_enabled(skip_cache: bool = False) -> bool:
-    """统一无缓存开关（--no-cache / skip_cache=True / ARGO_NO_CACHE=1），供主缓存与旁路缓存共用。"""
+def no_cache_enabled(skip_cache: bool = False, env: Mapping[str, Any] | None = None) -> bool:
+    """统一无缓存开关（--no-cache / skip_cache=True / ARGO_NO_CACHE=1），供主缓存与旁路缓存共用。
+
+    环境值的真值判定与 CLI `--no-cache` 的默认值同源（engine_env.env_flag）：此前 research、
+    wide_research、daemon、mcp 各自手写一套真值集，`ARGO_NO_CACHE=ON` 时主搜索绕过缓存而
+    它们照常命中（2026-12-26 实测）。daemon 按请求级环境判时传入 env，其余调用方读当前进程环境。"""
     if skip_cache:
         return True
-    return os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
+    if env is not None:
+        return engine_env.flag_value(env.get("ARGO_NO_CACHE"), False)
+    return engine_env.env_flag("ARGO_NO_CACHE", False)
 class DegradedCacheRejected(ValueError):
     """退化结果（低相关/查询词回声）禁止写入公共 SearchCache。"""
 class FailedStateCacheRejected(ValueError):

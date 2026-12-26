@@ -55,7 +55,8 @@ def _dossier_cache_key(
     work_packages: Any, broaden: bool, cross_lingual_trace: bool, adaptive_hop: bool,
     use_cache: bool | None = None,
 ) -> str | None:
-    if use_cache is False or os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes"):
+    from cache_guard import no_cache_enabled
+    if use_cache is False or no_cache_enabled():
         return None
     if use_cache is None and os.environ.get("PYTEST_CURRENT_TEST"):
         return None

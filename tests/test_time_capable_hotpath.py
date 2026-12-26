@@ -3,21 +3,20 @@
 
 ## 守的是什么
 
-`is_time_capable()` 背后是 `_spec_time_engines()`：首次调用会逐个
-`yaml.safe_load` 读 engines/specs/*.yaml。实测一次缓存命中的搜索里它被调用
-2 次（`search_entry.prepare` 与 `engine_dispatch._run_one`）、解析 307 份
-spec，占冷路径 236 ms 中的约 130–150 ms。
+`is_time_capable()` 背后是 `_spec_time_engines()`：首次调用会逐个读 engines/specs/*.yaml。
+它曾被 `search_entry.prepare` 与 `engine_dispatch._run_one` 调用，占冷路径约 130–150 ms。
 
-而 `--since/--until` 是显式可选参数：`since_iso=None` 时缓存日期维度恒为
-`None`、`time_aware` 也不影响后过滤。也就是说，默认路径上这轮全量解析的
-结果**从未被消费**。
+2026-12-26 起两处调用点都不再依赖它：
+- 缓存键的日期维度只看请求是否带窗（engine_dispatch，见下方 AST 用例）；
+- 结果侧时间窗后过滤改为按数据生效：结果里有 published_at 且超窗的行就剔除，无日期的
+  行保留。声明表只认 spec 里的 feed / output_map，手写 builder 回传 published_at 的 25 个
+  引擎不在表里，按声明门控会让 --since/--until 对它们静默失效（回归见
+  test_time_filter.py 的 TestTimeWindowFollowsDataNotDeclaration）。
 
 本文件锁三件事：
-1. 无时间窗时两处调用点都不触发 `_spec_time_engines()`（性能契约）；
-2. 有时间窗时判据与原实现逐位一致（等价性契约）；
+1. 无时间窗时不触发 `_spec_time_engines()`，引擎缓存日期键不由响应能力门控（性能契约）；
+2. 声明表自身的判据保持不变（等价性契约）；
 3. 时间能力集合与 config 已合并的引擎声明一致（单一真源契约）。
-
-按 TDD 写的：把旧实现的无条件求值放回去，第 1 组用例必须挂。
 """
 
 from __future__ import annotations

@@ -73,7 +73,8 @@ def _get_cache_key(text: str, labels: tuple[str, ...] | list[str],
 
 def _should_bypass_cache() -> bool:
     import sys
-    if os.environ.get("ARGO_NO_CACHE") == "1": return True
+    from cache_guard import no_cache_enabled
+    if no_cache_enabled(): return True
     if ("pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST")) and not os.environ.get("_TEST_ENABLE_SEMANTIC_CACHE"): return True
     return False
 

@@ -136,6 +136,81 @@ def test_recovery_site_filter_blocks_offsite_false_success(monkeypatch):
     assert info_empty and info_empty.get("recovered") is False, info_empty
 
 
+def test_recovery_time_window_blocks_stale_false_success(monkeypatch):
+    """恢复候选只回超窗条目时不能算恢复成功（与站点边界同理）；窗内或无日期的条目照常恢复。
+
+    2026-12-26 实测：since=2026-12-01 时恢复链把 2024-03-01 的条目当作 recovered=True 返回。
+    5a6bc4b0 只给恢复链补了站点过滤，时间窗这一维漏了。"""
+    from recovery_runner import run_pipeline_recovery
+
+    monkeypatch.setattr(recovery, "pick_alternative_engines", lambda *a, **k: ["anysearch"])
+
+    def _run(published, *, window=("2026-12-01", "2026-12-26")):
+        def fake_search(q, eng, **kw):
+            row = {"title": "kubernetes release notes", "url": f"https://news-{eng}.example.com/1",
+                   "snippet": "kubernetes release notes"}
+            if published:
+                row["published_at"] = published
+            return [row]
+
+        class _Quota:
+            calls: list = []
+
+            def add(self, eng, ok):
+                self.calls.append((eng, ok))
+
+        quota = _Quota()
+        merged, info = run_pipeline_recovery(
+            query="kubernetes release notes", merged=[], raw_results={},
+            decision={"domain": "general", "engines_fallback": []},
+            engines=["keenable"], available_engines_fn=lambda routable_only=True: ["anysearch"],
+            max_results=5, max_rec_level=None, echo_triggered=False, primary_grace_s=0.0,
+            timeout=5.0, depth="fast", mode="auto", since_iso=window[0], until_iso=window[1],
+            skip_cache=True, quota_batch=quota, engine_search_fn=fake_search, engine_domain_extra={},
+        )
+        return merged, info, quota
+
+    merged, info, quota = _run("2024-03-01")
+    assert merged == [] and info and info.get("recovered") is False, (merged, info)
+    assert quota.calls and not any(ok for _eng, ok in quota.calls), "超窗条目不应记成引擎成功"
+
+    merged, info, _ = _run("2026-12-20")
+    assert merged and info.get("recovered") is True
+
+    merged, info, _ = _run(None)  # 无日期的行宽松保留，与 run_filter_chain 同口径
+    assert merged and info.get("recovered") is True
+
+    merged, info, _ = _run("2024-03-01", window=(None, None))  # 不带窗时旧条目照常恢复
+    assert merged and info.get("recovered") is True
+
+
+def test_recovery_l0_skipped_rerun_honors_time_window(monkeypatch):
+    """L0 补跑（早停误判）召回的超窗条目同样要先过窗，不能直接当 L0 恢复成功返回。"""
+    from recovery_runner import run_pipeline_recovery
+
+    monkeypatch.setattr(recovery, "pick_alternative_engines", lambda *a, **k: [])
+    stale = [{"title": "stale", "url": "https://news.example.com/old", "snippet": "kubernetes",
+              "published_at": "2024-03-01"}]
+
+    def run_one(eng):
+        return eng, list(stale), {"engine": eng, "status": "ok", "results_count": 1, "latency_ms": 1}, 1
+
+    class _Quota:
+        def add(self, eng, ok):
+            pass
+
+    merged, info = run_pipeline_recovery(
+        query="kubernetes release notes", merged=[], raw_results={},
+        decision={"domain": "general", "engines_fallback": []},
+        engines=["keenable", "anysearch"], available_engines_fn=lambda routable_only=True: ["anysearch"],
+        max_results=5, max_rec_level=None, echo_triggered=False, primary_grace_s=0.0,
+        timeout=5.0, depth="fast", mode="auto", since_iso="2026-12-01", until_iso="2026-12-26",
+        skip_cache=True, quota_batch=_Quota(), engine_search_fn=lambda *a, **k: [], engine_domain_extra={},
+        l0_early_stopped=True, l0_run_one=run_one, l0_ingest=lambda *a, **k: None,
+    )
+    assert merged == [] and info and info.get("recovered") is False, (merged, info)
+
+
 def test_recovery_skips_breaker_blocked_and_demotes_suspected_stale():
     """不可调度源必须跳过，suspected_stale 源必须沉底让位给健康源。"""
     breaker = _FakeBreaker(blocked={"anysearch"}, stale={"local_bing", "octen"})

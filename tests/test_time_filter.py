@@ -655,5 +655,121 @@ class TestTimeWindowInputIsValidated(unittest.TestCase):
         self.assertIn("7d", r.stderr, "提示没说清能收什么写法，等于让用户猜")
 
 
+# ── 9. published_at 的真实写法（2026-12-26）──────────────────────────────────
+# 写法取自对 254 个免 key 引擎的活网扫描：ISO 45 个、RSS 的 RFC 2822 17 个、
+# 四位年份 2 个、YYYY-MM 与 YYYY Mon DD 各 1 个。此前只有 ISO 与 epoch 能解析，
+# 新闻 RSS 源的时间窗形同虚设，四位年份被当成 epoch 秒落到 1970 年。
+
+class TestPublishedTsRealWorldFormats(unittest.TestCase):
+    def test_rss_rfc2822_dates_parse(self):
+        cases = {
+            "Sat, 26 Dec 2026 01:14:38 +0300": "2026-12-26T01:14:38+03:00",
+            "Fri, 25 Dec 2026 20:07:16 GMT": "2026-12-25T20:07:16+00:00",
+            "25 Dec 2026 20:14:00 -0300": "2026-12-25T20:14:00-03:00",     # 无星期前缀
+            "Thu, 01 Jan 2026 00:00:00 -0000": "2026-01-01T00:00:00+00:00",  # -0000 语义是 UTC
+            "22 Dec 99 17:10:18 GMT": "1999-12-22T17:10:18+00:00",          # 两位年份
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(search_mod._published_ts({"published_at": text}),
+                                 datetime.fromisoformat(expected).timestamp())
+
+    def test_rfc2822_without_zone_is_local_time_like_iso(self):
+        """无时区写法与 ISO 路径同口径按本地时间，不能一律当 UTC（否则偏一个时区）。"""
+        self.assertEqual(search_mod._published_ts({"published_at": "Thu, 26 Dec 2026 01:14:38"}),
+                         datetime(2026, 12, 26, 1, 14, 38).timestamp())
+        self.assertEqual(search_mod._published_ts({"published_at": "2026-12-26T01:14:38"}),
+                         datetime(2026, 12, 26, 1, 14, 38).timestamp())
+
+    def test_wrong_but_parseable_dates_are_rejected(self):
+        """对抗反例：这些写法可以切出数字片段，但不能被解析成一个「看起来对」的日期。"""
+        for text in ("2026 Dec 26 10:00:00", "Thu, 32 Dec 2026 01:14:38 GMT", "Thu, 26 Xyz 2026 01:14:38 GMT",
+                     "Sat, 26 Dec 2026 25:99:99 +0300", "26 Dec 2026", "May 2026"):
+            with self.subTest(text=text):
+                self.assertIsNone(search_mod._published_ts({"published_at": text}), text)
+
+    def test_rfc2822_news_row_outside_window_is_dropped(self):
+        results = [
+            {"title": "old", "url": "https://news.example.com/2019",
+             "published_at": "Tue, 22 Dec 2019 17:10:18 GMT"},
+            {"title": "fresh", "url": "https://news.example.com/2026",
+             "published_at": "Wed, 23 Dec 2026 13:08:49 GMT"},
+        ]
+        kept, dropped = search_mod._apply_time_window(results, datetime(2026, 12, 1).timestamp(), None)
+        self.assertEqual([r["title"] for r in kept], ["fresh"])
+        self.assertEqual(dropped, 1)
+
+    def test_sort_newest_orders_rfc2822_rows(self):
+        from time_utils import sort_results_by_time
+        results = [
+            {"title": "old", "url": "https://news.example.com/2019", "published_at": "Tue, 22 Dec 2019 17:10:18 GMT"},
+            {"title": "fresh", "url": "https://news.example.com/2026", "published_at": "Wed, 23 Dec 2026 13:08:49 GMT"},
+        ]
+        self.assertEqual([r["title"] for r in sort_results_by_time(results, "newest")], ["fresh", "old"])
+
+    def test_year_only_is_calendar_year_not_epoch(self):
+        # "1998" 按秒解释是 1970-01-01 00:33:18，任何 --since 都会把它判成超窗
+        self.assertEqual(search_mod._published_ts({"published_at": "1998"}), datetime(1998, 1, 1).timestamp())
+        self.assertEqual(search_mod._published_ts({"published_at": "2009"}), datetime(2009, 1, 1).timestamp())
+        self.assertEqual(search_mod._published_ts({"published_at": "1700000000"}), 1700000000.0)  # 十位 epoch 秒不变
+
+    def test_year_month_and_month_name_dates(self):
+        self.assertEqual(search_mod._published_ts({"published_at": "2018-05"}), datetime(2018, 5, 1).timestamp())
+        self.assertEqual(search_mod._published_ts({"published_at": "2021 Aug 23"}), datetime(2021, 8, 23).timestamp())
+
+    def test_unparseable_stays_undated(self):
+        for text in ("not a date", "", "0000", "2026-13-45", "soon"):
+            with self.subTest(text=text):
+                self.assertIsNone(search_mod._published_ts({"published_at": text}))
+
+
+# ── 10. 时间窗按数据生效，不按引擎声明门控（2026-12-26）──────────────────────
+# 声明表（is_time_capable）只认 spec 里的 feed / output_map；手写 builder 回传
+# published_at 的 25 个引擎（arxiv、github、youtube、keenable_free 等）不在表里。
+# 此前单独选用它们时 --since/--until 既不过滤也无告警（实测 --engine arxiv
+# --since 2026-12-01 返回 2017 到 2025 年的论文）。
+
+class TestTimeWindowFollowsDataNotDeclaration(unittest.TestCase):
+    _STALE = [
+        {"title": "attention 2017", "url": "https://arxiv.org/abs/1706.03762",
+         "snippet": "attention is all you need", "published_at": "2017-06-12"},
+        {"title": "attention 2025", "url": "https://arxiv.org/abs/2501.00010",
+         "snippet": "attention is all you need", "published_at": "2025-01-10"},
+    ]
+    _UNDATED = {"title": "attention undated", "url": "https://arxiv.org/abs/2401.00001",
+                "snippet": "attention is all you need"}
+
+    def _search(self, rows, alternatives, **window):
+        decision = {"domain": "general", "engine": "demo_undeclared",
+                    "engines_combo": ["demo_undeclared"], "engines_fallback": []}
+        with patch.object(search_mod, "engine_search", return_value=rows), \
+             patch("recovery.pick_alternative_engines", return_value=alternatives):
+            return search_mod.execute_search(
+                "attention is all you need", decision, max_results=5, timeout=5, depth="fast",
+                cache=SearchCache(db_path=":memory:"), skip_cache=True,
+                mode="fast", sort="relevance", **window)
+
+    def test_stale_rows_dropped_for_undeclared_engine(self):
+        self.assertFalse(search_mod._is_time_capable("demo_undeclared"))  # 前提：不在声明表里
+        out = self._search(self._STALE + [self._UNDATED], [], since="2026-12-01")
+        self.assertEqual([r["url"] for r in out["results"]], [self._UNDATED["url"]],
+                         f"未声明时间能力的引擎，超窗行未被剔除：{[r['url'] for r in out['results']]}")
+        self.assertEqual(out["time_filtered"], 2)
+
+    def test_until_upper_bound_filters_newer_rows(self):
+        out = self._search(self._STALE, [], until="2018-12-31")
+        self.assertEqual([r["url"] for r in out["results"]], [self._STALE[0]["url"]])
+
+    def test_without_window_stale_rows_are_kept(self):
+        out = self._search(self._STALE, [])
+        self.assertEqual(len(out["results"]), 2)  # 时间窗是显式约束，不带窗不动结果
+
+    def test_recovery_results_honor_window_too(self):
+        """主调度全被滤空后，恢复链换引擎召回的超窗条目同样要过窗，不能当「恢复成功」交出。"""
+        out = self._search(self._STALE, ["anysearch"], since="2026-12-01")
+        self.assertEqual(out["results"], [], f"恢复链交出了超窗条目：{out['results']}")
+        self.assertIsNot((out.get("recovery") or {}).get("recovered"), True)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ from search_pipeline import _SearchRequest, _SearchRun
 from search_types import Stage
 import engine_states
 from stage_timing import StageTiming, tick as _tick, tock as _tock
-from time_utils import (is_time_capable as _is_time_capable, normalize_time_window as _normalize_time_window, sort_results_by_time as _sort_results)
+from time_utils import (normalize_time_window as _normalize_time_window, sort_results_by_time as _sort_results)
 def _log(message: str) -> None:
     import logging
     logging.getLogger("unified_search").debug(message)
@@ -68,10 +68,12 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
     except ImportError:
         pass
     has_time_window = bool(since_iso or until_iso)
-    # time_aware 只决定结果侧是否有 published_at 可做后过滤；缓存键必须忠实
-    # 记录请求侧日期窗，因为 Exa/Tavily/Keenable 等源会在服务端过滤但不回传
-    # 统一的 published_at 输出映射。
-    time_aware = has_time_window and any(_is_time_capable(e) for e in engines)
+    # 带时间窗就对结果里有 published_at 的行做后过滤，无日期的行保留。不再按引擎声明
+    # （is_time_capable）门控：声明表只认 spec 里的 feed / output_map，手写 builder 回传
+    # published_at 的 25 个引擎（arxiv、github、youtube、keenable_free 等）不在表里，单独
+    # 选用时 --since/--until 被静默忽略且无告警（2026-12-26 实测）。缓存键照旧忠实记录
+    # 请求侧日期窗，与 Exa/Tavily/Keenable 等服务端过滤但不回传 published_at 无关。
+    time_aware = has_time_window
     if since_iso: cache_engine_key += f"|since={since_iso}"
     if until_iso: cache_engine_key += f"|until={until_iso}"
     if as_of: cache_engine_key += f"|as_of={as_of}"

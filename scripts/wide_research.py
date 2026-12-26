@@ -505,7 +505,8 @@ def run_wide_research(
         planned = build_preset_tracks(preset_key, q, min(max_tracks, 4))
     if len(planned) < 2: raise ValueError("wide_research run 至少需要 2 条有效轨道")
     effective_cite_bind = _cite_bind_enabled(cite_bind, preset_key)
-    no_cache = use_cache is False or os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes")
+    from cache_guard import no_cache_enabled
+    no_cache = use_cache is False or no_cache_enabled()
     in_pytest = use_cache is None and bool(os.environ.get("PYTEST_CURRENT_TEST"))
     ckey = None
     if not no_cache and not in_pytest and not run_dir and not write_report and not write_html and not pointer_only:

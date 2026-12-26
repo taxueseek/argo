@@ -39,16 +39,36 @@ def _spec_time_engines() -> frozenset[str]:
     _SPEC_TIME_ENGINES = frozenset(found); return _SPEC_TIME_ENGINES
 
 def is_time_capable(eng: str) -> bool:
-    """引擎是否可能返回 published_at（决定时间窗是否参与缓存键/后过滤）。"""
+    """引擎按 spec 声明是否可能返回 published_at（feed / output_map 口径）。
+
+    2026-12-26 起不再门控时间窗：缓存键只看请求是否带窗，结果侧后过滤按行里实际的
+    published_at 生效（见 search_entry.prepare）。本表只反映 spec 声明，手写 builder 回传
+    published_at 的引擎不在其中，产品代码已不调用，留给测试核对声明口径。"""
     return eng in TIME_CAPABLE_ENGINES or eng in _spec_time_engines()
 
+_MONTH_ABBR = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+_YM_RE = re.compile(r"^(\d{4})-(\d{1,2})$")
+_YMD_ABBR_RE = re.compile(r"^(\d{4}) ([A-Za-z]{3})\.? (\d{1,2})$")
+def _calendar_ts(year: int, month: int, day: int) -> float | None:
+    try:
+        return datetime(year, month, day).timestamp()
+    except ValueError:
+        return None
 def published_ts(r: dict[str, Any]) -> float | None:
-    """解析结果的 published_at → epoch 秒；无法解析返回 None（恒排最后）。"""
+    """解析结果的 published_at → epoch 秒；无法解析返回 None（恒排最后）。
+
+    认的写法取自 2026-12-26 对 254 个免 key 引擎的活网扫描：ISO、epoch 秒、RSS 的
+    RFC 2822（`Sat, 26 Dec 2026 01:14:38 +0300`，17 个新闻源）、四位年份（`1998`）、
+    `YYYY-MM`、`YYYY Mon DD`。认不出的行原样保留，不因解析不了被时间窗误删。"""
     raw = r.get("published_at")
     if not raw:
         return None
     text = str(raw).strip()
-    if text.isdigit():  # 部分引擎给 epoch 秒时间戳
+    if text.isdigit():
+        # 四位数字是日历年（书目类引擎给 "1998"），不是 epoch 秒：按秒算会落到 1970 年初，
+        # 任何 --since 都会把它判成超窗。
+        if len(text) == 4:
+            return _calendar_ts(int(text), 1, 1)
         try:
             return float(text)
         except ValueError:
@@ -66,9 +86,26 @@ def published_ts(r: dict[str, Any]) -> float | None:
             return dt.timestamp()
         except ValueError:
             pass
+    from email.utils import parsedate_to_datetime  # 惰性：冷导入约 4ms，无 RFC 2822 日期不付
+    try:
+        dt = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        dt = None
+    if dt is not None:
+        if dt.tzinfo is not None:
+            return dt.timestamp()
+        # 无时区与 ISO 路径同口径按本地时间；只有 RFC 2822 的 `-0000` 才明确是 UTC
+        if text.rstrip().upper().endswith("-0000"):
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
     m = _DATE_RE.match(text)
     if not m:
-        return None
+        ym = _YM_RE.match(text)
+        if ym:
+            return _calendar_ts(int(ym.group(1)), int(ym.group(2)), 1)
+        ymd = _YMD_ABBR_RE.match(text)
+        month = _MONTH_ABBR.get(ymd.group(2).lower()) if ymd else None
+        return _calendar_ts(int(ymd.group(1)), month, int(ymd.group(3))) if month else None
     try:
         return datetime(
             int(m.group(1)), int(m.group(2)), int(m.group(3)),

@@ -249,12 +249,17 @@ def get_env(names: str | list[str], default: str = "") -> str:
     return default
 _FALSY_VALUES = frozenset({"0", "false", "no", "off", "n", "disable", "disabled", "none"})
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on", "y", "t"})
-def env_flag(name: str, default: bool = True, *, expand: bool = True, strict: bool = False) -> bool:
-    """布尔环境开关的统一解析（全仓只有这一处）。"""
-    raw = get_env(_name_variants(name) if expand else [name]); val = str(raw).strip().lower()
+def flag_value(raw: Any, default: bool = True, *, strict: bool = False) -> bool:
+    """把一个开关的原始值判成布尔：空值取 default；strict 只认 _TRUE_VALUES，否则非假值即为真。
+
+    值不是来自环境变量时（如 daemon 按请求级 env 字典判开关）走这里，真值集与 env_flag 同源。"""
+    val = "" if raw is None else str(raw).strip().lower()  # None 是「没给」，不是字符串 "none"
     if val == "": return default
     if strict: return val in _TRUE_VALUES
     return val not in _FALSY_VALUES
+def env_flag(name: str, default: bool = True, *, expand: bool = True, strict: bool = False) -> bool:
+    """布尔环境开关的统一解析（全仓只有这一处）。"""
+    return flag_value(get_env(_name_variants(name) if expand else [name]), default, strict=strict)
 def sync_envfile_to_environ() -> list[str]:
     """把 ~/.config/argo/env 同步进 os.environ（只填缺失，不覆盖已有值）。"""
     try:

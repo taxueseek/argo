@@ -64,7 +64,8 @@ def handle_local_search(arguments: dict[str, Any], pretty: bool = False, ok_fn=N
     except Exception as e:
         sys.stderr.write(f"[argo-mcp] local_search 宽泛根守卫不可用（{type(e).__name__}），fail-open\n")
     exp_path = os.path.realpath(os.path.expanduser(path))
-    no_cache = os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
+    from cache_guard import no_cache_enabled
+    no_cache = no_cache_enabled()
     m1, m2 = _dir_stamp(exp_path)
     ckey = (query, exp_path, max_results, exact, seek_mode)
     if not no_cache:

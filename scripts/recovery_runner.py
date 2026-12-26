@@ -41,6 +41,28 @@ def run_pipeline_recovery(
     tried_query: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """执行恢复链（L0 补跑同域 / L1 放宽 / L2 变体 / L3 换引擎）：有界并发对冲跑候选引擎并复检壳。"""
+    # 请求时间窗与主管线走同一个归一化入口：since_iso / until_iso 既是下推给引擎的参数，
+    # 也是恢复结果的过滤边界，不另设一套时间戳入参（漏传即静默不过滤）。无窗时两者皆 None。
+    from time_utils import normalize_time_window
+    _, _, since_ts, until_ts = normalize_time_window(since_iso, until_iso)
+    def _keep_in_scope(rows: list[dict[str, Any]], *, q: str) -> list[dict[str, Any]]:
+        """站点、否定词与时间窗是召回边界：恢复结果先过请求侧过滤再算「恢复成功」。
+
+        不过滤的话，超窗或站外的条目会被记成恢复成功，随后在交付前被清零——调用方看到
+        recovered=True 却拿到 0 条或过期条目（2026-12-26 实测：2024 年的条目在
+        2026-12 的时间窗里被当作恢复成功返回）。"""
+        ops = (engine_domain_extra or {}).get("operators")
+        ops = ops if isinstance(ops, dict) else {}
+        if not (ops.get("sites") or ops.get("exclude_sites") or ops.get("exclude_terms")
+                or since_ts is not None or until_ts is not None):
+            return rows
+        from pipeline_stages import apply_request_filters
+        try:
+            return apply_request_filters(rows, query=q, operators=ops, since_ts=since_ts, until_ts=until_ts)[0]
+        except OPT_IMPORT + SHAPE_BENIGN as e:
+            # 过滤器自身出错不吞恢复结果（恢复链尽力而为）；交付前主管线还有站点/时间窗兜底。
+            sys.stderr.write(f"[recovery] 恢复结果过滤跳过（{type(e).__name__}）\n")
+            return rows
     recovery_info = None
     if not merged and l0_early_stopped and l0_run_one is not None:
         try:
@@ -56,7 +78,9 @@ def run_pipeline_recovery(
             l0_merged, l0_info = maybe_retry_skipped(True, [e for e in engines if e not in l0_stranded], raw_results, available_engines_fn, query, l0_run_one, l0_ingest, max_results, emit_usage_fn, deadline=_l0_deadline)
         except SHAPE_BENIGN:
             l0_merged, l0_info = [], None
-        if l0_merged and l0_info: return l0_merged, l0_info
+        if l0_merged and l0_info:
+            l0_merged = _keep_in_scope(l0_merged, q=query)  # 补跑结果没走 run_filter_chain
+            if l0_merged: return l0_merged, l0_info
     try:
         from recovery import run_recovery
         tried = list(raw_results.keys()) or list(engines); fallback_engines = decision.get("engines_fallback") or []
@@ -106,10 +130,7 @@ def run_pipeline_recovery(
                 sys.stderr.write(f"[recovery] 恢复链异常（{type(e).__name__}）: {e}\n")
                 res = []
             goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]
-            _ops = dk.get("operators") or {}
-            if isinstance(_ops, dict) and (_ops.get("sites") or _ops.get("exclude_sites") or _ops.get("exclude_terms")):
-                from pipeline_stages import apply_request_filters
-                goods, _ = apply_request_filters(goods, query=rq, operators=_ops)
+            goods = _keep_in_scope(goods, q=rq)
             quota_batch.add(eng, bool(goods))
             if goods:
                 for r in goods: r.setdefault("_engine", eng); r.setdefault("_recovered", True)

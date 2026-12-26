@@ -9,6 +9,7 @@ from pathlib import Path  # noqa: E402
 from argo_paths import _replace_with_retry, state_path, state_root  # noqa: E402
 from cli_io import ensure_utf8_stdio  # noqa: E402
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
+from cache_guard import no_cache_enabled  # 无缓存开关的唯一解析入口
 SOCK_NAME = "daemon.sock"
 PID_NAME = "daemon.pid"
 LOG_NAME = "daemon.log"
@@ -354,7 +355,7 @@ def _resp_cache_key(script: str, args: list[str], env: dict | None, cwd: str = "
     if script in ("research", "wide-research") and any(a in _STATEFUL_RESEARCH_FLAGS or a.startswith(("--run-dir=", "--archive-dir=", "--archive-tag=", "--archive-note=", "--search-archive=")) for a in args): return None
     e = env or {}
     if "ARGO_NO_CACHE" in e:
-        if str(e.get("ARGO_NO_CACHE") or "").strip().lower() in ("1", "true", "yes"): return None
+        if no_cache_enabled(env=e): return None
     elif _BOOT_NO_CACHE:
         return None
     if script == "seek":
@@ -468,7 +469,7 @@ _STOP_GRACE_S = 20.0
 class _Server:
     def __init__(self, idle_exit_s: float) -> None:
         global _BOOT_NO_CACHE
-        _BOOT_NO_CACHE = os.environ.get("ARGO_NO_CACHE", "").strip().lower() in ("1", "true", "yes")
+        _BOOT_NO_CACHE = no_cache_enabled()
         self.idle_exit_s = idle_exit_s; self.stop_evt = threading.Event(); self.active = 0; self.active_lock = threading.Lock(); self.last_activity = time.monotonic(); self.started_at = time.monotonic()
         self.in_run = 0  # 正在执行的 run 数（0/1，受 _EXEC_LOCK 约束）
         self.fp = ""  # 启动时的源码指纹；请求时比对，变更即 stale

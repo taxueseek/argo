@@ -5,6 +5,7 @@ import copy, functools, importlib, importlib.util, json, os, subprocess, sys, th
 from typing import Any
 from mcp_compact import (_cap_extract_output, _compact_research_result, _compact_search_result, _trim_snippet)
 from mcp_local import (_LOCAL_READ_ALLOWED_EXTS, _local_read_preview, _local_read_whitelist, _seek_py, handle_local_read, handle_local_search, handle_recompute)
+from cache_guard import no_cache_enabled
 from mcp_warm import (_prewarm_anysearch_connection, _resolve_research_profile as _warm_resolve_research_profile, _search_social_platforms as _warm_search_social_platforms, _warm_core_async as _warm_core_async_impl)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ARGO_DIR = os.path.dirname(SCRIPT_DIR)  # argo 根目录
@@ -25,14 +26,14 @@ _L1_TTL_S = 120.0
 _L1_MAX = 128
 
 def _l1_get(key: tuple) -> Any | None:
-    if _env_bool("ARGO_NO_CACHE", False): return None
+    if no_cache_enabled(): return None
     with _L1_LOCK:
         hit = _L1_CACHE.get(key)
         if hit is not None and (time.monotonic() - hit[0]) < _L1_TTL_S: return copy.deepcopy(hit[1])
     return None
 
 def _l1_set(key: tuple, val: Any) -> None:
-    if _env_bool("ARGO_NO_CACHE", False): return
+    if no_cache_enabled(): return
     with _L1_LOCK:
         if len(_L1_CACHE) >= _L1_MAX: _L1_CACHE.pop(next(iter(_L1_CACHE)), None)
         _L1_CACHE[key] = (time.monotonic(), copy.deepcopy(val))
@@ -219,7 +220,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 query=arguments["query"],
                 engine=engine,
                 n=arguments.get("max_results", 5),
-                skip_cache=_env_bool("ARGO_MCP_SKIP_CACHE", _env_bool("ARGO_NO_CACHE", False) or bool(arguments.get("skip_cache", False))),
+                skip_cache=_env_bool("ARGO_MCP_SKIP_CACHE", no_cache_enabled() or bool(arguments.get("skip_cache", False))),
                 timeout=_env_int("ARGO_MCP_TIMEOUT", _int_param(arguments, "timeout", GROK_TIMEOUT_CAP if engine in GROK_ENGINES else 10)),
                 depth=depth,
                 mode=mode,

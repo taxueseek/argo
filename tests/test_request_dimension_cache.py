@@ -298,3 +298,65 @@ def test_negative_cache_key_includes_request_dimensions_20261226():
         f"不同站点的请求命中了别的站点的负缓存：{fourth.engine_outcomes}")
     assert len(calls) == 4, f"不同站点的请求没有真正调用引擎：{calls}"
 
+
+# ── 无缓存开关的真值全仓只有一套（2026-12-26）────────────────────────────────
+# 此前同一个 ARGO_NO_CACHE 有五套手写真值解析：cache_guard、mcp 的 _env_bool、
+# research 与 wide_research 与 daemon 的 ("1","true","yes")、semantic_evidence 的 == "1"，
+# 以及 CLI --no-cache 默认值用的 engine_env.env_flag。`ARGO_NO_CACHE=y` 时 CLI 跳过
+# 缓存，其余入口照常命中。
+
+@pytest.mark.parametrize("raw, expected", [
+    ("1", True), ("true", True), ("yes", True), ("on", True), ("ON", True),
+    ("y", True), ("True", True),  # 与 CLI 的 --no-cache 默认值同源：非假值即为真
+    ("0", False), ("false", False), ("off", False), ("no", False), ("", False),
+])
+def test_no_cache_truthiness_is_the_canonical_env_flag(monkeypatch, raw, expected):
+    import cache_guard
+    import engine_env
+    monkeypatch.setattr(engine_env, "_envfile_load", lambda: {})  # 只看本次设置的进程环境
+    monkeypatch.delenv("NO_CACHE", raising=False)
+    monkeypatch.setenv("ARGO_NO_CACHE", raw)
+    assert cache_guard.no_cache_enabled() is expected, f"ARGO_NO_CACHE={raw!r}"
+
+
+def test_flag_value_none_means_unset():
+    """对抗反例：None 是「没给」，不能因为 str(None) == 'none' 恰好是假值而判成 False。"""
+    import engine_env
+    assert engine_env.flag_value(None, True) is True
+    assert engine_env.flag_value(None, False) is False
+    assert engine_env.flag_value("", True) is True
+    assert engine_env.flag_value("none", True) is False  # 字符串 "none" 仍按既有口径视为假
+
+
+def test_no_cache_request_env_shares_process_truthiness(monkeypatch):
+    """daemon 按请求级 env 字典判无缓存：与进程环境同一套真值，`ON` 同样要跳过响应缓存。"""
+    import daemon
+    monkeypatch.setattr(daemon, "_BOOT_NO_CACHE", False)
+    assert daemon._resp_cache_key("search", ["q"], {"ARGO_NO_CACHE": "ON"}) is None
+    assert daemon._resp_cache_key("search", ["q"], {"ARGO_NO_CACHE": "0"}) is not None
+
+
+def test_research_dossier_cache_consults_cache_guard(monkeypatch):
+    """research 的卷宗缓存必须经 cache_guard 判无缓存，不再各写一套真值。"""
+    import cache_guard
+    import research
+    monkeypatch.setattr(cache_guard, "no_cache_enabled", lambda *a, **k: True)
+    monkeypatch.delenv("ARGO_NO_CACHE", raising=False)
+    assert research._dossier_cache_key(
+        "q", 3, 5, "fast", "auto", None, None, None, None, False, False, False, use_cache=True,
+    ) is None
+
+
+def test_no_cache_env_is_parsed_only_by_cache_guard():
+    """防回潮：ARGO_NO_CACHE 的环境读取只允许出现在 cache_guard（文案表 settings_i18n 不解析）。"""
+    import inspect
+    import re
+
+    import cache_guard
+    hand_rolled = re.compile(r"""(?:environ(?:\.get|\[)|_env_bool\()\s*["']ARGO_NO_CACHE""")
+    holders = [p.name for p in sorted((ROOT / "scripts").glob("*.py"))
+               if hand_rolled.search(p.read_text(encoding="utf-8"))]
+    assert holders == [], f"这些脚本又在手写 ARGO_NO_CACHE 真值解析：{holders}"
+    fn_src = inspect.getsource(cache_guard.no_cache_enabled)
+    assert "env_flag" in fn_src and "flag_value" in fn_src and "environ" not in fn_src
+
