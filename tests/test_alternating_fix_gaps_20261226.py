@@ -609,3 +609,118 @@ def test_decompress_guard_enforces_brotli_limit_and_truncation(monkeypatch):
     # http_client 不再直接裸调 brotli.decompress
     src = (SCRIPTS / "http_client.py").read_text(encoding="utf-8")
     assert "brotli.decompress(" not in src, "http_client 仍存在无上限裸 brotli.decompress"
+
+
+# ── 8. 2026-12-27 第三轮 MECE 查漏：日期操作符截前缀、非承诺位数假日期、seek 双实现漂移 ──
+
+def test_query_operator_date_not_truncated_to_legal_prefix():
+    """日期操作符不得截前缀：非承诺形态整条记 dropped、不留残词。
+
+    缺陷：_DATE_RE 只捕获 `\\d{8}|\\d{4}(?:-\\d{2}(?:-\\d{2})?)?`，正则先于校验截断：
+    `after:202612266` 被截成合法日期 `20261226` 静默放宽窗口、残词 `6` 落进检索词；
+    `after:1789000000`（10 位 epoch）被截成 `17890000` 记 dropped、残词 `00` 落进检索词。
+    这与第三批「非法值整条记 dropped、不截断」的修复意图直接冲突。
+    """
+    from query_operators import parse_query_operators
+
+    # 承诺形态照常生效（回归保护：既有契约不被破坏）
+    for q, expected in (
+        ("x after:2026", "2026"),
+        ("x after:2026-12", "2026-12"),
+        ("x after:2026-12-26", "2026-12-26"),
+        ("x after:20261226", "20261226"),
+        ("x before:2026-06-01", None),
+    ):
+        clean, ops = parse_query_operators(q)
+        assert clean == "x", (q, clean)
+        if expected is not None:
+            assert ops["after"] == expected, (q, ops)
+
+    # 非承诺形态：整条记 dropped、不写 ops、clean 不含残词
+    for q in ("x after:202612266", "x after:1789000000", "x after:12345",
+              "x after:2026-1", "x before:202612", "x after:2026122666"):
+        clean, ops = parse_query_operators(q)
+        assert clean == "x", f"{q} 残留了查询词: {clean!r}"
+        assert ops["after"] is None and ops["before"] is None, (q, ops)
+        assert q.split(" ", 1)[1] in ops["dropped"], (q, ops["dropped"])
+        assert ops["exclude_terms"] == [], (q, ops["exclude_terms"])
+
+
+def test_parse_time_value_rejects_non_committed_digit_lengths():
+    """非承诺位数的纯数字不得落成 epoch 假日期。
+
+    缺陷：parse_time_value 的 isdigit 分支只特判 8 位，6/7/9 位形似紧凑日期
+    （202612 / 2026122 / 202612266）被算成 1970/1976 年假日期，11/12 位算出未来时刻；
+    这些值通过 is_valid_time_window 门禁后在 CLI/MCP 静默生效——until 侧会把全部
+    结果剔光，since 侧窗口形同虚设，还会被 _norm_ymd 下推成假日历窗给上游引擎。
+    """
+    import time_utils as tu
+
+    for bad in ("202612", "2026122", "202612266", "2026122666", "20261226666",
+                "12345", "0999", "1234", "1899", "2101", "9999"):
+        assert tu.parse_time_value(bad) == (None, None), bad
+        assert tu.is_valid_time_window(bad) is False, bad
+
+    # 既有口径不被破坏：10 位 epoch 秒照收、13 位毫秒在输入侧仍不支持
+    assert tu.parse_time_value("1789000000")[1] == 1789000000.0
+    assert tu.parse_time_value("1700000000")[1] == 1700000000.0
+    assert tu.parse_time_value("1700000000000") == (None, None)
+
+    # 承诺形态全部照常
+    assert tu.parse_time_value("20261226") == ("2026-12-26", tu.parse_time_value("2026-12-26")[1])
+    for good in ("2026", "2026-12", "2026-09-01", "1900", "2100", "7d"):
+        assert tu.is_valid_time_window(good), good
+
+
+def test_cli_rejects_non_committed_digit_window():
+    """CLI 层：非承诺位数的时间窗与 garbage 同口径 rc=2，合法值放行。"""
+    import subprocess
+
+    for bad in ("2026122", "202612266", "1234"):
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "search.py"), "test", "--since", bad, "--json"],
+            capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+        )
+        assert r.returncode == 2, (bad, r.stdout[-300:])
+
+    for good in ("20261226", "1789000000"):
+        r2 = subprocess.run(
+            [sys.executable, str(SCRIPTS / "search.py"), "test", "--since", good, "--json"],
+            capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+        )
+        assert r2.returncode == 0, (good, r2.stderr[-300:])
+
+
+def test_seek_time_shares_main_search_time_window_semantics():
+    """argo seek 的时间窗与主搜索同口径（同一真源），非法值在入口拒绝。
+
+    缺陷：seek_time 是独立的第二套解析，不认 epoch 秒与 YYYY-MM（静默变成「不设窗」），
+    与主搜索 parse_time_value 口径漂移；seek 的 --since 入口也没有门禁，
+    `--since 2026-02-30` 照常返回结果，调用方以为已经筛过。
+    """
+    import subprocess
+    sys.path.insert(0, str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+    try:
+        from seek_time import is_valid_time, parse_time
+        import time_utils as tu
+
+        # 与主搜索同口径：能解析的集合一致（m/y 相对量是 seek 独有，主仓不认）
+        for value in ("1789000000", "2026-12", "20261226", "2026-09-01", "7d", "12h", "2w"):
+            assert parse_time(value) == tu.parse_time_value(value)[1], value
+        for bad in ("2026-02-30", "2026-13", "202612266", "garbage"):
+            assert parse_time(bad) is None, bad
+            assert is_valid_time(bad) is False, bad
+        # seek 独有能力保留
+        assert parse_time("1m") is not None and parse_time("1y") is not None
+        assert is_valid_time(None) is True and is_valid_time("") is True
+    finally:
+        sys.path.remove(str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+
+    # CLI 门禁：非法值 rc=2
+    for bad in ("2026-02-30", "garbage", "202612266"):
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "sub-skills" / "local-seek" / "scripts" / "seek.py"),
+             "probe", "--path", str(ROOT), "--since", bad],
+            capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+        )
+        assert r.returncode == 2, (bad, r.stdout[-300:], r.stderr[-300:])

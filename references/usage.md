@@ -236,7 +236,7 @@ python3 scripts/search.py "查询词" \
 `--include-local` 找不到 seek.py、cwd 是宽根被跳过）在响应顶层 `warnings[]`
 数组里，没有告警时不出现该键。human 模式行为不变（告警照旧走 stderr）。
 
-**时间窗**：`--since`/`--until` 支持相对值（`7d`）或绝对日期（`2026-08-01`，含当天）；下推到支持时间窗的引擎，任意引擎组合融合后按 `published_at` 保底过滤（`time_filtered: N`）；`--sort newest` 找最新动态、`oldest` 找最早出处。`wayback_cdx` 输出标准 `published_at`（CDX 最早快照）。
+**时间窗**：`--since`/`--until` 支持相对值（`7d`）、绝对日期（`2026-08-01`，含当天）、`YYYY-MM`、`YYYYMMDD`、epoch 秒与 ISO 8601 时刻；位数不在承诺形态内的纯数字（如 `2026122` 这类 6/7/9+ 位）会被拒绝而不是当成 1970 年的假日期；下推到支持时间窗的引擎，任意引擎组合融合后按 `published_at` 保底过滤（`time_filtered: N`）；`--sort newest` 找最新动态、`oldest` 找最早出处。`wayback_cdx` 输出标准 `published_at`（CDX 最早快照）。
 
 **时间点检索**：`--as-of` 以过去某个时刻的世界状态检索（Time Portal），区别于 `--since/--until` 的结果后过滤；仅支持声明 `supports_as_of` 的引擎，例如 `argo search "battery delays" --engine epochal_time_portal --as-of 2026-03-01T00:00:00Z`。`--engine auto` 或任何不支持该能力的引擎会直接报错，不会静默忽略时间点；各引擎输入类型、`as_of` 支持与停用原因见 `docs/ENGINE_CAPABILITIES.md`。
 
@@ -753,6 +753,8 @@ argo seek "查询词" --path ~/notes --context # L2 上下文
 argo seek "查询词" --path ~/notes --lines   # L3 精读
 ```
 
+**seek 的时间窗**：`--since`/`--until` 按文件 mtime 过滤命中文件，写法与主搜索 `--since`/`--until` 同一真源（`time_utils`）：`7d`/`24h`/`2w`、`2026-09-01`、`YYYY-MM`、`YYYYMMDD`、epoch 秒、ISO 8601；另有 seek 独有的 `1m`/`1y`（30/365 天）。非法值在入口直接 rc=2 拒绝并提示可接受写法，不会静默变成「不设窗」照常返回结果。
+
 - 路由：rg（正文）→ fd（文件名）→ mdfind（Spotlight 全盘保底）；中文「精确优先、2-gram 扩展保底」
 - 文档索引：正文检索前并查可重建 SQLite FTS5 文档索引（Markdown/txt，`ARGO_LOCAL_DOC_INDEX` 默认开），文档命中在前、代码/正文命中在后按真实路径去重；`--exact`/`--count`/`--filename`/`--spotlight`/`--scope config|all` 不启用，索引缺失或损坏时静默回退 rg
 - 扩展：`--structural`（裸 except/空 catch/装饰函数；本机装 ast-grep 时走 AST 精确匹配，未装则回落 rg -U 多行正则）、`--git-log`/`--git-blame`、`--outline`、`--domains`
@@ -807,7 +809,7 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 | `-词` / `-"短语"` | `GPT-4o -gpt-3` | 排除关键词/短语（汇合否定理解，融合后过滤） |
 | `"短语"` | `"精确短语"` | 精确匹配（保留在检索串，phrase_filter 照常提取） |
 | `lang:` | `模型 lang:zh,en` | 语言覆盖（替代自动检测，走路由语言偏好） |
-| `after:` / `before:` | `模型 after:2026-01-01`、`after:2026-02` | 发布时间窗兜底（支持 `YYYY`、`YYYY-MM`、`YYYY-MM-DD`、`YYYYMMDD`，非法日历值整条记 `dropped` 不生效；CLI `--since/--until` 显式值优先） |
+| `after:` / `before:` | `模型 after:2026-01-01`、`after:2026-02` | 发布时间窗兜底（只认 `YYYY`、`YYYY-MM`、`YYYY-MM-DD`、`YYYYMMDD` 四种形态；非承诺形态如 6/7/9+ 位纯数字、一位月、带时刻、epoch 秒一律整条记 `dropped` 不生效，不留残词进检索词；CLI `--since/--until` 显式值优先，且支持 epoch 秒与 ISO 时刻） |
 
 ## 新增结果字段（2026-10-17）
 

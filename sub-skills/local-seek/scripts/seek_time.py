@@ -15,23 +15,32 @@ from datetime import datetime
 
 
 def parse_time(s: str | None) -> float | None:
-    """相对（7d/12h/1w/1m/1y）或绝对（2026-08-01/ISO）→ unix 秒时间戳。"""
+    """相对（7d/12h/1w/1m/1y）或绝对（2026-08-01 / YYYY-MM / YYYYMMDD / epoch 秒 / ISO）→ unix 秒。
+
+    绝对时间复用主仓 ``scripts/time_utils``（与 CLI --since/--until、查询操作符、
+    MCP 同一真源），避免子技能另写一套导致「seek 认 epoch、主搜索不认」这类口径漂移。
+    相对量里的 m/y（30/365 天）是 seek 独有，主仓不认，单独处理。
+    """
     if not s: return None
-    s = str(s).strip(); m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    s = str(s).strip()
+    m = re.fullmatch(r"(\d+)([mMyY])", s)
     if m:
-        try:
-            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).timestamp()
-        except ValueError:
-            return None
+        n, unit = int(m.group(1)), m.group(2).lower(); now = time.time()
+        delta = 30 * 86400 if unit == "m" else 365 * 86400
+        return now - n * delta
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        pass
-    m = re.fullmatch(r"(\d+)([hdwmy])", s.lower())
-    if not m: return None
-    n, unit = int(m.group(1)), m.group(2); now = time.time()
-    delta = {"h": 3600, "d": 86400, "w": 7 * 86400, "m": 30 * 86400, "y": 365 * 86400}[unit]
-    return now - n * delta
+        from time_utils import parse_time_value
+    except ImportError:
+        return None
+    _iso, ts = parse_time_value(s)
+    return ts
+
+
+def is_valid_time(s: str | None) -> bool:
+    """时间窗入参是否可解析（与主搜索 is_valid_time_window 同口径，供 CLI 入口拒绝坏值）。"""
+    if s in (None, ""):
+        return True  # 没给就是没给，不是坏值
+    return parse_time(s) is not None
 
 
 def file_mtime(fp: str) -> str | None:

@@ -145,6 +145,11 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
     # epoch 分支（2025 会被解释成 1970-01-01 00:33:45）。
     calendar_match = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", text)
     if calendar_match:
+        _yr = int(calendar_match.group(1))
+        # 年份范围与 _compact_date_ts 同口径（1900-2100）：0999 / 1234 这类会算出负 epoch，
+        # 9999 会算出 2533 亿秒，都不该被当成有效时间窗。
+        if not 1900 <= _yr <= 2100:
+            return None, None
         try:
             dt = datetime(int(calendar_match.group(1)),
                           int(calendar_match.group(2) or 1), 1)
@@ -162,6 +167,21 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
             if ts is None:
                 return None, None
             return datetime.fromtimestamp(ts).date().isoformat(), ts
+        # 非承诺位数的纯数字不得落到 epoch 分支：6/7/9 位形似紧凑日期（202612 / 2026122 /
+        # 202612266）会被算成 1970/1976 的假日期，11/12 位会算成 2536 年之后的未来时刻；
+        # 这些值在 CLI/MCP 入口通过 is_valid_time_window 门禁后，会把时间窗静默锚到假日期
+        # （until 侧甚至把全部结果剔光）。真实 epoch 秒是 10 位量级（2001-09-09 起），
+        # 故只保留 10 位与 13 位以上（毫秒，数据侧口径），其余位数明确拒绝。
+        if len(text) == 10:
+            # 10 位是真实 epoch 秒量级（2001-09-09 起，当前 1.7e9-1.8e9）。但「19xx/20xx
+            # 开头且末四位像月份日期」的更像被打多尾数的紧凑日期（2026122666 会被算成
+            # 2034 年），按笔误拒绝。真实 epoch 秒首位是 1，不会误伤。
+            if text.startswith(("19", "20")) and text[4:6].isdigit() and 1 <= int(text[4:6]) <= 12:
+                return None, None
+        elif len(text) >= 13:
+            pass
+        else:
+            return None, None
         try:
             ts = float(text); dt = datetime.fromtimestamp(ts, tz=timezone.utc); return dt.isoformat(timespec="seconds"), ts
         except (ValueError, OSError):

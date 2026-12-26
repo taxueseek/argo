@@ -30,6 +30,9 @@ def _outside_imports() -> list[str]:
     # （与 scripts/local_seek.py 同一真源），跨子技能目录的受信依赖登记在此；
     # 未登记的跨目录 import 仍会被这道门拦下。
     trusted_root_modules = {"local_doc_index"}
+    # 2026-12-27 起 seek_time 复用主仓 scripts/time_utils 的时间窗判据（同一真源），
+    # 避免 seek 子技能另写一套与主搜索漂移的日期解析。
+    trusted_root_modules.add("time_utils")
     stdlib = set(sys.stdlib_module_names); found = []
     for path in sorted(SCRIPTS.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

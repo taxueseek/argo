@@ -686,10 +686,16 @@ def to_json(results, engine, mode, scope, path, elapsed_ms, query, since=None, u
     return json.dumps({"query": query, "engine": engine, "mode": mode, "scope": scope, "path": str(path), "elapsed_ms": elapsed_ms, "count": len(results), "since": since, "until": until, "results": [{"path": fp, "line": ln, "snippet": txt, "mtime": _file_mtime(fp), "cluster": cid} for (fp, ln, txt), cid in zip(results, clusters)]}, ensure_ascii=False, indent=2)
 _SEEK_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SEEK_SCRIPTS_DIR not in sys.path: sys.path.insert(0, _SEEK_SCRIPTS_DIR)
+# 主仓 scripts/ 先入 path：seek_time 复用 time_utils 的时间窗判据（与主搜索同一真源），
+# local_doc_index 的 FTS5 文档索引也在那里。两者都是跨子技能受信依赖。
+_UNIFIED_SCRIPTS_DIR = str(Path(__file__).resolve().parents[3] / "scripts")
+if Path(_UNIFIED_SCRIPTS_DIR).is_dir() and _UNIFIED_SCRIPTS_DIR not in sys.path:
+    sys.path.append(_UNIFIED_SCRIPTS_DIR)  # noqa: E402  # time_utils / local_doc_index 在主仓 scripts/
 from seek_time import (  # noqa: E402
     file_mtime as _file_mtime,
     filter_by_mtime,
     in_time_window as _in_time_window,
+    is_valid_time,
     parse_time,
 )
 from seek_inspect import (  # noqa: E402
@@ -711,10 +717,6 @@ from seek_structural import (  # noqa: E402,F401
     sg_available,
     structural_search as _structural_search_impl,
 )
-
-_UNIFIED_SCRIPTS_DIR = str(Path(__file__).resolve().parents[3] / "scripts")
-if Path(_UNIFIED_SCRIPTS_DIR).is_dir() and _UNIFIED_SCRIPTS_DIR not in sys.path:
-    sys.path.append(_UNIFIED_SCRIPTS_DIR)  # noqa: E402  # local_doc_index 在主仓 scripts/
 
 
 def _doc_index_enabled() -> bool:
@@ -792,8 +794,8 @@ def run_query(argv=None, time_budget=None, *, include_doc_index=True) -> tuple[s
     ap.add_argument("--count", action="store_true", help="只输出每文件命中数"); ap.add_argument("--context", type=int, default=0, help="上下文行数（默认 0）"); ap.add_argument("--json", action="store_true", help="JSON 输出")
     ap.add_argument("--agent", action="store_true", help="Agent 消费单开关：等价 --json + 紧凑序列化 + 默认 --max 20 上限"); ap.add_argument("--max", type=int, default=0, help="最大结果数（默认读配置）")
     ap.add_argument("--exact", action="store_true", help="关闭中文扩展（精确匹配）"); ap.add_argument("--symbol", action="store_true", help="符号/词边界精确匹配（rg -w，过滤子串噪音）")
-    ap.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="额外排除 glob（可重复指定，如 --exclude eval_seek.py）"); ap.add_argument("--since", default=None, help="文件修改时间下限（7d / 2026-08-01），过滤命中文件的 mtime")
-    ap.add_argument("--until", default=None, help="文件修改时间上限（7d / 2026-08-01），过滤命中文件的 mtime"); ap.add_argument("--outline", action="store_true", help="输出文件或目录结构大纲（单文件精确起止行，目录导出面/文档章节）")
+    ap.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="额外排除 glob（可重复指定，如 --exclude eval_seek.py）"); ap.add_argument("--since", default=None, type=_window_arg, help="文件修改时间下限（7d / 2026-08-01 / YYYYMMDD / epoch 秒），过滤命中文件的 mtime")
+    ap.add_argument("--until", default=None, type=_window_arg, help="文件修改时间上限（7d / 2026-08-01 / YYYYMMDD / epoch 秒），过滤命中文件的 mtime"); ap.add_argument("--outline", action="store_true", help="输出文件或目录结构大纲（单文件精确起止行，目录导出面/文档章节）")
     ap.add_argument("--items", default="auto", choices=["auto", "structure", "exports", "imports"], help="--outline 筛选：auto/structure/exports/imports"); ap.add_argument("--lines", default="", metavar="N-M", help="按行读取文件（文件路径为位置参数）")
     ap.add_argument("--symbol-body", default="", metavar="NAME", help="按符号名一跳读取定义区间源码，≤200 行封顶（文件路径为位置参数）"); ap.add_argument("--block", action="store_true", help="一跳附带命中行所属函数/类/章节的起止行边界与签名（省去再调 --outline）")
     ap.add_argument("--structural", action="store_true", help="结构搜索：按语义检索（裸except/空catch/装饰函数/函数定义等）"); ap.add_argument("--multihop", action="store_true", help="本地 FTS5 两跳桥接多跳检索")
@@ -966,6 +968,18 @@ def run_query(argv=None, time_budget=None, *, include_doc_index=True) -> tuple[s
                 if blk: extra_lines.append(f"  ↳ [{Path(r[0]).name}:{r[1]}] {blk['symbol']} (L{blk['start_line']}-{blk['end_line']}, {blk['span']}L)")
         if extra_lines: out_text = out_text + "\n" + "\n".join(extra_lines)
     return out_text, 0
+def _window_arg(value: str) -> str:
+    """--since/--until 入参门禁：与主搜索同口径，无法解析的时间窗直接拒绝。
+
+    此前 seek 的时间窗是纯字符串，`--since 2026-02-30` / `--since garbage` 静默
+    变成「不设窗」照常返回结果，调用方以为已经筛过；现在与主搜索 search_cli 一致
+    报 rc=2 并提示可接受写法。
+    """
+    if not is_valid_time(value):
+        raise argparse.ArgumentTypeError(
+            f"无法解析的时间窗 {value!r}：支持 7d/24h/2w、2026-09-01、YYYY-MM、"
+            "YYYYMMDD、epoch 秒或 ISO 8601")
+    return value
 def main(argv=None):
     """CLI 薄壳：print + exit code（进程内调用方直接用 run_query）。"""
     text, rc = run_query(argv)

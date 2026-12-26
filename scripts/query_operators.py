@@ -34,7 +34,25 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
-_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{8}|\d{4}(?:-\d{2}(?:-\d{2})?)?)")
+# 日期操作符的值先整条捕获（数字串吃到词边界、或带连字符的日历形态），再由 _date_sub
+# 按「承诺形态」判定。此前只捕获 `\d{8}|\d{4}(?:-\d{2}(?:-\d{2})?)?`，正则先于校验截断：
+# `after:202612266` 被截成合法日期 `20261226` 静默生效、残词 `6` 落进检索词；
+# `after:1789000000`（10 位 epoch）被截成 `17890000` 记 dropped、残词 `00` 落进检索词。
+_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d+(?:-\d+)*)")
+# 操作符日期值的承诺形态（usage.md）：YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD。
+_OPERATOR_DATE_RE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?|\d{8}")
+def _is_operator_date(val: str) -> bool:
+    """操作符 after:/before: 的值是否为承诺形态且日历合法。
+
+    与 CLI ``--since/--until`` 的区别：操作符只承诺四种日历写法，不接受 epoch
+    秒、一位月、带时刻或斜杠；形似紧凑日期但位数不对（6/7/9+ 位）一律不认，
+    避免前 8 位恰好合法时被当成日期静默放宽窗口。日历合法性仍交给
+    ``time_utils.is_valid_time_window`` 这一份判据。
+    """
+    if not val or not _OPERATOR_DATE_RE.fullmatch(val):
+        return False
+    from time_utils import is_valid_time_window
+    return is_valid_time_window(val)
 _COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\- ]{0,32})")
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
@@ -133,13 +151,13 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
     def _date_sub(m: re.Match) -> str:
-        # 日期操作符的四种形态（YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD）与 CLI --since/--until
-        # 共用 time_utils.is_valid_time_window 校验：非法日历值只记 dropped、不写 ops，也不让
-        # 正则只吃到前缀。此前 `after:2026-02` 被截成 `after:2026` 且 `-02` 落进排除词，
-        # 既放宽时间窗又误杀含 02 的结果；`after:2026-02-30` 则原样进 ops 直到汇合点才归零。
+        # 日期操作符只承诺四种形态（YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD，见 usage.md）。
+        # 两步判定：先按形态排除非承诺长度（6/7/9+ 位纯数字、一位月、带时刻、带斜杠等），
+        # 再按日历合法性排除 2026-13 / 2026-02-30 / 20261332。任一步不过就整条记 dropped、
+        # 不写 ops、不留残词进检索词——此前正则先截前缀，`after:202612266` 会因前 8 位
+        # `20261226` 合法而静默放宽窗口、`6` 落进检索词，正是这里要避免的静默错值。
         val = m.group(2)
-        from time_utils import is_valid_time_window as _valid
-        if not _valid(val):
+        if not _is_operator_date(val):
             ops["dropped"].append(m.group(0).strip())
             return " "
         ops[m.group(1)] = val
