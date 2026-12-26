@@ -244,3 +244,331 @@ def test_auto_prune_runs_only_when_interval_elapsed(tmp_path):
     st = ldi.index_stats(db)
     assert st["docs"] == 1
     assert st["roots"] == [str(fresh.resolve())]
+
+
+# ── 2026-12-26 第二批加固回归 ────────────────────────────────────────────────
+
+def test_same_mtime_size_middle_edit_detected_by_full_hash(tmp_path, monkeypatch):
+    """同 mtime/size 改写中间区域：旧 quick_content_hash 只看头尾 64KB 会漏检。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "vault"
+    corpus.mkdir()
+    doc = corpus / "big.md"
+    pad = "x" * 70000
+    old = f"# 大文档\n{pad}\nOLDTOKEN_MIDDLE\n{pad}\n"
+    doc.write_text(old, encoding="utf-8")
+    st0 = doc.stat()
+    r1 = ldi.search_docs("OLDTOKEN_MIDDLE", corpus, db_path=db)
+    assert r1["total"] == 1
+
+    # 等长改写中间区域并把 mtime 拨回原值：头尾 64KB 未变，旧 quick_content_hash 会误判复用
+    new = old.replace("OLDTOKEN_MIDDLE", "NEWTOKEN_MIDDLE")
+    assert len(new) == len(old)
+    doc.write_text(new, encoding="utf-8")
+    os.utime(doc, ns=(st0.st_atime_ns, st0.st_mtime_ns))
+
+    r2 = ldi.search_docs("NEWTOKEN_MIDDLE", corpus, db_path=db)
+    assert r2["updated"] == 1, f"中间区域改写未被全文件哈希检出: {r2}"
+    assert r2["total"] == 1
+    r3 = ldi.search_docs("OLDTOKEN_MIDDLE", corpus, db_path=db)
+    assert r3["total"] == 0
+
+
+def test_incomplete_walk_does_not_prune_unseen_docs(tmp_path, monkeypatch):
+    """目录不可读导致扫描不完整时，不得把没扫到的文件当已删除清理。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "repo"
+    (corpus / "sub").mkdir(parents=True)
+    (corpus / "a.md").write_text("# A\nalpha_token\n", encoding="utf-8")
+    (corpus / "sub" / "b.md").write_text("# B\nbeta_token\n", encoding="utf-8")
+    ldi.search_docs("alpha_token", corpus, db_path=db)
+    assert ldi.index_stats(db)["docs"] == 2
+
+    real_walk = os.walk
+
+    def flaky_walk(root, onerror=None, **kw):
+        for dirpath, dirnames, filenames in real_walk(root, **kw):
+            if os.path.basename(dirpath) == "sub":
+                continue
+            dirnames[:] = [d for d in dirnames if d != "sub"]
+            if onerror is not None:
+                onerror(OSError("simulated unreadable subdir"))
+            yield dirpath, dirnames, filenames
+
+    monkeypatch.setattr(ldi.os, "walk", flaky_walk)
+    r = ldi.search_docs("alpha_token", corpus, db_path=db)
+    assert r["pruned"] == 0, f"扫描不完整时误删了未扫到的文档: {r}"
+    assert ldi.index_stats(db)["docs"] == 2
+
+
+def test_single_file_read_error_does_not_abort_sync(tmp_path, monkeypatch):
+    """单个文件读取 OSError 只跳过该文件，不得拖垮整次同步。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "repo"
+    corpus.mkdir()
+    (corpus / "bad.md").write_text("# Bad\nbad_token\n", encoding="utf-8")
+    (corpus / "good.md").write_text("# Good\ngood_token\n", encoding="utf-8")
+    real_read_bytes = Path.read_bytes
+    real_read_text = Path.read_text
+
+    def flaky_read_bytes(self):
+        if self.name == "bad.md":
+            raise OSError("simulated read failure")
+        return real_read_bytes(self)
+
+    def flaky_read_text(self, *a, **kw):
+        if self.name == "bad.md":
+            raise OSError("simulated read failure")
+        return real_read_text(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky_read_bytes)
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    r = ldi.search_docs("good_token", corpus, db_path=db)
+    assert r["total"] == 1
+    assert [Path(x["path"]).name for x in r["results"]] == ["good.md"]
+
+
+def test_operational_error_does_not_delete_live_db(tmp_path, monkeypatch):
+    """database is locked 属瞬时态，不得当损坏删库重建。"""
+    import sqlite3
+
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "kb"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("# A\nkeep_token\n", encoding="utf-8")
+    ldi.search_docs("keep_token", corpus, db_path=db)
+    before = db.stat().st_size
+
+    real_connect = ldi._connect
+
+    def locked_connect(path):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ldi, "_connect", locked_connect)
+    with pytest.raises(sqlite3.OperationalError):
+        ldi.open_index(db)
+    assert db.exists() and db.stat().st_size == before, "OperationalError 后索引库被删除重建"
+    monkeypatch.setattr(ldi, "_connect", real_connect)
+    assert ldi.index_stats(db)["docs"] == 1
+
+
+def test_overlapping_roots_leave_no_orphan_chunks(tmp_path):
+    """重叠根目录重复索引同一文件时，旧归属的 chunks/FTS 必须清掉，不留孤儿块。"""
+    db = tmp_path / "idx.db"
+    outer = tmp_path / "outer"
+    inner = outer / "inner"
+    inner.mkdir(parents=True)
+    doc = inner / "note.md"
+    doc.write_text("# 标题\n重叠根测试 token_dup\n", encoding="utf-8")
+
+    ldi.search_docs("token_dup", outer, db_path=db)
+    ldi.search_docs("token_dup", inner, db_path=db)
+
+    conn = ldi.open_index(db)
+    try:
+        chunk_cnt = conn.execute("SELECT COUNT(*) FROM chunks WHERE path = ?", (str(doc),)).fetchone()[0]
+        fts_cnt = conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE path = ?)", (str(doc),)).fetchone()[0]
+        orphan_cnt = conn.execute("SELECT COUNT(*) FROM chunks WHERE path = ? AND root = ?", (str(doc), str(outer))).fetchone()[0]
+    finally:
+        conn.close()
+    assert chunk_cnt == 1, f"重叠根留下重复块: {chunk_cnt}"
+    assert fts_cnt == 1, f"FTS 行与 chunks 不一致: {fts_cnt}"
+    assert orphan_cnt == 0, "旧根归属的孤儿块未清理"
+
+
+def test_vacuum_failure_is_swallowed(tmp_path):
+    """VACUUM 遇锁等 OperationalError 时返回 vacuumed=False，不得抛给调用方。"""
+    import sqlite3
+
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "kb"
+    corpus.mkdir()
+    for i in range(120):
+        (corpus / f"f{i:03d}.md").write_text(
+            f"# 文档{i}\nvacuum_token " + ("填充内容 " * 300) + "\n", encoding="utf-8"
+        )
+    ldi.search_docs("vacuum_token", corpus, db_path=db)
+
+    class _VacuumFails:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self, sql, *a, **kw):
+            if sql.strip().upper().startswith("VACUUM"):
+                raise sqlite3.OperationalError("database is locked")
+            return self._inner.execute(sql, *a, **kw)
+
+        def executemany(self, sql, *a, **kw):
+            return self._inner.executemany(sql, *a, **kw)
+
+        def commit(self):
+            return self._inner.commit()
+
+        def close(self):
+            return self._inner.close()
+
+    conn = ldi.open_index(db)
+    conn.execute("DELETE FROM chunks_fts")
+    conn.execute("DELETE FROM chunks")
+    conn.execute("DELETE FROM docs")
+    conn.commit()
+    freelist = conn.execute("PRAGMA freelist_count").fetchone()[0]
+    assert freelist > 0, "测试前提：删除后应有空闲页触发 VACUUM"
+    res = ldi.prune_stale_roots(_VacuumFails(conn), max_age_days=30, force_vacuum=True)
+    conn.close()
+    assert res["vacuumed"] is False
+
+
+def test_prune_non_positive_max_age_never_prunes_fresh_root(tmp_path):
+    """max_age_days<=0 表示关闭按时间清理，不得把刚访问过的根目录当过期删掉。"""
+    db = tmp_path / "idx.db"
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / "a.md").write_text("# A\nfresh_token\n", encoding="utf-8")
+    ldi.search_docs("fresh_token", fresh, db_path=db)
+
+    conn = ldi.open_index(db)
+    res = ldi.prune_stale_roots(conn, max_age_days=0)
+    conn.close()
+    assert res["pruned_roots"] == []
+    assert ldi.index_stats(db)["docs"] == 1
+
+
+def test_limit_dedup_expands_to_fill_distinct_files(tmp_path):
+    """同一文件多块命中挤占 LIMIT 时，应扩大查询补足其他文件的结果。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "kb"
+    corpus.mkdir()
+    dense = corpus / "dense.md"
+    dense.write_text(
+        "".join(f"# 段{i}\nalpha alpha alpha alpha\n" for i in range(12)),
+        encoding="utf-8",
+    )
+    sparse = corpus / "sparse.md"
+    sparse.write_text(
+        "# 稀疏\n" + ("无关填充内容 " * 200) + "\nalpha\n",
+        encoding="utf-8",
+    )
+    res = ldi.search_docs("alpha", corpus, max_results=2, db_path=db)
+    names = {Path(r["path"]).name for r in res["results"]}
+    assert len(res["results"]) == 2, f"LIMIT 去重后未补足: {res['results']}"
+    assert names == {"dense.md", "sparse.md"}
+
+
+def test_code_fence_hash_is_not_heading_and_locate_hit_skips_it(tmp_path):
+    """代码围栏内的 # 注释不得被当成 Markdown 标题。"""
+    md = (
+        "# 总纲\n"
+        "引言。\n"
+        "## 代码示例\n"
+        "```python\n"
+        "# 这不是标题\n"
+        "x = 1\n"
+        "```\n"
+        "needle_after_fence 在这里。\n"
+        "## 结尾\n"
+        "结束。\n"
+    )
+    chunks = ldi.chunk_markdown(md, "code.md")
+    assert [c["heading"] for c in chunks] == ["总纲", "总纲 > 代码示例", "总纲 > 结尾"], chunks
+
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "kb"
+    corpus.mkdir()
+    doc = corpus / "code.md"
+    doc.write_text(md, encoding="utf-8")
+    res = ldi.search_docs("needle_after_fence", corpus, db_path=db)
+    assert res["total"] == 1
+    assert res["results"][0]["line"] == 8, f"定位被围栏内 # 注释截断: {res['results'][0]}"
+
+
+def test_dot_github_dir_is_indexed(tmp_path):
+    """.github 等以 .git 开头的正常目录不得被当成 .git 跳过。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "repo"
+    (corpus / ".github").mkdir(parents=True)
+    (corpus / ".github" / "guide.md").write_text("# 指南\nworkflow_guide_token\n", encoding="utf-8")
+    res = ldi.search_docs("workflow_guide_token", corpus, db_path=db)
+    assert res["total"] == 1
+    assert Path(res["results"][0]["path"]).name == "guide.md"
+
+
+def test_symlink_outside_root_not_indexed_inside_indexed(tmp_path):
+    """指向根目录外的符号链接不索引，根内符号链接正常索引。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "repo"
+    corpus.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("# 外部\noutside_secret_token\n", encoding="utf-8")
+    inside = corpus / "real.md"
+    inside.write_text("# 内部\ninside_token\n", encoding="utf-8")
+    (corpus / "link_out.md").symlink_to(outside)
+    (corpus / "link_in.md").symlink_to(inside)
+
+    res = ldi.search_docs("outside_secret_token", corpus, db_path=db)
+    assert res["total"] == 0, "根目录外的符号链接被索引了"
+    res2 = ldi.search_docs("inside_token", corpus, db_path=db)
+    assert res2["total"] >= 1
+
+
+def test_locate_hit_clamps_out_of_range_line_start(tmp_path):
+    doc = tmp_path / "a.md"
+    doc.write_text("# 标题\n第一行\n第二行\n", encoding="utf-8")
+    line_no, _ = ldi._locate_hit(str(doc), 999, ["第二行"], "fallback")
+    assert 1 <= line_no <= 3, f"越界 line_start 未钳制: {line_no}"
+
+
+def test_search_docs_payload_shape(tmp_path):
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "kb"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("# A\nshape_token\n", encoding="utf-8")
+    res = ldi.search_docs("shape_token", corpus, db_path=db)
+    assert res["count"] == res["total"] == len(res["results"]) == 1
+    assert res["engine"] == "fts5"
+    assert res["query"] == "shape_token"
+
+
+def test_cli_rejects_broad_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+
+    def _boom(*_a, **_kw):
+        raise AssertionError("宽泛根目录不应进入索引流程")
+
+    monkeypatch.setattr(ldi, "sync_root", _boom)
+    home = str(Path.home())
+    with pytest.raises(SystemExit) as exc:
+        ldi.main(["query", "--path", home])
+    assert exc.value.code == 2
+
+
+def test_run_local_seek_uses_fts_when_seek_py_missing(tmp_path, monkeypatch):
+    """seek.py 缺失时 FTS5 文档索引仍应可用，不得在调用前就 continue。"""
+    import seek_locator
+
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ARGO_LOCAL_DOC_INDEX", "1")
+    corpus = tmp_path / "proj"
+    corpus.mkdir()
+    (corpus / "arch.md").write_text("# 架构\nfts_only_token_98765\n", encoding="utf-8")
+    monkeypatch.setattr(seek_locator, "resolve_seek_py", lambda: None)
+    hits = local_seek._run_local_seek("fts_only_token_98765", 5, search_dir=str(corpus), warn=False, echo=False)
+    assert len(hits) == 1, f"seek.py 缺失时 FTS 命中丢失: {hits}"
+    assert hits[0]["score"] == 0.9
+
+
+def test_seek_query_payload_merges_fts_and_code_hits(tmp_path, monkeypatch):
+    """FTS5 命中文档时仍须保留 seek.py 的代码命中，按路径去重。"""
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ARGO_LOCAL_DOC_INDEX", "1")
+    corpus = tmp_path / "proj"
+    corpus.mkdir()
+    (corpus / "doc.md").write_text("# 文档\nmerge_token_54321 说明\n", encoding="utf-8")
+    (corpus / "code.py").write_text("value = 'merge_token_54321'\n", encoding="utf-8")
+    payload = local_seek.seek_query_payload("merge_token_54321", str(corpus), max_n=5)
+    assert payload is not None
+    assert payload["mode"] == "fts5"
+    paths = {Path(r["path"]).name for r in payload["results"]}
+    assert "doc.md" in paths, f"FTS 文档命中丢失: {paths}"
+    assert "code.py" in paths, f"代码命中被 FTS 结果静默丢弃: {paths}"
+    assert payload["count"] == payload["total"] == len(payload["results"])

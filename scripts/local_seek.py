@@ -238,6 +238,7 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
         return []
     from seek_locator import resolve_seek_py
     seek_py = resolve_seek_py(); _seek_py_ok = bool(seek_py) and os.path.isfile(seek_py)
+    _doc_idx_ok = _doc_index_enabled()
     combined_hits: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     _cap = min(max_n, _max_local_hits()); _targeted_deadline = (_t0 + 0.35) if is_targeted_fallback else None
@@ -262,14 +263,14 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
                 if len(_LOCAL_SEEK_CACHE) >= _LOCAL_SEEK_CACHE_MAX: _LOCAL_SEEK_CACHE.clear()
                 _LOCAL_SEEK_CACHE[cache_key] = (time.time(), disk_hit, _dir_m); hits = disk_hit
             else:
-                if not _seek_py_ok: continue
+                if not _seek_py_ok and not _doc_idx_ok: continue
                 payload = None; _budget = (min(_LOCAL_SEEK_TIMEOUT_S, max(0.1, _targeted_deadline - time.time())) if _targeted_deadline else _LOCAL_SEEK_TIMEOUT_S)
                 try:
                     payload = seek_query_payload(effective_query, tgt, max_n, time_budget=_budget, warn=warn, echo=echo)
                 except Exception:
                     payload = None
                 # 定向回退模式有 0.35s 紧预算：进程内超时后不得反向回退 3.0s 子进程击穿延迟预算。
-                if payload is None and not is_targeted_fallback:
+                if payload is None and not is_targeted_fallback and _seek_py_ok:
                     payload = _seek_query_subprocess(seek_py, effective_query, tgt, max_n)
                 if payload is None or payload.get("_error"): hits = []
                 else:
@@ -286,7 +287,11 @@ def _run_local_seek(query: str, max_n: int = 5, search_dir: str | None = None, w
     _skipped = False
     if not _seek_py_ok and not combined_hits:
         _skipped = True
-        if warn: _note_warning("  [include-local] 未找到 local-seek 的 seek.py 且无缓存命中，" "本机文件检索未执行", echo)
+        if warn:
+            if _doc_idx_ok:
+                _note_warning("  [include-local] 未找到 local-seek 的 seek.py，仅执行了文档索引检索且无命中", echo)
+            else:
+                _note_warning("  [include-local] 未找到 local-seek 的 seek.py 且无缓存命中，" "本机文件检索未执行", echo)
     _ms = int((time.time() - _t0) * 1000); _cnt = len(combined_hits)
     with _STATE_LOCK:
         _st.update(ms=_ms, count=_cnt, skipped=_skipped, written=True)
@@ -301,37 +306,87 @@ def _load_seek_module(seek_py: str):
     spec = importlib.util.spec_from_file_location("argo_seek_impl", seek_py)
     if spec is None or spec.loader is None: return None
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); _SEEK_MODULE_CACHE[seek_py] = mod; return mod
+def _doc_index_enabled() -> bool:
+    return os.environ.get("ARGO_LOCAL_DOC_INDEX", "1").strip().lower() not in ("0", "false", "off")
+
+
+def _merge_fts_and_seek(fts_payload: dict[str, Any], seek_payload: dict[str, Any], max_n: int) -> dict[str, Any]:
+    """FTS5 文档命中在前、seek.py 代码命中在后，按真实路径去重并截断到 max_n。"""
+    fts_hits = [h for h in (fts_payload.get("results") or []) if isinstance(h, dict)]
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for h in fts_hits + [h for h in (seek_payload.get("results") or []) if isinstance(h, dict)]:
+        p = h.get("path") or h.get("file") or ""
+        key = os.path.realpath(p) if p else ""
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        merged.append(h)
+        if len(merged) >= max_n:
+            break
+    out = dict(fts_payload)
+    out["results"] = merged
+    out["total"] = len(merged)
+    out["count"] = len(merged)
+    out["mode"] = "fts5"
+    out["engine"] = "fts5" if len(merged) <= len(fts_hits) else "fts5+seek"
+    return out
+
+
 def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False, time_budget: float | None = None, warn: bool = False, echo: bool = True, mode: str = "text") -> dict[str, Any] | None:
-    """H2 公共入口：text 非 exact 优先走 SQLite FTS5 文档索引，未命中或关闭时回退 seek.run_query。"""
-    if mode == "text" and not exact and os.environ.get("ARGO_LOCAL_DOC_INDEX", "1").strip().lower() not in ("0", "false", "off"):
+    """H2 公共入口：text 非 exact 先查 SQLite FTS5 文档索引，再合并 seek.run_query 的代码命中。
+
+    FTS5 无结果或关闭时原样返回 seek.run_query 的 payload（保持 mode/count 契约）；
+    FTS5 有结果但 seek.py 不可用或报错时保留 FTS5 结果，不因代码检索失败丢弃文档命中。
+    """
+    fts_payload: dict[str, Any] | None = None
+    if mode == "text" and not exact and _doc_index_enabled():
         try:
             from local_doc_index import search_docs
             fts_payload = search_docs(query, target, max_results=max(max_n, 1))
-            if fts_payload.get("results"):
-                return fts_payload
         except Exception as e:
             if warn:
                 _note_warning(f"  [include-local] FTS5 文档索引不可用（{type(e).__name__}: {e}），回退 seek.py", echo)
+    fts_ok = bool(fts_payload and fts_payload.get("results"))
     from seek_locator import resolve_seek_py
     seek_py = resolve_seek_py()
-    if not seek_py or not os.path.isfile(seek_py): return None
-    mod = _load_seek_module(seek_py)
-    if mod is None: return None
+    if not seek_py or not os.path.isfile(seek_py):
+        return fts_payload if fts_ok else None
+    try:
+        mod = _load_seek_module(seek_py)
+    except Exception:
+        mod = None
+    if mod is None:
+        return fts_payload if fts_ok else None
     argv = [query, "--json", "--max", str(max(max_n, 1)), "--path", target]
     if exact or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", query.strip()):
         argv.append("--exact")
     if mode == "structural": argv.append("--structural")
     elif mode == "multihop": argv.append("--multihop")
-    text, rc = mod.run_query(argv, time_budget=time_budget)
+    try:
+        text, rc = mod.run_query(argv, time_budget=time_budget)
+    except Exception:
+        return fts_payload if fts_ok else None
+    seek_payload: dict[str, Any] | None
     if rc != 0:
         stripped = text.strip()
-        if rc == 1 and (not stripped or "未找到匹配" in stripped): return {"results": [], "total": 0}
-        if rc == 1 and stripped.startswith("local-seek:"):
+        if rc == 1 and (not stripped or "未找到匹配" in stripped):
+            seek_payload = {"results": [], "total": 0}
+        elif rc == 1 and stripped.startswith("local-seek:"):
             if warn: _note_warning(f"  [include-local] {stripped}", echo)
-            return {"results": [], "total": 0, "_error": stripped}
-        return None
-    if not text.strip(): return None
-    return json.loads(text)
+            seek_payload = {"results": [], "total": 0, "_error": stripped}
+        else:
+            seek_payload = None
+    elif not text.strip():
+        seek_payload = None
+    else:
+        seek_payload = json.loads(text)
+    if not fts_ok:
+        return seek_payload
+    if not seek_payload or seek_payload.get("_error"):
+        return fts_payload
+    return _merge_fts_and_seek(fts_payload, seek_payload, max(max_n, 1))
 def _seek_query_subprocess(seek_py: str, query: str, target: str, max_n: int) -> dict[str, Any] | None:
     import subprocess as _sp
     cmd = [sys.executable, seek_py, query, "--json", "--max", str(max(max_n, 1)), "--path", target]

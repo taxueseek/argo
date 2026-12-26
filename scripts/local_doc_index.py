@@ -4,7 +4,8 @@
 设计原则（自明性）：
 1. 磁盘上的 Markdown 与文本文件是唯一真源，索引器绝不修改源文件。
 2. SQLite FTS5 数据库是纯派生缓存，损坏或版本变更时可随时整库重建。
-3. 复用 local_image_fts 的 CJK 分词拆分与头尾 64KB 快速内容哈希，零新增依赖。
+3. 复用 local_image_fts 的 CJK 分词拆分；文档变更用全文件 SHA-256 + ctime 校验，
+   避免同 mtime/size 改写或中间区域修改被漏检，零新增依赖。
 
 CLI 用法：
     python3 scripts/local_doc_index.py "查询词" --path <目录> [--max 5] [--rebuild]
@@ -14,18 +15,20 @@ CLI 用法：
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from local_image_fts import fts_split_cjk, quick_content_hash
+from local_image_fts import fts_split_cjk
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 DEFAULT_MAX_ROOT_AGE_DAYS = 30
 AUTO_PRUNE_INTERVAL_S = 86400.0
@@ -40,7 +43,8 @@ SKIP_DIRS = frozenset({
 MARKDOWN_EXTS = frozenset({".md", ".markdown", ".mdx", ".rst"})
 INDEXED_EXTS = MARKDOWN_EXTS | frozenset({".txt"})
 _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]+|[A-Za-z0-9_]+")
+_TOKEN_RE = re.compile(r"[\u3040-\u30ff\uac00-\ud7af\u4e00-\u9fff]+|[A-Za-z0-9_]+")
+_REQUIRED_TABLES = ("meta", "docs", "chunks", "chunks_fts")
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -51,6 +55,7 @@ CREATE TABLE IF NOT EXISTS docs (
     path TEXT PRIMARY KEY,
     root TEXT NOT NULL,
     mtime_ns INTEGER NOT NULL,
+    ctime_ns INTEGER NOT NULL DEFAULT 0,
     size INTEGER NOT NULL,
     content_hash TEXT NOT NULL,
     indexed_at REAL NOT NULL
@@ -94,14 +99,26 @@ def _schema_matches(conn: sqlite3.Connection) -> bool:
     row = conn.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()
-    return row is not None and row[0] == SCHEMA_VERSION
+    if row is None or row[0] != SCHEMA_VERSION:
+        return False
+    names = {
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+        )
+    }
+    return all(t in names for t in _REQUIRED_TABLES)
 
 
 def _connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=5.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
@@ -113,18 +130,29 @@ def _remove_db_files(path: Path) -> None:
 
 
 def open_index(db_path: Path | None = None, *, rebuild: bool = False) -> sqlite3.Connection:
-    """打开索引库；缺失、损坏或版本不匹配时自动重建（派生缓存，无状态丢失）。"""
+    """打开索引库；缺失、损坏或版本不匹配时自动重建（派生缓存，无状态丢失）。
+
+    `OperationalError`（database is locked / busy）是并发瞬时态，不得当损坏删库重建。
+    """
     path = Path(db_path) if db_path is not None else index_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if rebuild:
         _remove_db_files(path)
+    conn: sqlite3.Connection | None = None
     try:
         conn = _connect(path)
         if not rebuild and _has_meta_table(conn) and _schema_matches(conn):
             return conn
-        conn.close()
+    except sqlite3.OperationalError:
+        if conn is not None:
+            conn.close()
+        raise
     except sqlite3.DatabaseError:
-        pass
+        if conn is not None:
+            conn.close()
+        conn = None
+    if conn is not None:
+        conn.close()
     _remove_db_files(path)
     conn = _connect(path)
     _init_schema(conn)
@@ -179,8 +207,14 @@ def chunk_markdown(text: str, fallback_heading: str) -> list[dict[str, Any]]:
             "snippet": _clean_snippet(body if body else cur_heading),
         })
 
+    in_fence = False
     for lineno, line in enumerate(lines, start=1):
-        m = _ATX_HEADING_RE.match(line)
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            cur_lines.append(line)
+            continue
+        m = None if in_fence else _ATX_HEADING_RE.match(line)
         if m:
             _flush()
             level = len(m.group(1))
@@ -210,23 +244,40 @@ def _chunk_file(path: Path, text: str) -> list[dict[str, Any]]:
     }]
 
 
-def _iter_indexable_files(root: Path) -> list[tuple[Path, os.stat_result]]:
+def _iter_indexable_files(root: Path) -> tuple[list[tuple[Path, os.stat_result]], bool, set[str]]:
+    """遍历可索引文件，返回 (文件列表, 扫描是否不完整, 无法 stat 的路径集合)。
+
+    扫描不完整（目录不可读）时调用方必须跳过 prune，避免把暂时读不到的文件误判为已删除。
+    """
     found: list[tuple[Path, os.stat_result]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".git")]
+    unreadable: set[str] = set()
+    scan_incomplete = False
+    root_real = os.path.realpath(str(root))
+
+    def _onerror(_err: OSError) -> None:
+        nonlocal scan_incomplete
+        scan_incomplete = True
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_onerror):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fname in filenames:
             ext = os.path.splitext(fname)[1].lower()
             if ext not in INDEXED_EXTS:
                 continue
             p = Path(dirpath) / fname
             try:
+                if p.is_symlink():
+                    real = os.path.realpath(str(p))
+                    if real != root_real and not real.startswith(root_real + os.sep):
+                        continue
                 st = p.stat()
             except OSError:
+                unreadable.add(str(p))
                 continue
             if not p.is_file() or st.st_size > MAX_FILE_BYTES:
                 continue
             found.append((p, st))
-    return found
+    return found, scan_incomplete, unreadable
 
 
 def _delete_doc_rows(conn: sqlite3.Connection, paths: list[str]) -> None:
@@ -236,7 +287,7 @@ def _delete_doc_rows(conn: sqlite3.Connection, paths: list[str]) -> None:
         chunk_ids = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE path = ?", (p,))]
         if chunk_ids:
             conn.executemany(
-                "DELETE FROM chunks_fts WHERE chunk_id = ?",
+                "DELETE FROM chunks_fts WHERE rowid = ?",
                 [(cid,) for cid in chunk_ids],
             )
         conn.execute("DELETE FROM chunks WHERE path = ?", (p,))
@@ -251,73 +302,86 @@ def _insert_doc_chunks(
     content_hash: str,
     chunks: list[dict[str, Any]],
 ) -> None:
+    # 同一路径可能被另一个根目录索引过（重叠根）：先清掉旧归属的 docs/chunks/FTS，避免孤儿块。
+    _delete_doc_rows(conn, [path_str])
     conn.execute(
-        "INSERT OR REPLACE INTO docs(path, root, mtime_ns, size, content_hash, indexed_at) "
-        "VALUES (?,?,?,?,?,?)",
-        (path_str, root_str, st.st_mtime_ns, st.st_size, content_hash, time.time()),
+        "INSERT OR REPLACE INTO docs(path, root, mtime_ns, ctime_ns, size, content_hash, indexed_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (path_str, root_str, st.st_mtime_ns, st.st_ctime_ns, st.st_size, content_hash, time.time()),
     )
-    fts_rows: list[tuple[int, str, str, str]] = []
+    fts_rows: list[tuple[int, int, str, str, str]] = []
     for ch in chunks:
         cur = conn.execute(
             "INSERT INTO chunks(path, root, heading, line_start, snippet) VALUES (?,?,?,?,?)",
             (path_str, root_str, ch["heading"], ch["line_start"], ch["snippet"]),
         )
         cid = int(cur.lastrowid)
-        fts_rows.append((cid, root_str, fts_split_cjk(ch["heading"]), fts_split_cjk(ch["body"])))
+        fts_rows.append((cid, cid, root_str, fts_split_cjk(ch["heading"]), fts_split_cjk(ch["body"])))
     if fts_rows:
         conn.executemany(
-            "INSERT INTO chunks_fts(chunk_id, root, heading, body) VALUES (?,?,?,?)",
+            "INSERT INTO chunks_fts(rowid, chunk_id, root, heading, body) VALUES (?,?,?,?,?)",
             fts_rows,
         )
 
 
 def sync_root(conn: sqlite3.Connection, root: str | Path) -> dict[str, int]:
-    """增量同步单个根目录：未变跳过、mtime 变但哈希相同仅刷元信息、删除文件自动清理。"""
+    """增量同步单个根目录：未变跳过、mtime/ctime 变但全文件哈希相同仅刷元信息、删除文件自动清理。"""
     root_path = Path(os.path.realpath(os.path.expanduser(str(root))))
     if not root_path.is_dir():
         raise FileNotFoundError(f"索引根目录不存在或不是目录: {root}")
     root_str = str(root_path)
 
     existing = {
-        r["path"]: (r["mtime_ns"], r["size"], r["content_hash"])
+        r["path"]: (r["mtime_ns"], r["ctime_ns"], r["size"], r["content_hash"])
         for r in conn.execute(
-            "SELECT path, mtime_ns, size, content_hash FROM docs WHERE root = ?",
+            "SELECT path, mtime_ns, ctime_ns, size, content_hash FROM docs WHERE root = ?",
             (root_str,),
         )
     }
-    files = _iter_indexable_files(root_path)
-    seen: set[str] = set()
+    files, scan_incomplete, unreadable = _iter_indexable_files(root_path)
+    seen: set[str] = set(unreadable)
     added = updated = reused = 0
 
     for p, st in files:
         sp = str(p)
         seen.add(sp)
         prev = existing.get(sp)
-        if prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
+        if (
+            prev is not None
+            and prev[0] == st.st_mtime_ns
+            and prev[1] == st.st_ctime_ns
+            and prev[2] == st.st_size
+        ):
             continue
-        content_hash = quick_content_hash(p, st.st_size)
-        if prev is not None and prev[2] == content_hash:
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        content_hash = hashlib.sha256(raw).hexdigest()
+        if prev is not None and prev[3] == content_hash:
             conn.execute(
-                "UPDATE docs SET mtime_ns = ?, indexed_at = ? WHERE path = ?",
-                (st.st_mtime_ns, time.time(), sp),
+                "UPDATE docs SET mtime_ns = ?, ctime_ns = ?, indexed_at = ? WHERE path = ?",
+                (st.st_mtime_ns, st.st_ctime_ns, time.time(), sp),
             )
             reused += 1
             continue
-        text = p.read_text(encoding="utf-8", errors="replace")
+        text = raw.decode("utf-8", errors="replace")
         chunks = _chunk_file(p, text)
         if prev is not None:
-            _delete_doc_rows(conn, [sp])
             updated += 1
         else:
             added += 1
         _insert_doc_chunks(conn, sp, root_str, st, content_hash, chunks)
 
-    pruned_paths = [p for p in existing if p not in seen]
+    pruned_paths = [] if scan_incomplete else [p for p in existing if p not in seen]
     _delete_doc_rows(conn, pruned_paths)
-    conn.execute(
-        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
-        (f"{_ROOT_ACCESS_PREFIX}{root_str}", str(time.time())),
-    )
+    access_key = f"{_ROOT_ACCESS_PREFIX}{root_str}"
+    now = time.time()
+    if now - _meta_float(conn, access_key) >= 60.0:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+            (access_key, str(now)),
+        )
     conn.commit()
     return {
         "scanned": len(files),
@@ -338,6 +402,17 @@ def _meta_float(conn: sqlite3.Connection, key: str) -> float:
         return 0.0
 
 
+def _root_missing(root: str) -> bool:
+    """根目录是否确实已删除或不再是目录；权限等瞬时 OSError 不算缺失，避免误清。"""
+    try:
+        st = os.stat(root)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return not stat.S_ISDIR(st.st_mode)
+
+
 def prune_stale_roots(
     conn: sqlite3.Connection,
     *,
@@ -346,7 +421,9 @@ def prune_stale_roots(
 ) -> dict[str, Any]:
     """清理已删除或长期未访问的历史根目录，并在空闲页足够多时 VACUUM 回收磁盘。"""
     now = time.time()
-    cutoff = now - max(0.0, float(max_age_days)) * 86400.0
+    age_days = float(max_age_days)
+    age_prune = age_days > 0
+    cutoff = now - age_days * 86400.0 if age_prune else None
 
     doc_roots = {r[0] for r in conn.execute("SELECT DISTINCT root FROM docs")}
     meta_rows = conn.execute(
@@ -365,7 +442,12 @@ def prune_stale_roots(
     stale_roots: list[str] = []
     for r in sorted(all_roots):
         last_ts = access_map.get(r, 0.0)
-        if not os.path.isdir(r) or (last_ts and last_ts < cutoff):
+        if last_ts <= 0.0:
+            row = conn.execute(
+                "SELECT MAX(indexed_at) FROM docs WHERE root = ?", (r,)
+            ).fetchone()
+            last_ts = float(row[0] or 0.0) if row else 0.0
+        if _root_missing(r) or (age_prune and last_ts > 0.0 and last_ts < cutoff):
             stale_roots.append(r)
 
     pruned_docs = 0
@@ -373,6 +455,13 @@ def prune_stale_roots(
         paths = [row[0] for row in conn.execute("SELECT path FROM docs WHERE root = ?", (r,))]
         _delete_doc_rows(conn, paths)
         pruned_docs += len(paths)
+        orphan_ids = [row[0] for row in conn.execute("SELECT id FROM chunks WHERE root = ?", (r,))]
+        if orphan_ids:
+            conn.executemany(
+                "DELETE FROM chunks_fts WHERE rowid = ?",
+                [(cid,) for cid in orphan_ids],
+            )
+            conn.execute("DELETE FROM chunks WHERE root = ?", (r,))
         conn.execute("DELETE FROM meta WHERE key = ?", (f"{_ROOT_ACCESS_PREFIX}{r}",))
 
     conn.execute(
@@ -384,8 +473,12 @@ def prune_stale_roots(
     freelist = conn.execute("PRAGMA freelist_count").fetchone()[0]
     vacuumed = False
     if freelist > 0 and (force_vacuum or freelist >= _VACUUM_MIN_FREELIST_PAGES):
-        conn.execute("VACUUM")
-        vacuumed = True
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("VACUUM")
+            vacuumed = True
+        except sqlite3.OperationalError:
+            vacuumed = False
 
     return {
         "pruned_roots": stale_roots,
@@ -422,19 +515,46 @@ def _locate_hit(path: str, line_start: int, tokens: list[str], fallback_snippet:
     except OSError:
         return line_start, fallback_snippet
     lines = text.splitlines()
-    start_idx = max(0, line_start - 1)
+    if not lines:
+        return 1, fallback_snippet
+    start_idx = min(max(0, line_start - 1), len(lines) - 1)
     # 若该文件为单块，搜索整文件；Markdown 分块则从起始行向后扫到下一个标题前。
     if start_idx == 0:
         end_idx = len(lines)
     else:
         end_idx = len(lines)
+        in_fence = False
+        for i in range(start_idx):
+            s = lines[i].lstrip()
+            if s.startswith("```") or s.startswith("~~~"):
+                in_fence = not in_fence
         for i in range(start_idx + 1, len(lines)):
-            if _ATX_HEADING_RE.match(lines[i]):
+            s = lines[i].lstrip()
+            if s.startswith("```") or s.startswith("~~~"):
+                in_fence = not in_fence
+                continue
+            if not in_fence and _ATX_HEADING_RE.match(lines[i]):
                 end_idx = i
                 break
     section = lines[start_idx:end_idx] or [fallback_snippet]
     offset, snippet = _extract_snippet(section, tokens)
     return start_idx + offset + 1, snippet or fallback_snippet
+
+
+def _fetch_rows(
+    conn: sqlite3.Connection,
+    sql: str,
+    expr: str,
+    root_str: str,
+    limit: int,
+) -> list[sqlite3.Row]:
+    """按文件去重后仍不足 limit 时扩大 LIMIT 重查，避免多块同文件挤占结果。"""
+    fetch_limit = max(limit * 3, limit)
+    while True:
+        rows = list(conn.execute(sql, (expr, root_str, fetch_limit)))
+        if len({r["path"] for r in rows}) >= limit or len(rows) < fetch_limit or fetch_limit >= 1000:
+            return rows
+        fetch_limit = min(fetch_limit * 2, 1000)
 
 
 def search_docs(
@@ -452,6 +572,8 @@ def search_docs(
         raise ValueError("query 不能为空")
     limit = max(1, int(max_results))
     root_path = Path(os.path.realpath(os.path.expanduser(str(root))))
+    if not root_path.is_dir():
+        raise FileNotFoundError(f"索引根目录不存在或不是目录: {root}")
     root_str = str(root_path)
 
     conn = open_index(db_path, rebuild=rebuild)
@@ -470,10 +592,10 @@ def search_docs(
                 "WHERE chunks_fts MATCH ? AND chunks_fts.root = ? "
                 "ORDER BY rank ASC LIMIT ?"
             )
-            rows = list(conn.execute(sql, (match_expr, root_str, limit * 3)))
+            rows = _fetch_rows(conn, sql, match_expr, root_str, limit)
             if not rows and " AND " in match_expr:
                 or_expr = match_expr.replace(" AND ", " OR ")
-                rows = list(conn.execute(sql, (or_expr, root_str, limit * 3)))
+                rows = _fetch_rows(conn, sql, or_expr, root_str, limit)
     finally:
         conn.close()
 
@@ -499,7 +621,10 @@ def search_docs(
     return {
         "results": results,
         "total": len(results),
+        "count": len(results),
         "mode": "fts5",
+        "engine": "fts5",
+        "query": clean_q,
         "elapsed_ms": elapsed_ms,
         **sync_stat,
     }
@@ -535,6 +660,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prune", action="store_true", help="清理已删除或长期未访问的历史根目录并回收空间")
     parser.add_argument("--max-age-days", type=float, default=DEFAULT_MAX_ROOT_AGE_DAYS, help="根目录过期天数（默认 30）")
     parser.add_argument("--stats", action="store_true", help="查看索引概况")
+    parser.add_argument("--allow-broad-root", action="store_true", help="允许索引 home 或系统根目录（默认拒绝）")
     args = parser.parse_args(argv)
 
     if args.stats:
@@ -550,6 +676,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.query or not args.root:
         parser.error("检索模式需要同时提供 query 和 --path")
+    if not args.allow_broad_root:
+        try:
+            from local_seek import _is_broad_local_root
+            broad = _is_broad_local_root(args.root)
+        except Exception:
+            broad = False
+        if broad:
+            parser.error(f"拒绝索引宽泛根目录 {args.root}；请指定具体项目目录，或显式加 --allow-broad-root")
     payload = search_docs(args.query, args.root, max_results=args.max_results, rebuild=args.rebuild)
     print(json.dumps(payload, ensure_ascii=False))
     return 0
