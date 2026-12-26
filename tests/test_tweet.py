@@ -318,3 +318,114 @@ class TestCli:
     def test_bad_target_is_actionable(self, capsys):
         assert tw.main(["not-a-tweet-url"]) == 1
         assert "无法解析 status id" in capsys.readouterr().err
+
+
+# ── 10. X Article、长串排序、作者链归类、嵌入式引用与诊断 ──────────────────
+
+class TestXArticleAndLinks:
+    def test_reconstruct_draftjs_list_entity_map_and_code_block(self):
+        import x_article_fetch as xaf
+        blocks = [
+            {"type": "header-two", "text": "Overview", "entity_ranges": []},
+            {"type": "unstyled", "text": "Read docs here.", "entity_ranges": [{"offset": 5, "length": 4, "key": 0}]},
+            {"type": "atomic", "text": "", "entity_ranges": [{"offset": 0, "length": 1, "key": 1}]},
+        ]
+        entity_map = [
+            {"key": "0", "value": {"type": "LINK", "data": {"url": "https://example.com/docs"}}},
+            {"key": "1", "value": {"type": "MARKDOWN", "data": {"markdown": "```python\nprint(1)\n```"}}},
+        ]
+        md = xaf.reconstruct_draftjs(blocks, entity_map)
+        assert "## Overview" in md
+        assert "[docs](https://example.com/docs)" in md
+        assert "```python\nprint(1)\n```" in md
+
+    def test_status_text_recovers_embedded_x_article(self):
+        st = _status("1765884209527394325", text="", author="Write")
+        st["article"] = {
+            "title": "Introducing Articles on X",
+            "content": {
+                "blocks": [
+                    {"type": "unstyled", "text": "First paragraph.", "entityRanges": []},
+                    {"type": "atomic", "text": "", "entityRanges": [{"key": 0, "offset": 0, "length": 1}]},
+                ],
+                "entityMap": [
+                    {"key": "0", "value": {"type": "MARKDOWN", "data": {"markdown": "```sh\necho hi\n```"}}},
+                ],
+            },
+        }
+        txt = fx.status_text(st)
+        assert txt.startswith("# Introducing Articles on X")
+        assert "First paragraph." in txt
+        assert "```sh\necho hi\n```" in txt
+
+    def test_status_text_recovers_article_when_text_is_bare_tco(self):
+        st = _status("1765884209527394326", text="https://t.co/abc123XYZ", author="Write")
+        st["article"] = {
+            "title": "Deep Dive",
+            "plain_text": "Full article body text.",
+        }
+        txt = fx.status_text(st)
+        assert "# Deep Dive" in txt and "Full article body text." in txt
+
+    def test_dispatch_tweet_rejects_empty_body_instead_of_silent_success(self, monkeypatch):
+        import fetch_dispatch as fd
+        empty_st = _status("1765884209527394399", text="", author="Write")
+        _patch_api(monkeypatch, status=empty_st)
+        res = fd._dispatch_tweet("https://x.com/Write/status/1765884209527394399", max_chars=4000, timeout=10)
+        assert res["success"] is False
+        assert "空" in (res.get("error") or "")
+
+
+class TestThreadOrderQuotesAndDiagnostics:
+    def test_tail_entry_sorts_thread_chronologically(self, monkeypatch):
+        p1 = _status("100", "first", author="alice")
+        p2 = _status("200", "second", author="alice")
+        p2["replying_to"] = {"screen_name": "alice", "status": "100"}
+        p3 = _status("300", "third", author="alice")
+        p3["replying_to"] = {"screen_name": "alice", "status": "200"}
+        _patch_api(monkeypatch, status=p3, thread=[p1, p2])
+        _, b_thr = tw.build_bundle("300", mode="thread")
+        assert [p["id"] for p in b_thr["posts"]] == ["100", "200", "300"]
+        assert b_thr["root_status"]["id"] == "100"
+
+        _patch_api(monkeypatch, status=p3, thread=[p3, p2, p1])
+        _, b_conv = tw.build_bundle("300", mode="conversation")
+        assert [p["id"] for p in b_conv["posts"]] == ["100", "200", "300"]
+
+    def test_conversation_promotes_author_self_reply_chain_only(self, monkeypatch):
+        p1 = _status("100", "root", author="alice")
+        p2 = _status("200", "self 2", author="alice")
+        p2["replying_to"] = {"screen_name": "alice", "status": "100"}
+        p3 = _status("300", "self 3", author="alice")
+        p3["replying_to"] = {"screen_name": "alice", "status": "200"}
+        other = _status("250", "bob reply", author="bob")
+        other["replying_to"] = {"screen_name": "alice", "status": "100"}
+        alice_to_bob = _status("260", "alice reply to bob", author="alice")
+        alice_to_bob["replying_to"] = {"screen_name": "bob", "status": "250"}
+
+        _patch_api(monkeypatch, status=p1, thread=[p1], replies=[p2, p3, other, alice_to_bob])
+        _, b = tw.build_bundle("100", mode="conversation")
+        assert [p["id"] for p in b["thread"]] == ["100", "200", "300"]
+        assert [r["id"] for r in b["replies"]] == ["250", "260"]
+
+    def test_embedded_quotes_preserved_and_diagnostics_emitted(self, monkeypatch, tmp_path):
+        q1 = _status("900", "original quoted claim", author="bob")
+        p1 = _status("100", "commenting on this https://t.co/unresolved1", author="alice")
+        p1["quote"] = q1
+        p1["replies"] = 5
+        _patch_api(monkeypatch, status=p1, thread=[p1])
+        sid, b = tw.build_bundle("100", mode="conversation")
+        d = tw.to_json(sid, "conversation", b)
+        assert len(d["embedded_quotes"]) == 1
+        assert d["embedded_quotes"][0]["id"] == "900"
+        assert d["embedded_quotes"][0]["quoted_by"] == "100"
+        assert d["diagnostics"]["chain_ok"] is True
+        assert d["diagnostics"]["tco_remaining"] == 1
+        assert any("reply_count=5" in note for note in d["diagnostics"]["incomplete"])
+
+        rendered = tw._render_text(sid, "conversation", b)
+        assert "original quoted claim" in rendered and "@bob" in rendered
+        m = tw.pack("100", mode="conversation", out_dir=tmp_path / "o")
+        md = (tmp_path / "o" / "post.md").read_text(encoding="utf-8")
+        assert "original quoted claim" in md
+        assert m["counts"]["embedded_quotes"] == 1

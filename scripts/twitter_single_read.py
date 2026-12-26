@@ -1,11 +1,16 @@
-"""按 ID 读取公开推文。每个通道一次 GET，按请求内的响应决定是否补读。"""
+"""按 ID 读取公开推文：FxTwitter 主通道 + 未认证 Guest GraphQL 降级通道。
+
+2026-12-19 起 cdn.syndication.twimg.com/tweet-result 全局返回 HTTP 403，
+故切换为 FxTwitter /2/status 为主、x_guest_gql 为独立源站兜底。
+"""
 from __future__ import annotations
 import http.client, json, re, time, urllib.error
 import engine_states as st
 from engines_base import note_failure
-from fxtwitter_api import FxTwitterError, http_get
+from fxtwitter_api import FxTwitterError, http_get, status_text
 ENGINE = "twitter_syndication"
 FX_SOURCE = f"{ENGINE}/fxtwitter"
+GQL_SOURCE = f"{ENGINE}/x_guest_gql"
 _RESTRICTED = re.compile(r"private|protected|forbidden|unauthori[sz]ed|not found|does not exist|deleted|log[ -]?in|sign[ -]?in|not authorized|authentication required|tweet (?:is )?unavailable", re.I)
 class ReadFailure(Exception):
     def __init__(self, reason, *, temporary=False, category=st.FAILURE_UPSTREAM, status=None): super().__init__(reason); self.temporary = temporary; self.category = category; self.status = status
@@ -32,35 +37,53 @@ def _request(url, headers, timeout):
     if data == {} or data is None: raise ReadFailure("empty response", temporary=True)
     if not isinstance(data, dict): raise ReadFailure("unexpected response shape")
     return data
-def _result(data, tweet_id, source):
-    fx = source == FX_SOURCE
-    if fx:
-        if data.get("code") not in (None, 200, "200") or data.get("error") or data.get("errors"): raise ReadFailure("FxTwitter rejected lookup")
-        data = data.get("tweet")
+def _format_row(data, tweet_id, source):
     if not isinstance(data, dict) or data.get("__typename", "Tweet") != "Tweet" or data.get("errors") or data.get("error"): raise ReadFailure("tweet unavailable")
-    author = data.get("author" if fx else "user") or {}
+    author = data.get("author") or data.get("user") or {}
     if not isinstance(author, dict) or author.get("protected") or data.get("protected"): raise ReadFailure("author unavailable")
-    if str(data.get("id" if fx else "id_str")) != tweet_id: raise ReadFailure("unverified tweet ID")
-    text = data.get("text")
-    if not isinstance(text, str) or not text.strip(): raise ReadFailure("missing tweet text")
+    if str(data.get("id") or data.get("id_str") or "") != tweet_id: raise ReadFailure("unverified tweet ID")
+    text = status_text(data)
+    if not text: raise ReadFailure("missing tweet text")
     handle = author.get("screen_name") or ""
     if not isinstance(handle, str) or not re.fullmatch(r"[a-zA-Z0-9_]{1,15}", handle): handle = ""
-    container = data.get("media" if fx else "entities"); media = container.get("all" if fx else "media") if isinstance(container, dict) else None
-    if not fx: media = data.get("mediaDetails") or media
-    snippet = ["FxTwitter" if fx else "", data.get("created_at"), author.get("name"), text[:280]]
+    container = data.get("media") if isinstance(data.get("media"), dict) else data.get("entities")
+    media = (container.get("all") or container.get("media")) if isinstance(container, dict) else None
+    media = data.get("mediaDetails") or media
+    label = "FxTwitter" if source == FX_SOURCE else ("GuestGQL" if source == GQL_SOURCE else "")
+    snippet = [label, data.get("created_at"), author.get("name"), text[:280]]
     if isinstance(media, list) and media: snippet.append(f"（含 {len(media)} 项媒体）")
     return [{"title": (f"@{handle}: {text[:80]}" if handle else text[:80])[:100], "url": f"https://x.com/{handle or 'i/web'}/status/{tweet_id}", "snippet": " | ".join(s for s in snippet if isinstance(s, str) and s), "source": source, "score": 0.9}]
+def _result(data, tweet_id, source):
+    if source == FX_SOURCE:
+        if data.get("code") not in (None, 200, "200") or data.get("error") or data.get("errors"): raise ReadFailure("FxTwitter rejected lookup")
+        data = data.get("status") or data.get("tweet")
+    return _format_row(data, tweet_id, source)
+def _fallback_gql(tweet_id, timeout):
+    import x_guest_gql as gql
+    try:
+        bundle = gql.get_status(tweet_id, timeout=timeout)
+    except gql.XGuestGqlError as exc:
+        cat = st.FAILURE_BLOCKED if exc.kind in ("protected", "suspended", "sensitive", "blocked", "rules_violation", "subscribers_only", "policy_refused") else (st.FAILURE_RATE_LIMITED if exc.status == 429 else st.FAILURE_UPSTREAM)
+        raise ReadFailure(exc.detail, category=cat, status=exc.status) from exc
+    return _format_row(bundle.get("status"), tweet_id, GQL_SOURCE)
 def read_tweet(tweet_id, token, timeout):
     deadline = time.monotonic() + timeout
-    primary = f"https://cdn.syndication.twimg.com/tweet-result?id={tweet_id}&token={token}"
-    endpoints = [(ENGINE, primary, {"Referer": "https://platform.twitter.com/"}), (FX_SOURCE, f"https://api.fxtwitter.com/status/{tweet_id}", {})]
     reasons = []
-    for source, url, headers in endpoints:
-        try:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0: raise ReadFailure("timeout", category=st.FAILURE_NETWORK)
-            budget = remaining * 0.6 if source == ENGINE else remaining; return _result(_request(url, headers, budget), tweet_id, source)
-        except ReadFailure as exc:
-            reasons.append(f"{source}: {exc}")
-            if source == ENGINE and exc.temporary: continue
+    # 主通道：FxTwitter /2/status（免登录且覆盖 Note Tweet 与 X Article）
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0: raise ReadFailure("timeout", category=st.FAILURE_NETWORK)
+        data = _request(f"https://api.fxtwitter.com/2/status/{tweet_id}", {}, remaining * 0.6)
+        return _result(data, tweet_id, FX_SOURCE)
+    except ReadFailure as exc:
+        reasons.append(f"{FX_SOURCE}: {exc}")
+        if not exc.temporary:
             note_failure(ENGINE, exc.category, "tweet-read-failed", "; ".join(reasons), status=exc.status); return []
+    # 临时故障时降级至未认证 Guest GraphQL 源站通道
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0: raise ReadFailure("timeout", category=st.FAILURE_NETWORK)
+        return _fallback_gql(tweet_id, remaining)
+    except ReadFailure as exc:
+        reasons.append(f"{GQL_SOURCE}: {exc}")
+        note_failure(ENGINE, exc.category, "tweet-read-failed", "; ".join(reasons), status=exc.status); return []

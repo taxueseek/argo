@@ -72,8 +72,94 @@ def _dedupe_posts(posts: list[Any]) -> list[dict]:
         if pid: seen.add(pid)
         out.append(p)
     return out
+def _id_sort_key(post: dict[str, Any]) -> tuple[int, int, str]:
+    """Snowflake ID 升序键（纯数字按长度再字典序；非数字保底排后）。"""
+    pid = str(post.get("id") or "")
+    if pid.isdigit(): return (0, len(pid), pid)
+    return (1, len(pid), pid)
+def _sort_chronological(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len(posts) <= 1 or not all(str(p.get("id") or "").isdigit() for p in posts): return posts
+    return sorted(posts, key=_id_sort_key)
+def _promote_author_self_replies(root: dict | None, thread: list[dict], replies: list[dict]) -> tuple[list[dict], list[dict]]:
+    """按父帖边闭包把 replies 里的作者自回主串提回 thread；作者回他人留在 replies。"""
+    base = _dedupe_posts(([root] if root else []) + thread)
+    if not base or not replies: return _sort_chronological(base), _dedupe_posts(replies)
+    root_author = _author_handle(base[0]).lower()
+    if not root_author or root_author == "unknown": return _sort_chronological(base), _dedupe_posts(replies)
+    thread_map: dict[str, dict] = {str(p.get("id") or ""): p for p in base if p.get("id")}
+    remaining = [r for r in _dedupe_posts(replies) if str(r.get("id") or "") not in thread_map]
+    changed = True
+    while changed:
+        changed = False
+        next_rem: list[dict] = []
+        for r in remaining:
+            rid = str(r.get("id") or ""); par = fx.parent_status_id(r)
+            if rid and par in thread_map and _author_handle(r).lower() == root_author:
+                thread_map[rid] = r; changed = True
+            else:
+                next_rem.append(r)
+        remaining = next_rem
+    return _sort_chronological(list(thread_map.values())), remaining
+def _collect_embedded_quotes(posts: list[dict]) -> list[dict]:
+    """收集帖子内嵌的正向引用对象（带 quoted_by，排除已在主串中的帖子）。"""
+    post_ids = {str(p.get("id") or "") for p in posts if p.get("id")}
+    seen: set[str] = set(); out: list[dict] = []
+    for p in posts:
+        pid = str(p.get("id") or ""); prev = pid
+        for q in fx.iter_embedded_quotes(p):
+            qid = str(q.get("id") or "")
+            if qid and (qid in post_ids or qid in seen):
+                prev = qid or prev; continue
+            if qid: seen.add(qid)
+            out.append({**q, "_quoted_by": prev}); prev = qid or prev
+    return out
+def _compute_diagnostics(bundle: dict[str, Any], mode: str) -> dict[str, Any]:
+    """输出诚实的完整性诊断：链连通性、残留 t.co 计数、回复缺口与上游通道。"""
+    posts = bundle.get("posts") or []; thread = bundle.get("thread") or []
+    replies = bundle.get("replies") or []; embedded = bundle.get("embedded_quotes") or []
+    upstream_diag = bundle.get("_upstream_diagnostics") or {}
+    notes: list[str] = list(upstream_diag.get("incomplete") or [])
+    present = {str(p.get("id") or "") for p in thread if p.get("id")}
+    if bundle.get("root_status") and bundle["root_status"].get("id"):
+        present.add(str(bundle["root_status"]["id"]))
+    chain_ok = True
+    ordered_thread = _sort_chronological(thread) if thread else []
+    for i, p in enumerate(ordered_thread):
+        par = fx.parent_status_id(p)
+        if i > 0 and par and par not in present:
+            chain_ok = False
+            notes.append(f"self-chain gap: post {p.get('id')} missing parent {par}")
+    if mode == "conversation":
+        root = bundle.get("root_status") or {}
+        rc = root.get("replies")
+        if isinstance(rc, int) and rc > len(replies):
+            notes.append(f"replies to {root.get('id')}: reply_count={rc}, enumerated={len(replies)}")
+    tco_remaining = sum(len(re.findall(r"https://t\.co/\w+", fx.status_text(p))) for p in posts + embedded)
+    return {
+        "chain_ok": chain_ok and bool(upstream_diag.get("chain_ok", True)),
+        "tco_remaining": tco_remaining,
+        "embedded_quote_count": len(embedded),
+        "incomplete": list(dict.fromkeys(notes)),
+        "provider": bundle.get("provider") or "fxtwitter",
+    }
+def _fallback_guest_gql(status_id: str, mode: str, timeout: float, fx_err: Exception) -> dict[str, Any]:
+    """FxTwitter 失败时降级至未认证 Guest GraphQL 源站通道。"""
+    import x_guest_gql as gql
+    try:
+        if mode == "status":
+            b = gql.get_status(status_id, timeout=timeout)
+            root = b.get("status"); posts = [root] if isinstance(root, dict) else []
+            return {"raw": b.get("raw") or {}, "author": b.get("author"), "root_status": root, "thread": [], "replies": [], "quotes": [], "repost_users": [], "posts": posts, "embedded_quotes": _collect_embedded_quotes(posts), "provider": "x_guest_gql", "_upstream_diagnostics": b.get("diagnostics") or {}}
+        b = gql.get_thread(status_id, timeout=timeout, include_replies=(mode == "conversation"))
+        thread = [t for t in (b.get("thread") or []) if isinstance(t, dict)]
+        replies = [r for r in (b.get("replies") or []) if isinstance(r, dict)]
+        root = b.get("status") if isinstance(b.get("status"), dict) else (thread[0] if thread else None)
+        posts = _dedupe_posts(thread + replies) if mode == "conversation" else _dedupe_posts(thread)
+        return {"raw": b.get("raw") or {}, "author": b.get("author"), "root_status": root, "thread": thread, "replies": replies, "quotes": [], "repost_users": [], "posts": posts, "embedded_quotes": _collect_embedded_quotes(posts), "provider": "x_guest_gql", "_upstream_diagnostics": b.get("diagnostics") or {}}
+    except gql.XGuestGqlError as ge:
+        raise fx.FxTwitterError(f"{fx_err} (x_guest_gql: {ge.detail})", code=getattr(fx_err, "code", None) or ge.status) from fx_err
 def _fetch_bundle(status_id: str, mode: str, *, timeout: float, limit: int) -> dict[str, Any]:
-    bundle: dict[str, Any] = {"raw": {}, "author": None, "root_status": None, "thread": [], "replies": [], "quotes": [], "repost_users": [], "posts": []}
+    bundle: dict[str, Any] = {"raw": {}, "author": None, "root_status": None, "thread": [], "replies": [], "quotes": [], "embedded_quotes": [], "repost_users": [], "posts": [], "provider": "fxtwitter"}
     root_error: list[str] = []
     def _root() -> tuple[dict | None, Any]:
         try:
@@ -83,21 +169,46 @@ def _fetch_bundle(status_id: str, mode: str, *, timeout: float, limit: int) -> d
     def _raw(raw: dict) -> dict: return {**raw, "status_error": root_error[0]} if root_error else raw
     if mode == "quotes":
         q = fx.get_quotes(status_id, limit=limit, timeout=timeout); root, root_raw = _root(); quotes = [r for r in (q.get("results") or []) if isinstance(r, dict)]
-        return {**bundle, "raw": _raw({"quotes": q.get("raw"), "status": root_raw}), "author": (root or {}).get("author"), "root_status": root, "quotes": quotes, "posts": _dedupe_posts(([root] if root else []) + quotes)}
+        posts = _dedupe_posts(([root] if root else []) + quotes)
+        return {**bundle, "raw": _raw({"quotes": q.get("raw"), "status": root_raw}), "author": (root or {}).get("author"), "root_status": root, "quotes": quotes, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
     if mode == "reposts":
         r = fx.get_reposts(status_id, limit=limit, timeout=timeout); root, root_raw = _root(); users = [u for u in (r.get("results") or []) if isinstance(u, dict)]
-        return {**bundle, "raw": _raw({"reposts": r.get("raw"), "status": root_raw}), "author": (root or {}).get("author"), "root_status": root, "repost_users": users, "posts": [root] if root else []}
+        posts = [root] if root else []
+        return {**bundle, "raw": _raw({"reposts": r.get("raw"), "status": root_raw}), "author": (root or {}).get("author"), "root_status": root, "repost_users": users, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
     if mode == "thread":
-        b = fx.get_thread(status_id, timeout=timeout); root = b.get("status") if isinstance(b.get("status"), dict) else None; thread = [i for i in (b.get("thread") or []) if isinstance(i, dict)]
-        root_id = str((root or {}).get("id") or ""); posts = ([root] if root else []) + [t for t in thread if str(t.get("id") or "") != root_id]
-        return {**bundle, "raw": b["raw"], "author": b.get("author"), "root_status": root or (posts[0] if posts else None), "thread": thread, "posts": _dedupe_posts(posts)}
+        try:
+            b = fx.get_thread(status_id, timeout=timeout)
+        except fx.FxTwitterError as e:
+            return _fallback_guest_gql(status_id, mode, timeout, e)
+        root = b.get("status") if isinstance(b.get("status"), dict) and b.get("status") else None
+        raw_thread = [i for i in (b.get("thread") or []) if isinstance(i, dict)]
+        posts = _sort_chronological(_dedupe_posts(([root] if root else []) + raw_thread))
+        first = posts[0] if posts else root
+        return {**bundle, "raw": b["raw"], "author": (first or {}).get("author") or b.get("author"), "root_status": first, "thread": posts, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
     if mode == "conversation":
-        b = fx.get_conversation(status_id, timeout=timeout); root = b.get("status") if isinstance(b.get("status"), dict) else None; thread = [i for i in (b.get("thread") or []) if isinstance(i, dict)]
-        replies = [i for i in (b.get("replies") or []) if isinstance(i, dict)]
-        return {**bundle, "raw": b["raw"], "author": b.get("author"), "root_status": root, "thread": thread, "replies": replies, "posts": _dedupe_posts(([root] if root else []) + thread + replies)}
-    b = fx.get_status(status_id, timeout=timeout); root = b.get("status") if isinstance(b.get("status"), dict) else None; thr = b.get("thread")
-    thread = [i for i in thr if isinstance(i, dict)] if isinstance(thr, list) and len(thr) > 1 else []; root_id = str((root or {}).get("id") or ""); posts = ([root] if root else []) + [t for t in thread if str(t.get("id") or "") != root_id]
-    return {**bundle, "raw": b["raw"], "author": b.get("author"), "root_status": root, "thread": thread, "posts": _dedupe_posts(posts)}
+        try:
+            b = fx.get_conversation(status_id, timeout=timeout)
+        except fx.FxTwitterError as e:
+            return _fallback_guest_gql(status_id, mode, timeout, e)
+        root = b.get("status") if isinstance(b.get("status"), dict) and b.get("status") else None
+        raw_thread = [i for i in (b.get("thread") or []) if isinstance(i, dict)]
+        raw_replies = [i for i in (b.get("replies") or []) if isinstance(i, dict)]
+        had_explicit_thread = bool(raw_thread) and (not root or any(str(t.get("id") or "") != str(root.get("id") or "") for t in raw_thread))
+        promoted_thread, clean_replies = _promote_author_self_replies(root, raw_thread, raw_replies)
+        first = promoted_thread[0] if promoted_thread else root
+        out_thread = [t for t in promoted_thread if not (had_explicit_thread and root and str(t.get("id") or "") == str(root.get("id") or "") and str(root.get("id") or "") not in {str(x.get("id") or "") for x in raw_thread})]
+        posts = _dedupe_posts(([first] if first else []) + promoted_thread + clean_replies)
+        return {**bundle, "raw": b["raw"], "author": (first or {}).get("author") or b.get("author"), "root_status": first, "thread": out_thread, "replies": clean_replies, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
+    try:
+        b = fx.get_status(status_id, timeout=timeout)
+    except fx.FxTwitterError as e:
+        return _fallback_guest_gql(status_id, mode, timeout, e)
+    root = b.get("status") if isinstance(b.get("status"), dict) and b.get("status") else None
+    thr = b.get("thread")
+    raw_thread = [i for i in thr if isinstance(i, dict)] if isinstance(thr, list) and len(thr) > 1 else []
+    posts = _sort_chronological(_dedupe_posts(([root] if root else []) + raw_thread))
+    first = posts[0] if posts else root
+    return {**bundle, "raw": b["raw"], "author": (first or {}).get("author") or b.get("author"), "root_status": first, "thread": raw_thread, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
 def build_bundle(target: str, *, mode: str = "status", timeout: float = 15, with_quotes: bool = False, with_reposts: bool = False, limit: int = 20) -> tuple[str, dict[str, Any]]:
     """拉取并叠加 flags，返回 (status_id, bundle)。"""
     status_id = fx.extract_status_id(target)
@@ -130,12 +241,22 @@ def _render_text(status_id: str, mode: str, bundle: dict[str, Any]) -> str:
         phandle = _author_handle(p); pauthor = p.get("author"); pname = pauthor.get("name") if isinstance(pauthor, dict) else ""
         out.append(f"## @{phandle}" + (f" ({pname})" if pname else "")); out.append("")
         out.append(strip_boundary_markers(fx.status_text(p)) or "_(无文本)_"); out.append("")
+    embedded = bundle.get("embedded_quotes") or []
+    if embedded:
+        out.append(f"--- 被引用推文 {len(embedded)} ---")
+        for q in embedded:
+            qhandle = _author_handle(q); qby = q.get("_quoted_by") or ""
+            out.append(f"### @{qhandle}" + (f"（被 {qby} 引用）" if qby else "")); out.append("")
+            out.append(strip_boundary_markers(fx.status_text(q)) or "_(无文本)_"); out.append("")
     users = bundle.get("_extra_repost_users") or []
     if users:
         out.append(f"--- 转发用户 {len(users)} ---")
         for u in users[:50]: out.append(user_to_md_block(u, heading_level=3))
     photos = sum(len(fx.iter_photos(p)) for p in posts); videos = sum(len(fx.iter_videos(p)) for p in posts)
     if photos or videos: out.append(""); out.append(f"[媒体] images={photos} videos={videos}" f"（用 --out DIR --media 下载到本地）")
+    diag = _compute_diagnostics(bundle, mode)
+    if diag.get("incomplete"):
+        out.append(""); out.append("[诊断] " + "；".join(diag["incomplete"]))
     return "\n".join(out)
 def _author_brief(author: Any) -> dict[str, Any] | None:
     """交付轨作者摘要：只保留定位字段，完整资料留在 raw.json。"""
@@ -144,9 +265,9 @@ def _author_brief(author: Any) -> dict[str, Any] | None:
     brief: dict[str, Any] = {"screen_name": handle, "name": author.get("name"), "url": author.get("url") or (f"https://x.com/{handle}" if handle else None)}
     return {k: v for k, v in brief.items() if v is not None}
 def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]:
-    """结构化输出：全文 + 媒体 URL + 互动 + 串/引用/转发，原样可消费。"""
+    """结构化输出：全文 + 媒体 URL + 互动 + 串/引用/转发 + 完整性诊断，原样可消费。"""
     def _brief(st: dict[str, Any]) -> dict[str, Any]:
-        return {
+        row = {
             "id": str(st.get("id") or ""),
             "url": st.get("url"),
             "author": (st.get("author") or {}).get("screen_name") if isinstance(st.get("author"), dict) else None,
@@ -158,7 +279,11 @@ def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]
             "videos": [v.get("url") for v in fx.iter_videos(st) if v.get("url")],
             "is_note_tweet": st.get("is_note_tweet"),
         }
+        if st.get("_quoted_by"): row["quoted_by"] = str(st["_quoted_by"])
+        if isinstance(st.get("article"), dict): row["is_article"] = True
+        return row
     root = bundle.get("root_status") or {}
+    diag = _compute_diagnostics(bundle, mode)
     return {
         "schema_version": "argo-tweet/1.0",
         "content_trust": CONTENT_TRUST_UNTRUSTED,
@@ -171,12 +296,14 @@ def to_json(status_id: str, mode: str, bundle: dict[str, Any]) -> dict[str, Any]
         "thread": [_brief(t) for t in (bundle.get("thread") or [])],
         "replies": [_brief(r) for r in (bundle.get("replies") or [])],
         "quotes": [_brief(q) for q in (bundle.get("quotes") or [])],
+        "embedded_quotes": [_brief(q) for q in (bundle.get("embedded_quotes") or [])],
         "repost_users": [{"screen_name": u.get("screen_name") or u.get("username"), "name": u.get("name"), "followers": u.get("followers")} for u in (bundle.get("repost_users") or []) if isinstance(u, dict)],
-        "provider": "fxtwitter",
+        "diagnostics": diag,
+        "provider": bundle.get("provider") or "fxtwitter",
     }
 def pack(target: str, *, mode: str = "status", out_dir: Path | None = None, download_media: bool = False, video_quality: str = "max", timeout: float = 15, with_quotes: bool = False, with_reposts: bool = False, limit: int = 20) -> dict[str, Any]:
     """完整打包：落盘 post.md / raw.json / manifest.json / CHECKLIST.md（可选媒体）。"""
-    t0 = time.time(); status_id, bundle = build_bundle(target, mode=mode, timeout=timeout, with_quotes=with_quotes, with_reposts=with_reposts, limit=limit); posts = bundle.get("posts") or []; users = bundle.get("_extra_repost_users") or []
+    t0 = time.time(); status_id, bundle = build_bundle(target, mode=mode, timeout=timeout, with_quotes=with_quotes, with_reposts=with_reposts, limit=limit); posts = bundle.get("posts") or []; users = bundle.get("_extra_repost_users") or []; embedded = bundle.get("embedded_quotes") or []
     if not posts and not users: raise ValueError("API 返回空（无帖子、无转发用户）")
     root = (Path(out_dir).expanduser() if out_dir else Path.cwd() / DEFAULT_OUT_PARENT / status_id).resolve(); root.mkdir(parents=True, exist_ok=True)
     media_results: list[dict[str, Any]] = []
@@ -187,6 +314,7 @@ def pack(target: str, *, mode: str = "status", out_dir: Path | None = None, down
                  f"- **入口 ID**: `{status_id}`", f"- **模式**: `{mode}`",
                  f"- **帖子条数**: {len(posts)}"]
     if bundle.get("quotes"): md_parts.append(f"- **引用条数**: {len(bundle['quotes'])}")
+    if embedded: md_parts.append(f"- **被引用推文数**: {len(embedded)}")
     if users: md_parts.append(f"- **转发用户数**: {len(users)}")
     md_parts += [f"- **打包时间**: {_now_iso()}"]
     if summary: md_parts.append(f"- **摘要**: {summary}")
@@ -219,11 +347,13 @@ def pack(target: str, *, mode: str = "status", out_dir: Path | None = None, down
     elif mode == "thread": section("Thread", posts)
     else:
         for st in posts: md_parts.append(render_one(st)); md_parts += ["---", ""]
+    if embedded: section("被引用推文", embedded)
     if with_quotes and mode != "quotes" and bundle.get("quotes"): section("引用", bundle["quotes"])
     if with_reposts and mode != "reposts" and users: section("转发用户", users, as_users=True)
     post_md = root / "post.md"; post_md.write_text("\n".join(md_parts), encoding="utf-8"); raw_path = root / "raw.json"; raw_path.write_text(dumps_pretty(bundle.get("raw")), encoding="utf-8")
     def _ok(kind: str, flag: bool) -> list[dict]: return [m for m in media_results if m.get("kind") == kind and not m.get("skipped_download") and bool(m.get("ok")) is flag]
     images_ok, images_fail = _ok("image", True), _ok("image", False); videos_ok, videos_fail = _ok("video", True), _ok("video", False); text_ok = any(fx.status_text(p) for p in posts) or bool(users); quotes = bundle.get("quotes") or []
+    diag = _compute_diagnostics(bundle, mode)
     manifest = {
         "schema_version": "argo-tweet/1.0",
         "status_id": status_id, "mode": mode, "packed_at": _now_iso(),
@@ -234,15 +364,17 @@ def pack(target: str, *, mode: str = "status", out_dir: Path | None = None, down
         "post_ids": [str(p.get("id")) for p in posts],
         "quote_count": len(quotes),
         "quote_ids": [str(q.get("id")) for q in quotes],
+        "embedded_quote_count": len(embedded),
         "repost_user_count": len(users),
         "repost_handles": [str(u.get("screen_name") or u.get("username") or "") for u in users],
         "with_quotes": with_quotes or mode == "quotes",
         "with_reposts": with_reposts or mode == "reposts",
         "limit": limit, "download_media": download_media,
         "video_quality": video_quality, "media": media_results,
-        "counts": {"posts": len(posts), "quotes": len(quotes), "repost_users": len(users), "images_ok": len(images_ok), "images_fail": len(images_fail), "videos_ok": len(videos_ok), "videos_fail": len(videos_fail), "text_ok": text_ok},
+        "counts": {"posts": len(posts), "quotes": len(quotes), "embedded_quotes": len(embedded), "repost_users": len(users), "images_ok": len(images_ok), "images_fail": len(images_fail), "videos_ok": len(videos_ok), "videos_fail": len(videos_fail), "text_ok": text_ok},
+        "diagnostics": diag,
         "paths": {"root": str(root), "post_md": str(post_md), "raw_json": str(raw_path)},
-        "provider": "fxtwitter",
+        "provider": bundle.get("provider") or "fxtwitter",
     }
     manifest_path = root / "manifest.json"; manifest_path.write_text(dumps_pretty(manifest), encoding="utf-8"); n_images = sum(1 for m in media_results if m.get("kind") == "image")
     n_videos = sum(1 for m in media_results if m.get("kind") == "video")

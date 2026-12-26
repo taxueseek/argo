@@ -167,4 +167,49 @@ def iter_videos(status: dict[str, Any]) -> list[dict[str, Any]]:
     for item in media.get("all") or []:
         if isinstance(item, dict) and (item.get("type") in ("video", "gif") or item.get("formats") or item.get("duration")): out.append(item)
     return out
-def status_text(status: dict[str, Any]) -> str: return (status.get("text") or "").strip()
+_BARE_ARTICLE_LINK_RE = re.compile(r"^(?:https?://(?:t\.co/\w+|(?:www\.)?x\.com/i/article/\d+)\s*)+$", re.I)
+def expand_tco_links(text: str, links: list[tuple[str, str]]) -> str:
+    """单遍最长优先展开 t.co 短链，防止已展开 URL 内含 t.co 时被二次替换。"""
+    if not text or not links: return text
+    by_tco = {t: u for t, u in links if isinstance(t, str) and isinstance(u, str) and t.startswith("https://t.co/") and u}
+    if not by_tco: return text
+    pattern = re.compile("|".join(re.escape(k) for k in sorted(by_tco, key=len, reverse=True)))
+    return pattern.sub(lambda m: by_tco[m.group(0)], text)
+def parent_status_id(status: dict[str, Any]) -> str | None:
+    """提取推文的直接父帖 ID（兼容 FxTwitter replying_to dict 与 GraphQL 字段）。"""
+    if not isinstance(status, dict): return None
+    rep = status.get("replying_to")
+    if isinstance(rep, dict):
+        sid = rep.get("status") or rep.get("status_id")
+        if isinstance(sid, str) and sid.isdigit(): return sid
+    for key in ("replying_to_status", "replying_to_status_id", "in_reply_to_status_id_str", "parent"):
+        val = status.get(key)
+        if isinstance(val, str) and val.isdigit(): return val
+    return None
+def iter_embedded_quotes(status: dict[str, Any], *, max_depth: int = 5) -> list[dict[str, Any]]:
+    """提取推文内嵌的正向引用对象链（区别于反向 /quotes 列表）。"""
+    out: list[dict[str, Any]] = []; seen: set[str] = set(); cur = status
+    for _ in range(max_depth):
+        q = cur.get("quote") if isinstance(cur, dict) else None
+        if not isinstance(q, dict): break
+        qid = str(q.get("id") or "")
+        if qid and qid in seen: break
+        if qid: seen.add(qid)
+        out.append(q); cur = q
+    return out
+def status_text(status: dict[str, Any]) -> str:
+    if not isinstance(status, dict): return ""
+    text = (status.get("text") or "").strip() if isinstance(status.get("text"), str) else ""
+    article = status.get("article")
+    if isinstance(article, dict) and (not text or _BARE_ARTICLE_LINK_RE.fullmatch(text)):
+        from x_article_fetch import extract_article_markdown
+        art_md = extract_article_markdown(article)
+        if art_md: return art_md
+    raw_text = status.get("raw_text")
+    if text and isinstance(raw_text, dict) and "https://t.co/" in text:
+        pairs = []
+        for f in raw_text.get("facets") or []:
+            if isinstance(f, dict) and f.get("original") and f.get("replacement"):
+                pairs.append((str(f["original"]), str(f["replacement"])))
+        if pairs: text = expand_tco_links(text, pairs)
+    return text
