@@ -19,9 +19,22 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 SCRIPT_DIR = SKILL_DIR / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import pytest  # noqa: E402
+
 from quota import QuotaManager  # noqa: E402
 import route_combo as route_combo_mod  # noqa: E402
 import route as route_mod  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_quota_state(tmp_path, monkeypatch):
+    """每个用例独占 quota.json 与全局单例：mark_remote_exhausted 会写盘，
+    而 _get_engines_combo 内部 quota_state(None) 会懒创建 quota._manager 并读到
+    刚写入的标记；不重置单例的话，fixture 结束后单例仍带着 byted 硬降级，
+    把后续路由用例（test_route_research_fixes）串红。"""
+    import quota as _quota_mod
+    monkeypatch.setattr(_quota_mod, "QUOTA_STATE_PATH", tmp_path / "quota.json", raising=False)
+    monkeypatch.setattr(_quota_mod, "_manager", None, raising=False)
 
 
 def _fresh_manager() -> QuotaManager:
