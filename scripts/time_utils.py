@@ -54,6 +54,21 @@ def _calendar_ts(year: int, month: int, day: int) -> float | None:
         return datetime(year, month, day).timestamp()
     except ValueError:
         return None
+
+
+def _compact_date_ts(text: str) -> float | None:
+    """8 位紧凑日期（``20261226``）→ 当天本地零点 epoch；日历非法返回 None。
+
+    与 ``published_ts`` 的数据侧口径同源：形似紧凑日期但日历非法（如 ``20261332``）
+    不得落到 epoch 分支变成 1970-08 的假日期（输入侧 ``parse_time_value`` 与
+    数据侧 ``published_ts`` 共用这一份判据，避免两处语义漂移）。
+    """
+    if len(text) != 8 or not text.isdigit():
+        return None
+    yr, mo, dy = int(text[:4]), int(text[4:6]), int(text[6:8])
+    if 1900 <= yr <= 2100 and 1 <= mo <= 12 and 1 <= dy <= 31:
+        return _calendar_ts(yr, mo, dy)
+    return None
 def published_ts(r: dict[str, Any]) -> float | None:
     """解析结果的 published_at → epoch 秒；无法解析返回 None（恒排最后）。
 
@@ -70,11 +85,9 @@ def published_ts(r: dict[str, Any]) -> float | None:
         if len(text) == 4:
             return _calendar_ts(int(text), 1, 1)
         if len(text) == 8:
-            yr, mo, dy = int(text[:4]), int(text[4:6]), int(text[6:8])
-            if 1900 <= yr <= 2100 and 1 <= mo <= 12 and 1 <= dy <= 31:
-                return _calendar_ts(yr, mo, dy)
+            ts = _compact_date_ts(text)
             # 形似紧凑日期但日历非法（如 20261332）：不得落到 epoch 分支变成 1970-08 的假日期
-            return None
+            return None if ts is None else ts
         try:
             val = float(text)
             if len(text) >= 13 and val > 1e11:
@@ -142,6 +155,13 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
         # 形似粗粒度日历但非法（0000 / 2024-99）：不得落到 epoch 分支把 "0000" 当成 1970-01-01
         return None, None
     if text.isdigit():
+        # 8 位紧凑日期与 ``published_ts`` 同口径：合法日历日按当天零点解析，
+        # 形似紧凑日期但日历非法（20261332）不得落到 epoch 分支变成 1970-08 的假日期。
+        if len(text) == 8:
+            ts = _compact_date_ts(text)
+            if ts is None:
+                return None, None
+            return datetime.fromtimestamp(ts).date().isoformat(), ts
         try:
             ts = float(text); dt = datetime.fromtimestamp(ts, tz=timezone.utc); return dt.isoformat(timespec="seconds"), ts
         except (ValueError, OSError):

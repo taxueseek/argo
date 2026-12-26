@@ -25,7 +25,12 @@ DOMAIN_ALIASES = (
 
 def _outside_imports() -> list[str]:
     """scripts/ 里 import 到标准库与兄弟模块之外的名字。"""
-    siblings = {p.stem for p in SCRIPTS.glob("*.py")}; stdlib = set(sys.stdlib_module_names); found = []
+    siblings = {p.stem for p in SCRIPTS.glob("*.py")}
+    # 2026-12-26 起 seek.py 的 FTS5 文档索引合并复用主仓 scripts/local_doc_index
+    # （与 scripts/local_seek.py 同一真源），跨子技能目录的受信依赖登记在此；
+    # 未登记的跨目录 import 仍会被这道门拦下。
+    trusted_root_modules = {"local_doc_index"}
+    stdlib = set(sys.stdlib_module_names); found = []
     for path in sorted(SCRIPTS.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
@@ -34,7 +39,7 @@ def _outside_imports() -> list[str]:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module: names = [node.module]
             for name in names:
                 root = name.split(".")[0]
-                if root not in stdlib and root not in siblings and root != "__future__":
+                if root not in stdlib and root not in siblings and root not in trusted_root_modules and root != "__future__":
                     found.append(f"{path.name}:{node.lineno} import {name}")
     return found
 @pytest.mark.skipif(not hasattr(sys, "stdlib_module_names"),

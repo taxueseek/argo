@@ -34,7 +34,7 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
-_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{4}(?:-\d{2}-\d{2})?)")
+_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{8}|\d{4}(?:-\d{2}-\d{2})?)")
 _COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\- ]{0,32})")
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
@@ -132,7 +132,17 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
                 _append_unique_ci(ops["langs"], x.strip())
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
-    def _date_sub(m: re.Match) -> str: ops[m.group(1)] = m.group(2); return _take(m)
+    def _date_sub(m: re.Match) -> str:
+        # 8 位紧凑日期与非法日历值在编译期校验：非法值只记 dropped、不截断成 4 位年，
+        # 避免 `after:20261332` 被截成 `after:2026` 静默放宽窗口、尾部残词污染召回。
+        val = m.group(2)
+        if len(val) == 8:
+            from time_utils import is_valid_time_window as _valid
+            if not _valid(val):
+                ops["dropped"].append(m.group(0).strip())
+                return " "
+        ops[m.group(1)] = val
+        return _take(m)
     text = _DATE_RE.sub(_date_sub, text); text = _strip_country_directive(text, ops)
     def _excl_phrase_sub(m: re.Match) -> str:
         ops["exclude_terms"].append(m.group(1).strip())

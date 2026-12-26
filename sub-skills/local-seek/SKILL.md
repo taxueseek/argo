@@ -87,6 +87,11 @@ git 联动等）自动生效，明细见 references/auto-behaviors.md。
 大树上的内容搜索走 Trigram 候选索引快路（只存三元组、不存正文，
 未命中自动回退 rg）。FTS5 快路已于 2026-12-09 下线，仅多跳内部复用。
 
+正文检索前还会并查可重建的 SQLite FTS5 **文档索引**（Markdown/txt 真源，
+`ARGO_LOCAL_DOC_INDEX` 默认开）：文档命中排在前、代码/正文命中在后，按真实路径
+去重；`--exact`/`--count`/`--filename`/`--spotlight`/`--scope config|all` 不启用，
+索引缺失或损坏时静默回退 rg，行为与旧版一致。
+
 逃生门（默认行为已是最优，仅在回退/实验时用）：
 - `ARGO_SEEK_CONTENT_RERANK=0` 关闭内容重排，恢复 (路径,行号) 原序
 - 排序质量用 `scripts/eval_rank.py` 评测（MRR/耗时，支持 --compare）

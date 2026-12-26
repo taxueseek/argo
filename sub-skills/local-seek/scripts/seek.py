@@ -684,46 +684,14 @@ def _cluster_results(results):
 def to_json(results, engine, mode, scope, path, elapsed_ms, query, since=None, until=None):
     clusters = _cluster_results(results)
     return json.dumps({"query": query, "engine": engine, "mode": mode, "scope": scope, "path": str(path), "elapsed_ms": elapsed_ms, "count": len(results), "since": since, "until": until, "results": [{"path": fp, "line": ln, "snippet": txt, "mtime": _file_mtime(fp), "cluster": cid} for (fp, ln, txt), cid in zip(results, clusters)]}, ensure_ascii=False, indent=2)
-def parse_time(s: str | None) -> float | None:
-    """相对（7d/12h/1w/1m/1y）或绝对（2026-08-01/ISO）→ unix 秒时间戳。"""
-    if not s: return None
-    s = str(s).strip(); m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
-    if m:
-        try:
-            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).timestamp()
-        except ValueError:
-            return None
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        pass
-    m = re.fullmatch(r"(\d+)([hdwmy])", s.lower())
-    if not m: return None
-    n, unit = int(m.group(1)), m.group(2); now = time.time()
-    delta = {"h": 3600, "d": 86400, "w": 7 * 86400, "m": 30 * 86400, "y": 365 * 86400}[unit]
-    return now - n * delta
-def _file_mtime(fp: str) -> str | None:
-    try:
-        return datetime.fromtimestamp(os.path.getmtime(fp)).strftime("%Y-%m-%d %H:%M:%S")
-    except OSError:
-        return None
-def _in_time_window(fp: str, since_ts: float | None, until_ts: float | None) -> bool:
-    """单个文件是否落在 [since_ts, until_ts] 时间窗内（None = 该侧不限）。"""
-    if not since_ts and not until_ts: return True
-    try:
-        mt = os.path.getmtime(fp)
-    except OSError:
-        return False
-    if since_ts and mt < since_ts: return False
-    if until_ts and mt > until_ts: return False
-    return True
-def filter_by_mtime(results, since: str | None, until: str | None):
-    """时间窗过滤：仅保留文件 mtime 落在 [since, until] 内的命中。"""
-    since_ts, until_ts = parse_time(since), parse_time(until)
-    if not since_ts and not until_ts: return results
-    return [(fp, ln, txt) for fp, ln, txt in results if _in_time_window(fp, since_ts, until_ts)]
 _SEEK_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SEEK_SCRIPTS_DIR not in sys.path: sys.path.insert(0, _SEEK_SCRIPTS_DIR)
+from seek_time import (  # noqa: E402
+    file_mtime as _file_mtime,
+    filter_by_mtime,
+    in_time_window as _in_time_window,
+    parse_time,
+)
 from seek_inspect import (  # noqa: E402
     _OUTLINE_RULES,
     _compute_outline_entries,
@@ -743,6 +711,52 @@ from seek_structural import (  # noqa: E402,F401
     sg_available,
     structural_search as _structural_search_impl,
 )
+
+_UNIFIED_SCRIPTS_DIR = str(Path(__file__).resolve().parents[3] / "scripts")
+if Path(_UNIFIED_SCRIPTS_DIR).is_dir() and _UNIFIED_SCRIPTS_DIR not in sys.path:
+    sys.path.append(_UNIFIED_SCRIPTS_DIR)  # noqa: E402  # local_doc_index 在主仓 scripts/
+
+
+def _doc_index_enabled() -> bool:
+    return os.environ.get("ARGO_LOCAL_DOC_INDEX", "1").strip().lower() not in ("0", "false", "off")
+
+
+def _fts5_doc_hits(query, path, max_results):
+    """正文检索前的 FTS5 文档索引快路（与搜索管道/MCP 同口径）。
+
+    只服务纯正文（非 --filename/--spotlight）检索；索引缺失、损坏、查询不
+    适合（exact / 结构 / 多跳）或模块不可用时静默回退 rg，不改变既有行为。
+    返回 [(path, line, snippet), ...]，失败或无命中返回 []。
+    """
+    if not _doc_index_enabled(): return []
+    try:
+        from local_doc_index import search_docs
+    except ImportError:
+        return []
+    try:
+        payload = search_docs(query, path, max_results=max_results)
+    except Exception:
+        return []  # noqa: RET504  # 索引缺失/损坏/查询不适合都静默回退 rg
+    out = []
+    seen: set = set()
+    base_prefix = os.path.realpath(os.path.expanduser(str(path))).rstrip("/\\")
+    prefix_is_rel = not os.path.isabs(str(path))
+    disp_prefix = "" if prefix_is_rel and str(path).rstrip("/\\") in (".", "") else str(path).rstrip("/\\")
+    for r in payload.get("results") or []:
+        p = r.get("path")
+        if not p: continue
+        try:
+            rp = os.path.relpath(p, base_prefix)
+            # 与 rg/trigram 命中同形态：相对根且根为 "." 时用 `./rel`，否则保留根前缀
+            disp = f"./{rp}" if disp_prefix == "" else os.path.join(disp_prefix, rp)
+        except (OSError, ValueError):
+            disp = p
+        key = os.path.realpath(p)
+        if key in seen: continue
+        seen.add(key)
+        out.append((disp, int(r.get("line") or 0), r.get("snippet") or ""))
+    return out
+
 def structural_search(rule_name, path, excludes, max_results, dots=False, timeout=None):
     """结构搜索（实现见 seek_structural.py；此处只做 runner 注入转发）。"""
     return _structural_search_impl(rule_name, path, excludes, max_results, dots=dots, timeout=timeout, runner=run)
@@ -893,8 +907,22 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
         if office_res:
             results = _merge_content_dedup(results or [], office_res, max_results)
             if "office" not in engine: engine = f"{engine}+office"
-    elapsed = int((time.time() - start) * 1000); results = filter_by_mtime(results, args.since, args.until)
     if (args.filename or args.spotlight) and results: results = _rank_path_results(results, args.query)
+    # FTS5 文档索引与代码/正文命中合并（与搜索管道/MCP 同口径）：文档命中在前、
+    # 代码/正文命中在后，按真实路径去重；exact/结构/多跳/文件名/Spotlight/count
+    # 路径不启用，避免语义冲突。两类来源各自先过 --since/--until mtime 窗再合并，
+    # 索引文档常是历史沉淀内容（mtime 早于窗口），不得把窗口外的旧文档并进来。
+    if (not args.exact and not args.filename and not args.spotlight and not args.count
+            and not (exts and all(e not in DOC_EXTS for e in exts))
+            and scope not in ("config", "all")):
+        _fts = filter_by_mtime(_fts5_doc_hits(args.query, path, max_results), args.since, args.until)
+        if _fts:
+            results = _merge_content_dedup(_fts, filter_by_mtime(results or [], args.since, args.until), max_results)
+            engine = f"fts5+{engine}" if engine not in ("none",) else engine
+            if "fts5" not in mode: mode = f"{mode}+fts5" if mode != "fast" else "fts5"
+    else:
+        results = filter_by_mtime(results, args.since, args.until)
+    elapsed = int((time.time() - start) * 1000)
     if err:
         if args.agent: return json.dumps({"ok": False, "query": args.query, "engine": engine, "error": err}, ensure_ascii=False), 1
         return f"local-seek: {err}", 1

@@ -810,6 +810,14 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         rewritten, rewrite_result = _apply_query_rewrite(original_query)
         if rewrite_result and rewrite_result.get("rewritten"): search_query = rewritten
     if decision_operators: since = since or (str(decision_operators["after"]) if decision_operators.get("after") else since); until = until or (str(decision_operators["before"]) if decision_operators.get("before") else until)
+    # 操作符 after:/before: 与 CLI --since/--until 同源校验：日历非法值（2026-02-30 /
+    # 2026-13-01）在 parse_query_operators 只被正则收进 ops、不校验，直接进 since 会
+    # 被 normalize_time_window 判成 ts=None 而静默不后过滤、且原样回显 —— 与入口拒绝
+    # 口径不一致。汇合点按同一判据把非法侧归零，让「没给窗」与「给错了」同形。
+    if decision_operators:
+        from time_utils import is_valid_time_window as _valid_window
+        if since and not _valid_window(since): since = None
+        if until and not _valid_window(until): until = None
     from route import route_query_cached
     _op_langs = (decision_operators or {}).get("langs") or None
     _op_sites = (decision_operators or {}).get("sites") or None

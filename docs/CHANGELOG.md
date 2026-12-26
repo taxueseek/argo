@@ -31,6 +31,7 @@
 - **公众号通道预算贯穿**：五个专用通道里唯一不接收总预算的一个——紧预算下 HTTP→CDP→搜狗三级仍各跑满自己的超时。现按剩余预算递减，预算耗尽后不再起新通道，已取到的正文照样返回。
 - **日语天气领队对齐**：上一版把韩文 Hangul 移出 CJK 判据，但日语天气（「東京の天気は？」「天気 大阪」）几乎都含汉字，仍被挡在 `_has_cjk` 外、领队还是中文源 byted/weather_cn。判据改为「是不是中文」（`lang_detect` primary_lang == zh），中文天气查询不受影响。
 - **交替修复查漏第二批（2026-12-26）**：解压上限收口到 `decompress_guard`（连接池、`engines_http`、`http_client` 三路统一 16/20 MB 上限，超限抛 `DecompressLimitError`、损坏截断抛 `DecompressError`，不再返回截断数据或让压缩炸弹撑爆内存）；迟到源按既有榜首 95% 天花板等比缩放，不再以 0~1 原始分顶掉 RRF 榜首；`time_utils` 拒绝 `0000` 与非法紧凑日期（`20261332` 不再落成 1970 年假日期）；DeepSeek Search 的 `country:` 不再冒充 `localization`（官方口径是 IP）；MCP `argo_search` 的 `since`/`until` 与 CLI 同源校验；DSH 付费引擎清单改由 `gen_native_tools.py` 从 `config.yaml` 派生（11 → 33 个）并按逗号拆分判定，`workbench` 引用号归一化只认 1–2 位且 `scope=local` 的 wide 流不再恒报 `no_completed_tracks`。
+- **时间窗输入侧与 seek 文档索引对齐（2026-12-26 审计补漏）**：`parse_time_value` 的 8 位数字分支此前只走 epoch，合法紧凑日期（`20261226`）被算成 1970-08、非法值（`20261332`）不被 `is_valid_time_window` 拒绝——与数据侧 `published_ts` 口径漂移；现抽出 `_compact_date_ts` 共用判据，CLI/MCP 入口对非法 8 位值同样 rc=2 拒绝。查询操作符 `after:`/`before:` 此前只认 4 位年，`after:20261332` 被截成 `after:2026` 静默放宽窗口、残词污染召回，现接受 8 位紧凑日期且非法值整条记 `dropped` 不截断。`search.py` 汇合点对操作符来源的非法日历值（`after:2026-02-30`）按入口同源判据归零，不再「原样回显却不过滤」。`argo seek` CLI 补齐与搜索管道/MCP 同口径的 FTS5 文档索引合并（文档命中在前、代码命中在后按真实路径去重，两类来源各自先过 mtime 窗），时间窗辅助随之下沉到 `seek_time.py`（seek.py 952→980 行，守住 1000 行门禁）。
 
 **默认关闭开关**：无新增开关，既有环境变量与默认值不变。
 
