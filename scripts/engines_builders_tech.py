@@ -298,12 +298,13 @@ def _build_stackoverflow_engine(spec: dict[str, Any]) -> Any:
         req = urllib.request.Request(url, headers=headers)
         try:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp:
-                import gzip
                 raw = resp.read()
-                try:
-                    data = json.loads(gzip.decompress(raw))
-                except Exception:
-                    data = json.loads(raw)
+                # 连接池路径已解压并剥离编码头，这里只处理仍带 gzip 魔数的原始响应；
+                # 解压上限收口到 decompress_guard（20MB），与 engines_http / http_client 同口径。
+                if raw[:2] == b"\x1f\x8b":
+                    from decompress_guard import decompress_limited
+                    raw = decompress_limited(raw, "gzip", 20 * 1024 * 1024) or b""
+                data = json.loads(raw)
             results = []
             for item in data.get("items", []):
                 tags = ", ".join(item.get("tags", [])[:3])

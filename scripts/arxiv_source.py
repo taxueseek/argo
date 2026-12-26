@@ -46,7 +46,14 @@ def parse_eprint(body: bytes, *, max_members: int = _MAX_MEMBERS, max_total: int
             members = [(m.name, m.size, tf.extractfile(m)) for m in tf.getmembers()]; fmt = "tar"
         except tarfile.ReadError:
             if body[:2] == b"\x1f\x8b":  # 单文件 gzip（老论文常见：单个 .tex.gz）
-                text = gzip.decompress(body).decode("utf-8", errors="replace"); name = "main.tex"
+                # 与 tar 分支共用 max_total 上限：此前 gzip.decompress(body) 无解压上限，
+                # 64MB 下载上限挡不住 gzip 炸弹（2026-12-26 与 decompress_guard 同批收口）。
+                from decompress_guard import DecompressError, decompress_limited
+                try:
+                    raw_text = decompress_limited(body, "gzip", max_total) or b""
+                except DecompressError as e:
+                    raise EprintError(f"单文件 gzip 解压失败: {e}")
+                text = raw_text.decode("utf-8", errors="replace"); name = "main.tex"
                 return {"format": "gz", "main_file": name, "files": [{"name": name, "size": len(text)}], "texts": {name: text}, "rejected": []}
             text = body.decode("utf-8", errors="replace")
             return {"format": "plain", "main_file": "main.tex", "files": [{"name": "main.tex", "size": len(text)}], "texts": {"main.tex": text}, "rejected": []}

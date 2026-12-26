@@ -34,7 +34,7 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
-_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{8}|\d{4}(?:-\d{2}-\d{2})?)")
+_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d{8}|\d{4}(?:-\d{2}(?:-\d{2})?)?)")
 _COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\- ]{0,32})")
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
@@ -133,14 +133,15 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
     def _date_sub(m: re.Match) -> str:
-        # 8 位紧凑日期与非法日历值在编译期校验：非法值只记 dropped、不截断成 4 位年，
-        # 避免 `after:20261332` 被截成 `after:2026` 静默放宽窗口、尾部残词污染召回。
+        # 日期操作符的四种形态（YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD）与 CLI --since/--until
+        # 共用 time_utils.is_valid_time_window 校验：非法日历值只记 dropped、不写 ops，也不让
+        # 正则只吃到前缀。此前 `after:2026-02` 被截成 `after:2026` 且 `-02` 落进排除词，
+        # 既放宽时间窗又误杀含 02 的结果；`after:2026-02-30` 则原样进 ops 直到汇合点才归零。
         val = m.group(2)
-        if len(val) == 8:
-            from time_utils import is_valid_time_window as _valid
-            if not _valid(val):
-                ops["dropped"].append(m.group(0).strip())
-                return " "
+        from time_utils import is_valid_time_window as _valid
+        if not _valid(val):
+            ops["dropped"].append(m.group(0).strip())
+            return " "
         ops[m.group(1)] = val
         return _take(m)
     text = _DATE_RE.sub(_date_sub, text); text = _strip_country_directive(text, ops)

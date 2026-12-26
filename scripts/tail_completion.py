@@ -67,15 +67,32 @@ def _worker() -> None:
                 continue
             goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]
             with _LOCK: _STATS["salvaged"] += 1
+            # 先过请求边界（站点、短语、否定词、时间窗）再记学习器与合并缓存：越界迟到结果
+            # 不是「这个引擎成功了」，此前先记 success=True 再过滤、且 skip_cache 时完全不过滤，
+            # 与恢复链「先过召回边界再判成败」口径不一致。
+            goods = _filter_goods(goods, job)
             try:
                 _record_adaptive(eng, goods, holder, now_fn, job)
             except Exception:
                 pass
-            if not job["skip_cache"]:
+            if not job["skip_cache"] and goods:
                 try:
                     _merge_into_cache(eng, goods, job)
                 except Exception:
                     pass
+def _filter_goods(goods, job) -> list:
+    """按请求边界过滤迟到结果；与主流水线、恢复链共用 apply_request_filters。"""
+    from pipeline_stages import apply_request_filters
+    ops = (job.get("decision") or {}).get("operators") or {}
+    filtered, _ = apply_request_filters(
+        goods,
+        query=str(job.get("query") or ""),
+        operators=ops if isinstance(ops, dict) else None,
+        exclude_terms=job.get("exclude_terms") or None,
+        since_ts=job.get("since_ts"),
+        until_ts=job.get("until_ts"),
+    )
+    return filtered
 def _record_adaptive(eng, goods, holder, now_fn, job) -> None:
     from adaptive import get_learner, scenario_of
     from query_signals import result_relevance
@@ -113,17 +130,9 @@ def _canonical_url_key(url: object) -> str:
     except (ImportError, ValueError, TypeError):
         return s.rstrip("/").lower()
 def _merge_into_cache(eng, goods, job) -> None:
-    from pipeline_stages import apply_request_filters
+    """把迟到结果并入缓存；入口再过一次 _filter_goods 守住直接调用方的请求边界（幂等）。"""
     from query_signals import result_relevance
-    ops = (job.get("decision") or {}).get("operators") or {}
-    goods, _ = apply_request_filters(
-        goods,
-        query=str(job.get("query") or ""),
-        operators=ops if isinstance(ops, dict) else None,
-        exclude_terms=job.get("exclude_terms") or None,
-        since_ts=job.get("since_ts"),
-        until_ts=job.get("until_ts"),
-    )
+    goods = _filter_goods(goods, job)
     if not goods: return
     cache = job["cache"]; cur = cache.get(job["query"], job["cache_engine_key"], job["max_results"], domain=job["domain"], mode=job["mode"], depth=job["depth"])
     if not cur or not isinstance(cur.get("results"), list): return

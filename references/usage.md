@@ -807,7 +807,7 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 | `-词` / `-"短语"` | `GPT-4o -gpt-3` | 排除关键词/短语（汇合否定理解，融合后过滤） |
 | `"短语"` | `"精确短语"` | 精确匹配（保留在检索串，phrase_filter 照常提取） |
 | `lang:` | `模型 lang:zh,en` | 语言覆盖（替代自动检测，走路由语言偏好） |
-| `after:` / `before:` | `模型 after:2026-01-01` | 发布时间窗兜底（CLI `--since/--until` 显式值优先） |
+| `after:` / `before:` | `模型 after:2026-01-01`、`after:2026-02` | 发布时间窗兜底（支持 `YYYY`、`YYYY-MM`、`YYYY-MM-DD`、`YYYYMMDD`，非法日历值整条记 `dropped` 不生效；CLI `--since/--until` 显式值优先） |
 
 ## 新增结果字段（2026-10-17）
 

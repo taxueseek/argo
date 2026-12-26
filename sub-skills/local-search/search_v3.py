@@ -27,6 +27,22 @@ except ImportError:
 from engine_registry import EngineRegistry, get_registry
 from local_health_check import get_available_engines
 from smart_router import route_query
+def _no_cache_enabled(skip_cache: bool) -> bool:
+    """无缓存开关：与 cache_guard.no_cache_enabled 同源；缺 scripts 目录时退回 engine_env.flag_value。
+
+    此前兜底手写真值集（1/true/yes/on/y/t），与 engine_env.flag_value「非假值即为真」口径不同：
+    ARGO_NO_CACHE=maybe 在主搜索绕过缓存、这里照常命中（2026-12-26 实测）。"""
+    try:
+        from cache_guard import no_cache_enabled
+        return no_cache_enabled(skip_cache)
+    except ImportError:
+        if skip_cache:
+            return True
+        try:
+            from engine_env import flag_value
+            return flag_value(os.environ.get("ARGO_NO_CACHE"), False)
+        except ImportError:
+            return False
 def _get_circuit_breaker():
     try:
         import circuit_breaker
@@ -45,6 +61,7 @@ PARSE_MAPS_PATH = SKILL_DIR / "parse_maps.yaml"
 _TIME_CAPABLE_ENGINES: frozenset[str] = frozenset({"local_bing_news", "local_google_news", "local_duckduckgo_news", "local_ddgs_news"})
 _CLI_AVAIL_CACHE: dict[str, tuple[float, bool]] = {}
 _CLI_AVAIL_TTL = 60.0
+_MAX_FETCH_BYTES = 10 * 1024 * 1024  # 单次抓取解压后上限（与 decompress_guard 同口径）
 def _load_yaml(path: Path) -> dict[str, Any]:
     try:
         from yaml_load import load as _yaml_load
@@ -206,8 +223,10 @@ def _fetch(url: str, method: str = "GET", data: bytes | None = None, headers: di
         with open_url(req, timeout=timeout) as resp:
             raw = resp.read()
             if raw.startswith(b"\x1f\x8b"):
-                import gzip
-                raw = gzip.decompress(raw)
+                # 解压上限收口到 decompress_guard（10MB）：此前 gzip.decompress(raw) 无上限，
+                # 远端 gzip 炸弹可撑爆内存；缺 scripts 目录时抛 ImportError 由下方兜底返回空。
+                from decompress_guard import decompress_limited
+                raw = decompress_limited(raw, "gzip", _MAX_FETCH_BYTES) or b""
             return raw.decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         logger.warning(f"HTTP {e.code} for {url}")
@@ -356,11 +375,7 @@ def search_engines(query: str, engines: list[str] | None = None, n: int = 5, tim
     if since: cache_key += f"|since={since}"
     if until: cache_key += f"|until={until}"
     cache_domain = _cache_domain(domain)
-    try:
-        from cache_guard import no_cache_enabled
-        _bypass_cache = no_cache_enabled(skip_cache)
-    except ImportError:
-        _bypass_cache = bool(skip_cache) or str(os.environ.get("ARGO_NO_CACHE", "")).strip().lower() in ("1", "true", "yes", "on", "y", "t")
+    _bypass_cache = _no_cache_enabled(skip_cache)
     if not _bypass_cache and cache is not None:
         hit = cache.get(query, engine=cache_key, max_results=n, domain=cache_domain, mode=mode, depth="fast")
         if hit:

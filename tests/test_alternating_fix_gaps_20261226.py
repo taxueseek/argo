@@ -396,3 +396,175 @@ def test_dsh_paid_engines_derived_from_config_and_covers_parallel_you():
         assert eng in paid, f"PAID_ENGINES 漏了 {eng}"
     r = subprocess.run([sys.executable, str(SCRIPTS / "gen_native_tools.py"), "--check"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ── 7. 2026-12-26 第二轮 MECE 查漏：日期操作符 YYYY-MM、迟到源过滤顺序、残余解压点 ──
+
+def test_query_operator_yyyy_mm_not_truncated_and_bad_calendar_dropped():
+    """after:/before: 接受 YYYY-MM，非法日历值在解析期整条记 dropped。
+
+    缺陷：_DATE_RE 只认 YYYY-MM-DD 与 4 位年，`after:2026-02` 被截成 `after:2026`
+    且 `-02` 落进 exclude_terms（既放宽窗口又误杀含 02 的结果）；`after:2026-02-30`
+    原样进 ops 直到 search.py 汇合点才归零，explain 仍回显非法窗。
+    """
+    from query_operators import compile_provider_params, parse_query_operators
+
+    clean, ops = parse_query_operators("x after:2026-02")
+    assert clean == "x" and ops["after"] == "2026-02" and ops["exclude_terms"] == [], ops
+    assert compile_provider_params("exa", "q", operators=ops)["startPublishedDate"] == "2026-02-01T00:00:00.000Z"
+
+    clean, ops = parse_query_operators("x before:2026-12")
+    assert clean == "x" and ops["before"] == "2026-12" and ops["exclude_terms"] == [], ops
+
+    for q in ("x after:2026-13", "x after:2026-02-30", "x before:2026-13-01", "x before:2026-00"):
+        clean, ops = parse_query_operators(q)
+        assert clean == "x", (q, clean)
+        assert ops["after"] is None and ops["before"] is None, (q, ops)
+        assert ops["exclude_terms"] == [], (q, ops["exclude_terms"])
+        assert q.split(" ", 1)[1] in ops["dropped"], (q, ops["dropped"])
+
+
+def test_tail_completion_filters_before_recording_learner():
+    """迟到结果先过请求边界再记学习器：越界结果不得记 success=True。
+
+    缺陷：_worker 先 _record_adaptive 再在 _merge_into_cache 里过滤，且 skip_cache
+    时完全不过滤——越界/站外迟到结果被记成引擎成功，quality 也基于越界结果。
+    """
+    import time
+
+    import tail_completion
+
+    class _Learner:
+        def __init__(self):
+            self.calls = []
+
+        def record(self, eng, **kw):
+            self.calls.append((eng, kw))
+
+    class _Cache:
+        def __init__(self):
+            self.set_calls = []
+
+        def get(self, *a, **k):
+            return {"results": [], "engines_used": []}
+
+        def set(self, *a, **k):
+            self.set_calls.append(a)
+
+    tail_completion._JOBS.clear()
+    tail_completion._WORKER = None
+    tail_completion._ATEXIT_REGISTERED = False
+    for k in list(tail_completion._STATS):
+        tail_completion._STATS[k] = 0
+    learner = _Learner()
+    cache = _Cache()
+    old = {"title": "旧闻", "url": "https://old.example/1", "snippet": "s", "published_at": "2020-01-01"}
+    off_site = {"title": "站外", "url": "https://other.example/1", "snippet": "s", "published_at": "2026-12-25"}
+    in_scope = {"title": "在窗", "url": "https://ok.example/1", "snippet": "s", "published_at": "2026-12-25"}
+    holder = {"t0": time.time(), "r": ("eng", [old, off_site, in_scope], {}, 0)}
+    base = dict(query="在窗", cache_engine_key="auto", max_results=8, domain="general_search",
+                mode="auto", depth="fast",
+                decision={"domain": "general_search", "features": {"primary_lang": "zh"},
+                          "operators": {"sites": ["ok.example"]}},
+                cache_instance=cache, since_ts=time.time() - 7 * 86400, until_ts=None, exclude_terms=[])
+    import adaptive
+    orig_get = adaptive.get_learner
+    adaptive.get_learner = lambda: learner
+    try:
+        tail_completion.hand_off([("slow", holder, time.time)], **base)
+        tail_completion.wait_for_completion(timeout_s=3)
+        assert len(learner.calls) == 1
+        _eng, kw = learner.calls[0]
+        assert kw["success"] is True, "在窗且站内的结果应记成功"
+        assert len(cache.set_calls) == 1
+        # 只剩越界结果：skip_cache=True（cache_instance=None）也必须过滤后再记学习器
+        learner2 = _Learner()
+        adaptive.get_learner = lambda: learner2
+        holder2 = {"t0": time.time(), "r": ("eng", [old, off_site], {}, 0)}
+        base2 = dict(base, cache_instance=None)
+        tail_completion.hand_off([("slow", holder2, time.time)], **base2)
+        tail_completion.wait_for_completion(timeout_s=3)
+        assert len(learner2.calls) == 1
+        assert learner2.calls[0][1]["success"] is False and learner2.calls[0][1]["empty"] is True
+    finally:
+        adaptive.get_learner = orig_get
+        tail_completion._JOBS.clear()
+        tail_completion._WORKER = None
+        tail_completion._ATEXIT_REGISTERED = False
+
+
+def test_arxiv_single_gzip_respects_uncompressed_cap():
+    """单文件 gzip 分支与 tar 分支共用 max_total：gzip 炸弹不得无上限解压。"""
+    from arxiv_source import EprintError, parse_eprint
+
+    ok = parse_eprint(gzip.compress(b"\\documentclass{article}\nhello"))
+    assert ok["format"] == "gz" and "hello" in ok["texts"]["main.tex"]
+
+    bomb = gzip.compress(b"\\documentclass{article}\n" + b"a" * (2 * 1024 * 1024))
+    with pytest.raises(EprintError):
+        parse_eprint(bomb, max_total=1024 * 1024)
+
+
+def test_stackoverflow_gzip_response_respects_decompress_cap(monkeypatch):
+    """StackOverflow 引擎的 gzip 响应走 decompress_guard 20MB 上限。"""
+    import engines_builders_tech as ebt
+
+    payload = json.dumps({"items": [{"title": "t", "link": "https://stackoverflow.com/q/1",
+                                     "tags": ["python"], "score": 1, "answer_count": 0}]})
+    payload = payload + " " * (21 * 1024 * 1024)
+    body = gzip.compress(payload.encode("utf-8"))
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return body
+
+    monkeypatch.setattr(ebt, "http_open", lambda *a, **k: _Resp())
+    eng = ebt._build_stackoverflow_engine({"timeout": 2})
+    assert eng("python", n=3) == [], "超 20MB 的 gzip 响应应被拒，不得解压后返回结果"
+
+
+def test_local_search_fetch_gzip_respects_decompress_cap(monkeypatch):
+    """local-search 抓取 gzip 响应走 decompress_guard 10MB 上限。"""
+    local_dir = ROOT / "sub-skills" / "local-search"
+    if str(local_dir) not in sys.path:
+        sys.path.insert(0, str(local_dir))
+    import net_proxy
+    import search_v3
+
+    body = gzip.compress(b"x" * (10 * 1024 * 1024 + 1))
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return body
+
+    monkeypatch.setattr(net_proxy, "open_url", lambda *a, **k: _Resp())
+    assert search_v3._fetch("https://example.com/") == ""
+
+
+def test_local_search_no_cache_fallback_matches_engine_env(monkeypatch):
+    """缺 cache_guard 时 ARGO_NO_CACHE 兜底与 engine_env.flag_value 同源。"""
+    local_dir = ROOT / "sub-skills" / "local-search"
+    if str(local_dir) not in sys.path:
+        sys.path.insert(0, str(local_dir))
+    import search_v3
+
+    monkeypatch.setitem(sys.modules, "cache_guard", None)
+    monkeypatch.setenv("ARGO_NO_CACHE", "maybe")
+    assert search_v3._no_cache_enabled(False) is True
+    monkeypatch.setenv("ARGO_NO_CACHE", "0")
+    assert search_v3._no_cache_enabled(False) is False
+    monkeypatch.delenv("ARGO_NO_CACHE", raising=False)
+    assert search_v3._no_cache_enabled(False) is False
+    assert search_v3._no_cache_enabled(True) is True
