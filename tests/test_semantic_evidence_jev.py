@@ -243,7 +243,7 @@ class TestPerTextRequests(unittest.TestCase):
             out = se._classify_jev(["a", "", "c"], se.SUPPORT_LABELS,
                                    instructions=None,
                                    keep=[(0, "a"), (2, "c")], timeout=5.0)
-        assert calls == ["a", "c"]
+        assert sorted(calls) == ["a", "c"]
         assert out[1] is None
 
 

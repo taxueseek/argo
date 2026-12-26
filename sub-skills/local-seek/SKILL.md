@@ -1,10 +1,10 @@
 ---
 name: local-seek
-version: 2.30.1
+version: 2.30.2
 description: 本机文件与代码内容搜索（rg/fd/mdfind/grep 统一入口 seek.py，工具输出即答案）。与 argo 联网搜索互补：搜本机目录、代码符号、文件名、文档全文、文件结构。触发：搜本地、找文件、找代码、本机搜 xx、代码在哪、统计本地命中。
 ---
 
-# local-seek — 本地高效搜索（v2.30.1）
+# local-seek — 本地高效搜索（v2.30.2）
 
 搜本机文件和内容就从这里开始。**工具的输出就是答案**，不用再自己翻一遍。
 与 Argo（联网搜索）分工：Argo 搜网络，本技能搜本机。
@@ -78,7 +78,7 @@ git 联动等）自动生效，明细见 references/auto-behaviors.md。
    不要手写正则碰运气；可用语义清单见 references/structural-search.md。
 9. **git 只读标题**：--git-log 只给标题，够用就停；要看具体改动再手动 git show。
 
-## 排序与性能（v2.30.1）
+## 排序与性能（v2.30.2）
 
 内容命中按 **BM25F 相关度重排**（实现文件不再被文档顺带提及淹没），池子按
 **文件轮转配额**（每文件 ≤8 行）；文件名场景用 **fzf FuzzyMatchV2** 评分。

@@ -26,7 +26,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.30.1-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.30.2-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -250,6 +250,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 | 版本 | 核心更新 |
 | :--- | :--- |
+| **v2.30.2** | DeepSeek Search 三模态适配、Keenable 云端抓取与免 key 兜底重排、X Article 正文重建与长串修复、` |
 | **v2.30.1** | 抓取总预算全链路贯穿与早退回归修复、空正文假成功与误熔断收口、中文/混合算式与多语天气精度升级、DSH `0.4.0-alpha.1`  |
 | **v2.30.0** | Kaze v2 登录态适配与提取修复、付费策略严格遵守、学术检索与路由精度全面升级、站点档案与 MCP 实测自检。 |
 | **v2.29.0** | 噪声门加权相关度与基线语言覆盖、PDF 选页与密码参数、MCP 工具说明补齐与精简、抓取完整性、登录态搜索渠道化，以及仓库门禁提速。 |
@@ -272,9 +273,11 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 | **v2.13.0** | 文档收口、22 台状态机单一真源、派发尾宽宽限 |
 
 <details>
-<summary>v2.30.1 版本摘要与当前能力</summary>
+<summary>v2.30.2 版本摘要与当前能力</summary>
 
-### 当前大致能力（v2.30.1）
+### 当前大致能力（v2.30.2）
+
+v2.30.2 适配 DeepSeek Search 三模态（文本、以文搜图、以图搜图）及原生操作符与长摘要/正文直达；新增 Keenable 云端 L1 抓取车道并将免 key 搜索切换为 REST JSON，按有/无 Key 与实测可靠性重排兜底阶梯并接入 YouTube 缺字幕回退；重建 X Article 长文章正文（实测 `tweet` `0 → 1,102` 字，`fetch` `528.5 ms` / `1,275` 字），修复长串时序与作者链归类并接入 Guest GraphQL 热备；修复 `site:` 多站点与路径下推并把日期窗/操作符纳入缓存键隔离；指纹轮询耗时降 `91.6%`、RSS 写放大降 `85.2%`；补齐 MCP 入口 SSRF 校验、解压上限、跨线程记账隔离与 `ARGO_NO_CACHE=y` 统一旁路。
 
 v2.30.1 将抓取总预算贯穿 HTTP、浏览器/云车道、公众号三级降级（含搜狗兜底与耗尽短路）和前置早退通道（修复拆分回归导致的 `1.0s` 超时截断），并保留主链 URL 规整；统一空正文失败守卫，避免查询超长与本机预算耗尽误熔断健康源；升级中文与混合算式归一及日语/外语天气领队；适配 DSH `0.4.0-alpha.1` 并升级离线 HTML 排版；统一 GBK 管道 UTF-8 编码与参数解析（感谢 @OMSociety，#94/#95），并在发版切 tag 前校验 Linux CI 全绿。
 
@@ -303,6 +306,10 @@ v2.20.0 零新增数据源，重心从能力扩张转向底层可用性与「如
 v2.19.0 新增 Agent 紧凑 YAML 输出（`argo search --yaml`，实测体积再降 39.8%–46.7% 且证据无损）与离线 `--schema` 自描述；升级本地代码检索，支持跨词搜连写符号（`ARGO_LOCAL_FTS=1`，0.55 ms Top-1 命中）、核心定义置顶、`--block` 一跳获取函数/章节边界（耗时降 47.5%）与语法级结构搜索（可选 `ast-grep`）；新增 `argo table` 只读 SQL 分析与 PDF 抽表联动及本地图片检索（`ARGO_LOCAL_IMAGE=1`）；修复全网热榜早停与霸屏问题，优化 DSH 插件细节并补充 `plugin-fast-adapt` 持续适配说明，同时升级跨平台启动与发版单源校验流程。
 
 v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强：新增 `--agent` 单开关与 `--intent` 高层意图路由（`intent_router.py`）、统一专用抓取分发层（`fetch_dispatch.py` 覆盖微信、推文、arXiv 论文与 PDF）、`local-seek` 模块化精读（`--outline` 行跨度与 `--symbol-body` 符号直读）并直连 DSH 工作台（`local-inspect` 路径沙箱与 `note-study` 管道）、L2 变更感知增量选测（`affected_tests.py`）；完整吸纳社区贡献者 `@OMSociety` 4 项 PR（#52/#53/#54/#55：知乎指定回答精确抓取与 `--answer-offset` 续查、X 关键词核验选路与单帖 FxTwitter 补读、agent 档图片元数据保留、工作台状态锁目录修复；源 313→314）。
+
+### v2.30.2: DeepSeek Search 三模态适配、Keenable 云端抓取与免 key 兜底重排、X Article 正文重建与长串修复、`site:`/时间窗/缓
+
+详见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.30.1: 抓取总预算全链路贯穿与早退回归修复、空正文假成功与误熔断收口、中文/混合算式与多语天气精度升级、DSH `0.4.0-alpha.1` 适配及跨平台 CI 加固
 

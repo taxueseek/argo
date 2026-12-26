@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.30.1-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.30.2-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 | Versión | Novedades |
 | :--- | :--- |
+| **v2.30.2** | Soporte trimodal de DeepSeek Search, extracción en la nube con Keenable y fallback sin clave, reconstrucción de X Article con Guest GraphQL, aislamiento de caché por `site:`/fechas, mejoras de rendimiento y seguridad. |
 | **v2.30.1** | **What's New**: |
 | **v2.30.0** | **What's New**: |
 | **v2.29.0** | Noise-gate relevance weighting and baseline-language coverage, PDF p |
@@ -114,9 +115,11 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 | **v2.13.0** | Consolidación documental, máquina de 22 estados SSOT, gracia de despacho |
 
 <details>
-<summary>Resumen de la versión v2.30.1</summary>
+<summary>Resumen de la versión v2.30.2</summary>
 
-### Capacidades actuales (v2.30.1)
+### Capacidades actuales (v2.30.2)
+
+v2.30.2 incorpora tres modalidades en DeepSeek Search (texto con operadores nativos, texto a imagen e imagen a imagen); añade Keenable como carril L1 en la nube y cambia la búsqueda sin clave a REST JSON con reordenación por fiabilidad y fallback para YouTube; reconstruye artículos largos de X (`0 → 1.102` caracteres con `tweet`, `1.275` en `528,5 ms` con `fetch`), corrige el orden de hilos y añade respaldo Guest GraphQL; restaura `site:`/múltiples sitios/rutas con aislamiento de caché por ventanas de fecha; reduce `91,6%` el coste de huella digital y `85,2%` la amplificación de escritura RSS; e incluye protección SSRF en MCP, límites gzip y bypass unificado `ARGO_NO_CACHE=y`.
 
 v2.30.1 propaga el presupuesto total de tiempo en HTTP, carriles de navegador/nube, fallback de WeChat (incluido Sogou) y salidas anticipadas (corrigiendo la regresión que recortaba timeouts a `1.0s` bajo reloj monotónico real); elimina falsos éxitos de cuerpo vacío y disparos erróneos del cortacircuitos; mejora la normalización matemática y el enrutamiento meteorológico en japonés y otros idiomas; adapta el plugin DSH a `0.4.0-alpha.1` y el HTML offline; unifica la codificación UTF-8 en tuberías (gracias a @OMSociety, #94/#95) y exige CI de Linux en verde antes de etiquetar.
 
@@ -145,6 +148,10 @@ v2.20.0 no añade nuevas fuentes: el foco pasa de la expansión de capacidades a
 v2.19.0 añade salida YAML compacta para agentes (`argo search --yaml`, con reducción del 39.8%–46.7% en tamaño sin pérdida de evidencia) y `--schema` sin conexión; mejora la búsqueda local de código con expansión de identificadores (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1), priorización de definiciones principales, bloques en un paso con `--block` (-47.5% de latencia) y búsqueda estructural sintáctica (`ast-grep` opcional); incorpora analítica SQL de solo lectura `argo table`, indexación local de imágenes (`ARGO_LOCAL_IMAGE=1`), correcciones en tendencias y mejoras continuas del plugin DSH mediante `plugin-fast-adapt`.
 
 v2.18.0 unifica la entrada orientada a agentes, el despacho especializado de URL y las mejoras comunitarias de búsqueda social: añade `--agent` y enrutamiento `--intent` (`intent_router.py`), despacho unificado (`fetch_dispatch.py` para WeChat, X, arXiv y PDF), `local-seek` modular (`--outline` con rangos y `--symbol-body`) conectado directamente a Argo Workbench (`local-inspect` y `note-study`), selección incremental de pruebas L2 (`affected_tests.py`) y 4 PRs de `@OMSociety` (#52/#53/#54/#55: lectura exacta de respuestas de Zhihu con `--answer-offset`, búsqueda verificada en X con fallback FxTwitter (313→314), retención de metadatos de imagen en `--fields agent` e inicialización del directorio de bloqueo en DSH) conservando la autoría original.
+
+### v2.30.2: Soporte trimodal DeepSeek Search, extracción Keenable, reconstrucción X Article, aislamiento de caché y rendimiento
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.30.1: **What's New**:
 

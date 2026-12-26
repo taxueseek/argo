@@ -225,11 +225,14 @@ class TestSuperSearchGates(unittest.TestCase):
         import twitter_single_read
         from unittest.mock import patch
         payload = json.dumps({
-            "__typename": "Tweet",
-            "text": "just setting up my twttr",
-            "user": {"screen_name": "jack", "name": "jack"},
-            "created_at": "2006-03-21T20:50:14.000Z",
-            "id_str": "20",
+            "code": 200,
+            "status": {
+                "__typename": "Tweet",
+                "text": "just setting up my twttr",
+                "author": {"screen_name": "jack", "name": "jack"},
+                "created_at": "2006-03-21T20:50:14.000Z",
+                "id": "20",
+            },
         })
         with patch.object(twitter_single_read, "http_get", return_value=(payload, 200)):
             r = super_search(
