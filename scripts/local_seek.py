@@ -341,7 +341,9 @@ def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False,
     FTS5 有结果但 seek.py 不可用或报错时保留 FTS5 结果，不因代码检索失败丢弃文档命中。
     """
     fts_payload: dict[str, Any] | None = None
+    fts_attempted = False
     if mode == "text" and not exact and _doc_index_enabled():
+        fts_attempted = True
         try:
             from local_doc_index import search_docs
             fts_payload = search_docs(query, target, max_results=max(max_n, 1))
@@ -364,8 +366,18 @@ def seek_query_payload(query: str, target: str, max_n: int, exact: bool = False,
         argv.append("--exact")
     if mode == "structural": argv.append("--structural")
     elif mode == "multihop": argv.append("--multihop")
+    # 本入口已完成 FTS5 文档索引查询，通知 seek.run_query 跳过二次 FTS5 扫描，
+    # 避免对同一目录跑两遍 os.walk + SQLite 查询并把 max_n 留给代码命中。
+    run_kwargs: dict[str, Any] = {"time_budget": time_budget}
+    if fts_attempted:
+        import inspect
+        try:
+            if "include_doc_index" in inspect.signature(mod.run_query).parameters:
+                run_kwargs["include_doc_index"] = False
+        except (TypeError, ValueError):
+            pass
     try:
-        text, rc = mod.run_query(argv, time_budget=time_budget)
+        text, rc = mod.run_query(argv, **run_kwargs)
     except Exception:
         return fts_payload if fts_ok else None
     seek_payload: dict[str, Any] | None

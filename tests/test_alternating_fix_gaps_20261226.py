@@ -568,3 +568,44 @@ def test_local_search_no_cache_fallback_matches_engine_env(monkeypatch):
     monkeypatch.delenv("ARGO_NO_CACHE", raising=False)
     assert search_v3._no_cache_enabled(False) is False
     assert search_v3._no_cache_enabled(True) is True
+
+
+def test_decompress_guard_enforces_brotli_limit_and_truncation(monkeypatch):
+    """decompress_guard 须统一收口 brotli（br）解压上限与截断校验，不再在 http_client 裸调 brotli.decompress。"""
+    import types
+    import decompress_guard as dg
+
+    class _FakeDecompressor:
+        def __init__(self, *, expand: int = 1, finished: bool = True):
+            self._expand = expand
+            self._finished = finished
+
+        def process(self, chunk: bytes, output_buffer_limit: int = 0) -> bytes:
+            out = chunk * self._expand
+            if output_buffer_limit and len(out) > output_buffer_limit:
+                return out[:output_buffer_limit]
+            return out
+
+        def is_finished(self) -> bool:
+            return self._finished
+
+    fake_br = types.ModuleType("brotli")
+    fake_br.error = ValueError
+    fake_br.Decompressor = lambda: _FakeDecompressor(expand=10, finished=True)
+    monkeypatch.setitem(sys.modules, "brotli", fake_br)
+
+    # 正常 br 响应在上限内可完整解压
+    assert dg.decompress_limited(b"ab", "br", 64) == b"ab" * 10
+
+    # 超上限触发 DecompressLimitError
+    with pytest.raises(dg.DecompressLimitError):
+        dg.decompress_limited(b"a" * 20, "br", 100)
+
+    # 截断流（is_finished=False）触发 DecompressError
+    fake_br.Decompressor = lambda: _FakeDecompressor(expand=1, finished=False)
+    with pytest.raises(dg.DecompressError):
+        dg.decompress_limited(b"partial", "br", 64)
+
+    # http_client 不再直接裸调 brotli.decompress
+    src = (SCRIPTS / "http_client.py").read_text(encoding="utf-8")
+    assert "brotli.decompress(" not in src, "http_client 仍存在无上限裸 brotli.decompress"

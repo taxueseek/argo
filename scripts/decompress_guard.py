@@ -23,15 +23,42 @@ class DecompressLimitError(DecompressError):
     """解压后体积超过上限。"""
 
 
+def _decompress_brotli_limited(body: bytes, max_bytes: int) -> bytes:
+    """分块解压 Brotli 并施加解压后字节上限；缺少 brotli 依赖时向上抛 ImportError。"""
+    import brotli
+
+    dec = brotli.Decompressor()
+    chunks: list[bytes] = []
+    total = 0
+    step = 65536
+    br_err = getattr(brotli, "error", ValueError)
+    for offset in range(0, len(body), step):
+        try:
+            piece = dec.process(body[offset : offset + step])
+        except br_err as e:
+            raise DecompressError(f"响应压缩流无法解压（br）: {e}") from e
+        if piece:
+            total += len(piece)
+            if total > max_bytes:
+                raise DecompressLimitError(f"响应解压后超过 {max_bytes} 字节上限")
+            chunks.append(piece)
+    if not dec.is_finished():
+        raise DecompressError("响应压缩流被截断（br 未到流结束标记）")
+    return b"".join(chunks)
+
+
 def decompress_limited(body: bytes, encoding: str, max_bytes: int) -> bytes | None:
     """按 Content-Encoding 解压并施加解压后上限。
 
-    返回解压后的字节；编码不是 gzip/deflate 或 body 为空返回 None；
-    解压后超过 max_bytes 抛 DecompressLimitError；流损坏/截断抛 DecompressError。
+    返回解压后的字节；编码不是 gzip/deflate/br 或 body 为空返回 None；
+    解压后超过 max_bytes 抛 DecompressLimitError；流损坏/截断抛 DecompressError；
+    编码为 br 且本机未安装 brotli 时抛 ImportError（由调用方决定是否降级 curl）。
     """
     ce = (encoding or "").strip().lower()
-    if not body or ce not in ("gzip", "x-gzip", "deflate"):
+    if not body or ce not in ("gzip", "x-gzip", "deflate", "br"):
         return None
+    if ce == "br":
+        return _decompress_brotli_limited(body, max_bytes)
     import zlib
 
     wbits_list = [16 + zlib.MAX_WBITS] if ce in ("gzip", "x-gzip") else [zlib.MAX_WBITS, -zlib.MAX_WBITS]

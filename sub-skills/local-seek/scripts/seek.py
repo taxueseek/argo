@@ -783,7 +783,7 @@ def _run_grep_fallback(args, patterns, fixed, path, excludes, exts, max_results,
     else:
         results, err = grep_search(grep_exe, patterns, path, excludes, exts, args.context, args.count, max_results, fixed, raw_query=args.query, dots=dots, timeout=timeout, since_ts=since_ts, until_ts=until_ts)
     return results, err, mode
-def run_query(argv=None, time_budget=None) -> tuple[str, int]:
+def run_query(argv=None, time_budget=None, *, include_doc_index=True) -> tuple[str, int]:
     """执行一次 seek 查询，返回 (输出文本, 退出码)。"""
     ap = argparse.ArgumentParser(prog="seek", description="本地高效搜索统一入口"); ap.add_argument("query", nargs="?", help="搜索查询词"); ap.add_argument("--path", default=".", help="搜索目录（默认当前目录）")
     ap.add_argument("--scope", choices=["code", "doc", "office", "config", "all"], default="code", help="code=正文+代码；doc/office=办公与文档；config=配置文件；all=Spotlight 兜底"); ap.add_argument("--filename", action="store_true", help="按文件名查找（fd）")
@@ -912,7 +912,7 @@ def run_query(argv=None, time_budget=None) -> tuple[str, int]:
     # 代码/正文命中在后，按真实路径去重；exact/结构/多跳/文件名/Spotlight/count
     # 路径不启用，避免语义冲突。两类来源各自先过 --since/--until mtime 窗再合并，
     # 索引文档常是历史沉淀内容（mtime 早于窗口），不得把窗口外的旧文档并进来。
-    if (not args.exact and not args.filename and not args.spotlight and not args.count
+    if (include_doc_index and not args.exact and not args.filename and not args.spotlight and not args.count
             and not (exts and all(e not in DOC_EXTS for e in exts))
             and scope not in ("config", "all")):
         _fts = filter_by_mtime(_fts5_doc_hits(args.query, path, max_results), args.since, args.until)

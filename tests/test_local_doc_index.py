@@ -353,7 +353,7 @@ def test_operational_error_does_not_delete_live_db(tmp_path, monkeypatch):
 
 
 def test_overlapping_roots_leave_no_orphan_chunks(tmp_path):
-    """重叠根目录重复索引同一文件时，旧归属的 chunks/FTS 必须清掉，不留孤儿块。"""
+    """重叠根目录索引同一文件时共用记录零重写，修改重建时旧块清理干净、不留孤儿块。"""
     db = tmp_path / "idx.db"
     outer = tmp_path / "outer"
     inner = outer / "inner"
@@ -362,7 +362,15 @@ def test_overlapping_roots_leave_no_orphan_chunks(tmp_path):
     doc.write_text("# 标题\n重叠根测试 token_dup\n", encoding="utf-8")
 
     ldi.search_docs("token_dup", outer, db_path=db)
-    ldi.search_docs("token_dup", inner, db_path=db)
+    r_inner = ldi.search_docs("token_dup", inner, db_path=db)
+    assert r_inner["added"] == 0 and r_inner["updated"] == 0 and r_inner["total"] == 1
+
+    # 修改文件内容后由子目录触发重建，旧归属的 chunks/FTS 必须清掉
+    doc.write_text("# 标题\n重叠根测试 token_dup_v2\n", encoding="utf-8")
+    future = time.time() + 10
+    os.utime(doc, (future, future))
+    r_upd = ldi.search_docs("token_dup_v2", inner, db_path=db)
+    assert r_upd["updated"] == 1 and r_upd["total"] == 1
 
     conn = ldi.open_index(db)
     try:
@@ -572,3 +580,72 @@ def test_seek_query_payload_merges_fts_and_code_hits(tmp_path, monkeypatch):
     assert "doc.md" in paths, f"FTS 文档命中丢失: {paths}"
     assert "code.py" in paths, f"代码命中被 FTS 结果静默丢弃: {paths}"
     assert payload["count"] == payload["total"] == len(payload["results"])
+
+
+def test_overlapping_roots_zero_rewrite_on_switch(tmp_path):
+    """父目录与子目录交替检索时，不得互相抢占 root 导致全量重读与重建。"""
+    db = tmp_path / "idx.db"
+    outer = tmp_path / "outer"
+    inner = outer / "inner"
+    inner.mkdir(parents=True)
+    (outer / "top.md").write_text("# 顶层\noverlap_shared_tok 顶层文档\n", encoding="utf-8")
+    (inner / "sub.md").write_text("# 子层\noverlap_shared_tok 子层文档\n", encoding="utf-8")
+
+    r1 = ldi.search_docs("overlap_shared_tok", outer, max_results=5, db_path=db)
+    assert r1["added"] == 2 and r1["total"] == 2
+
+    # 切到子目录：已索引文档零重写，只返回子目录内命中
+    r2 = ldi.search_docs("overlap_shared_tok", inner, max_results=5, db_path=db)
+    assert r2["added"] == 0 and r2["updated"] == 0 and r2["pruned"] == 0, r2
+    assert [Path(r["path"]).name for r in r2["results"]] == ["sub.md"]
+
+    # 切回父目录：同样零重写，仍能命中顶层与子层
+    r3 = ldi.search_docs("overlap_shared_tok", outer, max_results=5, db_path=db)
+    assert r3["added"] == 0 and r3["updated"] == 0 and r3["pruned"] == 0, r3
+    assert {Path(r["path"]).name for r in r3["results"]} == {"top.md", "sub.md"}
+
+
+def test_cjk_non_contiguous_query_recall_and_snippet(tmp_path):
+    """中文非严格连续词在精确短语不足时应回退到 CJK 词袋 AND，且精确命中优先、行号对准正文行。"""
+    db = tmp_path / "idx.db"
+    corpus = tmp_path / "kb"
+    corpus.mkdir()
+    non_contig = corpus / "non_contig.md"
+    non_contig.write_text(
+        "# 架构说明\n"
+        "第一行背景。\n"
+        "本模块负责时间窗的严格校验与过滤。\n",
+        encoding="utf-8",
+    )
+    res = ldi.search_docs("时间窗校验", corpus, max_results=5, db_path=db)
+    assert res["total"] == 1, f"非连续中文查询应召回: {res}"
+    assert Path(res["results"][0]["path"]).name == "non_contig.md"
+    assert res["results"][0]["line"] == 3, f"命中行应指向正文第 3 行而非标题: {res['results'][0]}"
+
+    # 再加入一篇严格连续短语文档：精确短语必须排在非连续词袋之前
+    exact_doc = corpus / "exact.md"
+    exact_doc.write_text("# 说明\n这里直接写了时间窗校验规则。\n", encoding="utf-8")
+    res2 = ldi.search_docs("时间窗校验", corpus, max_results=5, db_path=db)
+    assert [Path(r["path"]).name for r in res2["results"]] == ["exact.md", "non_contig.md"]
+
+
+def test_seek_query_payload_calls_search_docs_once(tmp_path, monkeypatch):
+    """local_seek.seek_query_payload 不得让 seek.run_query 重复执行第二次 search_docs。"""
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ARGO_LOCAL_DOC_INDEX", "1")
+    corpus = tmp_path / "proj"
+    corpus.mkdir()
+    (corpus / "doc.md").write_text("# 路由\n选源代数说明\n", encoding="utf-8")
+    (corpus / "code.py").write_text("# 路由 选源\n", encoding="utf-8")
+
+    calls: list[str] = []
+    orig = ldi.search_docs
+
+    def _spy(query, root, *args, **kwargs):
+        calls.append(query)
+        return orig(query, root, *args, **kwargs)
+
+    monkeypatch.setattr(ldi, "search_docs", _spy)
+    payload = local_seek.seek_query_payload("路由 选源", str(corpus), max_n=5)
+    assert payload is not None and payload["results"]
+    assert len(calls) == 1, f"search_docs 被重复调用了 {len(calls)} 次"

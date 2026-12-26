@@ -171,14 +171,59 @@ def _clean_snippet(text: str, max_chars: int = 200) -> str:
     return collapsed[:max_chars]
 
 
+def _root_path_bounds(root_str: str) -> tuple[str, str]:
+    """返回目录路径前缀的闭开区间 [lo, hi)，用于 B-tree 精确前缀匹配，避免兄弟目录误命中。"""
+    clean = root_str.rstrip(os.sep)
+    if not clean:
+        return os.sep, chr(ord(os.sep) + 1)
+    return clean + os.sep, clean + chr(ord(os.sep) + 1)
+
+
+def _path_under_root(path_str: str, root_str: str) -> bool:
+    lo, hi = _root_path_bounds(root_str)
+    return lo <= path_str < hi
+
+
 def _extract_snippet(lines: list[str], tokens: list[str], max_chars: int = 200) -> tuple[int, str]:
-    """在块内定位首个命中行（0-based offset）并生成单行摘要。"""
+    """在块内定位首个命中行（0-based offset）并生成单行摘要。
+
+    第一优先：包含任意完整 token 的行；
+    第二优先：CJK 词袋命中时，按子项覆盖数最高的正文行定位（避免退回标题行）；
+    兜底：首个非空行。
+    """
     low_tokens = [t.lower() for t in tokens if t]
     if low_tokens:
         for idx, line in enumerate(lines):
             low_line = line.lower()
             if any(t in low_line for t in low_tokens):
                 return idx, _clean_snippet(line, max_chars)
+        sub_terms: list[str] = []
+        seen_sub: set[str] = set()
+        for tok in low_tokens:
+            parts = fts_split_cjk(tok).split() or [tok]
+            for part in parts:
+                if part and part not in seen_sub:
+                    seen_sub.add(part)
+                    sub_terms.append(part)
+        if len(sub_terms) > 1:
+            best_idx = -1
+            best_score = (0, 0)
+            min_hits = 2 if len(sub_terms) >= 2 else 1
+            for idx, line in enumerate(lines):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                low_line = stripped.lower()
+                hits = sum(1 for s in sub_terms if s in low_line)
+                if hits < min_hits:
+                    continue
+                is_body = 0 if _ATX_HEADING_RE.match(line) else 1
+                score = (hits, is_body)
+                if score > best_score:
+                    best_score = score
+                    best_idx = idx
+            if best_idx >= 0:
+                return best_idx, _clean_snippet(lines[best_idx], max_chars)
     for idx, line in enumerate(lines):
         if line.strip():
             return idx, _clean_snippet(line, max_chars)
@@ -331,11 +376,12 @@ def sync_root(conn: sqlite3.Connection, root: str | Path) -> dict[str, int]:
         raise FileNotFoundError(f"索引根目录不存在或不是目录: {root}")
     root_str = str(root_path)
 
+    lo, hi = _root_path_bounds(root_str)
     existing = {
         r["path"]: (r["mtime_ns"], r["ctime_ns"], r["size"], r["content_hash"])
         for r in conn.execute(
-            "SELECT path, mtime_ns, ctime_ns, size, content_hash FROM docs WHERE root = ?",
-            (root_str,),
+            "SELECT path, mtime_ns, ctime_ns, size, content_hash FROM docs WHERE path >= ? AND path < ?",
+            (lo, hi),
         )
     }
     files, scan_incomplete, unreadable = _iter_indexable_files(root_path)
@@ -450,18 +496,38 @@ def prune_stale_roots(
         if _root_missing(r) or (age_prune and last_ts > 0.0 and last_ts < cutoff):
             stale_roots.append(r)
 
+    stale_set = set(stale_roots)
+    active_roots = [r for r in all_roots if r not in stale_set]
     pruned_docs = 0
     for r in stale_roots:
-        paths = [row[0] for row in conn.execute("SELECT path FROM docs WHERE root = ?", (r,))]
+        lo, hi = _root_path_bounds(r)
+        raw_paths = [
+            row[0]
+            for row in conn.execute(
+                "SELECT path FROM docs WHERE root = ? OR (path >= ? AND path < ?)",
+                (r, lo, hi),
+            )
+        ]
+        paths = [
+            p for p in raw_paths
+            if not any(_path_under_root(p, ar) for ar in active_roots)
+        ]
         _delete_doc_rows(conn, paths)
         pruned_docs += len(paths)
-        orphan_ids = [row[0] for row in conn.execute("SELECT id FROM chunks WHERE root = ?", (r,))]
+        orphan_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT id, path FROM chunks WHERE root = ? OR (path >= ? AND path < ?)",
+                (r, lo, hi),
+            )
+            if not any(_path_under_root(row[1], ar) for ar in active_roots)
+        ]
         if orphan_ids:
             conn.executemany(
                 "DELETE FROM chunks_fts WHERE rowid = ?",
                 [(cid,) for cid in orphan_ids],
             )
-            conn.execute("DELETE FROM chunks WHERE root = ?", (r,))
+            conn.executemany("DELETE FROM chunks WHERE id = ?", [(cid,) for cid in orphan_ids])
         conn.execute("DELETE FROM meta WHERE key = ?", (f"{_ROOT_ACCESS_PREFIX}{r}",))
 
     conn.execute(
@@ -509,6 +575,33 @@ def _build_fts_match(tokens: list[str]) -> str:
     return " AND ".join(terms) if len(terms) <= 4 else " OR ".join(terms)
 
 
+def _build_fts_bag_match(tokens: list[str]) -> str:
+    """将含多字 CJK 的查询展开为词袋 AND（不要求字符严格紧邻），用于精确短语不足时补齐召回。"""
+    parts: list[str] = []
+    seen: set[str] = set()
+    expanded = False
+    for tok in tokens:
+        norm = fts_split_cjk(tok).strip()
+        if not norm:
+            continue
+        sub = norm.split()
+        if len(sub) > 1:
+            expanded = True
+            for piece in sub:
+                if piece not in seen:
+                    seen.add(piece)
+                    escaped = piece.replace('"', '""')
+                    parts.append(f'"{escaped}"')
+        else:
+            if norm not in seen:
+                seen.add(norm)
+                escaped = norm.replace('"', '""')
+                parts.append(f'"{escaped}"')
+    if not expanded or not parts:
+        return ""
+    return " AND ".join(parts)
+
+
 def _locate_hit(path: str, line_start: int, tokens: list[str], fallback_snippet: str) -> tuple[int, str]:
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -545,13 +638,14 @@ def _fetch_rows(
     conn: sqlite3.Connection,
     sql: str,
     expr: str,
-    root_str: str,
+    path_lo: str,
+    path_hi: str,
     limit: int,
 ) -> list[sqlite3.Row]:
     """按文件去重后仍不足 limit 时扩大 LIMIT 重查，避免多块同文件挤占结果。"""
     fetch_limit = max(limit * 3, limit)
     while True:
-        rows = list(conn.execute(sql, (expr, root_str, fetch_limit)))
+        rows = list(conn.execute(sql, (expr, path_lo, path_hi, fetch_limit)))
         if len({r["path"] for r in rows}) >= limit or len(rows) < fetch_limit or fetch_limit >= 1000:
             return rows
         fetch_limit = min(fetch_limit * 2, 1000)
@@ -575,6 +669,7 @@ def search_docs(
     if not root_path.is_dir():
         raise FileNotFoundError(f"索引根目录不存在或不是目录: {root}")
     root_str = str(root_path)
+    path_lo, path_hi = _root_path_bounds(root_str)
 
     conn = open_index(db_path, rebuild=rebuild)
     try:
@@ -589,13 +684,19 @@ def search_docs(
                 "bm25(chunks_fts, 0.0, 0.0, 3.0, 1.0) AS rank "
                 "FROM chunks_fts "
                 "JOIN chunks c ON c.id = chunks_fts.chunk_id "
-                "WHERE chunks_fts MATCH ? AND chunks_fts.root = ? "
+                "WHERE chunks_fts MATCH ? AND c.path >= ? AND c.path < ? "
                 "ORDER BY rank ASC LIMIT ?"
             )
-            rows = _fetch_rows(conn, sql, match_expr, root_str, limit)
+            rows = _fetch_rows(conn, sql, match_expr, path_lo, path_hi, limit)
+            if len({r["path"] for r in rows}) < limit:
+                bag_expr = _build_fts_bag_match(tokens)
+                if bag_expr and bag_expr != match_expr:
+                    bag_rows = _fetch_rows(conn, sql, bag_expr, path_lo, path_hi, limit)
+                    seen_p = {r["path"] for r in rows}
+                    rows.extend(r for r in bag_rows if r["path"] not in seen_p)
             if not rows and " AND " in match_expr:
                 or_expr = match_expr.replace(" AND ", " OR ")
-                rows = _fetch_rows(conn, sql, or_expr, root_str, limit)
+                rows = _fetch_rows(conn, sql, or_expr, path_lo, path_hi, limit)
     finally:
         conn.close()
 

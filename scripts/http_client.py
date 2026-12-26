@@ -306,18 +306,18 @@ class HttpClient:
             else:
                 _pool_give(_key, conn)
             encoding = (resp.getheader("Content-Encoding", "") or "").lower()
-            if "gzip" in encoding or "deflate" in encoding:
-                # 解压上限收口到 decompress_guard（20 MB）：此前 gzip.GzipFile(...).read() 无上限，
-                # 小体积压缩炸弹可把单次响应放大到内存耗尽。损坏/截断抛 DecompressError，按请求失败处理。
+            if "gzip" in encoding or "deflate" in encoding or "br" in encoding:
+                # 全部编码（gzip/deflate/br）统一收口到 decompress_guard（20 MB）：
+                # 防止小体积压缩炸弹把单次响应放大到内存耗尽；损坏/截断抛 DecompressError。
                 from decompress_guard import decompress_limited
-                _dec = decompress_limited(raw_body, "gzip" if "gzip" in encoding else "deflate", _MAX_DECOMPRESSED_BYTES)
-                if _dec is not None: raw_body = _dec
-            elif "br" in encoding:
+                enc_norm = "gzip" if "gzip" in encoding else ("deflate" if "deflate" in encoding else "br")
                 try:
-                    import brotli
-                    raw_body = brotli.decompress(raw_body)
+                    _dec = decompress_limited(raw_body, enc_norm, _MAX_DECOMPRESSED_BYTES)
                 except ImportError:
-                    return self._do_post_fallback(url, payload, extra_headers) if method == "POST" else self.get_with_curl(url, extra_headers)
+                    if enc_norm == "br":
+                        return self._do_post_fallback(url, payload, extra_headers) if method == "POST" else self.get_with_curl(url, extra_headers)
+                    raise
+                if _dec is not None: raw_body = _dec
             content_type = resp.getheader("Content-Type", ""); text = decode_response_body(raw_body, content_type); elapsed = int((time.time() - start) * 1000)
             return {"status": status, "headers": resp_headers, "text": text, "url": current_url, "elapsed_ms": elapsed, "from_cache": False}
 
