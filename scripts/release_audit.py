@@ -1,6 +1,6 @@
 """release_audit.py — 发版范围覆盖、机械红线门禁与单源派生（P0/P1）。"""
 from __future__ import annotations
-import re, subprocess
+import os, re, subprocess
 from pathlib import Path
 from typing import Any
 _LEGACY_MAX_VER = (2, 18, 0)
@@ -19,7 +19,18 @@ def _ver_tuple(ver: str) -> tuple[int, int, int]:
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", ver.strip())
     if not m: return (0, 0, 0)
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]: return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+# 会劫持 `git` 忽略 `cwd=root` 的仓库/工作树/索引定位环境变量（对齐 `git rev-parse --local-env-vars`）。
+# 在 git worktree 的 pre-commit hook 里，Git 会注入绝对路径 GIT_DIR，若不剥离，对临时目录调用
+# `_git(tmp_path, ...)` 会误读宿主仓的 tag 与历史（2026-12-26 实测）。保留 GIT_AUTHOR_* /
+# GIT_COMMITTER_* / GIT_SSH_* 等非定位变量，避免影响 release.py 正常提交与推送。
+_GIT_REPO_ENV_VARS = frozenset({
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
+    "GIT_NAMESPACE", "GIT_PREFIX", "GIT_SUPER_PREFIX", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
+})
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in _GIT_REPO_ENV_VARS}
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]: return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, env=_clean_git_env())
 def _latest_tag(root: Path) -> str:
     r = _git(root, "describe", "--tags", "--abbrev=0", "--match", "v*"); return r.stdout.strip() if r.returncode == 0 else ""
 def _classify_commit(subj: str) -> str:

@@ -143,7 +143,7 @@ def check(root: Path = ROOT) -> list[str]:
     art_stale = readme_art_stale(root)
     if art_stale: problems.append(f"对外证据图: {art_stale}")
     return problems
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]: return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]: return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, env=release_audit._clean_git_env())
 def _is_git_repo(root: Path) -> bool: return _git(root, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true"
 def preflight(root: Path, new: str, force_branch: bool, git_checks: bool) -> None:
     old = current_version(root)

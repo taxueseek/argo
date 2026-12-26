@@ -412,6 +412,56 @@ def test_publish_pushes_tag_only_after_ci_green(tmp_path, monkeypatch):
     assert push_main_idx < tag_idx < push_tag_idx
 
 
+def test_git_helpers_ignore_ambient_repo_env_vars(tmp_path, monkeypatch):
+    """外层 git hook（尤其是 linked worktree 的绝对路径 GIT_DIR）不得劫持指定 root 的 _git 调用。
+
+    2026-12-26 实测：在 git worktree 执行 git commit 时，Git 向 pre-commit 注入绝对路径
+    GIT_DIR；release_audit._latest_tag(tmp_path) 继承后读到主仓 v2.30.1，令
+    check_external_credits_in_notes(tmp_path, "2.20.0") 误判为历史版本并跳过门禁。
+    同时须保留非定位类变量（如 GIT_AUTHOR_NAME / GIT_SSH_COMMAND），不影响发版提交与推送。
+    """
+    import subprocess as sp
+
+    host_git_dir = str(release.ROOT / ".git")
+    monkeypatch.setenv("GIT_DIR", host_git_dir)
+    monkeypatch.setenv("GIT_WORK_TREE", str(release.ROOT))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(release.ROOT / ".git" / "index"))
+    monkeypatch.setenv("GIT_COMMON_DIR", host_git_dir)
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "keep-author-env")
+
+    # 1. 非 git 临时目录：不能被外层 GIT_DIR 骗成主仓
+    assert release_audit._latest_tag(tmp_path) == ""
+    assert release._is_git_repo(tmp_path) is False
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/RELEASE_NOTES_v2.20.0.md").write_text(
+        "# Argo v2.20.0\n\n## Highlights\n- Bug fixes\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        release_audit, "collect_external_credits",
+        lambda _r: {"base_tag": "v2.19.0", "contributors": ["ext-dev"], "refs": ["PR #99"]},
+    )
+    monkeypatch.setattr(release_audit, "_github_ref_authors", lambda _r: {})
+    missing = release_audit.check_external_credits_in_notes(tmp_path, "2.20.0")
+    assert len(missing) == 1 and "@ext-dev" in missing[0]
+
+    # 2. 独立子仓库：即使外层挂着宿主 GIT_DIR，也必须读到子仓库自己的 tag
+    subrepo = tmp_path / "subrepo"
+    subrepo.mkdir()
+    clean_env = release_audit._clean_git_env()
+    assert "GIT_DIR" not in clean_env and "GIT_WORK_TREE" not in clean_env
+    assert "GIT_INDEX_FILE" not in clean_env and "GIT_COMMON_DIR" not in clean_env
+    assert clean_env.get("GIT_AUTHOR_NAME") == "keep-author-env"
+    for cmd in (
+        ["git", "init", "-q"],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init"],
+        ["git", "tag", "v9.0.0"],
+    ):
+        sp.run(cmd, cwd=subrepo, check=True, capture_output=True, text=True, env=clean_env)
+    assert release._is_git_repo(subrepo) is True
+    assert release_audit._latest_tag(subrepo) == "v9.0.0"
+
+
 def test_release_workflow_gates_tag_push_on_green_ci():
     import yaml_load
 
