@@ -8,6 +8,7 @@
 
 CLI 用法：
     python3 scripts/local_doc_index.py "查询词" --path <目录> [--max 5] [--rebuild]
+    python3 scripts/local_doc_index.py --prune [--max-age-days 30]
     python3 scripts/local_doc_index.py --stats
 """
 from __future__ import annotations
@@ -26,6 +27,11 @@ from local_image_fts import fts_split_cjk, quick_content_hash
 
 SCHEMA_VERSION = "1"
 MAX_FILE_BYTES = 2 * 1024 * 1024
+DEFAULT_MAX_ROOT_AGE_DAYS = 30
+AUTO_PRUNE_INTERVAL_S = 86400.0
+_VACUUM_MIN_FREELIST_PAGES = 64
+_ROOT_ACCESS_PREFIX = "root_last_access:"
+_LAST_PRUNE_KEY = "last_prune_ts"
 SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv",
     "__pycache__", "dist", "build", ".trash", ".pytest_cache",
@@ -308,8 +314,11 @@ def sync_root(conn: sqlite3.Connection, root: str | Path) -> dict[str, int]:
 
     pruned_paths = [p for p in existing if p not in seen]
     _delete_doc_rows(conn, pruned_paths)
-    if added or updated or reused or pruned_paths:
-        conn.commit()
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        (f"{_ROOT_ACCESS_PREFIX}{root_str}", str(time.time())),
+    )
+    conn.commit()
     return {
         "scanned": len(files),
         "added": added,
@@ -317,6 +326,78 @@ def sync_root(conn: sqlite3.Connection, root: str | Path) -> dict[str, int]:
         "reused": reused,
         "pruned": len(pruned_paths),
     }
+
+
+def _meta_float(conn: sqlite3.Connection, key: str) -> float:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return 0.0
+    try:
+        return float(row[0])
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def prune_stale_roots(
+    conn: sqlite3.Connection,
+    *,
+    max_age_days: float = DEFAULT_MAX_ROOT_AGE_DAYS,
+    force_vacuum: bool = False,
+) -> dict[str, Any]:
+    """清理已删除或长期未访问的历史根目录，并在空闲页足够多时 VACUUM 回收磁盘。"""
+    now = time.time()
+    cutoff = now - max(0.0, float(max_age_days)) * 86400.0
+
+    doc_roots = {r[0] for r in conn.execute("SELECT DISTINCT root FROM docs")}
+    meta_rows = conn.execute(
+        "SELECT key, value FROM meta WHERE key LIKE ?",
+        (f"{_ROOT_ACCESS_PREFIX}%",),
+    ).fetchall()
+    access_map: dict[str, float] = {}
+    for key, val in meta_rows:
+        root_key = key[len(_ROOT_ACCESS_PREFIX):]
+        try:
+            access_map[root_key] = float(val)
+        except (TypeError, ValueError):
+            access_map[root_key] = 0.0
+
+    all_roots = doc_roots | set(access_map)
+    stale_roots: list[str] = []
+    for r in sorted(all_roots):
+        last_ts = access_map.get(r, 0.0)
+        if not os.path.isdir(r) or (last_ts and last_ts < cutoff):
+            stale_roots.append(r)
+
+    pruned_docs = 0
+    for r in stale_roots:
+        paths = [row[0] for row in conn.execute("SELECT path FROM docs WHERE root = ?", (r,))]
+        _delete_doc_rows(conn, paths)
+        pruned_docs += len(paths)
+        conn.execute("DELETE FROM meta WHERE key = ?", (f"{_ROOT_ACCESS_PREFIX}{r}",))
+
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        (_LAST_PRUNE_KEY, str(now)),
+    )
+    conn.commit()
+
+    freelist = conn.execute("PRAGMA freelist_count").fetchone()[0]
+    vacuumed = False
+    if freelist > 0 and (force_vacuum or freelist >= _VACUUM_MIN_FREELIST_PAGES):
+        conn.execute("VACUUM")
+        vacuumed = True
+
+    return {
+        "pruned_roots": stale_roots,
+        "pruned_docs": pruned_docs,
+        "freelist_before": int(freelist),
+        "vacuumed": vacuumed,
+    }
+
+
+def _maybe_auto_prune(conn: sqlite3.Connection) -> None:
+    if time.time() - _meta_float(conn, _LAST_PRUNE_KEY) >= AUTO_PRUNE_INTERVAL_S:
+        prune_stale_roots(conn)
 
 
 def _query_tokens(query: str) -> list[str]:
@@ -376,6 +457,7 @@ def search_docs(
     conn = open_index(db_path, rebuild=rebuild)
     try:
         sync_stat = sync_root(conn, root_path)
+        _maybe_auto_prune(conn)
         tokens = _query_tokens(clean_q)
         match_expr = _build_fts_match(tokens)
         rows: list[sqlite3.Row] = []
@@ -450,11 +532,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--path", dest="root", help="要索引并检索的目录")
     parser.add_argument("--max", dest="max_results", type=int, default=5, help="最大返回条数")
     parser.add_argument("--rebuild", action="store_true", help="强制删除并重建索引库")
+    parser.add_argument("--prune", action="store_true", help="清理已删除或长期未访问的历史根目录并回收空间")
+    parser.add_argument("--max-age-days", type=float, default=DEFAULT_MAX_ROOT_AGE_DAYS, help="根目录过期天数（默认 30）")
     parser.add_argument("--stats", action="store_true", help="查看索引概况")
     args = parser.parse_args(argv)
 
     if args.stats:
         print(json.dumps(index_stats(), ensure_ascii=False))
+        return 0
+    if args.prune:
+        conn = open_index()
+        try:
+            res = prune_stale_roots(conn, max_age_days=args.max_age_days, force_vacuum=True)
+        finally:
+            conn.close()
+        print(json.dumps(res, ensure_ascii=False))
         return 0
     if not args.query or not args.root:
         parser.error("检索模式需要同时提供 query 和 --path")

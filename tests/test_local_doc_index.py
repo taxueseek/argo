@@ -176,3 +176,71 @@ def test_local_seek_uses_fts5_and_honors_disable_flag(tmp_path, monkeypatch):
     monkeypatch.setenv("ARGO_LOCAL_DOC_INDEX", "0")
     off_payload = local_seek.seek_query_payload("FTS5", str(corpus), max_n=5, exact=False, mode="text")
     assert off_payload is None or off_payload.get("mode") != "fts5"
+
+
+def test_prune_stale_and_deleted_roots_and_vacuum(tmp_path):
+    db = tmp_path / "idx.db"
+    gone = tmp_path / "gone"
+    stale = tmp_path / "stale"
+    fresh = tmp_path / "fresh"
+    for d in (gone, stale, fresh):
+        d.mkdir()
+        (d / "doc.md").write_text("# 主题\n可回收测试文本 " + ("x" * 2048), encoding="utf-8")
+
+    for d in (gone, stale, fresh):
+        ldi.search_docs("可回收测试文本", d, db_path=db)
+
+    # 删除 gone 目录，并把 stale 目录访问时间拨到 40 天前
+    import shutil
+    shutil.rmtree(gone)
+    old_ts = time.time() - 40 * 86400
+    conn = ldi.open_index(db)
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        (f"{ldi._ROOT_ACCESS_PREFIX}{stale.resolve()}", str(old_ts)),
+    )
+    conn.commit()
+    res = ldi.prune_stale_roots(conn, max_age_days=30, force_vacuum=True)
+    conn.close()
+
+    assert str(gone.resolve()) in res["pruned_roots"]
+    assert str(stale.resolve()) in res["pruned_roots"]
+    assert str(fresh.resolve()) not in res["pruned_roots"]
+    assert res["pruned_docs"] == 2
+    assert res["vacuumed"] is True
+
+    st = ldi.index_stats(db)
+    assert st["docs"] == 1
+    assert st["roots"] == [str(fresh.resolve())]
+
+
+def test_auto_prune_runs_only_when_interval_elapsed(tmp_path):
+    db = tmp_path / "idx.db"
+    gone = tmp_path / "gone"
+    fresh = tmp_path / "fresh"
+    gone.mkdir()
+    fresh.mkdir()
+    (gone / "a.md").write_text("# 旧\nalpha\n", encoding="utf-8")
+    (fresh / "b.md").write_text("# 新\nbeta\n", encoding="utf-8")
+
+    ldi.search_docs("alpha", gone, db_path=db)
+    import shutil
+    shutil.rmtree(gone)
+
+    # 刚刚执行过自动清理：24 小时内不重复扫描历史根目录
+    ldi.search_docs("beta", fresh, db_path=db)
+    assert ldi.index_stats(db)["docs"] == 2
+
+    # 拨回 last_prune_ts 超过 24 小时：下次 search_docs 自动清理已删根目录
+    conn = ldi.open_index(db)
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        (ldi._LAST_PRUNE_KEY, str(time.time() - ldi.AUTO_PRUNE_INTERVAL_S - 60)),
+    )
+    conn.commit()
+    conn.close()
+
+    ldi.search_docs("beta", fresh, db_path=db)
+    st = ldi.index_stats(db)
+    assert st["docs"] == 1
+    assert st["roots"] == [str(fresh.resolve())]
