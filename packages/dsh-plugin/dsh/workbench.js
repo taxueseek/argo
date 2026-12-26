@@ -135,6 +135,11 @@ function readBreakerSummary() {
     return { total: 0, nonClosedCount: 0, topTripped: [] }
   }
 }
+// 工作台提示词产出 [1]/[2] 引用号，evaluateGates/cite-rules 认 [S1]/[S2]；在副本上归一化以对齐键制。
+// 只归一 1–2 位数字：`[2024]` 这类年份/方括号数字不是引用号，全量替换会被误判成悬空引用 S2024。
+export function normalizeGateAnswer(text) {
+  return String(text || '').replace(/\[(\d{1,2})\]/g, '[S$1]')
+}
 export function createWorkbenchHandler(ctx, config, getCredentials, options = {}) {
   const authVerifyCache = new Map(); const authVerifyInflight = new Set(); const cache = new Map(); const inflight = new Map()
   const diagnostics = []; let topicBusy = false
@@ -676,11 +681,12 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           }
           const citations = extractCitations(finalText, cards); sendSse(res, 'citations', citations)
           if (depth === 'wide' || effectiveMode === 'research') {
-            const total = (researchTracks || []).length
+            // scope=local 时 researchTracks 为 null，但卡片仍来自本机检索：至少算 1 条已完成轨，
+            // 否则 evaluateGates 恒报 no_completed_tracks（2026-12-26 实测）。
+            const total = (researchTracks || []).length || (cards.length > 0 ? 1 : 0)
             const stats = trackStats || {total, completed: cards.length > 0 ? total : 0, failed: 0,}
             const domainWarnings = industryWarningsFor(domainId, finalText, [], [])
-            // 工作台提示词产出 [1]/[2] 引用号，evaluateGates/cite-rules 认 [S1]/[S2]；在副本上归一化以对齐键制。
-            const gateAnswer = finalText.replace(/\[(\d+)\]/g, '[S$1]')
+            const gateAnswer = normalizeGateAnswer(finalText)
             const gate = evaluateGates({
               answer: gateAnswer,
               sources: cards.map((c, idx) => ({

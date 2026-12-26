@@ -473,10 +473,8 @@ def _build_deepseek_search_engine(spec: dict[str, Any]) -> Any:
         if ori_q:
             body["ori_question"] = ori_q
         localization = _resolve_localization(engine_params)
-        if not localization and isinstance(kwargs.get("operators"), dict):
-            _cc = str(kwargs["operators"].get("country") or "").strip().upper()
-            if _cc:
-                localization = _cc
+        # localization 官方口径是 IP 地址（api-docs.deepseek.com/api/search），不是 ISO-2 国家码；
+        # 此前把 country:de 解析出的 "DE" 直接塞进 localization 属非法值（2026-12-26 核对官方文档）。
         if localization:
             body["localization"] = localization
 

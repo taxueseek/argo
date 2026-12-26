@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { NATIVE_TOOLS as NATIVE_TOOL_SPECS } from './native-tools.mjs'
+import { NATIVE_TOOLS as NATIVE_TOOL_SPECS, PAID_ENGINES } from './native-tools.mjs'
 const require = createRequire(import.meta.url)
 function resolvePluginVersion() {
   try {
@@ -630,8 +630,10 @@ export function makeNativeTool(config, kind, deps = {}) {
           return { stdout: await mcpCall(config, kind, argsObj, timeoutMs, signal) }
         } catch (err) {
           // 丢失响应并不表示上游未计费，按次付费引擎连接断开后不能再通过单发进程重放。
-          const paidEngs = new Set(['grok_x', 'grok_web', 'deepseek_search', 'deepseek_image', 'deepseek_visual', 'exa', 'tavily', 'bocha', 'bocha_ai', 'firecrawl', 'metaso'])
-          if (kind === 'argo_search' && paidEngs.has(String(argsObj.engine || ''))) throw err
+          // 清单来自 native-tools.mjs 的 PAID_ENGINES（由 gen_native_tools.py 从 config.yaml 派生，33 个非免费引擎）。
+          // engine 支持逗号分隔多引擎（search.py 按逗号拆分），任一部分命中付费清单即不重放。
+          const paidRequested = String(argsObj.engine || '').split(',').some((part) => PAID_ENGINES.includes(part.trim()))
+          if (kind === 'argo_search' && paidRequested) throw err
           // 口令不得落进子进程命令行（ps 可见），连接失败直接上报。
           if (kind === 'argo_fetch' && argsObj.password) throw err
           if (err?.code === 'ARGO_TOOL_ERROR' || err?.code === 'ARGO_TIMEOUT' || err?.code === 'WEB_ABORTED') throw err

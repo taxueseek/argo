@@ -124,6 +124,7 @@ def test_argo_search_intent_routing_and_research_hint():
         mock_lazy.assert_not_called()
 
 
+@pytest.mark.usefixtures("allow_fake_hosts")
 def test_argo_fetch_failure_returns_error_and_next_step():
     """抓取失败返回 isError=True + next_step，而不是仅 success:false。"""
     with patch("mcp_handlers._lazy_cached") as mock_lazy:
@@ -217,6 +218,7 @@ def test_grok_cli_bypasses_daemon(args):
         run.assert_not_called()
 
 
+@pytest.mark.usefixtures("allow_fake_hosts")
 def test_argo_fetch_adaptive_routing():
     """验证 argo_fetch 对微信公众号与 PDF 的自适应解析。"""
     # 1. 微信公众号链接自动识别
@@ -249,6 +251,7 @@ def test_argo_fetch_adaptive_routing():
         mock_pdf.extract_pdf.assert_called_once()
 
 
+@pytest.mark.usefixtures("allow_fake_hosts")
 def test_soft_aliases_backward_compatibility():
     """验证旧工具名通过软别名（Soft Aliases）可 100% 正常分发执行。"""
     # 1. argo_social_search 软别名映射到 argo_search(domain="social")
@@ -291,8 +294,7 @@ def test_soft_aliases_backward_compatibility():
         assert data["markdown"] == "# PDF Alias"
 
     # 5. argo_fetch(mode="extract") 结构化提取支持
-    with patch("mcp_handlers._lazy_cached") as mock_lazy, \
-            patch("url_safety.check_url", return_value=(True, "")):
+    with patch("mcp_handlers._lazy_cached") as mock_lazy:
         mock_fetch = MagicMock()
         mock_fetch.fetch_page_v3.return_value = {"success": True, "html": "<table></table>", "url": "https://test.com"}
         mock_extract = MagicMock()

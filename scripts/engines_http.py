@@ -47,6 +47,7 @@ def lazy_logger(name: str = "unified_search.engines") -> LazyLogger:
 def encode_url(url: str) -> str:
     """URL 非 ASCII 安全编码：中文地名直接拼接会让 urllib 报 ascii 编码错误。"""
     return urllib.parse.quote(url, safe=URL_SAFE)
+_MAX_DECOMPRESSED_BYTES = 20 * 1024 * 1024
 def _fetch_bytes(url: str, timeout: float, engine: str = "", *, headers: dict[str, str] | None = None, ua: str = UA, accept_partial: bool = False, opener: Callable[..., Any] | None = None) -> bytes:
     if opener is None: from engines_base import http_open as opener
     hdrs = {"User-Agent": ua, "Accept-Encoding": "gzip"}
@@ -59,7 +60,13 @@ def _fetch_bytes(url: str, timeout: float, engine: str = "", *, headers: dict[st
             partial = getattr(e, "partial", None) if accept_partial else None
             if partial: lazy_logger().warning(f"{engine} 响应不完整，使用已读部分 {len(partial)}B"); return partial
             raise
-        if getattr(resp, "headers", None) and resp.headers.get("Content-Encoding") == "gzip": raw = gzip.decompress(raw)
+        enc = (resp.headers.get("Content-Encoding") or "") if getattr(resp, "headers", None) else ""
+        if enc.strip().lower() in ("gzip", "x-gzip", "deflate"):
+            # 解压上限收口到 decompress_guard：连接池已解压并剥离编码头时这里不再二次解压；
+            # 未走连接池的路径同样受 20 MB 上限约束，超限抛 DecompressLimitError 而非返回炸弹。
+            from decompress_guard import decompress_limited
+            out = decompress_limited(raw, enc, _MAX_DECOMPRESSED_BYTES)
+            if out is not None: return out
         return raw
 def http_text(url: str, timeout: float, engine: str = "", *, headers: dict[str, str] | None = None, ua: str = UA, accept_partial: bool = False, opener: Callable[..., Any] | None = None) -> str:
     """GET 一个文本端点，透明处理 gzip 与可选的不完整响应容忍。"""

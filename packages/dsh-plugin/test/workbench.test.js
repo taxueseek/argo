@@ -902,3 +902,53 @@ test('workbench socialSupplement preserves --intent social over domainPack inten
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('workbench gate normalizes only 1-2 digit citation markers', async () => {
+  const { evaluateGates } = await import('../dsh/wide-research.js')
+  const { normalizeGateAnswer } = await import('../dsh/workbench.js')
+  // 年份方括号 [2024] 不是引用号：只归一 1-2 位数字后不得被当成悬空 S2024
+  const normalized = normalizeGateAnswer('根据 [2024] 年数据，结论如下 [1]。')
+  assert.equal(normalized, '根据 [2024] 年数据，结论如下 [S1]。')
+  const gate = evaluateGates({
+    answer: normalized,
+    sources: [{ key: 'S1', url: 'https://a.example/1', title: 'A', domain: 'a.example', claim: 'x', excerpt: 'x', confidence: 'high' }],
+    tracks: [],
+    stats: { sourceCount: 1, completedTracks: 1, failedTracks: 0 },
+  })
+  assert.equal(gate.passed, true, JSON.stringify(gate.failures))
+  assert.ok(!JSON.stringify(gate.failures).includes('S2024'))
+})
+
+test('workbench local scope wide stream emits gate with one completed track', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'argo-dsh-local-gate-'))
+  const fakeBin = join(dir, 'fake-argo')
+  writeFileSync(fakeBin, [
+    '#!/bin/sh',
+    'case "$1" in',
+    `  seek) printf '%s\\n' '{"matches":[{"path":"/tmp/demo.md","snippet":"local evidence about scaling"}]}' ;;`,
+    `  *) printf '%s\\n' '{}' ;;`,
+    'esac',
+  ].join('\n') + '\n', 'utf8')
+  chmodSync(fakeBin, 0o755)
+  const prevBin = process.env.ARGO_BIN
+  const prevState = process.env.ARGO_STATE_DIR
+  process.env.ARGO_BIN = fakeBin
+  process.env.ARGO_STATE_DIR = join(dir, 'state')
+  const handler = createWorkbenchHandler({ localSearchPath: dir }, {}, () => ({}))
+  try {
+    const res = mockRes()
+    await handler(mockReq('GET', '/argo/api/stream?q=local%20scaling&mode=general&depth=wide&domain=general&scope=local&refresh=1'), res)
+    const text = res.text()
+    const gateBlock = text.split('\n\n').find(block => block.startsWith('event: gate'))
+    assert.ok(gateBlock, `local scope wide stream must emit gate, got events: ${[...text.matchAll(/^event: (.+)$/gm)].map(m => m[1]).join(',')}`)
+    const dataLine = gateBlock.split('\n').find(line => line.startsWith('data: '))
+    const gate = JSON.parse(dataLine.slice(6))
+    assert.equal(gate.passed, true, JSON.stringify(gate.failures))
+    assert.ok(!gate.failures.some(f => f.id === 'no_completed_tracks'), JSON.stringify(gate.failures))
+  } finally {
+    handler.dispose()
+    if (prevBin === undefined) delete process.env.ARGO_BIN; else process.env.ARGO_BIN = prevBin
+    if (prevState === undefined) delete process.env.ARGO_STATE_DIR; else process.env.ARGO_STATE_DIR = prevState
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

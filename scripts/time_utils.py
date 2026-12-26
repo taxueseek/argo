@@ -73,6 +73,8 @@ def published_ts(r: dict[str, Any]) -> float | None:
             yr, mo, dy = int(text[:4]), int(text[4:6]), int(text[6:8])
             if 1900 <= yr <= 2100 and 1 <= mo <= 12 and 1 <= dy <= 31:
                 return _calendar_ts(yr, mo, dy)
+            # 形似紧凑日期但日历非法（如 20261332）：不得落到 epoch 分支变成 1970-08 的假日期
+            return None
         try:
             val = float(text)
             if len(text) >= 13 and val > 1e11:
@@ -137,6 +139,8 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
             dt = None
         if dt is not None:
             return dt.date().isoformat(), dt.timestamp()
+        # 形似粗粒度日历但非法（0000 / 2024-99）：不得落到 epoch 分支把 "0000" 当成 1970-01-01
+        return None, None
     if text.isdigit():
         try:
             ts = float(text); dt = datetime.fromtimestamp(ts, tz=timezone.utc); return dt.isoformat(timespec="seconds"), ts

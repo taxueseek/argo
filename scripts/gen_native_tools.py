@@ -36,15 +36,32 @@ def build_states() -> dict:
     """engine_states.py 跨侧需要的词表投影（按状态机分组）。"""
     def as_enum(values) -> dict: return {v: v for v in sorted(values)}
     return {"plugin": as_enum(engine_states.PLUGIN_STATES), "daemon": as_enum(engine_states.DAEMON_STATES), "conclusionCap": as_enum(engine_states.CONCLUSION_CAP_STATUSES)}
-def render(native_tools: dict, states: dict) -> str: tools_body = dumps_pretty(native_tools); states_body = dumps_pretty(states); return (HEADER + "export const NATIVE_TOOLS = " + tools_body + ";\n\n" + "export const STATES = " + states_body + ";\n")
+def build_paid_engines() -> list[str]:
+    """按次计费/非免费引擎清单（真源 config.yaml 的 cost_tier 与 cost_per_call）。
+
+    DSH 侧 makeNativeTool 在 MCP 连接断开后不得对按次付费引擎单发重放（丢失响应
+    不代表上游未计费）；此前 JS 侧手写 11 个引擎名，与 33 个非免费引擎漂移
+    （2026-12-26 实测漏 parallel/you/octen/seltz/yuanbao/zhihu_global 等 22 个）。
+    """
+    from config import load_config
+    engines = (load_config(include_local=False).get("engines") or {})
+    paid: list[str] = []
+    for name, spec in engines.items():
+        if not isinstance(spec, dict): continue
+        tier = str(spec.get("cost_tier") or "free").strip().lower()
+        try: cpc = float(spec.get("cost_per_call") or 0)
+        except (TypeError, ValueError): cpc = 0.0
+        if tier != "free" or cpc > 0: paid.append(name)
+    return sorted(paid)
+def render(native_tools: dict, states: dict, paid_engines: list[str]) -> str: tools_body = dumps_pretty(native_tools); states_body = dumps_pretty(states); paid_body = dumps_pretty(paid_engines); return (HEADER + "export const NATIVE_TOOLS = " + tools_body + ";\n\n" + "export const STATES = " + states_body + ";\n\n" + "export const PAID_ENGINES = " + paid_body + ";\n")
 def main() -> int:
-    native_tools = build_native_tools(); states = build_states(); rendered = render(native_tools, states)
+    native_tools = build_native_tools(); states = build_states(); paid_engines = build_paid_engines(); rendered = render(native_tools, states, paid_engines)
     if "--check" in sys.argv:
         current = OUT_PATH.read_text(encoding="utf-8") if OUT_PATH.exists() else ""
         if current != rendered:
             print(f"FAIL: {OUT_PATH.name} 与 Python 真源漂移——请运行 " f"python3 scripts/gen_native_tools.py 重新生成", file=sys.stderr)
             return 1
-        print(f"OK: {len(native_tools)} 个原生工具规格 + {len(states)} 组状态词表与真源一致")
+        print(f"OK: {len(native_tools)} 个原生工具规格 + {len(states)} 组状态词表 + {len(paid_engines)} 个非免费引擎与真源一致")
         return 0
-    OUT_PATH.write_text(rendered, encoding="utf-8"); print(f"已生成 {OUT_PATH}（{len(native_tools)} 个工具 + {len(states)} 组状态词表）"); return 0
+    OUT_PATH.write_text(rendered, encoding="utf-8"); print(f"已生成 {OUT_PATH}（{len(native_tools)} 个工具 + {len(states)} 组状态词表 + {len(paid_engines)} 个非免费引擎）"); return 0
 if __name__ == "__main__": sys.exit(main())

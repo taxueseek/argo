@@ -214,24 +214,11 @@ def pooled_open(req: Any, timeout: float = 10.0, *, engine: str = "") -> Any | N
                 return None if can_retry_stale else _PooledResponse(body[:_MAX_POOLED_BODY_BYTES], int(resp.status), resp.headers, url)
             status = int(resp.status); hdrs = resp.headers
             ce = (hdrs.get("Content-Encoding") or "").strip().lower()
-            if ce in ("gzip", "deflate") and body:
-                import zlib
-                wbits = (16 + zlib.MAX_WBITS) if ce == "gzip" else zlib.MAX_WBITS
-                decompressed = None
-                try:
-                    d = zlib.decompressobj(wbits)
-                    out_b = d.decompress(body, _MAX_POOLED_BODY_BYTES + 1)
-                    if len(out_b) <= _MAX_POOLED_BODY_BYTES:
-                        decompressed = out_b + d.flush(max(0, _MAX_POOLED_BODY_BYTES - len(out_b)))
-                except zlib.error:
-                    if ce == "deflate":
-                        try:
-                            d = zlib.decompressobj(-zlib.MAX_WBITS)
-                            out_b = d.decompress(body, _MAX_POOLED_BODY_BYTES + 1)
-                            if len(out_b) <= _MAX_POOLED_BODY_BYTES:
-                                decompressed = out_b + d.flush(max(0, _MAX_POOLED_BODY_BYTES - len(out_b)))
-                        except zlib.error:
-                            decompressed = None
+            if ce in ("gzip", "x-gzip", "deflate") and body:
+                from decompress_guard import decompress_limited
+                # 解压与上限收口到 decompress_guard：超上限抛 DecompressLimitError，
+                # 损坏/截断抛 DecompressError（不返回截断数据），由 http_open 归因并上报。
+                decompressed = decompress_limited(body, ce, _MAX_POOLED_BODY_BYTES)
                 if decompressed is not None:
                     body = decompressed
                     # 剥离 Content-Encoding 与旧 Content-Length，防止下游 engines_http 二次 gzip.decompress 崩溃。

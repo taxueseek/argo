@@ -696,3 +696,39 @@ export const STATES = {
     "medium": "medium"
   }
 };
+
+export const PAID_ENGINES = [
+  "bocha",
+  "bocha_ai",
+  "brave",
+  "byted",
+  "byted_global",
+  "byted_global_image",
+  "byted_global_visual",
+  "deepseek_image",
+  "deepseek_search",
+  "deepseek_visual",
+  "epochal",
+  "epochal_time_portal",
+  "exa",
+  "felo",
+  "firecrawl",
+  "google_lens",
+  "grok_web",
+  "grok_x",
+  "helve",
+  "metaso",
+  "metaso_doc",
+  "metaso_image",
+  "metaso_podcast",
+  "metaso_scholar",
+  "metaso_video",
+  "octen",
+  "parallel",
+  "sciverse",
+  "seltz",
+  "tavily",
+  "you",
+  "yuanbao",
+  "zhihu_global"
+];

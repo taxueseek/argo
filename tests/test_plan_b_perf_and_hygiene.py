@@ -270,7 +270,7 @@ def test_fetch_v3_md_variant_stop_signal_skips_probe(tmp_path, monkeypatch):
     assert probe_calls == [], f"stop_signal 之后仍发了 .md 探测: {probe_calls}"
 
 
-def test_fetch_v3_no_cache_env_bypasses_result_cache_read(tmp_path, monkeypatch):
+def test_fetch_v3_no_cache_env_bypasses_result_cache_read(tmp_path, monkeypatch, allow_fake_hosts):
     """ARGO_NO_CACHE=1 即使调用方没传 skip_cache，也要旁路结果缓存读取（cache_guard 单一真源）。"""
     import fetch_v3
 
@@ -278,9 +278,7 @@ def test_fetch_v3_no_cache_env_bypasses_result_cache_read(tmp_path, monkeypatch)
     monkeypatch.setenv("ARGO_NO_CACHE", "1")
     monkeypatch.delenv("ARGO_FETCH_MD_VARIANT", raising=False)
     import robots_guard
-    import url_safety
     monkeypatch.setattr(robots_guard, "robots_blocked", lambda url, timeout=5.0: False)
-    monkeypatch.setattr(url_safety, "check_url", lambda url: (True, ""))
     main_calls: list[str] = []
 
     def fake_http(url, max_chars=8000, timeout=8.0, allow_markdown=True):

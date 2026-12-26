@@ -22,6 +22,7 @@ except ImportError:  # pragma: no cover
     def check_url(url: str) -> tuple[bool, str]: return True, ""
     def check_redirect_target(url: str, start: float) -> dict | None: return None
     def _max_redirects() -> int: return 5
+_MAX_DECOMPRESSED_BYTES = 20 * 1024 * 1024
 _UA_PROFILES = [
     {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
@@ -305,15 +306,12 @@ class HttpClient:
             else:
                 _pool_give(_key, conn)
             encoding = (resp.getheader("Content-Encoding", "") or "").lower()
-            if "gzip" in encoding:
-                import gzip, io
-                raw_body = gzip.GzipFile(fileobj=io.BytesIO(raw_body)).read()
-            elif "deflate" in encoding:
-                import zlib
-                try:
-                    raw_body = zlib.decompress(raw_body)
-                except zlib.error:
-                    raw_body = zlib.decompress(raw_body, -zlib.MAX_WBITS)
+            if "gzip" in encoding or "deflate" in encoding:
+                # 解压上限收口到 decompress_guard（20 MB）：此前 gzip.GzipFile(...).read() 无上限，
+                # 小体积压缩炸弹可把单次响应放大到内存耗尽。损坏/截断抛 DecompressError，按请求失败处理。
+                from decompress_guard import decompress_limited
+                _dec = decompress_limited(raw_body, "gzip" if "gzip" in encoding else "deflate", _MAX_DECOMPRESSED_BYTES)
+                if _dec is not None: raw_body = _dec
             elif "br" in encoding:
                 try:
                     import brotli

@@ -30,6 +30,7 @@
 - **空正文假成功收口三条早退**：`guard_empty_unknown_result` 此前只挂在降级链尾部，知乎回答、视频页与专用 URL 分发三条早退直接 return，专用通道给出 `success=True` 但正文为空时下游赢家判据只看 success 即误判。现三类早退统一过同一守卫；相关逻辑拆出 `fetch_early.py`（`fetch_v3.py` 由 1120 行降到 1103 行）。
 - **公众号通道预算贯穿**：五个专用通道里唯一不接收总预算的一个——紧预算下 HTTP→CDP→搜狗三级仍各跑满自己的超时。现按剩余预算递减，预算耗尽后不再起新通道，已取到的正文照样返回。
 - **日语天气领队对齐**：上一版把韩文 Hangul 移出 CJK 判据，但日语天气（「東京の天気は？」「天気 大阪」）几乎都含汉字，仍被挡在 `_has_cjk` 外、领队还是中文源 byted/weather_cn。判据改为「是不是中文」（`lang_detect` primary_lang == zh），中文天气查询不受影响。
+- **交替修复查漏第二批（2026-12-26）**：解压上限收口到 `decompress_guard`（连接池、`engines_http`、`http_client` 三路统一 16/20 MB 上限，超限抛 `DecompressLimitError`、损坏截断抛 `DecompressError`，不再返回截断数据或让压缩炸弹撑爆内存）；迟到源按既有榜首 95% 天花板等比缩放，不再以 0~1 原始分顶掉 RRF 榜首；`time_utils` 拒绝 `0000` 与非法紧凑日期（`20261332` 不再落成 1970 年假日期）；DeepSeek Search 的 `country:` 不再冒充 `localization`（官方口径是 IP）；MCP `argo_search` 的 `since`/`until` 与 CLI 同源校验；DSH 付费引擎清单改由 `gen_native_tools.py` 从 `config.yaml` 派生（11 → 33 个）并按逗号拆分判定，`workbench` 引用号归一化只认 1–2 位且 `scope=local` 的 wide 流不再恒报 `no_completed_tracks`。
 
 **默认关闭开关**：无新增开关，既有环境变量与默认值不变。
 

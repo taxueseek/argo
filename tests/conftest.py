@@ -314,3 +314,9 @@ def allow_fake_hosts(monkeypatch):
     import url_safety
 
     monkeypatch.setattr(url_safety, "check_url", lambda url: (True, ""))
+    # http_client 在模块顶层 `from url_safety import check_url`，只 patch url_safety
+    # 拦不住它（.md 变体探测走 http_client.HttpClient 时会真实联网，2026-12-26 审计发现）。
+    import http_client
+
+    monkeypatch.setattr(http_client, "check_url", lambda url: (True, ""))
+    monkeypatch.setattr(http_client, "check_redirect_target", lambda url, start: None)

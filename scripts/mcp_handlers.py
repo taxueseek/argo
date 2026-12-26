@@ -178,6 +178,13 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 _cap_err = _validate_cap(engine, _as_of)
                 if _cap_err:
                     return _err_is(_cap_err)
+            # 时间窗入参与 CLI 同源校验（is_valid_time_window）：此前 MCP 入口不校验，
+            # since="garbage" 会原样回显在响应里且 time_filtered=0，调用方误以为已筛过。
+            from time_utils import is_valid_time_window as _valid_window, WINDOW_FORMATS_HINT as _win_hint
+            for _wk in ("since", "until"):
+                _wv = arguments.get(_wk)
+                if not _valid_window(_wv):
+                    raise _InvalidParam(f"{_wk} 无法解析的时间窗 {_wv!r}：{_win_hint}")
             if domain == "social":
                 platforms_str = arguments.get("platforms", "hackernews,zhihu,bilibili"); platforms = [p.strip() for p in platforms_str.split(",") if p.strip()]; query = arguments["query"]
                 n = _clamp_int(arguments.get("max_results", arguments.get("num", 5)), 5, 1, 20)

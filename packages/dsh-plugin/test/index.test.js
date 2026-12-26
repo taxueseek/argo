@@ -733,6 +733,20 @@ test('makeNativeTool: does not replay paid Grok requests after losing the MCP re
   assert.equal(spawned, 0)
 })
 
+test('makeNativeTool: does not replay comma-separated paid engines after losing the MCP response', async () => {
+  let spawned = 0
+  const tool = makeNativeTool({}, 'argo_search', {
+    mcpCall: async () => { throw new Error('connection closed') },
+    run: async () => { spawned++; return '{}' },
+  })
+  for (const engine of ['bocha,exa', 'anysearch, tavily', 'exa']) {
+    await assert.rejects(tool.execute({ query: 'q', engine }), /connection closed/)
+  }
+  assert.equal(spawned, 0)
+  await tool.execute({ query: 'q', engine: 'anysearch' })
+  assert.equal(spawned, 1, '免费引擎仍允许单发回退')
+})
+
 test('makeNativeTool: falls back to single-shot spawn when persistent connection fails', async () => {
   const spawned = []
   const mcpCall = async () => { throw new Error('connection closed') }

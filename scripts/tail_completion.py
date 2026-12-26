@@ -128,23 +128,32 @@ def _merge_into_cache(eng, goods, job) -> None:
     cache = job["cache"]; cur = cache.get(job["query"], job["cache_engine_key"], job["max_results"], domain=job["domain"], mode=job["mode"], depth=job["depth"])
     if not cur or not isinstance(cur.get("results"), list): return
     existing_scores = [float(r["score"]) for r in cur["results"] if isinstance(r, dict) and isinstance(r.get("score"), (int, float))]
-    # 防止迟到单源用 0~1 的词面相关度直接覆盖低尺度 RRF/五维精排榜首：对齐到既有分数的合理尺度内。
+    # 迟到单源的结果分是引擎原始 0~1 分（rank_score），而既有结果可能是 RRF 尺度（~0.03）或五维精排尺度（~0.7）。
+    # 直接按原分排序会让迟到源以 0.7 压过 RRF 榜首 0.032（2026-12-26 实测）；统一按「既有榜首的 95% 为天花板」
+    # 等比缩放到既有尺度，且迟到结果永远不顶掉既有榜首。
     score_ceiling = max(existing_scores) if existing_scores else 1.0
     existing = {_canonical_url_key(r.get("url")) for r in cur["results"] if isinstance(r, dict)}
-    new: list[dict] = []
+    incoming: list[tuple[dict, str, float]] = []
     new_keys: set[str] = set()
     for r in goods:
         if not isinstance(r, dict): continue
         ukey = _canonical_url_key(r.get("url"))
         if not ukey or ukey in existing: continue
         existing.add(ukey); new_keys.add(ukey)
-        item = dict(r)
-        if "score" not in item:
+        raw_score = r.get("score")
+        if not isinstance(raw_score, (int, float)) or isinstance(raw_score, bool):
             try:
-                raw_rel = float(result_relevance(job["query"], [r]))
+                raw_score = float(result_relevance(job["query"], [r]))
             except (ValueError, TypeError):
-                raw_rel = 0.3
-            item["score"] = round(min(raw_rel * score_ceiling, score_ceiling * 0.99), 4)
+                raw_score = 0.3
+        incoming.append((r, ukey, max(0.0, float(raw_score))))
+    if not incoming: return
+    max_in = max(s for _r, _u, s in incoming) or 1.0
+    cap = score_ceiling * 0.95
+    new: list[dict] = []
+    for r, _ukey, raw_score in incoming:
+        item = dict(r)
+        item["score"] = round(min(raw_score / max_in * cap, cap), 4)
         new.append(item)
     if not new: return
     merged = list(cur["results"]) + new
