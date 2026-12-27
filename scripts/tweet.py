@@ -2,6 +2,7 @@
 """tweet.py — X 帖子完整打包（`argo tweet`）。"""
 from __future__ import annotations
 import argparse, os, re, sys, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from content_boundary import CONTENT_TRUST_UNTRUSTED, strip_boundary_markers  # 
 from net_proxy import http_get  # noqa: E402
 from url_safety import check_url  # noqa: E402
 MODES = ("status", "thread", "conversation", "quotes", "reposts")
+BROWSE_MODES = ("timeline", "media", "followers", "following", "user", "trending", "search-users")
 DEFAULT_OUT_PARENT = "argo-tweet"
 def _now_iso() -> str: return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 def _safe_name(s: str, max_len: int = 80) -> str:
@@ -168,11 +170,19 @@ def _fetch_bundle(status_id: str, mode: str, *, timeout: float, limit: int) -> d
             root_error.append(str(e)); return None, None
     def _raw(raw: dict) -> dict: return {**raw, "status_error": root_error[0]} if root_error else raw
     if mode == "quotes":
-        q = fx.get_quotes(status_id, limit=limit, timeout=timeout); root, root_raw = _root(); quotes = [r for r in (q.get("results") or []) if isinstance(r, dict)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fq = pool.submit(fx.get_quotes, status_id, limit=limit, timeout=timeout)
+            fr = pool.submit(_root)
+            q = fq.result(); root, root_raw = fr.result()
+        quotes = [r for r in (q.get("results") or []) if isinstance(r, dict)]
         posts = _dedupe_posts(([root] if root else []) + quotes)
         return {**bundle, "raw": _raw({"quotes": q.get("raw"), "status": root_raw}), "author": (root or {}).get("author"), "root_status": root, "quotes": quotes, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
     if mode == "reposts":
-        r = fx.get_reposts(status_id, limit=limit, timeout=timeout); root, root_raw = _root(); users = [u for u in (r.get("results") or []) if isinstance(u, dict)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            frp = pool.submit(fx.get_reposts, status_id, limit=limit, timeout=timeout)
+            fr = pool.submit(_root)
+            r = frp.result(); root, root_raw = fr.result()
+        users = [u for u in (r.get("results") or []) if isinstance(u, dict)]
         posts = [root] if root else []
         return {**bundle, "raw": _raw({"reposts": r.get("raw"), "status": root_raw}), "author": (root or {}).get("author"), "root_status": root, "repost_users": users, "embedded_quotes": _collect_embedded_quotes(posts), "posts": posts}
     if mode == "thread":
@@ -217,12 +227,26 @@ def build_bundle(target: str, *, mode: str = "status", timeout: float = 15, with
     if mode not in MODES: raise ValueError(f"未知 mode: {mode}（可选 {', '.join(MODES)}）")
     limit = max(1, min(int(limit), 100)); bundle = _fetch_bundle(status_id, mode, timeout=timeout, limit=limit)
     raw_extra: dict[str, Any] = {}
-    if with_quotes and mode != "quotes":
+    need_quotes = with_quotes and mode != "quotes"
+    need_reposts = with_reposts and mode != "reposts"
+    if need_quotes and need_reposts:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fq = pool.submit(fx.get_quotes, status_id, limit=limit, timeout=timeout)
+            fr = pool.submit(fx.get_reposts, status_id, limit=limit, timeout=timeout)
+            try:
+                q = fq.result(); bundle["quotes"] = [r for r in (q.get("results") or []) if isinstance(r, dict)]; raw_extra["quotes"] = q.get("raw")
+            except fx.FxTwitterError as e:
+                raw_extra["quotes_error"] = str(e)
+            try:
+                r = fr.result(); bundle["repost_users"] = [u for u in (r.get("results") or []) if isinstance(u, dict)]; raw_extra["reposts"] = r.get("raw")
+            except fx.FxTwitterError as e:
+                raw_extra["reposts_error"] = str(e)
+    elif need_quotes:
         try:
             q = fx.get_quotes(status_id, limit=limit, timeout=timeout); bundle["quotes"] = [r for r in (q.get("results") or []) if isinstance(r, dict)]; raw_extra["quotes"] = q.get("raw")
         except fx.FxTwitterError as e:
             raw_extra["quotes_error"] = str(e)
-    if with_reposts and mode != "reposts":
+    elif need_reposts:
         try:
             r = fx.get_reposts(status_id, limit=limit, timeout=timeout); bundle["repost_users"] = [u for u in (r.get("results") or []) if isinstance(u, dict)]; raw_extra["reposts"] = r.get("raw")
         except fx.FxTwitterError as e:
@@ -319,11 +343,38 @@ def pack(target: str, *, mode: str = "status", out_dir: Path | None = None, down
     md_parts += [f"- **打包时间**: {_now_iso()}"]
     if summary: md_parts.append(f"- **摘要**: {summary}")
     md_parts += ["", "---", ""]
+    def _dl_one(item: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+        sid, job = item
+        dest = root / job["dest_rel"]
+        res = download_file(job["url"], dest, timeout=max(timeout * 4, 120))
+        res.update(kind=job["kind"], status_id=sid)
+        return res
+    dl_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    if download_media:
+        all_dl_items = []
+        for _sec in (posts, embedded, (bundle.get("quotes") or [])):
+            for st in _sec:
+                sid = str(st.get("id") or "unknown")
+                photos, videos = collect_media_jobs(st, video_quality=video_quality, prefix=_safe_name(sid))
+                for job in photos + videos:
+                    key = (sid, job["dest_rel"])
+                    if job.get("url") and key not in dl_cache:
+                        dl_cache[key] = {}
+                        all_dl_items.append((sid, job))
+        if len(all_dl_items) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(all_dl_items))) as pool:
+                for (sid, job), res in zip(all_dl_items, pool.map(_dl_one, all_dl_items)):
+                    dl_cache[(sid, job["dest_rel"])] = res
+        elif len(all_dl_items) == 1:
+            sid, job = all_dl_items[0]
+            dl_cache[(sid, job["dest_rel"])] = _dl_one(all_dl_items[0])
     def render_one(st: dict[str, Any]) -> str:
         sid = str(st.get("id") or "unknown"); photos, videos = collect_media_jobs(st, video_quality=video_quality, prefix=_safe_name(sid)); img_rels, vid_rels = [], []
         for job in photos + videos:
             if download_media and job.get("url"):
-                dest = root / job["dest_rel"]; res = download_file(job["url"], dest, timeout=max(timeout * 4, 120)); res.update(kind=job["kind"], status_id=sid); media_results.append(res)
+                key = (sid, job["dest_rel"])
+                res = dl_cache.get(key) or _dl_one((sid, job))
+                media_results.append(res)
                 if res["ok"]: (img_rels if job["kind"] == "image" else vid_rels).append(job["dest_rel"])
             else:
                 media_results.append({"ok": None, "path": None, "bytes": 0, "url": job.get("url"), "kind": job["kind"], "status_id": sid, "skipped_download": True, "has_url": bool(job.get("url")), "error": job.get("skip_reason"), "chosen": job.get("chosen")})
@@ -393,14 +444,64 @@ def pack(target: str, *, mode: str = "status", out_dir: Path | None = None, down
         cl += [f"- `{m.get('kind')}` {m.get('url') or m.get('path')}: {m.get('error')}" for m in images_fail + videos_fail]
     checklist_path = root / "CHECKLIST.md"; checklist_path.write_text("\n".join(cl + [""]), encoding="utf-8")
     manifest["paths"]["checklist"] = str(checklist_path); manifest["checklist_pass"] = all_pass; manifest_path.write_text(dumps_pretty(manifest), encoding="utf-8"); return manifest
+def fetch_batch(targets: list[str], *, mode: str = "status", timeout: float = 15, max_workers: int = 8, with_quotes: bool = False, with_reposts: bool = False, limit: int = 20) -> list[dict[str, Any]]:
+    """并发批量读取推文 URL/ID（吸收自 x-post-reader batch，并由串行改为并发）。"""
+    clean = [t.strip() for t in targets if t and t.strip()]
+    if not clean: return []
+    def _one(target: str) -> dict[str, Any]:
+        try:
+            status_id, bundle = build_bundle(target, mode=mode, timeout=timeout, with_quotes=with_quotes, with_reposts=with_reposts, limit=limit)
+            return {"ok": True, "target": target, "data": to_json(status_id, mode, bundle)}
+        except (ValueError, fx.FxTwitterError) as e:
+            return {"ok": False, "target": target, "error": str(e)}
+    workers = max(1, min(int(max_workers or 1), len(clean)))
+    if workers == 1 or len(clean) == 1:
+        return [_one(t) for t in clean]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(_one, clean))
+def _run_browse(mode: str, target: str, *, limit: int, with_replies: bool, timeout: float) -> dict[str, Any]:
+    if mode == "trending": return fx.get_trending(limit=limit, timeout=timeout)
+    if not target: raise ValueError(f"mode={mode} 需要提供 handle 或 query")
+    if mode == "timeline": return fx.get_timeline(target, limit=limit, with_replies=with_replies, timeout=timeout)
+    if mode == "media": return fx.get_user_media(target, limit=limit, timeout=timeout)
+    if mode == "followers": return fx.get_followers(target, limit=limit, timeout=timeout)
+    if mode == "following": return fx.get_following(target, limit=limit, timeout=timeout)
+    if mode == "user": return fx.get_profile(target, timeout=timeout)
+    if mode == "search-users": return fx.search_users(target, limit=limit, timeout=timeout)
+    raise ValueError(f"未知 browse mode: {mode}")
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="argo tweet", description="X 帖子完整打包（FxTwitter，零 Key；搜索用 argo search）"); ap.add_argument("target", help="推文 URL 或纯数字 status id")
-    ap.add_argument("--mode", choices=list(MODES), default="status", help="status（默认，带串时并入）| thread | conversation | quotes | reposts"); ap.add_argument("--out", type=Path, default=None, help=f"落盘目录（默认 ./{DEFAULT_OUT_PARENT}/<id>）；给了就写四件套")
+    ap = argparse.ArgumentParser(prog="argo tweet", description="X 帖子完整打包与并发批量读取（FxTwitter/VxTwitter，零 Key；搜索用 argo search）"); ap.add_argument("target", nargs="?", default="", help="推文 URL、纯数字 status id、handle 或 query")
+    ap.add_argument("--mode", choices=list(MODES + BROWSE_MODES), default="status", help="status（默认）| thread | conversation | quotes | reposts | timeline | media | followers | following | user | trending | search-users"); ap.add_argument("--out", type=Path, default=None, help=f"落盘目录（默认 ./{DEFAULT_OUT_PARENT}/<id>）；给了就写四件套")
+    ap.add_argument("--batch", type=str, default=None, help="并发批量读取文件（每行一个 URL/id，传 - 从 stdin 读）"); ap.add_argument("--workers", type=int, default=8, help="batch 并发数（默认 8）"); ap.add_argument("--with-replies", action="store_true", help="timeline 模式包含回复")
     ap.add_argument("--media", action="store_true", help="下载图片/视频（需 --out；默认只记 URL 不下载）"); ap.add_argument("--video-quality", choices=["max", "min", "720"], default="max")
     ap.add_argument("--with-quotes", action="store_true", help="额外附加「引用」分区"); ap.add_argument("--with-reposts", action="store_true", help="额外附加「转发用户」分区")
-    ap.add_argument("--limit", type=int, default=20, help="quotes/reposts 上限（默认 20，上限 100）"); ap.add_argument("--timeout", type=float, default=15); ap.add_argument("--json", action="store_true", help="输出结构化 JSON（全文+媒体 URL+互动）")
+    ap.add_argument("--limit", type=int, default=20, help="列表上限（默认 20，上限 100）"); ap.add_argument("--timeout", type=float, default=15); ap.add_argument("--json", action="store_true", help="输出结构化 JSON（全文+媒体 URL+互动）")
     args = ap.parse_args(argv)
     try:
+        if args.batch is not None:
+            raw_lines = sys.stdin.read().splitlines() if args.batch == "-" else Path(args.batch).read_text(encoding="utf-8").splitlines()
+            results = fetch_batch(raw_lines, mode=args.mode if args.mode in MODES else "status", timeout=args.timeout, max_workers=args.workers, with_quotes=args.with_quotes, with_reposts=args.with_reposts, limit=args.limit)
+            if args.json: print(dumps({"schema_version": "argo-tweet-batch/1.0", "count": len(results), "results": results}))
+            else:
+                for item in results:
+                    if item["ok"]:
+                        d = item["data"]; root = (d.get("posts") or [{}])[0]; print(f"### @{root.get('author') or '?'} ({d.get('status_id')})\n{root.get('text') or ''}\n")
+                    else:
+                        print(f"[{item['target']}] ERROR: {item['error']}\n")
+            return 0 if any(r["ok"] for r in results) else 1
+        if args.mode in BROWSE_MODES:
+            res = _run_browse(args.mode, args.target, limit=args.limit, with_replies=args.with_replies, timeout=args.timeout)
+            if args.json: print(dumps({"schema_version": "argo-tweet-browse/1.0", "mode": args.mode, "content_trust": CONTENT_TRUST_UNTRUSTED, **res}))
+            elif args.mode == "user": print(dumps(res.get("user") or res))
+            elif args.mode == "trending":
+                for t in res.get("results") or []: print(f"- {t.get('name')} ({t.get('context', '')})")
+            elif args.mode in ("followers", "following", "search-users"):
+                for u in res.get("results") or []: print(f"@{u.get('screen_name') or u.get('username')}  {u.get('name') or ''}  followers={u.get('followers')}")
+            else:
+                for p in res.get("results") or []: print(status_to_md_block(p, heading_level=3))
+            return 0
+        if not args.target:
+            print("argo tweet: 需要提供 target（或使用 --batch / --mode trending）", file=sys.stderr); return 1
         if args.out is not None or args.media:
             manifest = pack(args.target, mode=args.mode, out_dir=args.out, download_media=args.media, video_quality=args.video_quality, timeout=args.timeout, with_quotes=args.with_quotes, with_reposts=args.with_reposts, limit=args.limit)
             if args.json: print(dumps(manifest))

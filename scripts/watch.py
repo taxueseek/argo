@@ -2,6 +2,7 @@
 """watch.py — 观察模式：网页快照与变化检测（Monitor 形态）。"""
 from __future__ import annotations
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import re
@@ -154,12 +155,28 @@ def cmd_add(url: str, note: str) -> dict:
     _trim_contents(entry); data["urls"][url] = entry; _save(data)
     return {"url": url, "snapshot": snap}
 
-def cmd_check(only_url: str | None) -> list[dict]:
+def _goal_matches(goal: str, blocks: list[str]) -> bool:
+    """零 LLM 成本本地相关性过滤（Firecrawl monitor --goal 模式）：按关键词/子串判命中。"""
+    terms = [t.strip().lower() for t in re.split(r"[,，\s]+", goal or "") if t.strip()]
+    if not terms:
+        return True
+    hay = "\n".join(blocks).lower()
+    return any(t in hay for t in terms)
+
+def cmd_check(only_url: str | None, *, goal: str = "", max_workers: int = 8) -> list[dict]:
     data = _load(); urls = [only_url] if only_url else sorted(data["urls"].keys())
     if only_url and only_url not in data["urls"]: return [{"url": only_url, "error": "未在观察列表中（先 argo watch add）"}]
+    if not urls:
+        return []
+    workers = max(1, min(int(max_workers or 1), len(urls)))
+    if workers == 1 or len(urls) == 1:
+        snaps = {u: _snapshot(u) for u in urls}
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            snaps = dict(zip(urls, pool.map(_snapshot, urls)))
     reports = []
     for url in urls:
-        prev = _latest(url, data); snap = _snapshot(url)
+        prev = _latest(url, data); snap = snaps[url]
         report: dict[str, Any] = {"url": url}
         if not snap["success"]:
             report.update({"changed": None, "error": snap["error"] or "抓取失败",
@@ -177,6 +194,8 @@ def cmd_check(only_url: str | None) -> list[dict]:
             })
             if prev.get("content") and snap.get("content"):
                 diff = diff_text(prev["content"], snap["content"]); report.update(diff); report["changed"] = (diff["change_type"] != engine_states.WATCH_CHANGE_NONE)
+                if goal and report.get("change_type") == engine_states.WATCH_CHANGE_SUBSTANTIVE:
+                    report["goal_match"] = _goal_matches(goal, report.get("added_blocks", []) + report.get("removed_blocks", []))
             elif report["changed"]: report["change_type"] = engine_states.WATCH_CHANGE_UNKNOWN
         entry = data["urls"][url]
         entry["snapshots"] = (entry["snapshots"] + [snap])[-_SNAP_CAP:]
@@ -204,7 +223,7 @@ def cmd_remove(url: str) -> bool:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="观察模式：网页快照与变化检测"); ap.add_argument("action", choices=["add", "check", "list", "remove"]); ap.add_argument("url", nargs="?", default="", help="目标 URL")
-    ap.add_argument("--note", default="", help="add 时的备注"); ap.add_argument("--json", action="store_true"); args = ap.parse_args()
+    ap.add_argument("--note", default="", help="add 时的备注"); ap.add_argument("--goal", default="", help="check 时的关注关键词过滤（逗号/空格分隔）"); ap.add_argument("--workers", type=int, default=8, help="check 并发数（默认 8）"); ap.add_argument("--json", action="store_true"); args = ap.parse_args()
     if args.action == "add":
         if not args.url:
             print(dumps({"status": "error", "error": "用法: argo watch add <url>"}))
@@ -212,7 +231,7 @@ def main() -> None:
         r = cmd_add(args.url, args.note)
         payload = {"status": "completed", **r}
     elif args.action == "check":
-        payload = {"status": "completed", "results": cmd_check(args.url or None)}
+        payload = {"status": "completed", "results": cmd_check(args.url or None, goal=args.goal, max_workers=args.workers)}
     elif args.action == "list":
         payload = {"status": "completed", "results": cmd_list()}
     else:

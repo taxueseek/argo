@@ -10,8 +10,8 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import fetch_lane_planner as _lane_planner
 _render_tinyfish = _lane_planner.LazyModule("fetch_render_tinyfish")
-_fetch_crawl4ai, _fetch_contextdev, _fetch_keenable, _fetch_jina = (
-    _lane_planner.LazyModule(m) for m in ("fetch_crawl4ai", "fetch_contextdev", "fetch_keenable", "fetch_jina")
+_fetch_crawl4ai, _fetch_contextdev, _fetch_keenable, _fetch_jina, _fetch_firecrawl = (
+    _lane_planner.LazyModule(m) for m in ("fetch_crawl4ai", "fetch_contextdev", "fetch_keenable", "fetch_jina", "fetch_firecrawl")
 )
 import engine_states
 from except_sets import IO_BENIGN, OPT_IMPORT, SHAPE_BENIGN  # 收窄词汇表（2026-11-13 裸吞收口）
@@ -810,10 +810,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled() and (_mobile_first_host(url) or _identity_is_mobile(host)))
         result = None; _is_clean_win = lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r); _is_cloud_win = lambda r: bool(r.get("success")) and len((r.get("content") or "").strip()) >= 100
         # 声明式车道：层级/成本/预算见 fetch_lane_planner._LANE_DECLS，此处只给可用性与执行函数。
-        _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host),
-            "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _is_public_host(host), "keenable": not gated and not need_html and _fetch_keenable.enabled() and _is_public_host(host), "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled() and _is_public_host(host), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
-        _lane_fns = {"mobile": lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), "tls_spoof": lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), "jina": lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)),
-            "contextdev": lambda: _fetch_contextdev.fetch(url, max_chars, timeout=_level_timeout(timeout)), "keenable": lambda: _fetch_keenable.fetch(url, max_chars, timeout=_level_timeout(timeout)), "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0), **_ego_budget_kw(deadline_s, clock() - _t_fetch0))}
+        _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host), "firecrawl": not gated and not need_html and _fetch_firecrawl.enabled() and _is_public_host(host), "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _is_public_host(host), "keenable": not gated and not need_html and _fetch_keenable.enabled() and _is_public_host(host), "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled() and _is_public_host(host), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
+        _lane_fns = {"mobile": lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), "tls_spoof": lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), "jina": lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)), "firecrawl": lambda: _fetch_firecrawl.fetch(url, max_chars, timeout=_level_timeout(timeout)), "contextdev": lambda: _fetch_contextdev.fetch(url, max_chars, timeout=_level_timeout(timeout)), "keenable": lambda: _fetch_keenable.fetch(url, max_chars, timeout=_level_timeout(timeout)), "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0), **_ego_budget_kw(deadline_s, clock() - _t_fetch0))}
         _lane_specs = _lane_planner.build_lane_specs(_lane_eligible, _lane_fns, _is_clean_win, {"tinyfish": _is_cloud_win, "crawl4ai": _is_cloud_win, "browser": lambda r: bool(r.get("success"))})
         _tried_mem_lane = None
         _mem_specs = {k: v for k, v in _lane_specs.items() if k != "mobile" or _identity_memory_enabled()}
@@ -832,7 +830,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 if md is not None: md["md_variant"] = True; md["http_fallback"] = True; result = md
                 elif not _no_cache_enabled(skip_cache) and _lane_planner.md_probe_confirms_miss(_MD_PROBE_STATE): _lane_planner.remember_md_variant_miss(host, url)
             if not result.get("stop_signal") and _budget_left() > 0 and (not result.get("success") or _needs_browser(result)):
-                _keyed_l1 = {"keenable": _fetch_keenable.has_api_key(), "jina": _fetch_jina.has_api_key(), "contextdev": bool(_fetch_contextdev._api_key().strip())}
+                _keyed_l1 = {"keenable": _fetch_keenable.has_api_key(), "jina": _fetch_jina.has_api_key(), "firecrawl": _fetch_firecrawl.has_api_key(), "contextdev": bool(_fetch_contextdev._api_key().strip())}
                 l1_lanes = _lane_planner.order_l1_lanes(_lane_specs, keyed_by_lane=_keyed_l1, skip_lane=_tried_mem_lane, skip_mobile=(result.get("fetch_method") == engine_states.FETCH_HTTP_MOBILE))
                 win_lane, win_res, hit_stop = _lane_planner.race_hedged_lanes(
                     l1_lanes, is_winner=_is_clean_win,

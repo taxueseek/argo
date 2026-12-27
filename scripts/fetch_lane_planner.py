@@ -58,6 +58,7 @@ _LANE_DECLS: tuple[tuple[str, int, float, float], ...] = (
     ("tls_spoof", 1, 0.05, 0.0),
     ("keenable", 1, 0.15, 0.0),
     ("jina", 1, 0.15, 0.0),
+    ("firecrawl", 1, 0.15, 0.0),
     ("contextdev", 1, 0.15, 0.0),
     ("tinyfish", 2, 0.80, 0.0),
     ("crawl4ai", 2, 0.50, 10.0),

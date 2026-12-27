@@ -79,10 +79,22 @@ def _get_json(path: str, *, bases: tuple[str, ...] = DEFAULT_BASES, timeout: flo
             continue
     raise FxTwitterError("; ".join(errors) or "all bases failed")
 def get_status(status_id: str, *, timeout: float = 15) -> dict[str, Any]:
-    """单条。返回 {raw, status, author, thread?}——thread 是响应里带的串。"""
-    data = _get_json(f"/2/status/{status_id}", timeout=timeout); status = data.get("status") or data.get("tweet") or data
-    if not isinstance(status, dict): raise FxTwitterError("missing status object")
-    return {"raw": data, "status": status, "author": data.get("author") or status.get("author"), "thread": data.get("thread")}
+    """单条。返回 {raw, status, author, thread?}——主走 FxTwitter/FixupX，失败时回退 vxtwitter 镜像。"""
+    try:
+        data = _get_json(f"/2/status/{status_id}", timeout=timeout); status = data.get("status") or data.get("tweet") or data
+        if not isinstance(status, dict): raise FxTwitterError("missing status object")
+        return {"raw": data, "status": status, "author": data.get("author") or status.get("author"), "thread": data.get("thread")}
+    except FxTwitterError as fx_err:
+        if fx_err.code in (401, 404): raise
+        vx_url = f"https://api.vxtwitter.com/i/status/{status_id}"
+        try:
+            body, _ = http_get(vx_url, timeout=timeout); vdata = json.loads(body.decode("utf-8"))
+            if isinstance(vdata, dict) and vdata.get("text") is not None:
+                norm = {"id": str(vdata.get("tweetID") or status_id), "url": vdata.get("tweetURL") or f"https://x.com/i/status/{status_id}", "text": vdata.get("text") or "", "created_at": vdata.get("date"), "likes": vdata.get("likes"), "reposts": vdata.get("retweets"), "replies": vdata.get("replies"), "author": {"name": vdata.get("user_name"), "screen_name": vdata.get("user_screen_name")}, "media": {"all": [{"url": u, "type": "video" if str(u).endswith(".mp4") else "photo"} for u in (vdata.get("mediaURLs") or [])]}}
+                return {"raw": vdata, "status": norm, "author": norm["author"], "thread": None, "provider": "vxtwitter"}
+        except (FxTwitterError, ValueError, TypeError):
+            pass
+        raise fx_err
 def get_thread(status_id: str, *, timeout: float = 15) -> dict[str, Any]:
     """作者连发的串。"""
     data = _get_json(f"/2/thread/{status_id}", timeout=timeout); thread = data.get("thread")
@@ -122,8 +134,35 @@ def get_reposts(status_id: str, *, limit: int = 20, timeout: float = 15) -> dict
     page = _paginate(f"/2/status/{status_id}/reposts", limit=limit, timeout=timeout)
     return {"raw": page["raw"], "results": [r for r in page["results"] if isinstance(r, dict)], "cursor": page.get("cursor"), "kind": "reposts"}
 def get_profile(handle: str, *, timeout: float = 15) -> dict[str, Any]:
-    handle = handle.lstrip("@"); data = _get_json(f"/2/profile/{urllib.parse.quote(handle)}", timeout=timeout)
+    handle = handle.strip().lstrip("@"); data = _get_json(f"/2/profile/{urllib.parse.quote(handle)}", timeout=timeout)
     return {"raw": data, "user": data.get("user") or data.get("profile") or data}
+def get_timeline(handle: str, *, limit: int = 20, with_replies: bool = False, timeout: float = 15) -> dict[str, Any]:
+    """用户最近推文时间线（吸收自 x-post-reader，零 Key）。"""
+    h = urllib.parse.quote(handle.strip().lstrip("@")); q = urllib.parse.urlencode({"count": max(1, min(int(limit), 100)), "with_replies": "1" if with_replies else "0"})
+    page = _paginate(f"/2/profile/{h}/statuses?{q}", limit=limit, timeout=timeout)
+    return {"raw": page["raw"], "results": [r for r in page["results"] if isinstance(r, dict)], "cursor": page.get("cursor"), "kind": "timeline"}
+def get_user_media(handle: str, *, limit: int = 20, timeout: float = 15) -> dict[str, Any]:
+    """用户带媒体帖子列表（吸收自 x-post-reader，零 Key）。"""
+    h = urllib.parse.quote(handle.strip().lstrip("@")); page = _paginate(f"/2/profile/{h}/media?count={max(1, min(int(limit), 100))}", limit=limit, timeout=timeout)
+    return {"raw": page["raw"], "results": [r for r in page["results"] if isinstance(r, dict)], "cursor": page.get("cursor"), "kind": "media"}
+def get_followers(handle: str, *, limit: int = 50, timeout: float = 15) -> dict[str, Any]:
+    """用户粉丝列表（吸收自 x-post-reader，零 Key）。"""
+    h = urllib.parse.quote(handle.strip().lstrip("@")); page = _paginate(f"/2/profile/{h}/followers?count={max(1, min(int(limit), 100))}", limit=limit, timeout=timeout)
+    return {"raw": page["raw"], "results": [it.get("user") if isinstance(it.get("user"), dict) else it for it in page["results"] if isinstance(it, dict)], "cursor": page.get("cursor"), "kind": "followers"}
+def get_following(handle: str, *, limit: int = 50, timeout: float = 15) -> dict[str, Any]:
+    """用户关注列表（吸收自 x-post-reader，零 Key）。"""
+    h = urllib.parse.quote(handle.strip().lstrip("@")); page = _paginate(f"/2/profile/{h}/following?count={max(1, min(int(limit), 100))}", limit=limit, timeout=timeout)
+    return {"raw": page["raw"], "results": [it.get("user") if isinstance(it.get("user"), dict) else it for it in page["results"] if isinstance(it, dict)], "cursor": page.get("cursor"), "kind": "following"}
+def get_trending(*, limit: int = 20, timeout: float = 15) -> dict[str, Any]:
+    """X 热门话题（吸收自 x-post-reader，零 Key）。"""
+    data = _get_json(f"/2/trends?count={max(1, min(int(limit), 50))}", timeout=timeout)
+    trends = data.get("trends") if isinstance(data.get("trends"), list) else []
+    return {"raw": data, "results": trends[:limit], "kind": "trending"}
+def search_users(query: str, *, limit: int = 20, timeout: float = 15) -> dict[str, Any]:
+    """搜 X 用户（吸收自 x-post-reader，零 Key）。"""
+    q = urllib.parse.urlencode({"q": query, "count": max(1, min(int(limit), 100))})
+    page = _paginate(f"/2/search/users?{q}", limit=limit, timeout=timeout)
+    return {"raw": page["raw"], "results": [it.get("user") if isinstance(it.get("user"), dict) else it for it in page["results"] if isinstance(it, dict)], "cursor": page.get("cursor"), "kind": "search_users"}
 def pick_video_url(video: dict[str, Any], quality: str = "max") -> tuple[str | None, dict[str, Any] | None]:
     """从 video 对象选一个可下载 URL（优先 mp4，跳过 m3u8）。quality: max|min|720。"""
     formats = video.get("formats") if isinstance(video.get("formats"), list) else []
