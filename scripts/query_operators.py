@@ -407,6 +407,74 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if before: clauses.append(f"until-pub-date:{before}")
         if clauses: out["filter"] = ",".join(clauses)
         return out
+    if eng == "byted":
+        # 火山引擎 web_search 原生支持 TimeRange（YYYY-MM-DD..YYYY-MM-DD）与 Filter.Sites / BlockHosts。
+        if after or before:
+            lo = after or "1970-01-01"
+            hi = before or time.strftime("%Y-%m-%d")
+            out["TimeRange"] = f"{lo}..{hi}"
+        flt: dict[str, str] = {}
+        if site_domains: flt["Sites"] = "|".join(site_domains)
+        if excl_domains: flt["BlockHosts"] = "|".join(excl_domains)
+        if flt: out["Filter"] = flt
+        return out
+    if eng == "firecrawl":
+        # Firecrawl v2 /search 原生支持 tbs（Google cdr 格式时间窗）、country、lang 与查询内 site:/-site:。
+        if after or before:
+            tbs_parts = ["cdr:1"]
+            if after:
+                y, m, d = after.split("-")
+                tbs_parts.append(f"cd_min:{m}/{d}/{y}")
+            if before:
+                y, m, d = before.split("-")
+                tbs_parts.append(f"cd_max:{m}/{d}/{y}")
+            out["tbs"] = ",".join(tbs_parts)
+        if country: out["country"] = country
+        if langs: out["lang"] = langs[0]
+        base_q = str(query or "").strip()
+        if base_q and (sites or excl_sites):
+            lowered_q = base_q.lower()
+            q_terms: list[str] = []
+            missing_sites = [s for s in sites if f"site:{s.lower()}" not in lowered_q]
+            if missing_sites:
+                joined = " OR ".join(f"site:{s}" for s in missing_sites)
+                q_terms.append(f"({joined})" if len(missing_sites) > 1 else joined)
+            for s in excl_sites:
+                tok = f"-site:{s}"
+                if tok.lower() not in lowered_q:
+                    q_terms.append(tok)
+            if q_terms:
+                out["query"] = f"{base_q} " + " ".join(q_terms)
+        return out
+    if eng == "hackernews":
+        # Algolia HN Search API 原生支持 numericFilters=created_at_i>=<ts>,created_at_i<=<ts>。
+        if after or before:
+            from time_utils import normalize_time_window
+            _s_iso, _u_iso, s_ts, u_ts = normalize_time_window(after, before)
+            nf: list[str] = []
+            if s_ts is not None: nf.append(f"created_at_i>={int(s_ts)}")
+            if u_ts is not None: nf.append(f"created_at_i<={int(u_ts)}")
+            if nf: out["numericFilters"] = ",".join(nf)
+        return out
+    if eng in ("arxiv", "local_arxiv"):
+        # arXiv Atom API 原生支持 search_query 内的 submittedDate:[YYYYMMDD0000 TO YYYYMMDD2359]。
+        if after or before:
+            lo = (after.replace("-", "") + "0000") if after else "199108010000"
+            hi = (before.replace("-", "") + "2359") if before else (time.strftime("%Y%m%d") + "2359")
+            out["submittedDate"] = f"[{lo} TO {hi}]"
+        return out
+    if eng == "semantic_scholar":
+        # Semantic Scholar Graph API v1 原生支持 year=YYYY-YYYY / YYYY- / -YYYY / YYYY。
+        if after or before:
+            y_lo = after[:4] if after else ""
+            y_hi = before[:4] if before else ""
+            if y_lo and y_hi:
+                out["year"] = y_lo if y_lo == y_hi else f"{y_lo}-{y_hi}"
+            elif y_lo:
+                out["year"] = f"{y_lo}-"
+            elif y_hi:
+                out["year"] = f"-{y_hi}"
+        return out
     if eng == "deepseek_search":
         # DeepSeek Search 原生支持查询内操作符：
         # site:a OR site:b / -site:a / -词 / -"短语" / "短语" / lang:zh,en / after:YYYY-MM-DD / before:YYYY-MM-DD。

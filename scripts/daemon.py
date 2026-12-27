@@ -190,6 +190,14 @@ def _env_differs_from_process(req_env: object) -> bool:
     return False
 
 
+def _ensure_script_import_path(script: str | None) -> None:
+    """为子技能脚本补齐 sys.path（串行与并发快路径共用单一真源，避免并发路径缺 seek 报 ModuleNotFoundError）。"""
+    if script == "seek":
+        seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
+        if seek_dir not in sys.path:
+            sys.path.insert(0, seek_dir)
+
+
 def _resolve_concurrent_module(script: str | None, req: dict):
     """若目标模块声明 DAEMON_CONCURRENT=True 且请求不改进程全局 env，则返回模块以走并发快路径。"""
     module = RUNNABLE.get(script or "")
@@ -197,6 +205,7 @@ def _resolve_concurrent_module(script: str | None, req: dict):
         return None
     if _env_differs_from_process(req.get("env")):
         return None
+    _ensure_script_import_path(script)
     import importlib
     mod = importlib.import_module(module)
     if getattr(mod, "DAEMON_CONCURRENT", False) and callable(getattr(mod, "main", None)):
@@ -423,9 +432,7 @@ def _run_request(req: dict, ckey=_UNSET, *, _cache_checked: bool = False) -> dic
                 hit = _RESP_CACHE.get(ckey)
                 if hit is not None: _resp_cache_touch(ckey)
             if hit is not None and (time.monotonic() - hit[0]) < _RESP_CACHE_TTL_S: return _replayed(hit[1], _t_req)
-    if script == "seek":
-        seek_dir = os.path.join(ARGO_HOME, "sub-skills", "local-seek", "scripts")
-        if seek_dir not in sys.path: sys.path.insert(0, seek_dir)
+    _ensure_script_import_path(script)
     script_path = os.path.join(SCRIPTS_DIR, f"{module}.py"); t0 = time.perf_counter(); out, err = io.StringIO(), io.StringIO(); code = 0; old_argv, old_cwd, old_stdin = sys.argv, os.getcwd(), sys.stdin; saved_env = _apply_env_overrides(req.get("env"))
     try:
         cwd = req.get("cwd")

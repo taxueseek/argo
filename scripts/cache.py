@@ -432,6 +432,7 @@ class SQLiteCache:
                     payload -= sum((sz or 0) for _, sz in rows); conn.commit()
             if self._free_bytes(conn) > self._RECLAIM_FREE_RATIO * (page_bytes or 1):
                 conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     @staticmethod
     def _free_bytes(conn) -> int:
         """空闲页占用的字节数（O(1)，用于决定是否值得 VACUUM）。"""

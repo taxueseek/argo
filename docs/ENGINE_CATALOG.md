@@ -212,7 +212,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `datacite` | 可直接用 | 免费 | 不限 | — | 域 dataset_search | DataCite 科研数据集搜索（Dryad/Figshare/Dataverse/OSF 等仓储，免认证） |
 | `dblp` | 可直接用 | 免费 | 不限 | — | 域 academic、语义画像命中 | DBLP 计算机科学文献（免认证，偶发 SSL 抖动） |
 | `doaj` | 可直接用 | 免费 | 不限 | — | 域 academic、语义画像命中 | 开放获取期刊全球总库（80+ 语种，元数据统一英文） |
-| `europepmc` | 可直接用 | 免费 | 不限 | — | 域 academic、域 tech_deep | Europe PMC 生物医学文献（免认证，SS 429 后备） |
+| `europepmc` | 可直接用 | 免费 | 不限 | — | 域 academic | Europe PMC 生物医学文献（免认证，SS 429 后备） |
 | `figshare` | 可直接用 | 免费 | 不限 | — | 域 academic、语义画像命中 | 科研数据集检索（论文/数据/图表） |
 | `google_scholar` | 可直接用 | 免费 | 不限 | — | 域 scholar_search、深度研究 boost、语义画像命中 | Google Scholar（学术论文搜索，HTTP 页面解析） |
 | `hal` | 可直接用 | 免费 | 不限 | — | 域 academic、语义画像命中 | 法国全国科研机构开放仓储（Solr JSON） |
@@ -627,7 +627,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `zhihu_content` | `zhihu` | `zhihu`、`zhihu_global`、`anysearch` |
 | `citation_graph` | `opencitations` | `opencitations` |
 | `academic` | `arxiv` | `arxiv`、`openreview`、`biorxiv`、`openalex`、`hf_papers`、`local_pubmed`、`cnii`、`core`、`crossref`、`europepmc`、`dblp`、`semantic_scholar`、`doaj`、`figshare`、`hal`、`openaire` |
-| `tech_deep` | `openalex` | `openalex`、`arxiv`、`semantic_scholar`、`github`、`europepmc` |
+| `tech_deep` | `openalex` | `openalex`、`arxiv`、`semantic_scholar`、`github` |
 | `shopping` | `zhihu` | `zhihu`、`anysearch` |
 | `semantic_discovery` | `exa` | `exa`、`mwmbl`、`mojeek`、`anysearch`、`lieu`、`marginalia`、`searchmysite`、`wiby`、`uapi`、`parallel_free`、`tavily`、`firecrawl` |
 | `code_search` | `github` | `github`、`grep_app`、`mdn`、`huggingface`、`anysearch` |

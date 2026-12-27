@@ -126,11 +126,12 @@ class TestRemoteQuotaStateMachine(unittest.TestCase):
             mark = mgr._state["bocha"]["remote_exhausted"]
             self.assertAlmostEqual(mark["until"] - mark["marked_at"], 14400, delta=2)
 
-    def test_balance_cooldown_ladder_reaches_24h_cap(self):
-        """阶梯逐级翻倍到封顶：1h→2h→4h→8h→16h→24h（不再更高）。"""
+    def test_balance_cooldown_ladder_reaches_7d_cap(self):
+        """阶梯逐级翻倍到 7d 封顶：1h→2h→4h→8h→16h→32h→64h→128h→168h（7d，不再更高）。"""
         mgr = _fresh_manager()
         reason = "402 insufficient balance"
-        ladder = [3600, 7200, 14400, 28800, 57600, 86400, 86400]
+        cap = 7 * 86400
+        ladder = [3600, 7200, 14400, 28800, 57600, 115200, 230400, 460800, cap, cap]
         clock = _FakeClock(1_000_000.0)
         with patch("quota.time", clock):
             prev = 0

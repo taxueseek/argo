@@ -1774,7 +1774,6 @@ domains:
   - arxiv
   - semantic_scholar
   - github
-  - europepmc
   fallback: openalex
   name: tech_deep
   priority: 230

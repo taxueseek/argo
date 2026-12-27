@@ -82,13 +82,33 @@ def _apply_engine_policy(engines_combo: list[str], *, mode: str = "auto", depth:
             if e not in seen: seen.add(e); deduped.append(e)
         out = deduped
     return out
+def _is_foreign_weather_query(query: str) -> bool:
+    """判定天气域查询是否为非中文外语查询（与 weather_query 域声明同源）。"""
+    try:
+        from lang_detect import detect_language as _detect_lang
+        _q_lang = _detect_lang(query)
+    except Exception:
+        _q_lang = None
+    if _q_lang is None:
+        _has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in query) and not any("぀" <= ch <= "ヿ" for ch in query)
+    else:
+        _has_cjk = _q_lang == "zh"
+    _has_thai = any("\u0e00" <= ch <= "\u0e7f" for ch in query)
+    return bool(_has_thai or (not _has_cjk and re.search(r"(?i)\b(weather|forecast|temperature|degrees?|cuaca|prakiraan|météo|prévision|tiempo|pronóstico|Wetter|Vorhersage|thời\s*tiết|dự\s*báo)\b|อากาศ|พยากรณ์|อุณหภูมิ|погод\w*|прогноз|الطقس|توقعات|درجات|מזג|תחזית|날씨|예보|기온|몇\s*도|天気|予報|気温|hava\s*(?:durumu|tahmini)|počasí|předpověď", query)))
+
+
 def domain_lang_excluded(domain: dict[str, Any] | None, query: str, specs: dict[str, Any] | None, extra_engines: list[str] | None = None) -> set[str]:
-    """域声明 zh_filter_en_only 且查询含中文时，返回被语言门禁排除的纯英文引擎集合。"""
-    if not domain or not query or not any("\u4e00" <= ch <= "\u9fff" for ch in query):
+    """返回被语言门禁排除的引擎集合（含 zh_filter_en_only 与外语天气排除 weather_cn）。"""
+    if not domain or not query:
         return set()
+    excluded: set[str] = set()
+    if domain.get("name") == "weather_query" and _is_foreign_weather_query(query):
+        excluded.add("weather_cn")
+    if not any("\u4e00" <= ch <= "\u9fff" for ch in query):
+        return excluded
     zh_filter = bool(domain.get("zh_filter_en_only")) or (domain.get("name") in ("tech_deep", "academic"))
     if not zh_filter:
-        return set()
+        return excluded
     from engine_families import engine_langs
     spec_map = specs if specs else None
     if spec_map is None:
@@ -98,7 +118,8 @@ def domain_lang_excluded(domain: dict[str, Any] | None, query: str, specs: dict[
     candidates = set(domain.get("engines_combo") or ())
     if extra_engines:
         candidates.update(extra_engines)
-    return {e for e in candidates if engine_langs(e, spec_map.get(e)) == {"en"}}
+    excluded.update(e for e in candidates if engine_langs(e, spec_map.get(e)) == {"en"})
+    return excluded
 def _apply_policy_with_new_source_slots(domain: dict[str, Any] | None, engines_combo: list[str], *, mode: str, depth: str, context: str, enabled: set[str] | None = None, engines_boost: list[str] | None = None, must_keep: list[str] | None = None, excluded: set[str] | None = None) -> list[str]:
     _excl = excluded or set()
     declared = list((domain or {}).get("engines_combo") or [])
@@ -130,34 +151,9 @@ def apply_domain_combo_rules(domain: dict[str, Any], engines_combo: list[str], q
             engines_combo = ["worldbank"] + [e for e in engines_combo if e != "worldbank"]
         if "nbs_stats" in engines_combo and ("中国" in query or "china" in query.lower()): engines_combo = ["nbs_stats"] + [e for e in engines_combo if e != "nbs_stats"]
     if domain.get("name") == "weather_query":
-        # 天气域语言领队（2026-12-22 实测后收口）：非中文查询不得由中文源 byted/qweather
-        # 领队——实测泰语「อากาศ กรุงเทพ」组合 [byted, weather, weather_cn] 无全球源
-        # open_meteo，交付层只能回落网页噪声；英文「weather in bangkok」同病。
-        # 反之中文查询保持既有顺序（open_meteo 已在中文路由前置，本规则不动中文）。
-        # 判据用查询脚本而非 primary_lang：泰语共享天气触发词的 unless 曾让
-        # 「อากาศ กรุงเทพ」primary_lang=thai 却仍走中文组合，故以脚本存在性为准。
-        # 判据改为「是不是中文」而非「有没有 CJK 字符」：上一版只把 Hangul 与假名
-        # 移出 CJK，但日语天气（「東京の天気は？」「天気 大阪」）几乎都含汉字，
-        # 仍被 _has_cjk 挡住、领队还是中文源 byted/weather_cn，与韩语被挡同根。
-        # 2026-12-24 二次收口：以 lang_detect 的 primary_lang 为准（zh 才算中文），
-        # 探测不到时退回「有汉字且无假名」的保守判据，中文天气查询不受影响。
-        try:
-            from lang_detect import detect_language as _detect_lang
-            _q_lang = _detect_lang(query)
-        except Exception:
-            _q_lang = None
-        if _q_lang is None:
-            _has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in query) and not any("぀" <= ch <= "ヿ" for ch in query)
-        else:
-            _has_cjk = _q_lang == "zh"
-        _has_thai = any("\u0e00" <= ch <= "\u0e7f" for ch in query)
-        # 外语天气触发词与 weather_query 域声明（config.yaml）同源，避免名单再次漂移：
-        # 含俄语 погода/прогноз、阿拉伯语 الطقس/توقعات、韩语 날씨/예보 等域已认的说法。
-        _is_foreign_weather = _has_thai or (not _has_cjk and re.search(r"(?i)\b(weather|forecast|temperature|degrees?|cuaca|prakiraan|météo|prévision|tiempo|pronóstico|Wetter|Vorhersage|thời\s*tiết|dự\s*báo)\b|อากาศ|พยากรณ์|อุณหภูมิ|погод\w*|прогноз|الطقس|توقعات|درجات|מזג|תחזית|날씨|예보|기온|몇\s*도|天気|予報|気温|hava\s*(?:durumu|tahmini)|počasí|předpověď", query))
-        if _is_foreign_weather:
-            # open_meteo 可能已在 _get_engines_combo 的自适应准入被挤出（泰语分 0.236
-            # < 0.3 阈值，实测组合只剩 [qweather, byted, weather]）：外语天气必须保住
-            # 全球源，否则领队规则无源可提。仅当声明组合含 open_meteo 且已启用时补回前置。
+        if _is_foreign_weather_query(query):
+            # weather_cn 已由 domain_lang_excluded 统一排除（防止 _VERTICAL_NEW_SOURCE 回灌）；
+            # open_meteo 可能已在 _get_engines_combo 的自适应准入被挤出，外语天气须保住全球源并前置。
             if "open_meteo" in (domain.get("engines_combo") or []) and "open_meteo" in enabled:
                 engines_combo = ["open_meteo"] + [e for e in engines_combo if e != "open_meteo"]
     return engines_combo

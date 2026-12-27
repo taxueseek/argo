@@ -234,8 +234,12 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
         if is_get:
             resolved_url = _resolve(url_template, query, n, allowed_env=_allowed, **kwargs)
             parts: list[str] = []
+            from query_operators import compile_provider_params
+            compiled = compile_provider_params(eng, query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth)
             if query_param:  # 空字符串表示该 API 不用查询参数名（仅 extra_params）
                 q_val = _format_arxiv_query(query) if eng in ("arxiv", "local_arxiv") and query_param == "search_query" else query
+                sd = compiled.pop("submittedDate", None) if eng in ("arxiv", "local_arxiv") and query_param == "search_query" else None
+                if sd and q_val: q_val = f"({q_val}) AND submittedDate:{sd}"
                 parts.append(f"{query_param}={up.quote(q_val)}")
             if fmt and format_is_query_param: parts.append(f"format={up.quote(str(fmt))}")
             for k, v in extra_params.items():
@@ -244,8 +248,7 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
                     v = _contact_email()
                     if not v: continue
                 parts.append(f"{k}={up.quote(_resolve(str(v), query, n, allowed_env=_allowed, **kwargs))}")
-            from query_operators import compile_provider_params
-            for pk, pv in compile_provider_params(eng, query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=depth).items():
+            for pk, pv in compiled.items():
                 if pv not in (None, ""): parts.append(f"{pk}={up.quote(str(pv))}")
             if parts: separator = "&" if "?" in resolved_url else "?"; full_url = resolved_url + separator + "&".join(parts)
             else:
@@ -264,10 +267,10 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
         else:
             body: dict[str, Any] = {}
             for k, v in body_template.items():
-                resolved = _resolve(str(v), query, n, allowed_env=_allowed, **kwargs)
+                raw_tpl = str(v); resolved = _resolve(raw_tpl, query, n, allowed_env=_allowed, **kwargs)
                 if k == "search_depth": body[k] = {"fast": "fast", "balanced": "basic", "deep": "advanced", "basic": "basic", "advanced": "advanced", "ultra-fast": "ultra-fast"}.get(str(depth), resolved or "basic")
-                else:
-                    body[k] = _coerce_body_value(resolved)
+                elif "{query}" in raw_tpl: body[k] = resolved  # 查询词禁强转：防股票代码 600519/000001 或 true 变 int/bool
+                else: body[k] = _coerce_body_value(resolved)
             # 操作符下推统一走 compile_provider_params：未声明映射的引擎返回空
             # dict（零副作用），因此不按引擎逐个 if。此前只有 tavily 走这条线，
             # keenable 的 site: 被剥离后无处可去，平台限定查询全落空。

@@ -13,6 +13,8 @@ coverage:
 - chinese
 - weather
 - realtime
+langs:
+- zh
 desc: 中国天气网城市实况（城市联想取 cityid → sk JSON，免认证，两步）
 # 数据型源：回答的是天气数据而非与查询词面匹配的文档（同 weather 豁免）
 relevance_check: false

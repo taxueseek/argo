@@ -97,6 +97,7 @@ class AdaptiveLearner:
             conn.execute("ALTER TABLE engine_perf ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_perf_engine_time ON engine_perf(engine, created_at)"); conn.execute("CREATE INDEX IF NOT EXISTS idx_perf_engine_scenario " "ON engine_perf(engine, domain, lang, created_at)")
         cutoff = time.time() - WINDOW_DAYS * 86400; conn.execute("DELETE FROM engine_perf WHERE created_at < ?", (cutoff,)); self._prune_foreign(conn); conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     def record(self, engine: str, success: bool, latency_ms: float, cost: float = 0.0,
                empty: bool = False, quality: float | None = None,
                domain: str = "", lang: str = ""):

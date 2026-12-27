@@ -47,8 +47,9 @@ def _prune_foreign_engines(state: dict, protect: set[str]) -> dict:
 def _at_or_over_budget(cost_used: float, budget: float) -> bool: return round(float(cost_used), 6) >= round(float(budget), 6)
 _BALANCE_QUOTA_COOLDOWN_S = 3600
 _DEFAULT_QUOTA_COOLDOWN_S = 86400
-_BALANCE_STREAK_CAP = 6
-def _balance_cooldown_for(streak: int) -> int: return min(_BALANCE_QUOTA_COOLDOWN_S * (2 ** (max(int(streak), 1) - 1)), _DEFAULT_QUOTA_COOLDOWN_S)
+_BALANCE_MAX_COOLDOWN_S = 7 * 86400
+_BALANCE_STREAK_CAP = 9
+def _balance_cooldown_for(streak: int) -> int: return min(_BALANCE_QUOTA_COOLDOWN_S * (2 ** (max(int(streak), 1) - 1)), _BALANCE_MAX_COOLDOWN_S)
 def _quota_cooldown_seconds(category: str | None, reason: str, period: str | None) -> int:
     if category == engine_states.FAILURE_QUOTA_EXHAUSTED \
             and _looks_like_balance_error(reason):
