@@ -78,6 +78,7 @@ tests/test_explicit_only_gate.py
 tests/test_extract_schema.py
 tests/test_feed_engine.py
 tests/test_fetch_blood.py
+tests/test_fetch_browser_pool.py
 tests/test_fetch_contract_gate.py
 tests/test_fetch_dual_track_and_crawl_adaptive.py
 tests/test_fetch_ego_backend_gate.py
