@@ -14,6 +14,8 @@ import re
 import unittest
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 USAGE = (REPO / "references" / "usage.md").read_text(encoding="utf-8")
 _SWITCHES_PATH = REPO / "references" / "switches.md"
@@ -86,6 +88,21 @@ def _dispatch_commands() -> set[str]:
     在提取规则比命名规则窄，不在文档。
     """
     return set(re.findall(r'"([a-z][a-z_-]*)":\s*\("', BIN_ARGO))
+
+
+@pytest.mark.parametrize("name", ["argo.md", "argo-fetch.md"])
+def test_installed_argo_slash_commands_do_not_reference_missing_scripts(name):
+    """本机斜杠入口与 CLI 真源保持一致；未安装这些命令的环境跳过。"""
+    path = Path.home() / ".claude" / "commands" / name
+    if not path.is_file():
+        pytest.skip("未安装 ~/.claude Argo 斜杠命令")
+    text = path.read_text(encoding="utf-8")
+    refs = re.findall(r"(?<![\w./])((?:\./)?scripts/[A-Za-z0-9_./-]+\.py)", text)
+    missing = [ref for ref in refs if not (REPO / ref.removeprefix("./")).is_file()]
+    assert missing == [], f"{path} 引用不存在的脚本：{missing}"
+    if name == "argo-fetch.md":
+        assert "scripts/fetch.py" not in text
+        assert 'search.py "$ARGUMENTS"' not in text, "已知 URL 失败后不得降级为关键词热搜"
 
 
 class TestUsageDocCommands(unittest.TestCase):
