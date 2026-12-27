@@ -147,7 +147,7 @@ class _RenderCache:
     def __init__(self, max_entries: int = _CACHE_MAX_ENTRIES) -> None:
         self._lock = threading.Lock()
         self._max_entries = max_entries
-        self._entries: OrderedDict[tuple[str, int], tuple[float, dict]] = OrderedDict()
+        self._entries: OrderedDict[tuple[str, int, bool], tuple[float, dict]] = OrderedDict()
 
     def get(self, url: str, max_chars: int, *, include_html: bool = True) -> dict | None:
         ttl_s = _cache_ttl_s()

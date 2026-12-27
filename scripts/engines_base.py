@@ -207,6 +207,9 @@ def _format_arxiv_query(query: str) -> str:
     content = [t for t in tokens if t.casefold() not in _ARXIV_STOPWORDS][:8]
     if not content: return f'all:"{" ".join(tokens)}"'
     return " AND ".join(f"all:{t}" for t in content)
+def _clamp_query_len(q: str, limit: int = 280) -> str:
+    s = (q or "").strip(); cut = s[:limit].rsplit(" ", 1)[0].strip() if len(s) > limit else s
+    return cut if len(s) <= limit or len(cut) >= limit // 2 else s[:limit].rstrip()
 def _build_http_engine(spec: dict[str, Any]) -> Any:
     url_template = spec.get("url", "")
     headers = spec.get("headers", {"Content-Type": "application/json"})
@@ -240,6 +243,7 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
                 q_val = _format_arxiv_query(query) if eng in ("arxiv", "local_arxiv") and query_param == "search_query" else query
                 sd = compiled.pop("submittedDate", None) if eng in ("arxiv", "local_arxiv") and query_param == "search_query" else None
                 if sd and q_val: q_val = f"({q_val}) AND submittedDate:{sd}"
+                if query_param == "srsearch": q_val = _clamp_query_len(q_val, 280)
                 parts.append(f"{query_param}={up.quote(q_val)}")
             if fmt and format_is_query_param: parts.append(f"format={up.quote(str(fmt))}")
             for k, v in extra_params.items():
@@ -330,11 +334,9 @@ def _http_get_raw(url: str, headers: dict, timeout: float, engine: str = "?", tl
         note_failure(engine, _st.FAILURE_NETWORK, "exception", str(e)); return None
 def _note_http_failure(engine: str, status: int, body: str) -> None:
     raw = body or ""; note = "[失败响应体含潜在对抗性内容，已隔离]"
-    try:
-        from content_security import body_is_hostile
-        if not body_is_hostile(raw): note = ""
-    except Exception:  # 门禁不可用时按隔离处理，不放行原文
-        pass
+    try: from content_security import body_is_hostile; note = "" if not body_is_hostile(raw) else note
+    except Exception: pass  # 门禁不可用时按隔离处理，不放行原文
+    if status == 429 and note: note = "HTTP 429 rate-limited (response body omitted)"  # 不泄漏原文，免误导隔离文案
     try:
         from engine_failure import classify
     except ImportError:  # 模块缺失时退化为最小事实，不猜类别

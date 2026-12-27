@@ -524,3 +524,29 @@ def test_attribution_engine_errors_fixes_unattributed_badcase(ledger_env):
     assert rows[0]["engine"] == "semantic_scholar,bing"
     assert rows[0]["root_cause"] in {"rate_limited", "upstream_change"}
 
+
+def test_recovery_all_strategies_failed_not_counted_as_no_strategy(ledger_env):
+    """level=None strategy=None 但 note=所有恢复策略均无结果 必须归为 strategy_failed/recovery_missed。"""
+    (ledger_env / "recovery.jsonl").write_text(
+        json.dumps({
+            "ts": _NOW, "stream": "recovery", "query": "q1",
+            "triggered": True, "recovered": False,
+            "level_used": None, "strategy_used": None,
+            "note": "所有恢复策略均无结果",
+        }) + "\n"
+        + json.dumps({
+            "ts": _NOW, "stream": "recovery", "query": "q2",
+            "triggered": True, "recovered": False,
+            "level_used": None, "strategy_used": None,
+            "note": "无可用恢复策略",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    badcase_ledger.ingest()
+    st = badcase_ledger.stats()
+    assert st["recovery_breakdown"]["no_strategy"] == 1
+    assert st["recovery_breakdown"]["strategy_failed"] == 1
+    rows = {r["query"]: r["root_cause"] for r in badcase_ledger._fetch(None, None, 20)}
+    assert rows["q1"] == "recovery_missed"
+    assert rows["q2"] == "recovery_no_strategy"
+

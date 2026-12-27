@@ -259,9 +259,16 @@ def ingest() -> dict:
         )
         con.execute(
             "UPDATE badcases SET root_cause = ?"
-            " WHERE kind = 'recovery' AND detail LIKE 'level=None strategy=None%'"
+            " WHERE kind = 'recovery' AND detail LIKE '%note=无可用恢复策略%'"
             "   AND root_cause != ?",
             (ROOT_CAUSE_RECOVERY_NO_STRATEGY, ROOT_CAUSE_RECOVERY_NO_STRATEGY),
+        )
+        # 历史记录中「所有恢复策略均无结果」曾被 level=None strategy=None 误归为无策略，修正为 recovery_missed
+        con.execute(
+            "UPDATE badcases SET root_cause = ?"
+            " WHERE kind = 'recovery' AND detail LIKE '%note=所有恢复策略均无结果%'"
+            "   AND root_cause = ?",
+            (ROOT_CAUSE_RECOVERY, ROOT_CAUSE_RECOVERY_NO_STRATEGY),
         )
         con.execute(
             "DELETE FROM badcases WHERE kind = 'breaker' AND id NOT IN ("
@@ -426,7 +433,7 @@ def stats() -> dict:
         total = con.execute("SELECT COUNT(*) FROM badcases").fetchone()[0]
         rec_no_strategy = con.execute(
             "SELECT COUNT(*) FROM badcases WHERE kind = 'recovery' "
-            "AND detail LIKE 'level=None strategy=None%'"
+            "AND detail LIKE '%note=无可用恢复策略%'"
         ).fetchone()[0]
     finally:
         con.close()

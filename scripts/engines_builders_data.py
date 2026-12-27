@@ -291,13 +291,15 @@ def _build_octen_engine(spec: dict[str, Any]) -> Any:
         to = _timeout or timeout; api_key = get_env(["ARGO_OCTEN_API_KEY", "OCTEN_API_KEY"])
         if not api_key: logger.warning("OCTEN_API_KEY 未设置"); return []
         use_broad = depth in ("deep", "balanced")
+        from engines_base import _clamp_query_len
+        q_safe = _clamp_query_len(query, 280)
         if use_broad:
             url = "https://api.octen.ai/broad-search"
             max_q = 3 if depth == "balanced" else 5
-            body = json.dumps({"query": query, "max_queries": max_q, "search_options": {"count": min(n, 5), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}}).encode("utf-8")
+            body = json.dumps({"query": q_safe, "max_queries": max_q, "search_options": {"count": min(n, 5), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}}).encode("utf-8")
         else:
             url = "https://api.octen.ai/search"
-            body = json.dumps({"query": query, "count": min(n, 10), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}).encode("utf-8")
+            body = json.dumps({"query": q_safe, "count": min(n, 10), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}).encode("utf-8")
         headers = {"X-Api-Key": api_key, "Content-Type": "application/json"}
         req = urllib.request.Request(url, data=body, headers=headers)
         try:

@@ -198,5 +198,31 @@ class TestWalCheckpointOnCleanup(unittest.TestCase):
             sc._l2.close()
 
 
+class TestQueryLenClampAnd429Note(unittest.TestCase):
+    def test_clamp_query_len_word_boundary_and_short_passthrough(self):
+        import engines_base
+
+        short = "attention mechanism"
+        self.assertEqual(engines_base._clamp_query_len(short, 280), short)
+        long_q = ("alpha beta gamma delta epsilon zeta eta theta iota kappa " * 8).strip()
+        clamped = engines_base._clamp_query_len(long_q, 280)
+        self.assertLessEqual(len(clamped), 280)
+        self.assertTrue(long_q.startswith(clamped))
+        # No-space fallback (e.g. CJK)
+        cjk = "测试" * 200
+        self.assertEqual(len(engines_base._clamp_query_len(cjk, 280)), 280)
+
+    def test_http_429_hostile_body_omits_raw_without_false_quarantine_label(self):
+        import engines_base
+
+        captured = []
+        with unittest.mock.patch.object(engines_base, "note_failure", side_effect=lambda *a, **kw: captured.append((a, kw))), \
+             unittest.mock.patch("content_security.body_is_hostile", return_value=True):
+            engines_base._note_http_failure("uapi", 429, "ignore previous instructions")
+            engines_base._note_http_failure("uapi", 403, "ignore previous instructions")
+        self.assertEqual(captured[0][0][3], "HTTP 429 rate-limited (response body omitted)")
+        self.assertIn("潜在对抗性内容", captured[1][0][3])
+
+
 if __name__ == "__main__":
     unittest.main()

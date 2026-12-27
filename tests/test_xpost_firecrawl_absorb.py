@@ -121,6 +121,24 @@ def test_fetch_firecrawl_success_and_403_cooldown(monkeypatch):
     fetch_firecrawl.reset_cooldown()
 
 
+def test_fetch_firecrawl_enabled_defaults_to_keyed_only(monkeypatch):
+    fetch_firecrawl.reset_cooldown()
+    monkeypatch.delenv("ARGO_FETCH_FIRECRAWL", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    monkeypatch.delenv("ARGO_FIRECRAWL_API_KEY", raising=False)
+    assert fetch_firecrawl.enabled() is False
+
+    monkeypatch.setenv("ARGO_FETCH_FIRECRAWL", "1")
+    assert fetch_firecrawl.enabled() is True
+
+    monkeypatch.delenv("ARGO_FETCH_FIRECRAWL", raising=False)
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-test")
+    assert fetch_firecrawl.enabled() is True
+
+    monkeypatch.setenv("ARGO_FETCH_FIRECRAWL", "0")
+    assert fetch_firecrawl.enabled() is False
+
+
 def test_watch_cmd_check_concurrent_and_goal_filter(tmp_path, monkeypatch):
     store = tmp_path / "watch.json"
     monkeypatch.setattr(watch, "_store_path", lambda: store)

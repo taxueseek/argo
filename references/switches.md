@@ -220,7 +220,7 @@
 | `ARGO_CRAWL_CONTEXTDEV` | Context.dev 云端站点 crawl/map 与 crawl auto 策略开关 | 默认开启；=0 关闭云端，auto 回退本地 BFS |
 | `ARGO_FETCH_CRAWL4AI` | Crawl4AI 云端渲染车道（api.crawl4ai.com，TinyFish 之后、本地浏览器之前） | 配置 `CRAWL4AI_API_KEY` 后默认开启；=0 关闭 |
 | `ARGO_FETCH_DUAL_TRACK` | 正文双轨交付（content_fit 净化轨，与 content 主轨并行） | 默认开启；=0 关闭 |
-| `ARGO_FETCH_FIRECRAWL` | Firecrawl `/v2/scrape` 云端 Markdown 抓取车道（有 Key 走配额，无 Key 走免费层，403/429 短熔断 300s） | 默认开启；=0 关闭 |
+| `ARGO_FETCH_FIRECRAWL` | Firecrawl `/v2/scrape` 云端 Markdown 抓取车道（默认有 Key 才启用，避免无 Key 用户白等 403/429；显式 `=1` 可启用匿名免费层，403/429 进程内短熔断 300s） | 默认随 Key；=1 强开 / =0 关闭 |
 | `ARGO_FETCH_IMPERSONATE` | TLS/浏览器指纹仿冒降级车道（curl_cffi 仿冒 Chrome/Safari） | 默认自动降级开启；=0 关闭 |
 | `ARGO_FETCH_JINA` | Jina Reader 远程 Markdown 渲染转码兜底车道 | 默认自动降级开启；=0 关闭 |
 | `ARGO_FETCH_JSRUN` | js-run V8 纯计算沙箱车道（跑反爬 JS 挑战算通行证） | 默认开启；=0 关闭 |

@@ -24,8 +24,12 @@ def _api_key() -> str:
 
 
 def enabled() -> bool:
-    """开关：ARGO_FETCH_FIRECRAWL=0 关闭，默认开启；熔断冷却期内返回 False 避免空耗。"""
-    return env_flag("ARGO_FETCH_FIRECRAWL", default=True) and time.monotonic() >= _blocked_until
+    """开关：默认仅在配置 API Key 时启用（避免无 Key 用户白付公网 403/429 往返）；
+    显式设 ARGO_FETCH_FIRECRAWL=1 可强制开启匿名免费层，=0 强制关闭；熔断冷却期内返回 False。
+    """
+    if time.monotonic() < _blocked_until:
+        return False
+    return env_flag("ARGO_FETCH_FIRECRAWL", default=has_api_key())
 
 
 def has_api_key() -> bool:
