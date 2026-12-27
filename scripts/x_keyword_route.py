@@ -22,12 +22,18 @@ def _call(engine, query, n, timeout, since, until):
 def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, timeout=45):
     from engine_dispatch import classify_engine_outcome
     from engines_twitter_cli import parse_x_constraints, matches_x_constraints
-    from time_utils import parse_time_value
+    from time_utils import normalize_time_window, parse_time_value
     start = time.monotonic()
-    def bound(value):
-        if value and re.fullmatch(r"\d+\s*[dhw]|\d+", str(value), re.I): return parse_time_value(value)[0] or value
+    def bound(value, *, is_upper: bool = False):
+        if not value: return value
+        text = str(value).strip()
+        if is_upper and re.fullmatch(r"\d{4}(?:-\d{2})?|\d+\s*[dhw]|\d+", text, re.I):
+            _si, u_iso, _st, u_ts = normalize_time_window(None, text)
+            return u_iso if u_ts is not None and u_iso else value
+        if re.fullmatch(r"\d+\s*[dhw]|\d+", text, re.I):
+            return parse_time_value(text)[0] or value
         return value
-    since, until = bound(since), bound(until); attempts, errors, hits = [], [], []
+    since, until = bound(since), bound(until, is_upper=True); attempts, errors, hits = [], [], []
     # 包含免登录搜索时，总时间至少给到 32 秒（检查站点 + 换站重试 + 回退查询）；
     # 调用方如果明确要求更短，仍按其要求执行，不无限放大。入口默认只有 10 秒时，
     # 第一种搜索很快失败后就没有时间试免登录搜索了，所以这里至少留出足够时间。

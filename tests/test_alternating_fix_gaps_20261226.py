@@ -724,3 +724,124 @@ def test_seek_time_shares_main_search_time_window_semantics():
             capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
         )
         assert r.returncode == 2, (bad, r.stdout[-300:], r.stderr[-300:])
+
+
+# ── 第六批（2026-12-27）：上游粗粒度 until 下推、seek until 闭区间、
+#    normalize_time_window 年份门禁一致、FTS5 时间窗下推与首章定位边界 ─────
+
+
+def test_compile_provider_params_coarse_until_anchors_to_period_end():
+    """before:YYYY / --until YYYY-MM 下推上游引擎时应锚定到年末/月末而非 01-01/01 日。
+
+    缺陷：_norm_ymd 直接调 parse_time_value，before:2025 被下推成 2025-01-01、
+    before:2026-02 被下推成 2026-02-01，上游引擎直接丢弃整年 364 天 / 整月 27 天结果，
+    本地后过滤无法补救。
+    """
+    import query_operators as qo
+
+    assert qo.compile_provider_params("exa", "python", until="2025")["endPublishedDate"] == "2025-12-31T23:59:59.999Z"
+    assert qo.compile_provider_params("tavily", "python", until="2026-02")["end_date"] == "2026-02-28"
+    assert qo.compile_provider_params("tavily", "python", until="2024-02")["end_date"] == "2024-02-29"
+    assert qo.compile_provider_params("keenable", "python", operators={"before": "2026-02"})["published_before"] == "2026-02-28"
+    assert qo.compile_provider_params("crossref", "python", until="2025")["filter"] == "until-pub-date:2025-12-31"
+    # after/since 下界仍锚定到年初/月初
+    assert qo.compile_provider_params("tavily", "python", since="2025")["start_date"] == "2025-01-01"
+    assert qo.compile_provider_params("tavily", "python", operators={"after": "2026-02"})["start_date"] == "2026-02-01"
+
+
+def test_normalize_time_window_does_not_revive_out_of_range_years():
+    """normalize_time_window 的粗粒度 until 锚定必须复用 parse_time_value 门禁，
+    不得把 0999 / 1234-05 / 9999 复活成有效时间戳。
+    """
+    import time_utils as tu
+
+    for bad in ("0999", "1234-05", "9999", "0000"):
+        _s_iso, _u_iso, _s_ts, u_ts = tu.normalize_time_window(None, bad)
+        assert u_ts is None, (bad, _u_iso, u_ts)
+    # 合法粗粒度 until 仍锚定年末/月末
+    _, u_iso, _, u_ts = tu.normalize_time_window(None, "2026-02")
+    assert u_iso == "2026-02-28" and u_ts is not None
+
+
+def test_seek_until_includes_whole_day_month_year(tmp_path):
+    """argo seek --until 日期/月/年必须按闭区间上界（23:59:59.999999）生效。
+
+    缺陷：seek_time 对 until 直接调用 parse_time（返回 00:00:00），导致当天中午修改的
+    文件被 --until YYYY-MM-DD / YYYYMMDD / YYYY-MM / YYYY 全部踢掉，单日窗命中恒为 0。
+    """
+    from datetime import datetime
+    f_today = tmp_path / "today.md"
+    f_today.write_text("# 闭区间测试\n唯一探针词 argo_seek_until_inclusive_probe\n", encoding="utf-8")
+    t_mid = datetime(2026, 12, 26, 14, 30, 0).timestamp()
+    os.utime(f_today, (t_mid, t_mid))
+
+    sys.path.insert(0, str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+    try:
+        import seek
+        import seek_time
+
+        for s_arg, u_arg in [
+            (None, "2026-12-26"),
+            (None, "20261226"),
+            (None, "2026-12"),
+            (None, "2026"),
+            ("2026-12-26", "2026-12-26"),
+        ]:
+            kept = seek_time.filter_by_mtime([(str(f_today), 1, "hit")], s_arg, u_arg)
+            assert len(kept) == 1, (s_arg, u_arg)
+            argv = ["argo_seek_until_inclusive_probe", "--path", str(tmp_path), "--json"]
+            if s_arg:
+                argv += ["--since", s_arg]
+            if u_arg:
+                argv += ["--until", u_arg]
+            out, rc = seek.run_query(argv)
+            assert rc == 0, (s_arg, u_arg, out)
+        # 明确早于文件修改日的 until 仍应排除
+        assert seek_time.filter_by_mtime([(str(f_today), 1, "hit")], None, "2026-12-25") == []
+    finally:
+        sys.path.remove(str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+
+
+def test_fts5_doc_index_pushes_down_mtime_window_without_truncation(tmp_path):
+    """search_docs 与 argo seek --since 叠加时，时间窗应下推到 SQLite docs.mtime_ns，
+    避免前 max_results 条全被旧文档占满、窗口内新文档在后过滤后被截断成 0 命中。
+    """
+    from datetime import datetime
+    import local_doc_index as ldi
+
+    old_ts = datetime(2025, 1, 1, 12, 0, 0).timestamp()
+    new_ts = datetime(2026, 12, 26, 12, 0, 0).timestamp()
+    for i in range(6):
+        p = tmp_path / f"old_{i}.md"
+        p.write_text(f"# 量子缓存协议 量子缓存协议\n量子缓存协议旧版设计 {i}\n", encoding="utf-8")
+        os.utime(p, (old_ts, old_ts))
+    p_new = tmp_path / "new_doc.md"
+    p_new.write_text("# 架构说明\n这里补充了关于量子与缓存协议的新一轮优化记录。\n", encoding="utf-8")
+    os.utime(p_new, (new_ts, new_ts))
+
+    db_path = tmp_path / "idx.db"
+    since_ts = datetime(2026, 12, 1, 0, 0, 0).timestamp()
+    res = ldi.search_docs("量子缓存协议", tmp_path, max_results=3, db_path=db_path, since_ts=since_ts)
+    paths = [Path(r["path"]).name for r in res["results"]]
+    assert paths == ["new_doc.md"], paths
+
+    # 通过 seek._fts5_doc_hits 端到端验证
+    sys.path.insert(0, str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+    try:
+        import seek
+        hits = seek._fts5_doc_hits("量子缓存协议", tmp_path, 3, since_ts=since_ts, until_ts=None)
+        assert any(Path(h[0]).name == "new_doc.md" for h in hits), hits
+    finally:
+        sys.path.remove(str(ROOT / "sub-skills" / "local-seek" / "scripts"))
+
+
+def test_local_doc_index_locate_hit_first_heading_does_not_cross_sections(tmp_path):
+    """Markdown 首行即为 ATX 标题（line_start=1）时，_locate_hit 不得越过下一章节标题错位定位。"""
+    import local_doc_index as ldi
+
+    p = tmp_path / "doc.md"
+    p.write_text("# 缓存设计\n第一章正文无此词\n\n## 数据库设计\n第二章才有目标词 alpha_token\n", encoding="utf-8")
+    ln, snip = ldi._locate_hit(str(p), 1, ["alpha_token"], "fallback")
+    assert ln in (1, 2), (ln, snip)
+    assert "第二章" not in snip, snip
+

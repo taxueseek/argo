@@ -697,6 +697,7 @@ from seek_time import (  # noqa: E402
     in_time_window as _in_time_window,
     is_valid_time,
     parse_time,
+    parse_time_window,
 )
 from seek_inspect import (  # noqa: E402
     _OUTLINE_RULES,
@@ -723,11 +724,12 @@ def _doc_index_enabled() -> bool:
     return os.environ.get("ARGO_LOCAL_DOC_INDEX", "1").strip().lower() not in ("0", "false", "off")
 
 
-def _fts5_doc_hits(query, path, max_results):
+def _fts5_doc_hits(query, path, max_results, *, since_ts=None, until_ts=None):
     """正文检索前的 FTS5 文档索引快路（与搜索管道/MCP 同口径）。
 
     只服务纯正文（非 --filename/--spotlight）检索；索引缺失、损坏、查询不
     适合（exact / 结构 / 多跳）或模块不可用时静默回退 rg，不改变既有行为。
+    时间窗下推到 search_docs，避免前 max_results 条全被旧文档占满后截断。
     返回 [(path, line, snippet), ...]，失败或无命中返回 []。
     """
     if not _doc_index_enabled(): return []
@@ -736,7 +738,7 @@ def _fts5_doc_hits(query, path, max_results):
     except ImportError:
         return []
     try:
-        payload = search_docs(query, path, max_results=max_results)
+        payload = search_docs(query, path, max_results=max_results, since_ts=since_ts, until_ts=until_ts)
     except Exception:
         return []  # noqa: RET504  # 索引缺失/损坏/查询不适合都静默回退 rg
     out = []
@@ -853,7 +855,7 @@ def run_query(argv=None, time_budget=None, *, include_doc_index=True) -> tuple[s
     if not path.exists(): return f"local-seek: 目录不存在 {path}", 1
     engine = "rg"; mode = "fast"; start = time.time(); results, err = [], None; patterns, fixed = build_patterns(args.query, args.exact)
     if args.symbol: patterns, fixed = [args.query], is_literal(args.query)
-    since_ts, until_ts = parse_time(args.since), parse_time(args.until)
+    since_ts, until_ts = parse_time_window(args.since, args.until)
     if scope == "all":
         if tool_exists("mdfind"): engine, mode = "mdfind", "deep"; results, err = mdfind_search(args.query, None if args.spotlight else path, max_results, timeout=time_budget, since_ts=since_ts, until_ts=until_ts)
         else:
@@ -917,7 +919,7 @@ def run_query(argv=None, time_budget=None, *, include_doc_index=True) -> tuple[s
     if (include_doc_index and not args.exact and not args.filename and not args.spotlight and not args.count
             and not (exts and all(e not in DOC_EXTS for e in exts))
             and scope not in ("config", "all")):
-        _fts = filter_by_mtime(_fts5_doc_hits(args.query, path, max_results), args.since, args.until)
+        _fts = filter_by_mtime(_fts5_doc_hits(args.query, path, max_results, since_ts=since_ts, until_ts=until_ts), args.since, args.until)
         if _fts:
             results = _merge_content_dedup(_fts, filter_by_mtime(results or [], args.since, args.until), max_results)
             engine = f"fts5+{engine}" if engine not in ("none",) else engine

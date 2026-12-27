@@ -254,13 +254,21 @@ def classify_hint_topic(query: str, sites: list[str] | None = None) -> str:
 def is_evergreen_tech_query(query: str, sites: list[str] | None = None) -> bool:
     """常青技术/学术查询保护：非新闻场景不因 latest/recent 等词被误加短时效截断。"""
     topic = classify_hint_topic(query, sites); return topic in ("code", "research")
-def _norm_ymd(raw: Any) -> str | None:
-    """把年份、月份、ISO 时刻或 epoch 统一成上游日期参数需要的 YYYY-MM-DD。"""
+def _norm_ymd(raw: Any, *, is_upper: bool = False) -> str | None:
+    """把年份、月份、ISO 时刻或 epoch 统一成上游日期参数需要的 YYYY-MM-DD。
+
+    ``is_upper=True``（before / until 上界）复用 ``normalize_time_window``，
+    将粗粒度 YYYY / YYYY-MM 锚定到年末/月末（2025 → 2025-12-31，2026-02 → 2026-02-28），
+    与本地时间窗后过滤口径完全一致，避免上游引擎直接丢弃整年/整月结果。
+    """
     if raw in (None, ""):
         return None
-    from time_utils import parse_time_value
+    from time_utils import normalize_time_window, parse_time_value
 
-    iso, ts = parse_time_value(raw)
+    if is_upper:
+        _s_iso, iso, _s_ts, ts = normalize_time_window(None, str(raw))
+    else:
+        iso, ts = parse_time_value(raw)
     if ts is None or not iso:
         return None
     match = re.match(r"^\d{4}-\d{2}-\d{2}", iso)
@@ -295,7 +303,7 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if norm_dom not in excl_domains:
             excl_domains.append(norm_dom)
     langs = [str(x).strip().lower() for x in (ops.get("langs") or []) if str(x).strip()]
-    country = str(ops.get("country") or "").strip().upper() or None; after = _norm_ymd(since or ops.get("after")); before = _norm_ymd(until or ops.get("before"))
+    country = str(ops.get("country") or "").strip().upper() or None; after = _norm_ymd(since or ops.get("after")); before = _norm_ymd(until or ops.get("before"), is_upper=True)
     topic = classify_hint_topic(query, site_domains); eng = (engine or "").strip().lower()
     out: dict[str, Any] = {}
     if eng == "exa":

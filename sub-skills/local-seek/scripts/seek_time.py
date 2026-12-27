@@ -36,6 +36,26 @@ def parse_time(s: str | None) -> float | None:
     return ts
 
 
+def parse_time_window(since: str | None, until: str | None) -> tuple[float | None, float | None]:
+    """解析 [since, until] 文件 mtime 闭区间（复用主仓 normalize_time_window）。
+
+    until 侧对日历日期（YYYY-MM-DD / YYYYMMDD）锚定到当日 23:59:59.999999，
+    对粗粒度 YYYY / YYYY-MM 锚定到年末/月末，避免当天/当月/当年修改的文件被误踢。
+    """
+    since_ts = parse_time(since)
+    if not until:
+        return since_ts, None
+    u_str = str(until).strip()
+    if re.fullmatch(r"\d+\s*[dDhHwWmMyY]", u_str):
+        return since_ts, parse_time(u_str)
+    try:
+        from time_utils import normalize_time_window
+        _si, _ui, _st, until_ts = normalize_time_window(None, u_str)
+    except ImportError:
+        until_ts = parse_time(u_str)
+    return since_ts, until_ts
+
+
 def is_valid_time(s: str | None) -> bool:
     """时间窗入参是否可解析（与主搜索 is_valid_time_window 同口径，供 CLI 入口拒绝坏值）。"""
     if s in (None, ""):
@@ -64,6 +84,6 @@ def in_time_window(fp: str, since_ts: float | None, until_ts: float | None) -> b
 
 def filter_by_mtime(results, since: str | None, until: str | None):
     """时间窗过滤：仅保留文件 mtime 落在 [since, until] 内的命中。"""
-    since_ts, until_ts = parse_time(since), parse_time(until)
+    since_ts, until_ts = parse_time_window(since, until)
     if not since_ts and not until_ts: return results
     return [(fp, ln, txt) for fp, ln, txt in results if in_time_window(fp, since_ts, until_ts)]

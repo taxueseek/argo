@@ -611,11 +611,10 @@ def _locate_hit(path: str, line_start: int, tokens: list[str], fallback_snippet:
     if not lines:
         return 1, fallback_snippet
     start_idx = min(max(0, line_start - 1), len(lines) - 1)
-    # 若该文件为单块，搜索整文件；Markdown 分块则从起始行向后扫到下一个标题前。
-    if start_idx == 0:
-        end_idx = len(lines)
-    else:
-        end_idx = len(lines)
+    # Markdown 按章节边界截取（含首行即 ATX 标题的 line_start=1 块），避免跨章节错位定位；
+    # 非 Markdown 纯文本文件为单块，搜索整文件。
+    end_idx = len(lines)
+    if Path(path).suffix.lower() in MARKDOWN_EXTS:
         in_fence = False
         for i in range(start_idx):
             s = lines[i].lstrip()
@@ -641,11 +640,12 @@ def _fetch_rows(
     path_lo: str,
     path_hi: str,
     limit: int,
+    extra_params: tuple[Any, ...] = (),
 ) -> list[sqlite3.Row]:
     """按文件去重后仍不足 limit 时扩大 LIMIT 重查，避免多块同文件挤占结果。"""
     fetch_limit = max(limit * 3, limit)
     while True:
-        rows = list(conn.execute(sql, (expr, path_lo, path_hi, fetch_limit)))
+        rows = list(conn.execute(sql, (expr, path_lo, path_hi, *extra_params, fetch_limit)))
         if len({r["path"] for r in rows}) >= limit or len(rows) < fetch_limit or fetch_limit >= 1000:
             return rows
         fetch_limit = min(fetch_limit * 2, 1000)
@@ -658,8 +658,14 @@ def search_docs(
     max_results: int = 5,
     db_path: Path | None = None,
     rebuild: bool = False,
+    since_ts: float | None = None,
+    until_ts: float | None = None,
 ) -> dict[str, Any]:
-    """同步根目录后执行 BM25 排序的 FTS5 检索（标题权重 3 倍于正文）。"""
+    """同步根目录后执行 BM25 排序的 FTS5 检索（标题权重 3 倍于正文）。
+
+    可选 ``since_ts`` / ``until_ts`` 直接下推到 ``docs.mtime_ns`` 过滤，避免前
+    ``max_results`` 条被旧文档占满导致窗口内新文档在后过滤阶段被截断。
+    """
     t0 = time.perf_counter()
     clean_q = query.strip()
     if not clean_q:
@@ -679,24 +685,36 @@ def search_docs(
         match_expr = _build_fts_match(tokens)
         rows: list[sqlite3.Row] = []
         if match_expr:
+            mtime_clauses: list[str] = []
+            mtime_params: list[int] = []
+            if since_ts is not None:
+                mtime_clauses.append("d.mtime_ns >= ?")
+                mtime_params.append(int(since_ts * 1_000_000_000))
+            if until_ts is not None:
+                mtime_clauses.append("d.mtime_ns <= ?")
+                mtime_params.append(int(until_ts * 1_000_000_000))
+            join_docs = "JOIN docs d ON d.path = c.path " if mtime_clauses else ""
+            extra_where = (" AND " + " AND ".join(mtime_clauses)) if mtime_clauses else ""
+            extra_params = tuple(mtime_params)
             sql = (
                 "SELECT c.path, c.heading, c.line_start, c.snippet, "
                 "bm25(chunks_fts, 0.0, 0.0, 3.0, 1.0) AS rank "
                 "FROM chunks_fts "
                 "JOIN chunks c ON c.id = chunks_fts.chunk_id "
-                "WHERE chunks_fts MATCH ? AND c.path >= ? AND c.path < ? "
+                f"{join_docs}"
+                f"WHERE chunks_fts MATCH ? AND c.path >= ? AND c.path < ?{extra_where} "
                 "ORDER BY rank ASC LIMIT ?"
             )
-            rows = _fetch_rows(conn, sql, match_expr, path_lo, path_hi, limit)
+            rows = _fetch_rows(conn, sql, match_expr, path_lo, path_hi, limit, extra_params)
             if len({r["path"] for r in rows}) < limit:
                 bag_expr = _build_fts_bag_match(tokens)
                 if bag_expr and bag_expr != match_expr:
-                    bag_rows = _fetch_rows(conn, sql, bag_expr, path_lo, path_hi, limit)
+                    bag_rows = _fetch_rows(conn, sql, bag_expr, path_lo, path_hi, limit, extra_params)
                     seen_p = {r["path"] for r in rows}
                     rows.extend(r for r in bag_rows if r["path"] not in seen_p)
             if not rows and " AND " in match_expr:
                 or_expr = match_expr.replace(" AND ", " OR ")
-                rows = _fetch_rows(conn, sql, or_expr, path_lo, path_hi, limit)
+                rows = _fetch_rows(conn, sql, or_expr, path_lo, path_hi, limit, extra_params)
     finally:
         conn.close()
 

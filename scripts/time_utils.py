@@ -168,19 +168,13 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
                 return None, None
             return datetime.fromtimestamp(ts).date().isoformat(), ts
         # 非承诺位数的纯数字不得落到 epoch 分支：6/7/9 位形似紧凑日期（202612 / 2026122 /
-        # 202612266）会被算成 1970/1976 的假日期，11/12 位会算成 2536 年之后的未来时刻；
-        # 这些值在 CLI/MCP 入口通过 is_valid_time_window 门禁后，会把时间窗静默锚到假日期
-        # （until 侧甚至把全部结果剔光）。真实 epoch 秒是 10 位量级（2001-09-09 起），
-        # 故只保留 10 位与 13 位以上（毫秒，数据侧口径），其余位数明确拒绝。
-        if len(text) == 10:
-            # 10 位是真实 epoch 秒量级（2001-09-09 起，当前 1.7e9-1.8e9）。但「19xx/20xx
-            # 开头且末四位像月份日期」的更像被打多尾数的紧凑日期（2026122666 会被算成
-            # 2034 年），按笔误拒绝。真实 epoch 秒首位是 1，不会误伤。
-            if text.startswith(("19", "20")) and text[4:6].isdigit() and 1 <= int(text[4:6]) <= 12:
-                return None, None
-        elif len(text) >= 13:
-            pass
-        else:
+        # 202612266）会被算成 1970/1976 的假日期，11+ 位会算出未来时刻或触发越界；
+        # 输入侧只接受 10 位 epoch 秒（2001-09-09 起，当前 1.7e9-1.8e9），其余位数显式拒绝。
+        if len(text) != 10:
+            return None, None
+        # 「19xx/20xx 开头且 5-6 位像月份」的 10 位数更像打多尾数的紧凑日期（如 2026122666
+        # 会被算成 2034 年），按笔误拒绝。真实 epoch 秒当前首位是 1，不会误伤。
+        if text.startswith(("19", "20")) and text[4:6].isdigit() and 1 <= int(text[4:6]) <= 12:
             return None, None
         try:
             ts = float(text); dt = datetime.fromtimestamp(ts, tz=timezone.utc); return dt.isoformat(timespec="seconds"), ts
@@ -223,18 +217,18 @@ def normalize_time_window(
     s_iso, s_ts = parse_time_value(since); u_iso, u_ts = parse_time_value(until)
     u_raw_str = str(until).strip() if until not in (None, "") else ""
     # 粗粒度 until 上界（YYYY / YYYY-MM）应锚定到年末/月末，而非 1 月 1 日 / 当月 1 日。
-    if u_raw_str:
+    # 仅在 parse_time_value 已通过门禁（u_ts is not None）时锚定，避免 0999/1234-05/9999 被复活。
+    if u_ts is not None and u_raw_str:
         ym_only = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", u_raw_str)
         if ym_only:
             yr = int(ym_only.group(1))
             mo = int(ym_only.group(2)) if ym_only.group(2) else 12
-            if 1 <= yr <= 9999 and 1 <= mo <= 12:
-                try:
-                    last_day = calendar.monthrange(yr, mo)[1]
-                    u_iso = f"{yr:04d}-{mo:02d}-{last_day:02d}"
-                    u_ts = datetime(yr, mo, last_day, 23, 59, 59, 999999).timestamp()
-                except (ValueError, OSError):
-                    pass
+            try:
+                last_day = calendar.monthrange(yr, mo)[1]
+                u_iso = f"{yr:04d}-{mo:02d}-{last_day:02d}"
+                u_ts = datetime(yr, mo, last_day, 23, 59, 59, 999999).timestamp()
+            except (ValueError, OSError):
+                pass
     if u_iso and _DATE_ONLY_RE.fullmatch(u_iso):
         try:
             d = datetime.fromisoformat(u_iso).date(); u_ts = datetime(d.year, d.month, d.day, 23, 59, 59, 999999).timestamp()
