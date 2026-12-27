@@ -36,13 +36,20 @@ Claude / Codex / Kimi 等支持 MCP 的客户端，直接挂：
 
 挂上后默认获得 4 个核心工具（`argo_search` / `argo_fetch` / `argo_research` / `argo_screenshot`），全量 15 个按需开启（`ARGO_MCP_TOOLS=all`）。全量清单：`argo_search`（`domain=social` 社交搜索、`domain=job` 招聘聚合）、`argo_local_search`、`argo_local_read`、`argo_recompute`、`argo_research`、`argo_evidence`、`argo_clarify`、`argo_crawl`、`argo_fetch`（`mode=article` 公众号全文、`mode=extract` 结构化提取、`mode=pdf` PDF 提取）、`argo_screenshot`、`argo_preflight`（URL 批量预检）、`argo_answer`（直答）、`argo_watch`（网页变化监控）、`argo_cite`（DOI 引用条目）、`argo_code`（代码搜索 qa/doc/snippet）。
 
-### 依赖
+### 依赖、浏览器后端与登录态能力（MECE）
 
-- **必需**：Python 3.9+、`pip install pyyaml`
+- **运行时必需**：Python 3.9+、`pip install pyyaml`（`argo-rank` 已随仓库内置，`ARGO_RANK_V2=1`）；仅 `npx` / MCP 入口需要 Node.js 18+。
   - 下限由语法决定，与 `bin/argo` 的 `MIN_PYTHON` / `scripts/install.sh` 保持一致（改一处就要改另外两处）。唯一越界过的 `job.py` 用了 3.12+ 的 PEP 701 f-string 写法，已按 3.9 改写，此后由跨解释器解析检查兜住。
   - 开发与 CI 档用 `uv sync --frozen --group dev`：解释器版本由 `.python-version` 钉死，依赖由 `uv.lock` 钉死。`requirements-dev.txt` / `requirements-optional.txt` 是派生清单（pip 用户与文档引用），与真源的双向对账见 `tests/test_dependency_source_gate.py`。
-- **可选**：`curl_cffi`（TLS 指纹，反爬站抓取更稳）、Chrome（截图）
-- 只有 npx 入口才需 Node.js 18+
+- **可选 Python 增强**（缺失时主流程函数内惰性回落）：`curl_cffi`（TLS 指纹）、`brotli`、`beautifulsoup4`、`selectolax`、`trafilatura`、`pymupdf`、`pdfplumber`、`pypdfium2`、`openpyxl`、`duckdb`、`rapidocr`、`rapidfuzz`、`python-jobspy`、`numpy`（macOS）。
+- **浏览器渲染后端**：
+  - 默认 `ChromeCDP`（本机 Chrome/Chromium）：支持交互 `actions` 与登录态抓取。
+  - 可选 `ARGO_FETCH_BROWSER=blood`（`blood-browser`，支持 `ARGO_BLOOD_BIN`）：公开只读页轻量渲染、`-j N` 批量并发与 loopback 常驻暖池（引擎 ~0.5 ms）。**pre-alpha 未审计 TLS，禁登录态、禁 Cookie、禁 `--insecure`**。
+  - 可选 `ARGO_FETCH_BROWSER=ego`（`ego-browser`）：公开只读任务空间抓取，无登录态隔离与交互契约。
+- **登录态能力**：
+  - **单站登录态抓取**：`argo auth login|status|logout`（按域名隔离 Chrome Profile；`ARGO_AUTH_FETCH` 默认开启，`=0` 关闭），有 Profile 时**恒走 Chrome CDP**，四态登录墙检测防抖（失效应答标 `handoff_required=true` 且不重试、不入公共缓存）。
+  - **登录态专业搜索**：`argo argo-search`（兼容别名 `argo ego-search`），默认关闭，显式开启后支持知乎、小红书、公众号等垂直登录态检索。
+- **可选云端 API Key**：均放 `~/.config/argo/env`（`0600`），缺失自动跳过或回落（完整清单见 [../references/switches.md](../references/switches.md)）。
 
 ---
 

@@ -86,8 +86,8 @@ argo search "贵州茅台最新财报核心指标" --verify 3 --json --fields ag
 argo search --list-engines
 ```
 
-- 运行要求：**Python 3.9+**（`pip install pyyaml`）与 **Node.js 18+**（使用 `npx` 时）。
-- 所有 API Key 均为可选：有 Key 自动提质（如 `DEEPSEEK_API_KEY`、`ARGO_YUANBAO_API_KEY`、`ARGO_TAVILY_API_KEY`、`EXA_API_KEY`、`ARGO_METASO_API_KEY`、`ARGO_BOCHA_API_KEY`），无 Key 自动跳过并回落免密钥源与本地引擎。详见 [docs/MCP_SETUP.md](docs/MCP_SETUP.md) 与 [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md)。
+- 运行要求：**Python 3.9+**（`pip install pyyaml`）与 **Node.js 18+**（使用 `npx` / MCP 入口时）。可选增强依赖见 `requirements-optional.txt`（真源 `pyproject.toml` `[project.optional-dependencies].full`）；浏览器后端与登录态能力见下方 MECE 总览。
+- 所有 API Key 均为可选：有 Key 自动提质（如 `DEEPSEEK_API_KEY`、`ARGO_YUANBAO_API_KEY`、`ARGO_TAVILY_API_KEY`、`EXA_API_KEY`、`ARGO_METASO_API_KEY`、`ARGO_BOCHA_API_KEY`），无 Key 自动跳过并回落免密钥源与本地引擎。详见 [docs/MCP_SETUP.md](docs/MCP_SETUP.md)、[docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md) 与 [references/switches.md](references/switches.md)。
 
 </details>
 
@@ -173,6 +173,23 @@ Argo 内置零 LLM 评审、带镜像站防泄漏守卫的公开评测脚本（[
 - **高风险能力默认关闭**：私网放行、可复算子进程、登录态专业搜索（`argo-search`）均默认关闭；自定义 API 与 MCP 源独立保存在仓库外的 `~/.config/argo/engines/`（升级不丢、防误推 Git），且默认仅响应显式点名调用，不干扰日常路由。
 
 完整防护机制、开关清单与安全演进记录见 [docs/SECURITY.md](docs/SECURITY.md)。
+
+---
+
+## 依赖、浏览器后端与登录态能力（MECE）
+
+按「运行时必需 / 可选 Python 增强 / 浏览器渲染后端 / 登录态车道 / 可选 API Key」五维正交拆分，互不重叠且覆盖全部外部依赖与认证能力：
+
+| 维度 | 组件 / 入口 | 依赖与前提 | 默认状态与缺失行为 | 适用场景与安全边界 |
+| :--- | :--- | :--- | :--- | :--- |
+| **运行时必需** | CLI / 核心管线 / MCP | Python 3.9+（`pyyaml`）；`argo-rank` 已内置（`ARGO_RANK_V2=1`）；Node.js 18+（仅 `npx`） | 必需 | 离线/免 Key 搜索、证据核验、本地检索 |
+| **可选 Python 增强** | `requirements-optional.txt`（真源 `pyproject.toml` `full`） | `curl_cffi`、`brotli`、`beautifulsoup4`、`selectolax`、`trafilatura`、`pymupdf`、`pdfplumber`、`pypdfium2`、`openpyxl`、`duckdb`、`rapidocr`、`rapidfuzz`、`python-jobspy`、`numpy`（macOS） | 可选；缺失时函数内惰性回落 | TLS 指纹、高速 HTML 解析、PDF/OCR、表格 SQL、招聘聚合 |
+| **浏览器后端：CDP** | 默认 `ChromeCDP`（`chrome_cdp.py`） | 本机 Chrome / Chromium | 默认后端；不可用时降级链继续 | 页面 `actions` 交互、`argo auth` 登录态抓取（恒走 CDP） |
+| **浏览器后端：Blood** | `ARGO_FETCH_BROWSER=blood`（`fetch_blood.py`） | `blood-browser` 二进制（`PATH` 或 `ARGO_BLOOD_BIN`） | 可选；默认关闭 | 公开只读页轻量渲染、`-j N` 批量并发、loopback 暖池（引擎 ~0.5 ms）。**pre-alpha 未审计 TLS：禁登录态、禁 Cookie、禁 `--insecure`** |
+| **浏览器后端：ego** | `ARGO_FETCH_BROWSER=ego`（`fetch_ego.py`） | `ego-browser` 二进制（`PATH`） | 可选；默认关闭 | 公开只读任务空间抓取；无登录态隔离与交互契约 |
+| **登录态：单站抓取** | `argo auth login\|status\|logout` | 本机 Chrome + 域名隔离 Profile | `ARGO_AUTH_FETCH` 默认开启（`=0` 关闭） | 登录墙站点抓取自动带会话、**恒走 Chrome CDP**；四态检测防抖，失效应答标 `handoff_required=true` 且不重试、不入公共缓存 |
+| **登录态：专业搜索** | `argo argo-search`（别名 `argo ego-search`） | 真实浏览器会话 | **默认关闭**（需显式开启） | 知乎、小红书、公众号等垂直平台登录态检索 |
+| **可选云端 API Key** | `~/.config/argo/env`（`0600`） | `DEEPSEEK_API_KEY`、`ARGO_YUANBAO_API_KEY`、`ARGO_TAVILY_API_KEY`、`EXA_API_KEY`、`ARGO_METASO_API_KEY`、`ARGO_BOCHA_API_KEY`、`ARGO_FIRECRAWL_API_KEY` 等 | 可选；缺失自动跳过或回落 | 提高搜索与抓取召回质量（完整开关见 [references/switches.md](references/switches.md)） |
 
 ---
 

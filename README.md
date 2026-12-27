@@ -90,8 +90,8 @@ argo search "python asyncio error handling" --verify 2 --json --fields agent
 argo search --list-engines
 ```
 
-- Requires **Python 3.9+** (`pip install pyyaml`) and **Node.js 18+** (for `npx`).
-- Optional keys (`DEEPSEEK_API_KEY`, `ARGO_YUANBAO_API_KEY`, `ARGO_TAVILY_API_KEY`, `EXA_API_KEY`, `ARGO_METASO_API_KEY`, `ARGO_BOCHA_API_KEY`) improve quality when present and are skipped automatically when missing. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md) and [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md).
+- Requires **Python 3.9+** (`pip install pyyaml`) and **Node.js 18+** (for `npx` / MCP entry). Optional extras live in `requirements-optional.txt` (source of truth: `pyproject.toml` `[project.optional-dependencies].full`); see the MECE matrix below for browser backends and login-state capabilities.
+- Optional keys (`DEEPSEEK_API_KEY`, `ARGO_YUANBAO_API_KEY`, `ARGO_TAVILY_API_KEY`, `EXA_API_KEY`, `ARGO_METASO_API_KEY`, `ARGO_BOCHA_API_KEY`) improve quality when present and are skipped automatically when missing. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md), [docs/ENGINE_CATALOG.md](docs/ENGINE_CATALOG.md), and [references/switches.md](references/switches.md).
 
 </details>
 
@@ -177,6 +177,23 @@ Web retrieval touches untrusted pages and third-party endpoints. Argo enables fi
 - **Safe defaults for high-privilege &amp; custom extensions**: Private URL access, recompute execution, and login-session `argo-search` are off by default; custom API/MCP specs live outside the repo in `~/.config/argo/engines/` (`0600`, `explicit_only: true`) so upgrades stay clean and unverified sources never enter automatic routing.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the full security model, controls, and history.
+
+---
+
+## Dependencies, Browser Backends &amp; Login-State Capabilities (MECE)
+
+Five mutually exclusive, collectively exhaustive layers cover every runtime dependency, browser backend, and authentication lane:
+
+| Layer | Component / Entry | Prerequisite | Default &amp; Missing Behavior | Best For &amp; Safety Boundary |
+| :--- | :--- | :--- | :--- | :--- |
+| **Runtime Core** | CLI / pipeline / MCP | Python 3.9+ (`pyyaml`); `argo-rank` bundled (`ARGO_RANK_V2=1`); Node.js 18+ (`npx` only) | Required | Zero-key search, evidence verification, local retrieval |
+| **Optional Python** | `requirements-optional.txt` (SoT: `pyproject.toml` `full`) | `curl_cffi`, `brotli`, `beautifulsoup4`, `selectolax`, `trafilatura`, `pymupdf`, `pdfplumber`, `pypdfium2`, `openpyxl`, `duckdb`, `rapidocr`, `rapidfuzz`, `python-jobspy`, `numpy` (macOS) | Optional; lazy fallback per function | TLS fingerprinting, fast HTML parsing, PDF/OCR, table SQL, job search |
+| **Browser: CDP** | Default `ChromeCDP` (`chrome_cdp.py`) | Local Chrome / Chromium | Default backend; chain continues on failure | Interactive `actions` and `argo auth` logged-in fetch (always routes to CDP) |
+| **Browser: Blood** | `ARGO_FETCH_BROWSER=blood` (`fetch_blood.py`) | `blood-browser` binary (`PATH` or `ARGO_BLOOD_BIN`) | Optional; off by default | Public read-only rendering, `-j N` batch, loopback warm pool (~0.5 ms engine latency). **Pre-alpha unaudited TLS: no login, no cookies, no `--insecure`** |
+| **Browser: ego** | `ARGO_FETCH_BROWSER=ego` (`fetch_ego.py`) | `ego-browser` binary (`PATH`) | Optional; off by default | Public read-only task-space fetch; no profile isolation or actions contract |
+| **Login-State: Fetch** | `argo auth login\|status\|logout` | Local Chrome + per-host isolated profile | `ARGO_AUTH_FETCH` on by default (`=0` disables) | Authenticated page fetch **always via Chrome CDP**; 4-state wall detection (`handoff_required=true`, non-retryable, uncached) |
+| **Login-State: Search** | `argo argo-search` (alias `argo ego-search`) | Real browser session | **Off by default** (explicit enable required) | Logged-in vertical search (Zhihu, Xiaohongshu, WeChat Official Accounts) |
+| **Optional API Keys** | `~/.config/argo/env` (`0600`) | `DEEPSEEK_API_KEY`, `ARGO_YUANBAO_API_KEY`, `ARGO_TAVILY_API_KEY`, `EXA_API_KEY`, `ARGO_METASO_API_KEY`, `ARGO_BOCHA_API_KEY`, `ARGO_FIRECRAWL_API_KEY`, etc. | Optional; skipped automatically when absent | Higher search/fetch recall (full switch reference: [references/switches.md](references/switches.md)) |
 
 ---
 

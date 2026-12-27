@@ -96,8 +96,11 @@ argo tweet "<x-url|id>"  # X post bundle (body + thread/quotes/retweets + media)
 argo answer "query" [--scope <corpus>]   # Direct answer (corpora: see usage.md)
 argo watch add|check|list|remove   # Watch mode (--json for cron)
 argo site audit|revisit|list|show <url>  # 站点档案（细节见 usage.md）
-argo argo-search status|search|fetch|merge  # Logged-in professional search (requires enable first; legacy alias: ego-search)
+argo auth login|status|logout # Site login (CDP; ARGO_AUTH_FETCH=0 off)
+argo argo-search status|search|fetch|merge # Logged-in search (default off; alias ego-search)
 ```
+
+Deps: Py3.9+/`pyyaml`; `blood|ego` read-only, auth/actions CDP (`README.md`).
 
 ## Agent Execution Discipline
 
