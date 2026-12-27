@@ -82,3 +82,43 @@ def test_browser_fetch_routes_to_blood_only_without_auth_or_actions(monkeypatch)
     ):
         assert fetch_browser.browser_fetch("https://example.com")["fetch_method"] == engine_states.FETCH_BLOOD
         bf.assert_called_once()
+
+
+def test_blood_fetch_batch_blocks_unsafe_and_parses_jsonl_envelope():
+    jsonl = "\n".join([
+        json.dumps({"url": "https://a.example/", "status": 200, "title": "Alpha", "data": {"markdown": "Alpha body", "html": "<p>A</p>"}}),
+        json.dumps({"url": "https://b.example/", "status": 200, "title": "Beta", "data": {"markdown": "Beta body", "html": "<p>B</p>"}}),
+    ])
+    fake_proc = subprocess.CompletedProcess(args=["blood-browser"], returncode=0, stdout=jsonl, stderr="")
+
+    def fake_check(url):
+        return (False, "loopback") if "127.0.0.1" in url else (True, "ok")
+
+    with (
+        mock.patch.object(fetch_blood, "blood_bin", return_value="/usr/local/bin/blood-browser"),
+        mock.patch.object(fetch_blood, "check_url", side_effect=fake_check),
+        mock.patch("subprocess.run", return_value=fake_proc) as run_mock,
+    ):
+        out = fetch_blood.blood_fetch_batch(["https://a.example", "http://127.0.0.1/secret", "https://b.example"], concurrency=4)
+    assert [r["success"] for r in out] == [True, False, True]
+    assert out[0]["title"] == "Alpha" and out[0]["url"] == "https://a.example/"
+    assert "url_safety" in out[1]["error"]
+    assert out[2]["title"] == "Beta" and out[2]["content"] == "Beta body"
+    cmd = run_mock.call_args.args[0]
+    assert "-j" in cmd and "http://127.0.0.1/secret" not in cmd
+
+
+def test_browser_fetch_batch_routing_and_budget_kw():
+    import fetch_ego
+    sentinel = [{"url": "https://example.com", "success": True, "fetch_method": engine_states.FETCH_BLOOD}]
+    with (
+        mock.patch.object(fetch_blood, "blood_enabled", return_value=True),
+        mock.patch.object(fetch_blood, "blood_fetch_batch", return_value=sentinel) as bf_batch,
+    ):
+        assert fetch_browser.browser_fetch_batch(["https://example.com"]) == sentinel
+        bf_batch.assert_called_once()
+    with (
+        mock.patch.object(fetch_ego, "ego_enabled", return_value=False),
+        mock.patch.object(fetch_blood, "blood_enabled", return_value=True),
+    ):
+        assert fetch_ego.browser_budget_kw(20.0, 5.0) == {"hard_deadline_s": 15.0}

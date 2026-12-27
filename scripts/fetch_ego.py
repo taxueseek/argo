@@ -16,11 +16,11 @@ import subprocess
 import uuid
 
 import engine_states
+from fetch_browser import fail_result, ok_result
 
 
 def _fail(url: str, error: str) -> dict:
-    return {"url": url, "content": "", "html": "", "title": "", "length": 0,
-            "success": False, "error": error, "fetch_method": engine_states.FETCH_EGO}
+    return fail_result(url, error, engine_states.FETCH_EGO)
 
 
 def ego_enabled() -> bool:
@@ -135,30 +135,26 @@ def ego_fetch(url: str, max_chars: int = 8000, timeout: float = 30.0, actions: l
     title = str(obj.get("title") or "")
     final_url = str(obj.get("url") or url)
     if not text.strip():
-        return {"url": final_url, "content": "", "html": html[:2000], "title": title,
-                "length": 0, "full_length": 0, "truncated": False, "success": False,
-                "error": "empty content", "fetch_method": engine_states.FETCH_EGO}
-    from fulltext_store import slice_text
-    delivered = slice_text(text, max_chars)
-    html_limit = (max_chars * 2) if (max_chars and max_chars > 0) else 0
-    return {"url": final_url, "content": delivered,
-            "html": slice_text(html, html_limit) if html_limit else "",
-            "title": title, "length": len(delivered), "full_length": len(text),
-            "truncated": len(text) > len(delivered), "success": True, "error": None,
-            "fetch_method": engine_states.FETCH_EGO}
+        return {**fail_result(final_url, "empty content", engine_states.FETCH_EGO),
+                "html": html[:2000], "title": title, "full_length": 0, "truncated": False}
+    return ok_result(final_url, text, html, title, max_chars, engine_states.FETCH_EGO)
+
+
+def _readonly_backend_enabled() -> bool:
+    if ego_enabled():
+        return True
+    try:
+        import fetch_blood
+        return fetch_blood.blood_enabled()
+    except (ImportError, OSError, RuntimeError):
+        return False
 
 
 def browser_budget_kw(deadline_s: float, elapsed_s: float) -> dict[str, float]:
-    """browser/ego 车道的剩余总墙钟硬预算，供 ``**`` 展开传给 _browser_fetch。
-
-    请求级 timeout 在剩余总预算 ≥15s 时会被 fetch_v3 夹成恒定 15.0，ego 慢路径又会放大到
-    goto30/proc50；subprocess.run 阻塞期间协作式 deadline 中断不了。故仅在 ego 后端启用
-    且总预算未耗尽时显式返回 ``{"hard_deadline_s": remaining}``；其余场景返回空 dict，
-    保持与无 ``**kwargs`` 桩签名及外部直接调用逐字节一致。
-    """
+    """browser（ego / blood）车道的剩余总墙钟硬预算，供 ``**`` 展开传给 _browser_fetch。"""
     if deadline_s <= 0:
         return {}
     left = deadline_s - elapsed_s
-    if left <= 0 or not ego_enabled():
+    if left <= 0 or not _readonly_backend_enabled():
         return {}
     return {"hard_deadline_s": left}
