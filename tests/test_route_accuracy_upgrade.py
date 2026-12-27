@@ -401,6 +401,41 @@ def test_semantic_classifier_margin_gate_and_self_evidence():
     assert gen["label"] is None
 
 
+def test_package_intel_semantic_rescue_requires_package_context():
+    """产品发布事件不是包情报；包名/registry/版本历史等强信号不得回退。"""
+    import semantic_classifier as sc
+
+    ambiguous = [
+        "DeepSeek V4 发布时间",
+        "OpenAI 最新发布时间",
+        "某软件最新发布时间",
+        "Kubernetes 1.35 release notes",
+        "python 3.13 release notes",
+        "DeepSeek V4 发布日期",
+        "软件发布日期",
+    ]
+    for query in ambiguous:
+        result = sc.classify_daily_domain(query)
+        assert result["label"] != "package_intel", (query, result)
+        decision = route.route_query(query, mode="fast", depth="fast")
+        assert decision.get("domain") != "package_intel", (query, decision.get("reason"))
+
+    package_queries = [
+        "pydantic 最新版本",
+        "npm axios latest version",
+        "PyPI pydantic latest version",
+        "Cargo serde 版本历史",
+        "pydantic 版本发布时间",
+        "axios latest version release date",
+        "npm axios 发布时间",
+    ]
+    for query in package_queries:
+        result = sc.classify_daily_domain(query)
+        assert result["label"] == "package_intel", (query, result)
+        decision = route.route_query(query, mode="fast", depth="fast")
+        assert decision.get("domain") == "package_intel", (query, decision.get("reason"))
+
+
 def test_route_semantic_rescue_respects_domain_vetoes():
     """被域规则 unless/intent_required 显式否决的域不得被语义兜底复活。"""
     dec = route.route_query("空气净化器 怎么选", mode="auto", depth="fast")

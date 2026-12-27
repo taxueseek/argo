@@ -369,7 +369,25 @@ def _get_wide_classifier() -> PrototypeClassifier:
     return _WIDE_CLASSIFIER
 
 
-# 单词高专指度领域锚（仅收跨领域零歧义词，防止「公司/设计/价格/空气/tokens」等泛词单词误抢）
+# 「发布时间 / release notes」是产品与软件包共用的事件词，不能单独证明包情报。
+# 只有包生态、依赖或版本语境才放行；显式正则与 --engine 不受影响。
+_PACKAGE_RELEASE_EVENT_RE = re.compile(
+    r"发布(?:时间|日期)|何时发布|什么时候发布|release\s+(?:date|notes)", re.I
+)
+_PACKAGE_OBJECT_CONTEXT_RE = re.compile(
+    r"软件包|依赖包|包管理器|npm|pypi|\bpip\b|cargo|crates\.io|maven|gradle|nuget|"
+    r"\bpackage\b|\bdependencies?\b|\bregistry\b|deprecat\w*|"
+    r"version|版本|弃用",
+    re.I,
+)
+
+
+def _package_semantic_context_ok(query: str) -> bool:
+    return not _PACKAGE_RELEASE_EVENT_RE.search(query) or bool(
+        _PACKAGE_OBJECT_CONTEXT_RE.search(query)
+    )
+
+
 _UNAMBIGUOUS_SINGLE_TERMS: dict[str, frozenset[str]] = {
     "weather_query": frozenset({"带伞", "暴雨", "雷阵雨", "台风", "降雪", "降雨", "降温", "刮风"}),
     "air_quality": frozenset({"雾霾", "沙尘暴", "pm2.5", "pm10", "aqi"}),
@@ -416,7 +434,8 @@ def classify_daily_domain(
         and score >= 0.105
         and margin >= 0.08
     )
-    if lbl == "chinese_general" or not (multi_ok or single_strong_ok):
+    package_context_ok = lbl != "package_intel" or _package_semantic_context_ok(query)
+    if lbl == "chinese_general" or not package_context_ok or not (multi_ok or single_strong_ok):
         res["label"] = None
         res["passed_gate"] = False
     else:
