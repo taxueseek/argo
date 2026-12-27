@@ -11,12 +11,19 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
-import uuid
 
 import engine_states
 from fetch_browser import fail_result, ok_result
+
+
+def __getattr__(name: str) -> object:
+    """保留 fetch_ego.shutil/subprocess/uuid 的 patch 入口，同时避免普通启动提前加载。"""
+    if name in {"shutil", "subprocess", "uuid"}:
+        import importlib
+        value = importlib.import_module(name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _fail(url: str, error: str) -> dict:
@@ -27,6 +34,7 @@ def ego_enabled() -> bool:
     """ARGO_FETCH_BROWSER=ego 且本机有 ego-browser 时启用。"""
     if os.environ.get("ARGO_FETCH_BROWSER", "").strip().lower() != "ego":
         return False
+    import shutil
     return shutil.which("ego-browser") is not None
 
 
@@ -107,6 +115,10 @@ def ego_fetch(url: str, max_chars: int = 8000, timeout: float = 30.0, actions: l
     """
     if actions:
         return _fail(url, "ego 只读后端不支持 actions 交互（需交互请用默认 CDP 后端）")
+    import shutil
+    import subprocess
+    import uuid
+
     exe = shutil.which("ego-browser")
     if exe is None:
         return _fail(url, "ego-browser 未安装或不在 PATH")

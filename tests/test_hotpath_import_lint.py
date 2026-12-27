@@ -175,3 +175,28 @@ def test_entry_modules_do_not_pull_heavy_stdlib(entry: str):
         f"{entry} 的模块级 import 链拖入重 stdlib 模块 {dragged}："
         "每次进程启动白付的固定开销"
     )
+
+
+def test_config_does_not_eagerly_import_subprocess_for_x_only_exception():
+    code = (
+        f"import sys; sys.path.insert(0, {str(SCRIPTS)!r})\n"
+        "import config_cache, except_sets\n"
+        "assert 'subprocess' not in sys.modules, 'X-only PROC_BENIGN dragged subprocess'\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         timeout=60, cwd=str(ROOT))
+    assert out.returncode == 0, out.stderr[-800:]
+
+
+def test_ego_backend_does_not_eagerly_import_process_stack():
+    code = (
+        f"import sys; sys.path.insert(0, {str(SCRIPTS)!r})\n"
+        "import fetch_v3, fetch_ego\n"
+        "assert all(m not in vars(fetch_ego) for m in ('shutil', 'subprocess', 'uuid')), "
+        "'ego backend eagerly loaded its process stack'\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         timeout=60, cwd=str(ROOT))
+    assert out.returncode == 0, out.stderr[-800:]
