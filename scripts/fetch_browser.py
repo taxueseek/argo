@@ -14,14 +14,20 @@ def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0, action
     CDP 不放大超时（navigate 直接用已被 _level_timeout 夹过的 timeout），无需此参数。
     """
     if not actions and not auth_profile:
-        try:
-            from fetch_ego import ego_enabled, ego_fetch
-            if ego_enabled():
-                return ego_fetch(url, max_chars, timeout=timeout, actions=actions,
-                                 hard_deadline_s=hard_deadline_s)
-        except (ImportError, OSError, RuntimeError) as _ego_err:
-            import logging as _logging
-            _logging.getLogger("unified_search").debug(f"ego 后端不可用回落 CDP: {type(_ego_err).__name__}")
+        for _mod_name, _en_name, _fn_name in (
+            ("fetch_blood", "blood_enabled", "blood_fetch"),
+            ("fetch_ego", "ego_enabled", "ego_fetch"),
+        ):
+            try:
+                _m = __import__(_mod_name)
+                if getattr(_m, _en_name)():
+                    _kw = {"hard_deadline_s": hard_deadline_s}
+                    if _mod_name == "fetch_ego":
+                        _kw["actions"] = actions
+                    return getattr(_m, _fn_name)(url, max_chars, timeout=timeout, **_kw)
+            except (ImportError, OSError, RuntimeError) as _be_err:
+                import logging as _logging
+                _logging.getLogger("unified_search").debug(f"{_mod_name} 不可用回落下一步: {type(_be_err).__name__}")
     try:
         from chrome_cdp import ChromeCDP
     except ImportError:
