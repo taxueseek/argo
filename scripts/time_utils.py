@@ -184,7 +184,9 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
     if m:
         amount = int(m.group(1)); unit = m.group(2).lower(); now = datetime.now()
         if unit == "h":
-            dt = now - timedelta(hours=amount)
+            dt = (now - timedelta(hours=amount)).replace(microsecond=0)
+            # 小时级相对窗保留精确到秒的时间戳，不截断到 00:00:00，避免 --since/--until 2h 错位
+            return dt.isoformat(timespec="seconds"), dt.timestamp()
         elif unit == "w":
             dt = now - timedelta(weeks=amount)
         else:
@@ -218,6 +220,7 @@ def normalize_time_window(
     u_raw_str = str(until).strip() if until not in (None, "") else ""
     # 粗粒度 until 上界（YYYY / YYYY-MM）应锚定到年末/月末，而非 1 月 1 日 / 当月 1 日。
     # 仅在 parse_time_value 已通过门禁（u_ts is not None）时锚定，避免 0999/1234-05/9999 被复活。
+    anchored_ym = False
     if u_ts is not None and u_raw_str:
         ym_only = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", u_raw_str)
         if ym_only:
@@ -227,9 +230,10 @@ def normalize_time_window(
                 last_day = calendar.monthrange(yr, mo)[1]
                 u_iso = f"{yr:04d}-{mo:02d}-{last_day:02d}"
                 u_ts = datetime(yr, mo, last_day, 23, 59, 59, 999999).timestamp()
+                anchored_ym = True
             except (ValueError, OSError):
                 pass
-    if u_iso and _DATE_ONLY_RE.fullmatch(u_iso):
+    if not anchored_ym and u_iso and _DATE_ONLY_RE.fullmatch(u_iso):
         try:
             d = datetime.fromisoformat(u_iso).date(); u_ts = datetime(d.year, d.month, d.day, 23, 59, 59, 999999).timestamp()
         except ValueError:

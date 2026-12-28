@@ -173,7 +173,7 @@ def select_tfidf_best(query: str, features: dict | None, specs: dict | None, sem
         if score < min_score: break
         if not social_ok: continue
         _ql = (features or {}).get("primary_lang") or ""
-        if not is_engine_routable(cand, check_breaker=False, check_dead=True, lang=_ql, specs=specs): continue
+        if not is_engine_routable(cand, check_breaker=True, check_dead=True, lang=_ql, specs=specs): continue
         if enabled is not None and cand not in enabled:
             if near_miss is None: near_miss = (cand, score)
             continue

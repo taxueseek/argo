@@ -928,21 +928,21 @@ def _parse_uapi(data: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(results, list): return []
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": r.get("snippet", "")[:300], "source": "uapi"} for r in results if isinstance(r, dict)][:10]
 def _parse_semantic_scholar(data: dict[str, Any]) -> list[dict[str, Any]]:
-    if not isinstance(data, dict): return []
-    papers = data.get("data") or []
-    if not isinstance(papers, list): return []
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list): return []
     results: list[dict[str, Any]] = []
-    for paper in papers:
+    for paper in data["data"]:
         if not isinstance(paper, dict): continue
-        title = paper.get("title", ""); abstract = paper.get("abstract", "") or ""; citation_count = paper.get("citationCount", 0) or 0; pdf_info = paper.get("openAccessPdf", {})
-        url = pdf_info.get("url", "") if isinstance(pdf_info, dict) else ""; authors = paper.get("authors", [])
-        author_names = [a.get("name", "") for a in authors if isinstance(a, dict)][:3]
-        author_str = ", ".join(author_names)
-        snippet = f"{abstract[:200]}"
-        if citation_count: snippet += f" [引用: {citation_count}]"
-        if author_str: snippet += f" [作者: {author_str}]"
-        results.append({"title": title, "url": url, "snippet": snippet[:300], "score": min(1.0, citation_count / 1000) if citation_count else 0.5, "source": "semantic_scholar"})
-    return results[:10]
+        title = paper.get("title", ""); abstract = paper.get("abstract", "") or ""; cites = paper.get("citationCount", 0) or 0
+        pdf_info = paper.get("openAccessPdf"); oa_url = str(pdf_info.get("url") or "").strip() if isinstance(pdf_info, dict) else ""
+        ext_ids = paper.get("externalIds") if isinstance(paper.get("externalIds"), dict) else {}
+        doi = str(ext_ids.get("DOI") or "").strip(); pid = str(paper.get("paperId") or "").strip()
+        url = oa_url or str(paper.get("url") or "").strip() or (f"https://doi.org/{doi}" if doi else "") or (f"https://www.semanticscholar.org/paper/{pid}" if pid else "")
+        author_str = ", ".join([a.get("name", "") for a in (paper.get("authors") or []) if isinstance(a, dict) and a.get("name")][:3])
+        snippet = f"{abstract[:200]}" + (f" [引用: {cites}]" if cites else "") + (f" [作者: {author_str}]" if author_str else "")
+        pub = str(paper.get("publicationDate") or "").strip() or (str(paper.get("year")) if paper.get("year") else "")
+        row: dict[str, Any] = {"title": title, "url": url, "snippet": snippet[:300], "score": min(1.0, cites / 1000) if cites else 0.5, "source": "semantic_scholar"}
+        results.append({**row, **{k: v for k, v in (("published_at", pub), ("doi", doi), ("full_text_url", oa_url), ("citations", int(cites) if cites else 0)) if v}})
+    return results
 def _parse_unpaywall(data: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(data, dict): return []
     title = str(data.get("title") or "").strip(); doi = str(data.get("doi") or "").strip()

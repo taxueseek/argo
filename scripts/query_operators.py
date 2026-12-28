@@ -176,7 +176,16 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
             return m.group(0)
         ops["exclude_terms"].append(term)
         return _take(m)
-    text = _EXCL_TERM_RE.sub(_excl_term_sub, text); clean = re.sub(r"\s+", " ", text).strip(); return clean, ops
+    # 保护双引号短语内部（如 `"gpt-4o -mini"`）不被当作排除词挖空
+    quoted_spans: list[str] = []
+    def _mask_quote(m: re.Match) -> str:
+        quoted_spans.append(m.group(0))
+        return f"\x00Q{len(quoted_spans) - 1}\x00"
+    masked = re.sub(r'"[^"]*"', _mask_quote, text)
+    masked = _EXCL_TERM_RE.sub(_excl_term_sub, masked)
+    for idx, orig in enumerate(quoted_spans):
+        masked = masked.replace(f"\x00Q{idx}\x00", orig)
+    clean = re.sub(r"\s+", " ", masked).strip(); return clean, ops
 def _host_matches(host: str, site: str) -> bool:
     site_host = site_parts(site)[0] or str(site or "").lower()
     host = (host or "").lower().strip("."); site_host = site_host.strip(".")
@@ -217,6 +226,9 @@ def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | No
     """按 site:/-site: 后置过滤结果，返回 (保留项, 剔除数)。"""
     include = [s for s in (sites or []) if isinstance(s, str) and s.strip()]; exclude = [s for s in (exclude_sites or []) if isinstance(s, str) and s.strip()]
     if not include and not exclude: return results, 0
+    # 预解析站点规则，避免在结果内层循环重复调用 site_parts
+    inc_rules = [((site_parts(s)[0] or s.lower()).strip("."), site_parts(s)[2]) for s in include]
+    exc_rules = [((site_parts(s)[0] or s.lower()).strip("."), site_parts(s)[2]) for s in exclude]
     kept: list[dict[str, Any]] = []
     dropped = 0
     for r in results:
@@ -225,19 +237,19 @@ def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | No
         if not url: kept.append(r); continue
         try:
             parsed_url = urllib.parse.urlsplit(url)
-            host = parsed_url.hostname or ""
+            host = (parsed_url.hostname or "").lower().strip(".")
             url_path = parsed_url.path or ""
         except ValueError:
             host = ""
             url_path = ""
-        if include and not any(
-            _host_matches(host, s) and _path_matches(url_path, site_parts(s)[2])
-            for s in include
+        if inc_rules and not any(
+            sh and (host == sh or host.endswith("." + sh)) and _path_matches(url_path, sp)
+            for sh, sp in inc_rules
         ):
             dropped += 1; continue
-        if exclude and any(
-            _host_matches(host, s) and _path_matches(url_path, site_parts(s)[2])
-            for s in exclude
+        if exc_rules and any(
+            sh and (host == sh or host.endswith("." + sh)) and _path_matches(url_path, sp)
+            for sh, sp in exc_rules
         ):
             dropped += 1; continue
         kept.append(r)

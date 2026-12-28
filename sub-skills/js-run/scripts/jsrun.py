@@ -35,7 +35,13 @@ class JsRun:
         self._ctx.eval(f"var __jsrun_env__ = {env}; var __jsrun_entropy__ = '{entropy}';")
         self._ctx.eval(_get_shim_code())
     def reset(self, environment: dict | None = None) -> None:
-        """在复用同一 V8 isolate 时重置环境、cookie、存储与定时器队列，避免冷启动开销。"""
+        """在复用同一 V8 isolate 时清理新增全局并重置环境、cookie、存储与定时器队列。"""
+        if self._ctx is not None and not self._tainted:
+            try:
+                if not self._ctx.eval("__jsrun__.cleanup()"):
+                    self._tainted = True
+            except Exception:
+                self._tainted = True
         if self._ctx is None or self._tainted:
             self.close()
             if MiniRacer is None: raise RuntimeError(f"缺少 mini-racer：pip install mini-racer（{_IMPORT_ERR}）")

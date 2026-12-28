@@ -12,6 +12,10 @@ from typing import Any
 
 DEFAULT_INPUT_KINDS: tuple[str, ...] = ("text",)
 VALID_INPUT_KINDS: frozenset[str] = frozenset({"text", "image_url", "image_local"})
+REVERSE_IMAGE_ENGINES: frozenset[str] = frozenset({
+    "saucenao", "animetrace", "google_lens", "tracemoe",
+    "byted_global_visual", "deepseek_visual",
+})
 
 
 def input_kinds(spec: dict[str, Any] | None) -> list[str]:

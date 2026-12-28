@@ -17,7 +17,6 @@ SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import argo_paths  # noqa: E402
 import badcase_causes  # 坏例根因词表（第 27 台状态机，2026-11-10 拆出）
-from engines import available_engines  # noqa: E402
 from usage_log import usage_log_dir  # noqa: E402
 ROOT_CAUSE_ROUTE = badcase_causes.ROOT_CAUSE_ROUTE
 ROOT_CAUSE_PARSE_EMPTY = badcase_causes.ROOT_CAUSE_PARSE_EMPTY
@@ -35,7 +34,14 @@ ROOT_CAUSE_UNKNOWN = badcase_causes.ROOT_CAUSE_UNKNOWN
 ROOT_CAUSES = badcase_causes.ROOT_CAUSES
 OWN_ROOT_CAUSES = badcase_causes.OWN_ROOT_CAUSES
 CODE_DEFECT_ROOT_CAUSES = badcase_causes.CODE_DEFECT_ROOT_CAUSES
-_CANON = frozenset(available_engines())
+_CANON_CACHE: frozenset[str] | None = None
+def _canon_engines() -> frozenset[str]:
+    """惰性加载引擎白名单：仅 ingest 读日志时需要，stats/list 免拖入全量 324 引擎配置。"""
+    global _CANON_CACHE
+    if _CANON_CACHE is None:
+        from engines import available_engines
+        _CANON_CACHE = frozenset(available_engines())
+    return _CANON_CACHE
 SEEN_PROMOTE_DAYS = 3
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS badcases ("
@@ -63,6 +69,8 @@ def _connect() -> sqlite3.Connection:
     for stmt, need in _MIGRATIONS:
         if need not in cols:
             con.execute(stmt)
+    con.execute("CREATE INDEX IF NOT EXISTS idx_badcases_kind_ts ON badcases(kind, ts)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_badcases_root_cause ON badcases(root_cause)")
     return con
 _DETAIL_RULES: tuple[tuple[str, str], ...] = (
     ("无可用恢复策略", ROOT_CAUSE_RECOVERY_NO_STRATEGY),
@@ -136,7 +144,7 @@ def _rows_from_query_log(path: Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             continue
         raw_used = r.get("engines_used") or []
-        used = [e for e in raw_used if e in _CANON]
+        used = [e for e in raw_used if e in _canon_engines()]
         if not used and raw_used:
             continue  # 表外名占满 → 夹具行，不入账（口径同 usage_log_clean）
         raw_errors = r.get("errors")

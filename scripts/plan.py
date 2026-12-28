@@ -11,7 +11,7 @@ sys.path.insert(0, SCRIPT_DIR)
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 ExecutionTier = Literal["daily", "professional", "deep_research"]
 URL_INPUT_ENGINES = frozenset({"twitter_syndication", "saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual", "deepseek_visual"})
-REVERSE_IMAGE_ENGINES = frozenset({"saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual", "deepseek_visual"})
+from engine_capabilities import REVERSE_IMAGE_ENGINES  # 单一真源，热路径免拖入 argparse
 LOGIN_REQUIRED_MARKERS: tuple[str, ...] = ("小红书站内", "抖音站内", "chrome 登录", "登录态")
 def execution_tier(mode: str = "auto", depth: str = "fast", context: str = "search") -> ExecutionTier:
     """判定执行分层。"""

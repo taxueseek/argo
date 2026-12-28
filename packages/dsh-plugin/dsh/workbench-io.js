@@ -201,22 +201,49 @@ export async function runArgoCli(args, { env = {}, stdin = null, timeoutMs = 300
         env: { ...process.env, ...env, PATH: mergedPath },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
+      const MAX_CLI_BYTES = 8 * 1024 * 1024
       const out = []; const err = []
-      const timer = setTimeout(() => {
-        signal?.removeEventListener('abort', onAbort)
-        child.kill('SIGTERM')
-        reject(new Error(`argo ${args[0] || ''} timeout (${timeoutMs}ms)`))
-      }, timeoutMs)
-      if (typeof timer.unref === 'function') timer.unref()
-      const onAbort = () => { clearTimeout(timer); child.kill('SIGTERM'); reject(new Error('aborted')) }
-      signal?.addEventListener('abort', onAbort, { once: true })
-      child.stdout.on('data', d => out.push(d)); child.stderr.on('data', d => err.push(d))
-      child.on('error', (e) => {
+      let outBytes = 0; let errBytes = 0; let settled = false
+      const killWithFallback = () => {
+        try { child.kill('SIGTERM') } catch {}
+        const kt = setTimeout(() => { try { child.kill('SIGKILL') } catch {} }, 2000)
+        if (typeof kt.unref === 'function') kt.unref()
+      }
+      const finishErr = (error) => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
         signal?.removeEventListener('abort', onAbort)
-        reject(e)
+        reject(error)
+      }
+      const timer = setTimeout(() => {
+        killWithFallback()
+        finishErr(new Error(`argo ${args[0] || ''} timeout (${timeoutMs}ms)`))
+      }, timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      const onAbort = () => { killWithFallback(); finishErr(new Error('aborted')) }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      child.stdout.on('data', d => {
+        outBytes += d.length
+        if (outBytes > MAX_CLI_BYTES) {
+          killWithFallback()
+          finishErr(new Error(`argo ${args[0] || ''} stdout exceeded ${MAX_CLI_BYTES} bytes`))
+          return
+        }
+        out.push(d)
+      })
+      child.stderr.on('data', d => {
+        if (errBytes < 256 * 1024) {
+          errBytes += d.length
+          err.push(d)
+        }
+      })
+      child.on('error', (e) => {
+        finishErr(e)
       })
       child.on('close', (code) => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
         signal?.removeEventListener('abort', onAbort)
         exitCode = Number(code || 0)

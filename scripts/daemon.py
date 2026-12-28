@@ -19,7 +19,7 @@ MAX_REQ_BYTES = 1 << 20  # 单请求上限 1MB（args 很小，此值纯防失�
 _SEND_TIMEOUT_S = 300.0
 RUNNABLE = {"search": "search", "clarify": "clarify", "evidence": "evidence", "paths": "argo_paths", "doctor": "source_audit", "stats": "stats_cli", "budget": "budget_cli", "cite": "cite_cli", "fetch": "fetch_v3", "extract": "extract", "preflight": "batch_probe", "seek": "seek", "research": "research_cli", "wide-research": "wide_research"}
 _fp_memo: tuple[float, str] | None = None
-_FP_TTL_S = 1.0  # 与 config_stamp() 同口径：1s 内突发请求免扫 220 个文件
+_FP_TTL_S = 5.0  # 5s 内突发/连续请求免扫 300+ 文件 stat，源码改动仍在 5s 内检出
 def _code_fingerprint(force: bool = False) -> str:
     global _fp_memo
     now = time.monotonic()
@@ -306,17 +306,35 @@ _RESP_CACHE: dict[tuple, tuple[float, dict]] = {}
 _CACHE_LOCK = threading.Lock()
 _RESP_CACHE_MAX = 256
 _RESP_CACHE_TTL_S = 60.0
+_RESP_CACHE_MAX_BYTES = 16 * 1024 * 1024  # 响应缓存总字节上限 16 MiB，防大报告常驻膨胀
+_resp_cache_bytes = 0
+def _resp_entry_size(resp: dict) -> int:
+    return len(str(resp.get("stdout") or "")) + len(str(resp.get("stderr") or "")) + 256
 def _resp_cache_put(ckey: tuple, resp: dict) -> None:
-    """写入响应缓存（调用方须持 _CACHE_LOCK）：满时淘汰最久未使用项（LRU），而非最早插入项。
-
-    此前 FIFO `pop(next(iter))` 使热点条目（如重复查询）被新条目冲掉后重算；
-    现在写入与命中都把条目挪到末尾（普通 dict 保序，删后重插即可），
-    淘汰最久未用者，重复查询保持常驻。TTL 不变（60s）。
-    """
-    _RESP_CACHE.pop(ckey, None)
-    _RESP_CACHE[ckey] = (time.monotonic(), resp)
-    while len(_RESP_CACHE) > _RESP_CACHE_MAX:
-        _RESP_CACHE.pop(next(iter(_RESP_CACHE)), None)
+    """写入响应缓存（调用方须持 _CACHE_LOCK）：满条数或满字节时淘汰最久未使用项（LRU）。"""
+    global _resp_cache_bytes
+    now = time.monotonic()
+    # 先顺手清理已过期的队首条目，避免大响应占着内存不释放
+    while _RESP_CACHE:
+        first_k = next(iter(_RESP_CACHE))
+        if now - _RESP_CACHE[first_k][0] > _RESP_CACHE_TTL_S:
+            _, expired = _RESP_CACHE.pop(first_k)
+            _resp_cache_bytes = max(0, _resp_cache_bytes - _resp_entry_size(expired))
+        else:
+            break
+    prev = _RESP_CACHE.pop(ckey, None)
+    if prev is not None:
+        _resp_cache_bytes = max(0, _resp_cache_bytes - _resp_entry_size(prev[1]))
+    sz = _resp_entry_size(resp)
+    if sz > _RESP_CACHE_MAX_BYTES:
+        return  # 单条超过总上限时不入缓存
+    _RESP_CACHE[ckey] = (now, resp)
+    _resp_cache_bytes += sz
+    while len(_RESP_CACHE) > _RESP_CACHE_MAX or _resp_cache_bytes > _RESP_CACHE_MAX_BYTES:
+        if not _RESP_CACHE:
+            break
+        _, evicted = _RESP_CACHE.pop(next(iter(_RESP_CACHE)))
+        _resp_cache_bytes = max(0, _resp_cache_bytes - _resp_entry_size(evicted))
 def _resp_cache_touch(ckey: tuple) -> None:
     """命中时刷新顺序（调用方须持 _CACHE_LOCK）：删后重插把条目挪到末尾成最新。"""
     hit = _RESP_CACHE.pop(ckey, None)
@@ -590,11 +608,31 @@ class _Server:
         if d: os.makedirs(d, exist_ok=True)
         if d.startswith("/tmp/argo-daemon-"):
             os.chmod(d, 0o700)  # 短路径位落在共享 /tmp：目录必须锁回本用户
+        # POSIX 下持文件锁贯穿 daemon 生命周期，从根源杜绝并发双启互相抢 bind socket
+        _lock_fd = None
+        if os.name != "nt":
+            try:
+                import fcntl
+                lock_path = _pid_path() + ".lock"
+                os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+                _lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(f"[daemon] 已有实例持有锁，跳过重复启动 pid={os.getpid()}", flush=True)
+                if _lock_fd is not None:
+                    with contextlib.suppress(OSError): os.close(_lock_fd)
+                return
+            except OSError:
+                if _lock_fd is not None:
+                    with contextlib.suppress(OSError): os.close(_lock_fd)
+                _lock_fd = None
         listen_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             listen_sock.bind(sp)
         except OSError as e:
             print(f"[daemon] bind 失败 {sp}: {e}", flush=True)
+            if _lock_fd is not None:
+                with contextlib.suppress(OSError): os.close(_lock_fd)
             raise
         os.chmod(sp, 0o600)  # UDS 连接权限=文件权限；默认 umask 会放出组/其他可连
         global _BOOT_ENV
@@ -626,10 +664,23 @@ class _Server:
                 flush_lane_memory()
             except (ImportError, OSError, RuntimeError):
                 pass
+            try:
+                import conn_pool
+                conn_pool.clear()
+            except (ImportError, OSError, RuntimeError):
+                pass
+            try:
+                import fetch_browser
+                if hasattr(fetch_browser, "close_warm_cdp"):
+                    fetch_browser.close_warm_cdp()
+            except (ImportError, OSError, RuntimeError):
+                pass
         def _watchdog() -> None:
             idle_maint_done = False
             while not self.stop_evt.wait(5.0):
                 idle_s = time.monotonic() - self.last_activity
+                if idle_maint_done and idle_s < 30.0:
+                    idle_maint_done = False  # 恢复活跃后重置，下次再空闲仍会执行维护
                 if not idle_maint_done and self.active == 0 and idle_s > 60.0:
                     idle_maint_done = True
                     _run_idle_maintenance()
@@ -664,7 +715,20 @@ class _Server:
             deadline = time.monotonic() + _STOP_GRACE_S
             while time.monotonic() < deadline and self.in_run > 0: time.sleep(0.05)
         finally:
+            try:
+                import conn_pool
+                conn_pool.clear()
+            except (ImportError, OSError, RuntimeError):
+                pass
+            try:
+                import fetch_browser
+                if hasattr(fetch_browser, "close_warm_cdp"):
+                    fetch_browser.close_warm_cdp()
+            except (ImportError, OSError, RuntimeError):
+                pass
             with contextlib.suppress(OSError): os.unlink(_pid_path())
+            if _lock_fd is not None:
+                with contextlib.suppress(OSError): os.close(_lock_fd)
             print("[daemon] 已退出", flush=True)
 def _quiet_stop(sp: str) -> bool:
     try:

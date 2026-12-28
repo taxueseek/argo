@@ -60,7 +60,9 @@ def borrow(parsed: Any, timeout: float, proxy_url: str | None, factory: Any) -> 
                     _total_idle -= 1; stale = (not _sock_alive(conn) or (time.monotonic() - t) > _IDLE_TTL_S)
                     if stale:
                         _close(conn); _live[key] = _live.get(key, 1) - 1
-                        if _live[key] <= 0: _live.pop(key, None)
+                        if _live[key] <= 0:
+                            _live.pop(key, None)
+                            if q.empty(): _pools.pop(key, None)
                         continue
                     reused = conn; break
     if reused is not None:
@@ -80,21 +82,86 @@ def borrow_via_net_proxy(parsed: Any, timeout: float, proxy_url: str | None) -> 
         from net_proxy import open_connection
         conn, _via = open_connection(p, t, px); return conn
     return borrow(parsed, timeout, proxy_url, _factory)
+def _evict_coldest_locked(now: float) -> list[tuple[tuple, Any]]:
+    """调用方须持 _lock：优先清理全部过期连接；若仍满池，再淘汰最老的一条冷连接。"""
+    global _total_idle
+    evicted: list[tuple[tuple, Any]] = []
+    # 1. 先清过期连接
+    for k in list(_pools.keys()):
+        q = _pools[k]
+        kept: list[tuple[Any, float]] = []
+        while True:
+            try:
+                c, ts = q.get_nowait()
+            except queue.Empty:
+                break
+            if (now - ts) > _IDLE_TTL_S or not _sock_alive(c):
+                _total_idle -= 1
+                evicted.append((k, c))
+            else:
+                kept.append((c, ts))
+        for item in reversed(kept):
+            q.put(item)
+        if q.empty() and _live.get(k, 0) <= 0:
+            _pools.pop(k, None)
+    # 2. 若总闲置数仍达上限，淘汰最老的一条冷连接，把槽位留给刚还回的热连接
+    if _total_idle >= _MAX_IDLE_TOTAL:
+        oldest_key: tuple | None = None
+        oldest_ts = float("inf")
+        for k, q in _pools.items():
+            if not q.queue:
+                continue
+            # LifoQueue 底层 list 的 [0] 是最早入池的冷连接
+            _, ts = q.queue[0]
+            if ts < oldest_ts:
+                oldest_ts = ts
+                oldest_key = k
+        if oldest_key is not None:
+            q = _pools[oldest_key]
+            c, _ = q.queue.pop(0)
+            _total_idle -= 1
+            evicted.append((oldest_key, c))
+            if q.empty() and _live.get(oldest_key, 0) <= 0:
+                _pools.pop(oldest_key, None)
+    for k, _ in evicted:
+        if k in _live:
+            _live[k] -= 1
+            if _live[k] <= 0:
+                _live.pop(k, None)
+                q = _pools.get(k)
+                if q is not None and q.empty(): _pools.pop(k, None)
+    return evicted
+
 def give_back(key: tuple, conn: Any) -> None:
-    """还回一条健康连接（响应体已读干）。超限或开关关闭时直接关闭。"""
+    """还回一条健康连接（响应体已读干）。满池时先淘汰过期/最老冷连接，保住热连接。"""
     global _total_idle
     if not _pool_enabled() or not _sock_alive(conn): discard(key, conn); return
+    now = time.monotonic()
+    evicted: list[tuple[tuple, Any]] = []
     with _lock:
-        q = _pools.setdefault(key, queue.LifoQueue())
-        if q.qsize() >= _MAX_IDLE_PER_KEY or _total_idle >= _MAX_IDLE_TOTAL: over = True
+        if _total_idle >= _MAX_IDLE_TOTAL:
+            evicted = _evict_coldest_locked(now)
+        q = _pools.get(key)
+        if q is not None and q.qsize() >= _MAX_IDLE_PER_KEY:
+            over = True
+        elif _total_idle >= _MAX_IDLE_TOTAL:
+            over = True
         else:
-            over = False; q.put((conn, time.monotonic())); _total_idle += 1
+            over = False
+            if q is None:
+                q = _pools.setdefault(key, queue.LifoQueue())
+            q.put((conn, now)); _total_idle += 1
+    for _k, c in evicted:
+        _close(c)
     if over:
         _close(conn)
         with _lock:
             if key in _live:
                 _live[key] -= 1
-                if _live[key] <= 0: _live.pop(key, None)
+                if _live[key] <= 0:
+                    _live.pop(key, None)
+                    q = _pools.get(key)
+                    if q is not None and q.empty(): _pools.pop(key, None)
 def discard(key: tuple, conn: Any) -> None:
     """丢弃一条连接（陈旧 / 响应体未读干 / 异常路径）。不计 idle。"""
     _close(conn)
@@ -214,7 +281,7 @@ def pooled_open(req: Any, timeout: float = 10.0, *, engine: str = "") -> Any | N
                 return None if can_retry_stale else _PooledResponse(body[:_MAX_POOLED_BODY_BYTES], int(resp.status), resp.headers, url)
             status = int(resp.status); hdrs = resp.headers
             ce = (hdrs.get("Content-Encoding") or "").strip().lower()
-            if ce in ("gzip", "x-gzip", "deflate") and body:
+            if ce in ("gzip", "x-gzip", "deflate", "br") and body:
                 from decompress_guard import decompress_limited
                 # 解压与上限收口到 decompress_guard：超上限抛 DecompressLimitError，
                 # 损坏/截断抛 DecompressError（不返回截断数据），由 http_open 归因并上报。

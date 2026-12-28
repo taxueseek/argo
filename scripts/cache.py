@@ -403,36 +403,30 @@ class SQLiteCache:
             pass
     def _evict_if_needed(self, conn=None):
         """空间回收三步：过期行清扫（每小时节流）→ LRU 淘汰（按 payload 口径）→ VACUUM。"""
+        explicit_cleanup = conn is None
         ctx_mgr = contextlib.nullcontext(conn) if conn is not None else self._conn()
         with ctx_mgr as conn:
             limit_bytes = self._max_size_mb * 1024 * 1024
+            did_reclaim = False
             if self._expiry_sweep_due(conn):
-                conn.execute(
-                    "DELETE FROM search_cache WHERE created_at + ttl < ?",
-                    (time.time(),))
+                cur = conn.execute("DELETE FROM search_cache WHERE created_at + ttl < ?", (time.time(),))
                 conn.commit(); self._mark_expiry_swept(conn)
+                if cur.rowcount and cur.rowcount > 0: did_reclaim = True
             page_bytes = conn.execute(
                 "SELECT (SELECT page_count FROM pragma_page_count)"
                 "      * (SELECT page_size  FROM pragma_page_size)"
             ).fetchone()[0] or 0
             if page_bytes > limit_bytes:
                 target_bytes = int(limit_bytes * 0.8)
-                payload = conn.execute(
-                    "SELECT COALESCE(SUM(LENGTH(value_blob)), 0) FROM search_cache"
-                ).fetchone()[0] or 0
+                payload = conn.execute("SELECT COALESCE(SUM(LENGTH(value_blob)), 0) FROM search_cache").fetchone()[0] or 0
                 while payload > target_bytes:
-                    rows = conn.execute(
-                        "SELECT key, LENGTH(value_blob) FROM search_cache "
-                        "ORDER BY accessed_at ASC LIMIT 50"
-                    ).fetchall()
-                    if not rows:
-                        break
-                    conn.executemany("DELETE FROM search_cache WHERE key = ?",
-                                     [(k,) for k, _ in rows])
-                    payload -= sum((sz or 0) for _, sz in rows); conn.commit()
+                    rows = conn.execute("SELECT key, LENGTH(value_blob) FROM search_cache ORDER BY accessed_at ASC LIMIT 50").fetchall()
+                    if not rows: break
+                    conn.executemany("DELETE FROM search_cache WHERE key = ?", [(k,) for k, _ in rows])
+                    payload -= sum((sz or 0) for _, sz in rows); conn.commit(); did_reclaim = True
             if self._free_bytes(conn) > self._RECLAIM_FREE_RATIO * (page_bytes or 1):
-                conn.execute("VACUUM")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("VACUUM"); did_reclaim = True
+            if explicit_cleanup or did_reclaim: conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     @staticmethod
     def _free_bytes(conn) -> int:
         """空闲页占用的字节数（O(1)，用于决定是否值得 VACUUM）。"""

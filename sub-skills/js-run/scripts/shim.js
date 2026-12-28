@@ -48,8 +48,8 @@
   loc.assign = function () {}; loc.replace = function () {}; loc.reload = function () {};
 
   // ── document（v0 仅 cookie/title/referrer/属性壳）───────────
+  var _cookieJar = Object.create(null);
   var document = {
-    cookie: "",
     title: "",
     referrer: "",
     URL: loc.href,
@@ -69,6 +69,29 @@
     removeEventListener: function () {},
     write: function () {},
   };
+  Object.defineProperty(document, "cookie", {
+    enumerable: true,
+    configurable: true,
+    get: function () {
+      var parts = [];
+      for (var k in _cookieJar) {
+        parts.push(k ? (k + "=" + _cookieJar[k]) : _cookieJar[k]);
+      }
+      return parts.join("; ");
+    },
+    set: function (val) {
+      var s = String(val || "").trim();
+      if (!s) { _cookieJar = Object.create(null); return; }
+      // 取分号前的 name=value 对，忽略 path/domain/expires/max-age/SameSite 等属性
+      var pair = s.split(";")[0].trim();
+      if (!pair) return;
+      var eq = pair.indexOf("=");
+      if (eq === -1) { _cookieJar[""] = pair; return; }
+      var name = pair.slice(0, eq).trim();
+      var v = pair.slice(eq + 1).trim();
+      _cookieJar[name] = v;
+    },
+  });
 
   // ── 加密 / 编码 ────────────────────────────────────────────
   // 熵：Python 侧每次上下文经 secrets 注入 128bit 种子（__jsrun_entropy__），
@@ -161,28 +184,56 @@
   g.setInterval = setInterval;
   g.clearTimeout = clearTimeout;
   g.clearInterval = clearInterval;
-  try {
-    Object.defineProperty(g.performance, "now", { value: performanceNow, configurable: true });
-  } catch (e) { /* performance 只读时保持系统实现 */ }
+  if (!g.performance || typeof g.performance !== "object") {
+    g.performance = { now: performanceNow };
+  } else {
+    try {
+      Object.defineProperty(g.performance, "now", { value: performanceNow, configurable: true });
+    } catch (e) { /* performance 只读时保持系统实现 */ }
+  }
+
+  // 记录垫片初始化后的基线全局属性，供池复用 reset 时清理脚本新增的全局绑定
+  var _baseGlobals = Object.create(null);
+  var _initNames = Object.getOwnPropertyNames(g);
+  for (var _i = 0; _i < _initNames.length; _i++) _baseGlobals[_initNames[_i]] = true;
+  _baseGlobals.__jsrun__ = true;
+  _baseGlobals.__jsrun_env__ = true;
+  _baseGlobals.__jsrun_entropy__ = true;
 
   // ── 控制面：__jsrun__ 设计为不可枚举，目标 JS 不应看见 ──────
-  g.__jsrun__ = {
-    advance: function (ms) {
-      var deadline = _now + ms, fired = 0;
-      for (;;) {
-        _timers.sort(function (a, b) { return a.at - b.at; });
-        var next = _timers[0];
-        if (!next || next.at > deadline) break;
-        _now = Math.max(_now, next.at);
-        _timers.shift();
-        if (next.every) _timers.push({ at: _now + next.every, fn: next.fn, id: next.id, every: next.every });
-        try { next.fn(); fired++; } catch (e) { fired++; }
-        if (fired > 10000) break; // 防失控循环
-      }
-      _now = deadline;
-      return fired;
+  Object.defineProperty(g, "__jsrun__", {
+    enumerable: false,
+    configurable: true,
+    writable: true,
+    value: {
+      advance: function (ms) {
+        var deadline = _now + ms, fired = 0;
+        for (;;) {
+          _timers.sort(function (a, b) { return a.at - b.at; });
+          var next = _timers[0];
+          if (!next || next.at > deadline) break;
+          _now = Math.max(_now, next.at);
+          _timers.shift();
+          if (next.every) _timers.push({ at: _now + next.every, fn: next.fn, id: next.id, every: next.every });
+          try { next.fn(); fired++; } catch (e) { fired++; }
+          if (fired > 10000) break; // 防失控循环
+        }
+        _now = deadline;
+        return fired;
+      },
+      now: function () { return _now; },
+      pending: function () { return _timers.length; },
+      cleanup: function () {
+        var names = Object.getOwnPropertyNames(g);
+        var clean = true;
+        for (var i = 0; i < names.length; i++) {
+          var k = names[i];
+          if (!_baseGlobals[k]) {
+            try { if (!delete g[k]) clean = false; } catch (e) { clean = false; }
+          }
+        }
+        return clean;
+      },
     },
-    now: function () { return _now; },
-    pending: function () { return _timers.length; },
-  };
+  });
 })();

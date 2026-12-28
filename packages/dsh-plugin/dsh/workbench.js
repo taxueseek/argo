@@ -192,22 +192,26 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
     return out?.item || topic
   }
   const timer = setInterval(async () => {
-    if (!hotspotRefresher.isBusy() && hotspotRetryDue(loadHotspotStore())) {triggerDailyHotspotRefresh()}
-    if (topicBusy) return
-    let hub
-    try { hub = getIntelHub() } catch { return }
-    const due = hub.listDueTopics(Date.now())
-    if (!due.length) return
-    // 错峰：到期不足 5 分钟的稍后一分钟再跑，避免整点齐发。
-    const now = Date.now()
-    const ready = due.filter(t => {
-      const next = t.nextRunAt ? Date.parse(t.nextRunAt) : 0
-      return !next || next + staggerMinutes(t.id) * 60000 <= now + 60000
-    })
-    const target = ready[0] || due[0]
-    const execLock = acquireStateFileLock(`${join(hub.baseDir, 'state.json')}.exec.lock`)
-    if (!execLock) return; topicBusy = true
-    try { await runDueTopic(target) } finally { topicBusy = false; releaseStateFileLock(execLock) }
+    try {
+      if (!hotspotRefresher.isBusy() && hotspotRetryDue(loadHotspotStore())) {triggerDailyHotspotRefresh()}
+      if (topicBusy) return
+      let hub
+      try { hub = getIntelHub() } catch { return }
+      const due = hub.listDueTopics(Date.now())
+      if (!due.length) return
+      // 错峰：到期不足 5 分钟的稍后一分钟再跑，避免整点齐发。
+      const now = Date.now()
+      const ready = due.filter(t => {
+        const next = t.nextRunAt ? Date.parse(t.nextRunAt) : 0
+        return !next || next + staggerMinutes(t.id) * 60000 <= now + 60000
+      })
+      const target = ready[0] || due[0]
+      const execLock = acquireStateFileLock(`${join(hub.baseDir, 'state.json')}.exec.lock`)
+      if (!execLock) return; topicBusy = true
+      try { await runDueTopic(target) } finally { topicBusy = false; releaseStateFileLock(execLock) }
+    } catch (err) {
+      recordDiag({ kind: 'topic_timer', ok: false, error: err?.message || String(err) })
+    }
   }, 60 * 1000)
   timer.unref?.()
   const recordDiag = (entry) => {
@@ -348,9 +352,18 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
             return
           }
           if (path === '/argo/api/intel/topics/run' && req.method === 'POST') {
-            const body = await readJsonBody(req)
-            const out = body.retryFailed ? await hub.retryFailedTopics() : await hub.runTopic(String(body.id || ''))
-            sendJson(res, 200, out)
+            if (topicBusy) { sendJson(res, 409, { ok: false, error: 'topic_busy' }); return }
+            const execLock = acquireStateFileLock(`${join(hub.baseDir, 'state.json')}.exec.lock`)
+            if (!execLock) { sendJson(res, 409, { ok: false, error: 'topic_busy' }); return }
+            topicBusy = true
+            try {
+              const body = await readJsonBody(req)
+              const out = body.retryFailed ? await hub.retryFailedTopics() : await hub.runTopic(String(body.id || ''))
+              sendJson(res, 200, out)
+            } finally {
+              topicBusy = false
+              releaseStateFileLock(execLock)
+            }
             return
           }
           if (path === '/argo/api/intel/topics/toggle' && req.method === 'POST') {
@@ -473,8 +486,7 @@ export function createWorkbenchHandler(ctx, config, getCredentials, options = {}
           modes: Object.entries(MODE_LABELS).map(([id, label]) => ({ id, label })),
           hasLlm,
           nativeSession: nativeSessions.capabilities(),
-          egoSearch: readArgoSearchStatus(),
-          argoSearch: readArgoSearchStatus(),
+          ...(() => { const s = readArgoSearchStatus(); return { egoSearch: s, argoSearch: s } })(),
           breaker: readBreakerSummary(),
           hotspotSchedule: { refreshTime: hs.refreshTime, lastRefreshedAt: hs.lastRefreshedAt },
         })

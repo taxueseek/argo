@@ -149,7 +149,7 @@ def run_filter_chain(
     rep.site_filtered = _fcounts["site_filtered"]
     if rep.time_filtered: log_fn(f"时间窗后过滤剔除 {rep.time_filtered} 条（since={since_iso}, until={until_iso}）")
     rep.funnel_filtered = len(merged)
-    from plan import REVERSE_IMAGE_ENGINES
+    from engine_capabilities import REVERSE_IMAGE_ENGINES
     reverse_scope = bool(engines) and set(engines) <= REVERSE_IMAGE_ENGINES
     if merged and domain == "image_search" and not reverse_scope:
         try:

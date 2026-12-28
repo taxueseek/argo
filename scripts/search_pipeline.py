@@ -155,7 +155,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
         # （如 "DeepSeek-AI arXiv 2026" 经 arxiv 引擎返回竞赛论文噪声）
         # 完整放行。弱语言（mixed/other/空）仍跳过：期望语言本身不可靠。
         if _q_lang and _q_lang not in WEAK_QUERY_LANGS:
-            from plan import REVERSE_IMAGE_ENGINES as _REV_IMG_ENGINES
+            from engine_capabilities import REVERSE_IMAGE_ENGINES as _REV_IMG_ENGINES
             _kept = []
             for _lst in clean_lists:
                 if not _lst: continue
@@ -173,7 +173,7 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     except Exception as _e:  # 噪声门是质量增强，失败不得拖垮主流程
         import logging as _lg
         _lg.getLogger("unified_search.search").debug(f"噪声门跳过: {_e}")
-    from plan import REVERSE_IMAGE_ENGINES as _REV_IMG_FOR_SKIP
+    from engine_capabilities import REVERSE_IMAGE_ENGINES as _REV_IMG_FOR_SKIP
     _narrow_pool_skip = _is_narrow_pool_skip(decision, domain) or (bool(engines) and set(engines) <= _REV_IMG_FOR_SKIP)
     if not clean_lists and _noise_dropped and not _narrow_pool_skip and not getattr(req, "as_of", None) and not getattr(req, "offline_replay", False):
         try:

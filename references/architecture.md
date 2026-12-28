@@ -157,8 +157,8 @@ final        = 0.35·selection + 0.30·absorption + 0.15·freshness + 0.10·engi
 
 ```
 score = quality × cost_factor
-cost_factor: free=1.0（anysearch/zhihu/eastmoney/arxiv/ddgs/octen/local_*）
-             low=0.7（bocha/byted）  api=0.5（exa）  paid=0.3（tavily）
+cost_factor: free=1.0  low=0.85（bocha/bocha_ai/metaso）
+             api=1.0（exa/tavily）  paid=0.6（均 explicit_only）
 ```
 
 ## 预算模式

@@ -115,7 +115,7 @@ def _build_exa_engine(spec: dict[str, Any]) -> Any:
                 return results
         except Exception as e:
             logger.warning(f"Exa 引擎失败: {e}")
-            return []
+            return make_error_outcome("exa", f"exa 请求失败: {e}", source="exa")
     return _engine
 def _coerce_engine_param(value: Any) -> Any:
     """--engine-param 传来的是字符串：把 true/false 还原为布尔值，其余原样。"""
@@ -359,10 +359,10 @@ def _build_github_engine(spec: dict[str, Any]) -> Any:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             logger.warning(f"GitHub {endpoint} 失败 HTTP {e.code}: {e.reason}")
-            return []
+            return make_error_outcome("github", f"GitHub {endpoint} HTTP {e.code}: {e.reason}", source="github")
         except Exception as e:
             logger.warning(f"GitHub {endpoint} 失败: {e}")
-            return []
+            return make_error_outcome("github", f"GitHub {endpoint} 失败: {e}", source="github")
         results = []
         if endpoint == "repositories":
             for item in data.get("items", [])[:n]:

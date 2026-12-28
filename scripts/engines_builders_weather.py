@@ -1,11 +1,51 @@
 #!/usr/bin/env python3
 """天气数据源构建器：Open-Meteo 全球天气（免认证）。"""
 from __future__ import annotations
-import logging, re, urllib.parse
+import logging, re, threading, time, urllib.parse
 from typing import Any
 from engines_base import safe_search, rank_score
 from engines_http import http_json as _http_json
 logger = logging.getLogger("unified_search.engines")
+_GEOCODE_CACHE: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+_GEOCODE_LOCK = threading.Lock()
+_GEOCODE_TTL_S = 86400.0
+_GEOCODE_MAX = 256
+
+
+def _cached_geocode(place_q: str, lang: str, timeout: float, engine: str, count: int = 3) -> list[dict[str, Any]]:
+    """城市地理编码进程内缓存（24h TTL / 256 槽 LRU），把高频天气查询从 2 跳减为 1 跳。"""
+    key = (place_q.strip().lower(), lang, id(_http_json))
+    now = time.monotonic()
+    with _GEOCODE_LOCK:
+        hit = _GEOCODE_CACHE.get(key)
+        if hit is not None and (now - hit[0]) < _GEOCODE_TTL_S:
+            # 刷新 LRU 顺序
+            _GEOCODE_CACHE.pop(key, None)
+            _GEOCODE_CACHE[key] = hit
+            return hit[1]
+    geo = _http_json(
+        f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(place_q)}&count={count}&language={lang}",
+        timeout,
+        engine=engine,
+    )
+    places = [p for p in (geo.get("results") or [])[:1] if p.get("latitude") is not None and p.get("longitude") is not None]
+    with _GEOCODE_LOCK:
+        _GEOCODE_CACHE.pop(key, None)
+        _GEOCODE_CACHE[key] = (now, places)
+        while len(_GEOCODE_CACHE) > _GEOCODE_MAX:
+            _GEOCODE_CACHE.pop(next(iter(_GEOCODE_CACHE)), None)
+    return places
+
+
+def _has_explicit_place(query: str) -> bool:
+    """判断天气问句是否包含地名或坐标；纯泛问（如「今日天气如何」）无地名，避免白发 geocode 阻塞 2.5s。"""
+    raw = (query or "").strip()
+    if not raw:
+        return False
+    if _GEO_COORD_RE.fullmatch(raw):
+        return True
+    stripped = _GEO_NOISE_RE.sub(" ", _FORECAST_SPAN_RE.sub(" ", raw)).strip()
+    return bool(stripped)
 _GEO_COORD_RE = re.compile(r"-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?")
 _GEO_NOISE_RE = re.compile(r"(天气|气温|温度|多少度|预报|怎么样|如何|下雨|降水|雪|晴|阴|" r"今[天日晚]|明[天日晚]|后[天日]|昨[天日]|现在|实时|当前|查询|" r"的|了|呢|吗|\?|？|，|,|。|\s|" r"(?i:\b(?:weather|forecast|temperature)\s+in\b)|" r"(?i:\b(?:weather|forecast|temperature|degrees?)\b)|" r"(?i:\b(?:cuaca|prakiraan|hari\s+ini|besok|sekarang)\b)|" r"(?:อากาศ|พยากรณ์|อุณหภูมิ|วันนี้|พรุ่งนี้)|" r"(?i:\b(?:thời\s+tiết|hôm\s+nay|ngày\s+mai)\b))+")
 _FORECAST_SPAN_RE = re.compile(r"(?:未来|接下来|今后)?\s*(\d{1,2})\s*天")
@@ -56,13 +96,12 @@ def build_open_meteo_aq_engine(spec: dict[str, Any]) -> Any:
             lat_s, lon_s = [part.strip() for part in place_q.split(",", 1)]
             label, country, lat, lon = place_q, "", lat_s, lon_s
         else:
-            lang = "zh" if any("\u4e00" <= c <= "\u9fff" for c in place_q) else "en"
+            lang = _geocode_lang_for(place_q)
             try:
-                geo = _http_json(f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(place_q)}&count=1&language={lang}", to, engine=name)
+                places = _cached_geocode(place_q, lang, to, engine=name, count=1)
             except Exception as exc:
                 logger.warning(f"Open-Meteo 空气质量地理编码失败: {exc}")
                 return []
-            places = [p for p in (geo.get("results") or [])[:1] if p.get("latitude") is not None and p.get("longitude") is not None]
             if not places: return []
             place = places[0]; lat, lon = place["latitude"], place["longitude"]
             label, country = place.get("name") or place_q, place.get("country") or ""
@@ -93,13 +132,18 @@ def build_open_meteo_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 12)
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        to = _timeout or timeout; forecast_days = forecast_span(query); place_q = geo_core(query); lang = _geocode_lang_for(place_q)
-        try:
-            geo = _http_json(f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(place_q)}&count=3&language={lang}", to, engine=spec.get("_name", ""))
-        except Exception as e:
-            logger.warning(f"Open-Meteo geocode 失败: {e}")
+        if not _has_explicit_place(query):
             return []
-        places = [p for p in (geo.get("results") or [])[:1] if p.get("latitude") is not None and p.get("longitude") is not None]
+        to = _timeout or timeout; forecast_days = forecast_span(query); place_q = geo_core(query); lang = _geocode_lang_for(place_q)
+        if _GEO_COORD_RE.fullmatch(place_q):
+            lat_s, lon_s = [part.strip() for part in place_q.split(",", 1)]
+            places = [{"latitude": lat_s, "longitude": lon_s, "name": place_q, "country": ""}]
+        else:
+            try:
+                places = _cached_geocode(place_q, lang, to, engine=spec.get("_name", ""), count=3)
+            except Exception as e:
+                logger.warning(f"Open-Meteo geocode 失败: {e}")
+                return []
         if not places: return []
         def _fetch_place(item: tuple[int, dict[str, Any]]):
             _rk9, place = item; lat, lon = place["latitude"], place["longitude"]

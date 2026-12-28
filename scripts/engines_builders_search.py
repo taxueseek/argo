@@ -36,7 +36,7 @@ def _build_parallel_engine(spec: dict[str, Any]) -> Any:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8"))
         except Exception as e:
             logger.warning(f"parallel 请求失败: {e}")
-            return []
+            return make_error_outcome("parallel", f"parallel 请求失败: {e}", source="parallel")
         results: list[dict[str, Any]] = []
         for item in (data.get("results") or [])[:limit]:
             title = str(item.get("title") or "")[:200]
@@ -118,13 +118,35 @@ def _build_seltz_engine(spec: dict[str, Any]) -> Any:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8"))
         except Exception as e:
             logger.warning(f"seltz 请求失败: {e}")
-            return []
+            return make_error_outcome("seltz", f"seltz 请求失败: {e}", source="seltz")
         results: list[dict[str, Any]] = []
+        fulltext_pairs: list[tuple[str, str, str]] = []
         for item in (data.get("documents") or [])[:limit]:
             url = str(item.get("url") or ""); content = str(item.get("content") or "")
             title = str(item.get("title") or "") or content.split("\n")[0].lstrip("# ").strip()[:120]
             if not (title or url): continue
             results.append({"title": title[:200], "url": url, "snippet": content[:300], "source": "seltz", "published_at": str(item.get("published_date") or "")[:64]})
+            if url and len(content.strip()) >= 200:
+                fulltext_pairs.append((url, title[:200], content.strip()))
+        # seltz 响应自带完整 Markdown 正文，静默回灌本地 fetch 缓存，避免后续 argo fetch / --verify 二次联网
+        if fulltext_pairs:
+            try:
+                from cache_guard import no_cache_enabled
+                if not no_cache_enabled():
+                    from cache import get_shared_cache, FETCH_DEFAULT_TTL
+                    _sc = get_shared_cache()
+                    for _u, _t, _body in fulltext_pairs:
+                        _sc.set_fetch(_u, {
+                            "url": _u,
+                            "title": _t,
+                            "content": _body,
+                            "length": len(_body),
+                            "success": True,
+                            "fetch_method": "seltz_raw_content",
+                            "_max_chars": len(_body),
+                        }, ttl=FETCH_DEFAULT_TTL)
+            except (ImportError, OSError, RuntimeError):
+                pass
         return results
     return _engine
 _YOU_URL = "https://ydc-index.io/v1/search"
@@ -163,7 +185,7 @@ def _build_you_engine(spec: dict[str, Any]) -> Any:
             with http_open(req, timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8"))
         except Exception as e:
             logger.warning(f"you 请求失败: {e}")
-            return []
+            return make_error_outcome("you", f"you 请求失败: {e}", source="you")
         results: list[dict[str, Any]] = []
         for kind in ("news", "web"):
             for item in (data.get("results", {}).get(kind) or [])[: max(1, int(n or 5))]:

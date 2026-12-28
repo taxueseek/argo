@@ -82,6 +82,7 @@ def _build_grep_app_engine(spec: dict[str, Any]) -> Any:
         to = _timeout or timeout; q = (query or "").strip()
         if not q: return []
         from engines_builders_tech import _parse_mcp_wire, _mcp_error_of
+        from search_outcome import make_error_outcome
         payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "searchGitHub", "arguments": _grep_app_arguments(q, n, engine_params)}}
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")}
@@ -90,15 +91,17 @@ def _build_grep_app_engine(spec: dict[str, Any]) -> Any:
             with http_open(req, timeout=to, engine=spec.get("_name", "grep_app")) as resp: raw = resp.read().decode("utf-8", "replace")
         except Exception as e:
             logger.warning(f"grep_app MCP 请求失败: {e}")
-            return []
+            return make_error_outcome("grep_app", f"grep_app MCP 请求失败: {e}", source="grep_app")
         data = _parse_mcp_wire(raw)
-        if not isinstance(data, dict): return []
+        if not isinstance(data, dict):
+            return make_error_outcome("grep_app", "grep_app MCP 响应解析失败", source="grep_app")
         mcp_err = _mcp_error_of(data)
         if mcp_err:
             logger.warning(f"grep_app MCP 上游错误: {mcp_err}")
-            return []
+            return make_error_outcome("grep_app", mcp_err, source="grep_app")
         result = data.get("result")
-        if not isinstance(result, dict): return []
+        if not isinstance(result, dict):
+            return make_error_outcome("grep_app", "grep_app MCP 缺少 result 字段", source="grep_app")
         content = result.get("content") or []
         results: list[dict[str, Any]] = []
         for item in content:
