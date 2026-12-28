@@ -845,3 +845,177 @@ def test_local_doc_index_locate_hit_first_heading_does_not_cross_sections(tmp_pa
     assert ln in (1, 2), (ln, snip)
     assert "第二章" not in snip, snip
 
+
+# ── 9. 2026-12-28 第八轮 MECE 查漏：操作符日期截断、X 路由时间窗、归档检索、watch add、坏例账本、子技能入口 ──
+
+def test_query_operator_date_token_with_separator_not_truncated():
+    """日期操作符不得在斜杠/点/T 处截前缀：整条记 dropped、不留残词。
+
+    缺陷：_DATE_RE 只捕获 `\\d+(?:-\\d+)*`，`after:2026/08/01` 被截成 `after:2026`
+    静默放宽到整年且 `/08/01` 落进检索词；`after:2026-08-01T00:00` 被截成
+    `after:2026-08-01` 且 `T00:00` 落进检索词。
+    """
+    from query_operators import parse_query_operators
+
+    for q in ("x after:2026/08/01", "x after:2026.08.01",
+              "x after:2026-08-01T00:00", "x after:2026-08-01T00:00:00Z"):
+        clean, ops = parse_query_operators(q)
+        assert clean == "x", (q, clean)
+        assert ops["after"] is None and ops["before"] is None, (q, ops)
+        assert q.split(" ", 1)[1] in ops["dropped"], (q, ops["dropped"])
+        assert ops["exclude_terms"] == [], (q, ops["exclude_terms"])
+
+    # 中文紧邻不吞字：日期后紧跟中文仍按承诺形态生效，中文留在检索词
+    clean, ops = parse_query_operators("x after:2026-08-01的新闻")
+    assert clean == "x 的新闻" and ops["after"] == "2026-08-01", (clean, ops)
+
+    # 既有承诺形态回归钉
+    for q, expected in (("x after:2026", "2026"), ("x after:2026-08", "2026-08"),
+                        ("x after:2026-08-01", "2026-08-01"), ("x after:20261226", "20261226")):
+        clean, ops = parse_query_operators(q)
+        assert clean == "x" and ops["after"] == expected, (q, clean, ops)
+
+
+def test_x_route_time_window_forms_normalized():
+    """X 路由时间窗与主 CLI 同口径：粗粒度 since、无时区时刻不再报 invalid query window；
+    日期/粗粒度 until 按主搜索「含当天」语义转成排他上界。
+    """
+    import re
+    from unittest.mock import patch
+    from x_keyword_route import search_x_keywords
+
+    row = {"url": "https://x.com/a/status/1", "source": "a",
+           "published_at": "2026-08-15T12:00:00Z", "title": "t"}
+    for since, until, exp_since, exp_until in (
+        ("2026-08", None, "2026-08-01", None),
+        ("2026-08-01 12:00", None, None, None),
+        (None, "2026-08", None, "2026-08-31"),
+    ):
+        with patch("x_keyword_route._call", return_value=[row]) as call:
+            r = search_x_keywords("hello", 2, engine="twitter_cli", since=since, until=until, timeout=5)
+        assert not r["errors"], (since, until, r["errors"])
+        assert r["count"] == 1, (since, until, r)
+        passed_since, passed_until = call.call_args.args[4], call.call_args.args[5]
+        if exp_since is not None:
+            assert passed_since == exp_since, (since, passed_since)
+        if exp_until is not None:
+            assert passed_until == exp_until, (until, passed_until)
+        if since == "2026-08-01 12:00":
+            assert re.search(r"(?:Z|[+-]\d{2}:\d{2})$", passed_since), passed_since
+
+    # X until 为排他上界：until=2026-08 锚定 2026-08-31（含 8 月 30 日、不含 8 月 31 日）；
+    # until=2026-08-01 含 7 月 31 日、不含 8 月 1 日（既有契约回归钉）。
+    aug30 = {"url": "https://x.com/a/status/2", "source": "a",
+             "published_at": "2026-08-30T00:00:00Z", "title": "t"}
+    aug31 = {"url": "https://x.com/a/status/3", "source": "a",
+             "published_at": "2026-08-31T00:00:00Z", "title": "t"}
+    with patch("x_keyword_route._call", return_value=[aug30, aug31]):
+        out = search_x_keywords("hello", 2, engine="twitter_cli", until="2026-08", timeout=5)
+    assert [r["url"] for r in out["results"]] == [aug30["url"]], out
+    jul31 = {"url": "https://x.com/a/status/4", "source": "a",
+             "published_at": "2026-07-31T00:00:00Z", "title": "t"}
+    aug1 = {"url": "https://x.com/a/status/5", "source": "a",
+            "published_at": "2026-08-01T00:00:00Z", "title": "t"}
+    with patch("x_keyword_route._call", return_value=[jul31, aug1]):
+        out = search_x_keywords("hello", 2, engine="twitter_cli", until="2026-08-01", timeout=5)
+    assert [r["url"] for r in out["results"]] == [jul31["url"]], out
+
+
+def test_archive_search_time_window_forms_and_notes_filter(tmp_path):
+    """归档检索时间窗与主搜索同源：7d / YYYY-MM / YYYYMMDD 生效，非法值拒绝，笔记同窗过滤。"""
+    import archive_run as ar
+    from datetime import datetime, timedelta
+
+    now = datetime.now()
+    recent = (now - timedelta(days=1)).strftime("%Y-%m-%dT10:00:00")
+    old = (now - timedelta(days=40)).strftime("%Y-%m-%dT10:00:00")
+    rows = [
+        {"run_id": "r-old", "packed_at": old, "query": "固态电池", "tag": "", "note": "", "source": "search", "status": "ok", "counts": {}, "run_dir": "/tmp"},
+        {"run_id": "r-jul", "packed_at": "2025-07-15T10:00:00", "query": "固态电池", "tag": "", "note": "", "source": "search", "status": "ok", "counts": {}, "run_dir": "/tmp"},
+        {"run_id": "r-aug", "packed_at": "2025-08-15T10:00:00", "query": "固态电池", "tag": "", "note": "", "source": "search", "status": "ok", "counts": {}, "run_dir": "/tmp"},
+        {"run_id": "r-recent", "packed_at": recent, "query": "固态电池", "tag": "", "note": "", "source": "search", "status": "ok", "counts": {}, "run_dir": "/tmp"},
+    ]
+    (tmp_path / "index.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+
+    assert [h["run_id"] for h in ar.search_archive("固态电池", root=tmp_path, since="7d")] == ["r-recent"]
+    assert [h["run_id"] for h in ar.search_archive("固态电池", root=tmp_path, until="2025-08")] == ["r-jul", "r-aug"]
+    assert [h["run_id"] for h in ar.search_archive("固态电池", root=tmp_path, since=(now - timedelta(days=2)).strftime("%Y%m%d"))] == ["r-recent"]
+    with pytest.raises(ValueError):
+        ar.search_archive("固态电池", root=tmp_path, since="2026-02-30")
+
+    # 笔记索引同窗过滤：旧笔记不得因 include_notes 绕过 --archive-since
+    notes = [
+        {"kind": "study", "slug": "old-note", "title": "固态电池旧笔记", "created_at": "2025-07-01T10:00:00", "note_file": "/tmp/old.md"},
+        {"kind": "study", "slug": "new-note", "title": "固态电池新笔记", "created_at": recent, "note_file": "/tmp/new.md"},
+    ]
+    (tmp_path / "research-index.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in notes), encoding="utf-8")
+    hits = ar.search_archive("固态电池", root=tmp_path, since="7d", include_notes=True)
+    note_ids = [h["run_id"] for h in hits if h.get("source") == "research_note"]
+    assert note_ids == ["note:study:new-note"], note_ids
+
+
+def test_watch_add_snapshot_exception_isolated():
+    """argo watch add 单 URL 快照抛错只记该 URL 的 error，不拖垮整次 add。"""
+    from unittest import mock
+    import watch
+
+    data = {"urls": {}}
+    with mock.patch.object(watch, "_load", return_value=data), \
+            mock.patch.object(watch, "_save", lambda d: None), \
+            mock.patch.object(watch, "_snapshot", side_effect=RuntimeError("boom")):
+        out = watch.cmd_add("https://bad.example/", "")
+    assert out["snapshot"]["success"] is False
+    assert "snapshot error" in out["snapshot"]["error"]
+    assert "https://bad.example/" in data["urls"]
+
+
+def test_badcase_parse_since_accepts_main_forms():
+    """badcase check --since 与主搜索时间窗同源：YYYY-MM / YYYYMMDD 可用，非法值明确报错。"""
+    import badcase_ledger as bl
+
+    assert bl._parse_since("2026-08").date().isoformat() == "2026-08-01"
+    assert bl._parse_since("20261226").date().isoformat() == "2026-12-26"
+    assert bl._parse_since("7d") < bl._parse_since("1d")
+    with pytest.raises(ValueError):
+        bl._parse_since("garbage")
+
+
+def test_research_cli_archive_window_arg():
+    """research --archive-since/--archive-until 非法值在 argparse 层 rc=2 拒绝。"""
+    import argparse
+    import research_cli
+
+    assert research_cli._archive_window_arg("2026-08") == "2026-08"
+    with pytest.raises(argparse.ArgumentTypeError):
+        research_cli._archive_window_arg("2026-02-30")
+
+
+def test_subskill_cli_rejects_invalid_time_window():
+    """子技能 CLI 的 --since/--until 非法值 rc=2 拒绝，不再静默变成「不设窗」。"""
+    import argparse
+    import importlib.util
+    import subprocess
+
+    local_script = ROOT / "sub-skills" / "local-search" / "search_v3.py"
+    argo_script = ROOT / "sub-skills" / "argo-search" / "scripts" / "search.py"
+    for script, argv in ((local_script, ["q", "--since", "garbage"]),
+                         (argo_script, ["search", "q", "--since", "garbage"])):
+        r = subprocess.run([sys.executable, str(script), *argv], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 2, (script, r.returncode, r.stderr[-200:])
+
+    sys.path.insert(0, str(local_script.parent))
+    try:
+        import search_v3
+        assert search_v3._window_arg("2026-08") == "2026-08"
+        with pytest.raises(argparse.ArgumentTypeError):
+            search_v3._window_arg("2026-02-30")
+    finally:
+        sys.path.remove(str(local_script.parent))
+
+    spec = importlib.util.spec_from_file_location("argo_search_subskill_gap", argo_script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._window_arg("2026-08") == "2026-08"
+    with pytest.raises(argparse.ArgumentTypeError):
+        mod._window_arg("2026-02-30")
+

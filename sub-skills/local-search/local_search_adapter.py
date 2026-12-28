@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import Any
 SKILL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SKILL_DIR))
-from search_v3 import search_engines
+from search_v3 import search_engines, _window_arg
 def _parse_engine_list(value: str) -> list[str]: return [x.strip() for x in value.replace("，", ",").split(",") if x.strip()]
 def main():
     parser = argparse.ArgumentParser(description="local-search 兼容入口（委托 search_v3）"); parser.add_argument("query", nargs="?", help="搜索关键词"); parser.add_argument("--engine", "-e", default="", help="引擎名，多个用逗号分隔")
     parser.add_argument("--n", type=int, default=5, help="每引擎结果数"); parser.add_argument("--timeout", "-t", type=float, default=None, help="超时秒数"); parser.add_argument("--max-parallel", type=int, default=None)
     parser.add_argument("--no-cache", action="store_true", help="跳过缓存"); parser.add_argument("--mode", default="fast", choices=["fast", "auto", "deep", "budget"], help="unified-search 模式透传")
-    parser.add_argument("--since", default=None, help="发布时间下限（7d / 2026-08-01），下推到支持时间参数的引擎"); parser.add_argument("--until", default=None, help="发布时间上限（7d / 2026-08-01），下推到支持时间参数的引擎")
+    parser.add_argument("--since", default=None, type=_window_arg, help="发布时间下限（7d / 2026-08-01），下推到支持时间参数的引擎"); parser.add_argument("--until", default=None, type=_window_arg, help="发布时间上限（7d / 2026-08-01），下推到支持时间参数的引擎")
     parser.add_argument("--sort", default="relevance", choices=["relevance", "oldest", "newest"], help="时间排序：relevance=相关度（默认）, oldest=最早在前（溯源）, newest=最新在前"); parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
     if not args.query: parser.error("必须提供搜索关键词")

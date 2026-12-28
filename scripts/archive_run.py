@@ -85,11 +85,32 @@ def make_run_id(query: str, when: datetime | None = None) -> str:
     qh = hashlib.sha256((query or "").encode("utf-8")).hexdigest()[:8]
     return f"{stamp}_{_slug(query)}_{qh}"
 
+def _archive_window_bounds(since: str | None, until: str | None) -> tuple[str | None, str | None]:
+    """归档检索时间窗 → (since_day, until_day)，与主搜索 time_utils 同一真源。
+
+    此前直接拿原始字符串和 `packed_at[:10]` 做字典序比较：`--archive-since 7d`
+    把全部结果判成超窗（0 命中）、`--archive-until 2026-08` 把整个 8 月踢掉、
+    `--archive-since 20261226` 同样 0 命中，非法日历值还静默放行。
+    """
+    if since in (None, "") and until in (None, ""):
+        return None, None
+    from time_utils import normalize_time_window, WINDOW_FORMATS_HINT
+    s_iso, u_iso, s_ts, u_ts = normalize_time_window(since, until)
+    if since not in (None, "") and s_ts is None:
+        raise ValueError(f"无法解析的时间窗 {since!r}：{WINDOW_FORMATS_HINT}")
+    if until not in (None, "") and u_ts is None:
+        raise ValueError(f"无法解析的时间窗 {until!r}：{WINDOW_FORMATS_HINT}")
+    since_day = s_iso[:10] if (s_ts is not None and s_iso) else None
+    until_day = u_iso[:10] if (u_ts is not None and u_iso) else None
+    return since_day, until_day
+
+
 def search_archive(query: str, root: Path | None = None,
                    since: str | None = None, until: str | None = None,
                    limit: int = 10,
                    include_notes: bool = False) -> list[dict[str, Any]]:
     """检索归档索引（成果复用）：主题词命中的历史研究/搜索 run。"""
+    since_day, until_day = _archive_window_bounds(since, until)
     archive_root = (root or resolve_archive_root()).expanduser().resolve(); index_path = archive_root / "index.jsonl"; kw = (query or "").strip().lower()
     out: list[dict[str, Any]] = []
     if index_path.exists():
@@ -106,8 +127,8 @@ def search_archive(query: str, root: Path | None = None,
                     if kw and kw not in hay: continue
                     packed = str(row.get("packed_at") or "")
                     day = packed[:10]
-                    if since and day and day < since: continue
-                    if until and day and day > until: continue
+                    if since_day and day and day < since_day: continue
+                    if until_day and day and day > until_day: continue
                     out.append({
                         "run_id": row.get("run_id"),
                         "packed_at": packed,
@@ -135,6 +156,9 @@ def search_archive(query: str, root: Path | None = None,
                 for row in _search_notes(kw, root=cand, limit=limit):
                     key = f"{row.get('kind')}:{row.get('slug')}"
                     if key in seen: continue
+                    note_day = str(row.get("created_at") or "")[:10]
+                    if since_day and note_day and note_day < since_day: continue
+                    if until_day and note_day and note_day > until_day: continue
                     seen.add(key)
                     out.append({
                         "run_id": f"note:{row.get('kind')}:{row.get('slug')}",

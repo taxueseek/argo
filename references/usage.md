@@ -534,7 +534,7 @@ argo x-search '(GPT OR Claude) release -is:retweet' --sort top   # 热门榜
 - **与 `argo tweet` 的分工**：本命令**发现**（关键词 → 一批推文），`argo tweet`
   **吸收**（单条 URL/ID → 整份内容）。
 - **MCP 关键词检索**：`argo_search(domain="social", platforms="twitter", query="OpenAI")` 自动选择关键词通道。限定单个通道时传 `engine="fxtwitter"`（公开 HTTP）、`"twitter_cli"`（本地 CLI）或 `"twitter"`（登录浏览器）；`engine_outcomes` 列出实际尝试，`errors` 记录失败原因。
-- **按作者和时间查证**：`argo search 'from:example release since:2025-01-01 until:2025-02-01' --engine twitter_cli` 使用 twitter-cli 0.8.5 的只读搜索。运行环境需提供 `twitter` 可执行文件及 `TWITTER_AUTH_TOKEN`、`TWITTER_CT0`；凭据由进程环境传入。简单查询按返回的账号和发布时间核验，时间窗含起点、不含终点；纯日期以 UTC 零点计，时间戳须带时区。布尔表达式交由 X 解释。
+- **按作者和时间查证**：`argo search 'from:example release since:2025-01-01 until:2025-02-01' --engine twitter_cli` 使用 twitter-cli 0.8.5 的只读搜索。运行环境需提供 `twitter` 可执行文件及 `TWITTER_AUTH_TOKEN`、`TWITTER_CT0`；凭据由进程环境传入。简单查询按返回的账号和发布时间核验，时间窗含起点、不含终点；纯日期以 UTC 零点计，时间戳须带时区。CLI `--since/--until` 支持主搜索全部形态（`7d` / `YYYY-MM` / `YYYYMMDD` / 无时区时刻按本地时间），路由层会转成带时区的 X 约束；日期/粗粒度 `until` 沿用 X 排他上界契约（纯日期以 UTC 零点计）。布尔表达式交由 X 解释。
 - **按链接查证**：`argo search 'https://x.com/jack/status/20' --engine twitter_syndication` 读取该 ID。主通道临时失败时，可在同一超时预算内向 FxTwitter 补读一次；以结果的 `source` 区分通道。受限或删除的帖子直接报告读取失败。
 
 ### argo template — 查询模板
@@ -809,7 +809,7 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 | `-词` / `-"短语"` | `GPT-4o -gpt-3` | 排除关键词/短语（汇合否定理解，融合后过滤） |
 | `"短语"` | `"精确短语"` | 精确匹配（保留在检索串，phrase_filter 照常提取） |
 | `lang:` | `模型 lang:zh,en` | 语言覆盖（替代自动检测，走路由语言偏好） |
-| `after:` / `before:` | `模型 after:2026-01-01`、`after:2026-02` | 发布时间窗兜底（只认 `YYYY`、`YYYY-MM`、`YYYY-MM-DD`、`YYYYMMDD` 四种形态；非承诺形态如 6/7/9+ 位纯数字、一位月、带时刻、epoch 秒一律整条记 `dropped` 不生效，不留残词进检索词；CLI `--since/--until` 显式值优先，且支持 epoch 秒与 ISO 时刻） |
+| `after:` / `before:` | `模型 after:2026-01-01`、`after:2026-02` | 发布时间窗兜底（只认 `YYYY`、`YYYY-MM`、`YYYY-MM-DD`、`YYYYMMDD` 四种形态；非承诺形态如 6/7/9+ 位纯数字、一位月、带时刻、斜杠/点分隔、epoch 秒一律整条记 `dropped` 不生效，不留残词进检索词；CLI `--since/--until` 显式值优先，且支持 epoch 秒与 ISO 时刻） |
 
 ## 新增结果字段（2026-10-17）
 

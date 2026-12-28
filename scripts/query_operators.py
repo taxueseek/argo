@@ -34,11 +34,12 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
-# 日期操作符的值先整条捕获（数字串吃到词边界、或带连字符的日历形态），再由 _date_sub
-# 按「承诺形态」判定。此前只捕获 `\d{8}|\d{4}(?:-\d{2}(?:-\d{2})?)?`，正则先于校验截断：
-# `after:202612266` 被截成合法日期 `20261226` 静默生效、残词 `6` 落进检索词；
-# `after:1789000000`（10 位 epoch）被截成 `17890000` 记 dropped、残词 `00` 落进检索词。
-_DATE_RE = re.compile(r"(?<![\w-])(after|before):(\d+(?:-\d+)*)")
+# 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号），再由 _date_sub
+# 按「承诺形态」判定。此前只捕获 `\d+(?:-\d+)*`，正则先于校验截断：
+# `after:2026/08/01` 被截成 `after:2026` 静默放宽到整年、`/08/01` 落进检索词；
+# `after:2026-08-01T00:00` 被截成 `after:2026-08-01`、`T00:00` 落进检索词。
+_DATE_RE = re.compile(r"(?<![\w-])(after|before):([0-9A-Za-z:/._+-]+)")
+_DATE_TRIM_CHARS = ".,;:!?，。；：！？、"
 # 操作符日期值的承诺形态（usage.md）：YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD。
 _OPERATOR_DATE_RE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?|\d{8}")
 def _is_operator_date(val: str) -> bool:
@@ -156,7 +157,7 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         # 再按日历合法性排除 2026-13 / 2026-02-30 / 20261332。任一步不过就整条记 dropped、
         # 不写 ops、不留残词进检索词——此前正则先截前缀，`after:202612266` 会因前 8 位
         # `20261226` 合法而静默放宽窗口、`6` 落进检索词，正是这里要避免的静默错值。
-        val = m.group(2)
+        val = m.group(2).rstrip(_DATE_TRIM_CHARS)
         if not _is_operator_date(val):
             ops["dropped"].append(m.group(0).strip())
             return " "

@@ -4,6 +4,13 @@ from __future__ import annotations
 import argparse, json, sys
 from typing import Any
 from cli_io import dumps, ensure_utf8_stdio
+def _archive_window_arg(value: str) -> str:
+    """归档检索时间窗入参校验：与主搜索 --since/--until 同源，非法值 rc=2 拒绝。"""
+    from time_utils import is_valid_time_window, WINDOW_FORMATS_HINT
+    if not is_valid_time_window(value):
+        raise argparse.ArgumentTypeError(f"无法解析的时间窗 {value!r}：{WINDOW_FORMATS_HINT}")
+    return value
+
 def _load_work_packages(raw: str | None) -> Any:
     if not raw: return None
     text = raw.strip()
@@ -22,7 +29,7 @@ def main() -> None:
     parser.add_argument("--no-archive", action="store_true"); parser.add_argument("--archive-dir", type=str, default=None); parser.add_argument("--archive-tag", default=None); parser.add_argument("--archive-note", default=None)
     parser.add_argument("--auto-note", action="store_true", help="研究完成后自动生成研究笔记骨架并入库索引（打通 argo note）"); parser.add_argument("--verify", nargs="?", const=3, type=int, default=None, metavar="TOP_K")
     parser.add_argument("--deep-read", action="store_true", help="对 top 3-5 结果 fetch 全文摘要写入 fulltext_excerpts"); parser.add_argument("--allow-recompute", action="store_true", help="授权执行工作包 recompute 计算脚本（默认拒绝：没明确授权就不执行）")
-    parser.add_argument("--search-archive", metavar="主题词", help="检索已有研究/搜索归档（成果复用）：按主题词列出历史 run"); parser.add_argument("--archive-since", default=None, help="归档检索起始日期"); parser.add_argument("--archive-until", default=None, help="归档检索截止日期")
+    parser.add_argument("--search-archive", metavar="主题词", help="检索已有研究/搜索归档（成果复用）：按主题词列出历史 run"); parser.add_argument("--archive-since", default=None, type=_archive_window_arg, help="归档检索起始日期（7d / 2026-08-01 / YYYY-MM / YYYYMMDD / epoch 秒）"); parser.add_argument("--archive-until", default=None, type=_archive_window_arg, help="归档检索截止日期（7d / 2026-08-01 / YYYY-MM / YYYYMMDD / epoch 秒）")
     parser.add_argument("--include-notes", action="store_true", help="归档检索时并入研究笔记索引（research-index.jsonl），" "让上次得到的结论也能被搜到"); args = parser.parse_args(); do_archive = (not args.no_archive) or bool(args.pointer_only)
     if args.search_archive:
         try:

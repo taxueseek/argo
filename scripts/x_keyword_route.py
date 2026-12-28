@@ -24,15 +24,30 @@ def search_x_keywords(query, n=5, *, engine="auto", since=None, until=None, time
     from engines_twitter_cli import parse_x_constraints, matches_x_constraints
     from time_utils import normalize_time_window, parse_time_value
     start = time.monotonic()
+    from datetime import datetime, timezone
+    def _aware(iso: str) -> str:
+        # 主仓 CLI 接受无时区时刻（按本地时间）；X 约束要求带时区，这里补本地时区。
+        if "T" in iso and not re.search(r"(?:Z|[+-]\d{2}:\d{2})$", iso):
+            return datetime.fromisoformat(iso).astimezone().isoformat()
+        return iso
     def bound(value, *, is_upper: bool = False):
         if not value: return value
         text = str(value).strip()
-        if is_upper and re.fullmatch(r"\d{4}(?:-\d{2})?|\d+\s*[dhw]|\d+", text, re.I):
-            _si, u_iso, _st, u_ts = normalize_time_window(None, text)
-            return u_iso if u_ts is not None and u_iso else value
-        if re.fullmatch(r"\d+\s*[dhw]|\d+", text, re.I):
-            return parse_time_value(text)[0] or value
-        return value
+        if is_upper:
+            # 日期/粗粒度/相对上界：沿用 X 约束既有契约（纯日期以 UTC 零点计、until 排他），
+            # 仅把粗粒度 YYYY/YYYY-MM 锚定到年末/月末（与主搜索下推口径一致）。
+            if re.fullmatch(r"\d{4}(?:-\d{2}(?:-\d{2})?)?|\d{8}|\d+\s*[dhw]", text, re.I):
+                _si, u_iso, _st, u_ts = normalize_time_window(None, text)
+                return u_iso if (u_ts is not None and u_iso) else value
+            iso, ts = parse_time_value(text)
+            return _aware(iso) if (ts is not None and iso) else value
+        # since：纯日期沿用 UTC 零点契约；粗粒度 YYYY/YYYY-MM 与相对时间归一成日期；
+        # 无时区时刻补本地时区（主仓 CLI 接受、X 约束要求带时区）。
+        if re.fullmatch(r"\d{4}(?:-\d{2})?|\d+\s*[dhw]", text, re.I):
+            s_iso, _ui, s_ts, _ut = normalize_time_window(text, None)
+            return s_iso if (s_ts is not None and s_iso) else value
+        iso, ts = parse_time_value(text)
+        return _aware(iso) if (ts is not None and iso) else value
     since, until = bound(since), bound(until, is_upper=True); attempts, errors, hits = [], [], []
     # 包含免登录搜索时，总时间至少给到 32 秒（检查站点 + 换站重试 + 回退查询）；
     # 调用方如果明确要求更短，仍按其要求执行，不无限放大。入口默认只有 10 秒时，

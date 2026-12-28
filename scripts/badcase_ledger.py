@@ -316,14 +316,18 @@ def _day_of(ts: str) -> str:
         return m.group(1) if m else ""
 
 def _parse_since(since: str) -> datetime:
-    """7d / 24h / 2026-10-01 → datetime（本地时区）。"""
+    """7d / 24h / 2026-10-01 / YYYY-MM / YYYYMMDD / epoch 秒 → datetime（本地时区）。"""
     since = since.strip().lower()
     now = datetime.now().astimezone()
     if since.endswith("d") and since[:-1].isdigit():
         return now - timedelta(days=int(since[:-1]))
     if since.endswith("h") and since[:-1].isdigit():
         return now - timedelta(hours=int(since[:-1]))
-    return datetime.fromisoformat(since).astimezone()
+    from time_utils import parse_time_value, WINDOW_FORMATS_HINT
+    _iso, ts = parse_time_value(since)
+    if ts is None:
+        raise ValueError(f"无法解析的时间窗 {since!r}：{WINDOW_FORMATS_HINT}")
+    return datetime.fromtimestamp(ts).astimezone()
 
 def _fetch(kind: str | None, since: datetime | None,
            limit: int) -> list[dict[str, Any]]:
@@ -676,7 +680,11 @@ def main(argv: list[str] | None = None) -> int:
             ensure_ascii=False,
         ))
     elif args.cmd == "check":
-        report = check(args.since, args.max, args.promote_days)
+        try:
+            report = check(args.since, args.max, args.promote_days)
+        except ValueError as exc:
+            print(f"badcase check: {exc}", file=sys.stderr)
+            return 2
         print(json.dumps(report, ensure_ascii=False))
         return 0 if report["ok"] else 1
     elif args.cmd == "lessons":

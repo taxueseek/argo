@@ -131,7 +131,7 @@ export TINYFISH_API_KEY="sk-tinyfish-..."   # 去 agent.tinyfish.ai/api-keys 申
 - **搜索体验**：`python3 scripts/search.py "查询" --include-local` —— 联网结果尾部并入本机文件命中（file:// 带行号，source=local_files，不参与融合评分）
 - **本地分析**：MCP `argo_local_read`（白名单预览，`ARGO_LOCAL_READ_DIRS=~/data,~/notes` 配置；worker 侧在 wide_research 默认工具白名单）；数据计算走工作包 `recompute`（不授权就不执行）
 - **插件 wide_research 接入**：`file_inputs`（本地一手数据，登记来源记录 sha256/路径，内容不入账）+ `recompute`（可复算契约，调度器侧受限执行，产出 `recomputed_values`）+ `include_local`（worker 搜索并入本机命中）；检查 `recompute_skipped` / `recompute_conflict` 保持一致核心，本地一手计入一手命中（防 no_source 假阴性）
-- **成果复用**：`python3 scripts/research.py --search-archive "主题词" [--archive-since 日期]` —— 检索历史研究/搜索归档（`数据/argo-search-archive/runs/`），按主题词 + 时间窗列出历史 run 与来源统计
+- **成果复用**：`python3 scripts/research.py --search-archive "主题词" [--archive-since 日期] [--archive-until 日期]` —— 检索历史研究/搜索归档（`数据/argo-search-archive/runs/`），按主题词 + 时间窗列出历史 run 与来源统计；时间窗与主搜索 `--since/--until` 同源（`7d` / `2026-08-01` / `YYYY-MM` / `YYYYMMDD` / epoch 秒），非法值 rc=2 拒绝
 
 ## 改完之后怎么验证（都不联网）
 

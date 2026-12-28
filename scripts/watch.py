@@ -161,7 +161,7 @@ def cmd_add(url: str, note: str) -> dict:
     entry = data["urls"].get(url) or {"note": note, "added_at":
                                       time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                                       "snapshots": []}
-    entry["note"] = note or entry.get("note", ""); snap = _snapshot(url)
+    entry["note"] = note or entry.get("note", ""); snap = _safe_snapshot(url)
     entry["snapshots"] = (entry["snapshots"] + [snap])[-_SNAP_CAP:]
     _trim_contents(entry); data["urls"][url] = entry; _save(data)
     return {"url": url, "snapshot": snap}

@@ -28,6 +28,12 @@ def _normalized_query(q: str) -> str:
     if normalize_query is None or not isinstance(q, str): return q
     try: return normalize_query(q)
     except Exception: return q
+def _window_arg(value: str) -> str:
+    """CLI 时间窗入参校验：非法值 rc=2 拒绝，不再静默变成「不设窗」。"""
+    if value in (None, ""): return value
+    if wb._parse_time(value) is None:
+        raise argparse.ArgumentTypeError(f"无法解析的时间窗 {value!r}（支持 7d/24h/2w/1m/1y、2026-09-01、YYYY-MM、YYYYMMDD、epoch 秒、ISO 8601）")
+    return value
 def log(msg: str) -> None: sys.stderr.write(msg + "\n"); sys.stderr.flush()
 def stamp_login_provenance(payload: dict[str, Any], *, runtime: str | None = None) -> dict[str, Any]:
     if not isinstance(payload, dict): return payload
@@ -521,9 +527,9 @@ def main() -> None:
     p_rd = sub.add_parser("read"); p_rd.add_argument("url"); p_rd.add_argument("--timeout", type=int, default=120); p_rd.set_defaults(fn=cmd_read)
     p_st = sub.add_parser("status"); p_st.add_argument("--fix", action="store_true"); p_st.add_argument("--clear-cooldown", nargs="?", const="__ALL__", default=None); p_st.add_argument("--check-health", default=None); p_st.set_defaults(fn=cmd_status)
     p_mg = sub.add_parser("merge"); p_mg.add_argument("--public", required=True); p_mg.add_argument("--login", required=True); p_mg.add_argument("--query", default=None); p_mg.set_defaults(fn=cmd_merge)
-    p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--no-direct", action="store_true"); p_s.add_argument("--since", default=None); p_s.add_argument("--until", default=None); p_s.set_defaults(fn=cmd_search)
+    p_s = sub.add_parser("search"); p_s.add_argument("query"); p_s.add_argument("--engine", default="bing"); p_s.add_argument("--extra-queries", nargs="*", default=None); p_s.add_argument("--n", type=int, default=8); p_s.add_argument("--read", type=int, default=0); p_s.add_argument("--ai-wait", type=int, default=18); p_s.add_argument("--no-direct", action="store_true"); p_s.add_argument("--since", default=None, type=_window_arg); p_s.add_argument("--until", default=None, type=_window_arg); p_s.set_defaults(fn=cmd_search)
     p_f = sub.add_parser("fetch"); p_f.add_argument("url"); p_f.add_argument("--focus", default=None); p_f.set_defaults(fn=cmd_fetch)
-    p_a = sub.add_parser("act"); p_a.add_argument("query", nargs="?"); p_a.add_argument("channel_action", nargs="?"); p_a.add_argument("target", nargs="?"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None); p_a.add_argument("--until", default=None)
+    p_a = sub.add_parser("act"); p_a.add_argument("query", nargs="?"); p_a.add_argument("channel_action", nargs="?"); p_a.add_argument("target", nargs="?"); p_a.add_argument("--engine", default="bing"); p_a.add_argument("--since", default=None, type=_window_arg); p_a.add_argument("--until", default=None, type=_window_arg)
     p_a.add_argument("--deep", action="store_true", help="深度链模式：多步操作链（snapshot/click/fill/scroll_until_stop/eval/extract/screenshot/handoff），遇墙自动交还用户后继续")
     p_a.add_argument("--url", default=None, help="深度链起始页 URL（--deep 必填）")
     p_a.add_argument("--steps", default=None, help="深度链步骤 JSON 数组，如 '[{\"op\":\"snapshot\"},{\"op\":\"scroll_until_stop\"},{\"op\":\"extract\"}]'")

@@ -149,6 +149,12 @@ def _parse_time(s: str | None, *, is_upper: bool = False) -> str | None:
         return u_iso[:10] if (u_ts is not None and u_iso) else None
     iso, ts = parse_time_value(text)
     return iso[:10] if (ts is not None and iso) else None
+def _window_arg(value: str) -> str:
+    """CLI 时间窗入参校验：非法值 rc=2 拒绝，不再静默变成「不设窗」。"""
+    if value in (None, ""): return value
+    if _parse_time(value) is None:
+        raise argparse.ArgumentTypeError(f"无法解析的时间窗 {value!r}（支持 7d/24h/2w/1m/1y、2026-09-01、YYYY-MM、YYYYMMDD、epoch 秒、ISO 8601）")
+    return value
 def _to_epoch(s: str | None, *, is_upper: bool = False) -> str | None:
     iso = _parse_time(s, is_upper=is_upper)
     if not iso: return None
@@ -511,7 +517,7 @@ def main():
     parser = argparse.ArgumentParser(description="local-search v3 子技能入口"); parser.add_argument("query", nargs="?", help="搜索关键词"); parser.add_argument("--engine", "-e", default="", help="引擎名，多个用逗号分隔")
     parser.add_argument("--n", type=int, default=5, help="每引擎结果数"); parser.add_argument("--timeout", "-t", type=float, default=None, help="超时秒数"); parser.add_argument("--max-parallel", type=int, default=5)
     parser.add_argument("--no-cache", action="store_true", help="跳过缓存"); parser.add_argument("--mode", default="fast", choices=["fast", "auto", "deep", "budget"], help="unified-search 模式透传")
-    parser.add_argument("--since", default=None, help="发布时间下限（7d / 2026-08-01），下推到支持时间参数的引擎"); parser.add_argument("--until", default=None, help="发布时间上限（7d / 2026-08-01），下推到支持时间参数的引擎")
+    parser.add_argument("--since", default=None, type=_window_arg, help="发布时间下限（7d / 2026-08-01），下推到支持时间参数的引擎"); parser.add_argument("--until", default=None, type=_window_arg, help="发布时间上限（7d / 2026-08-01），下推到支持时间参数的引擎")
     parser.add_argument("--sort", default="relevance", choices=["relevance", "oldest", "newest"], help="时间排序：relevance=相关度（默认）, oldest=最早在前（溯源）, newest=最新在前"); parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
     if not args.query: parser.error("必须提供搜索关键词")
