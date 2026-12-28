@@ -12,6 +12,7 @@ _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 ExecutionTier = Literal["daily", "professional", "deep_research"]
 URL_INPUT_ENGINES = frozenset({"twitter_syndication", "saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual", "deepseek_visual"})
 REVERSE_IMAGE_ENGINES = frozenset({"saucenao", "animetrace", "google_lens", "tracemoe", "byted_global_visual", "deepseek_visual"})
+LOGIN_REQUIRED_MARKERS: tuple[str, ...] = ("小红书站内", "抖音站内", "chrome 登录", "登录态")
 def execution_tier(mode: str = "auto", depth: str = "fast", context: str = "search") -> ExecutionTier:
     """判定执行分层。"""
     ctx = (context or "search").lower()
@@ -90,7 +91,7 @@ def build_plan(query: str, mode: str = "auto", depth: str = "fast", max_results:
         if urls and "site:" not in query.lower():
             host = urlparse(urls[0]).netloc
             if host: limitations.append(f"Consider site-index discovery around host={host}; not equal to native full-site index.")
-    ql = (query or "").lower(); needs_login = any(s in ql for s in ("小红书站内", "抖音站内", "chrome 登录", "登录态"))
+    ql = (query or "").lower(); needs_login = any(s in ql for s in LOGIN_REQUIRED_MARKERS)
     if needs_login and not login_approved:
         return {
             "schema_version": "1.0",

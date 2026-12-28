@@ -27,7 +27,10 @@ from research_dossier import (
     synthesize_report,
 )
 from research_work_packages import (
+    compile_work_packages,
+    finalize_stage_cse,
     parse_work_packages,
+    plan_stage_cse,
     stage_work_packages,
     packages_to_sub_queries,
 )
@@ -447,6 +450,7 @@ def _collect_work_packages(
     route_strategy: str | None,
     straggler_grace_s: float = 5.0,
     deadline: float | None = None,
+    allow_recompute: bool = False,
 ) -> tuple[dict[str, Any], list[list[str]], list[str]]:
     """按阶段取证。budget 仍是包个数上限；search_budget 是包内检索步数。"""
     from research_control import (
@@ -456,7 +460,11 @@ def _collect_work_packages(
         package_search_plan,
         skipped_outcome,
     )
-    packages = ensure_counter_package(packages); stages, warnings = stage_work_packages(packages); source_grades = (profile or {}).get("source_grades") if profile else None; remaining = budget
+    packages = ensure_counter_package(packages)
+    compiled = compile_work_packages(packages, allow_recompute=allow_recompute)
+    stages = compiled["stages"]
+    warnings = compiled["warnings"]
+    source_grades = (profile or {}).get("source_grades") if profile else None; remaining = budget
     parts: list[dict[str, Any]] = []
     exhausted = False
     stage_ids: list[list[str]] = []
@@ -465,6 +473,8 @@ def _collect_work_packages(
     accumulated: list[dict[str, Any]] = []
     stop_reason = ""
     skipped_ids: list[str] = []
+    cse_cache: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
+    runtime_dedup_saved = 0
     stage_deadline = (deadline if deadline is not None
                       else time.time() + float(timeout) * 3)
     def _record_skipped(pending: list[dict[str, Any]], reason: str) -> None:
@@ -487,13 +497,15 @@ def _collect_work_packages(
             remaining -= len(take)
             if left_out:
                 exhausted = True
-        queries: list[dict[str, str]] = []
+        logical_queries: list[dict[str, str]] = []
         plans: list[tuple[dict[str, Any], list[dict[str, str]], bool]] = []
         for pkg in take:
-            executed, truncated = package_search_plan(pkg); plans.append((pkg, executed, truncated)); queries.extend(executed)
+            executed, truncated = package_search_plan(pkg); plans.append((pkg, executed, truncated)); logical_queries.extend(executed)
+        physical_queries, exec_key_buckets, stage_aliases, reused_sub_results, saved = plan_stage_cse(logical_queries, cse_cache)
+        runtime_dedup_saved += saved
         stage_ids.append([pkg["id"] for pkg in take])
-        part = collect_sources(
-            queries,
+        raw_part = collect_sources(
+            physical_queries,
             max_results, max(1, min(int(timeout), int(left_s))), depth, mode,
             engines_priority=engines_priority,
             profile=profile,
@@ -501,6 +513,10 @@ def _collect_work_packages(
             route_strategy=route_strategy,
             straggler_grace_s=straggler_grace_s,
             bound_s=max(1.0, left_s),
+        ) if physical_queries else None
+        part = finalize_stage_cse(
+            raw_part, exec_key_buckets, stage_aliases, reused_sub_results, cse_cache,
+            max_results=max_results, deduplicate_fn=deduplicate_by_url,
         )
         parts.append(part); grouped = _hits_by_package(part)
         for pkg, executed, truncated in plans:
@@ -528,6 +544,13 @@ def _collect_work_packages(
     if exhausted:
         collection["budget_exhausted"] = True; collection["budget_limit"] = budget
     collection["work_packages_effective"] = packages
+    plan_summary = {
+        "effects": compiled["effects"],
+        "preflight_issues": compiled["preflight_issues"],
+        "rewrites": compiled["rewrites"],
+        "stats": {**compiled["stats"], "runtime_dedup_saved": runtime_dedup_saved},
+    }
+    collection["work_package_plan"] = plan_summary
     collection["search_control"] = {
         "stop_reason": stop_reason,
         "skipped_package_ids": skipped_ids,
@@ -742,6 +765,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             engines_priority or None, profile, budget, route_strategy,
             straggler_grace_s=straggler_grace_s,
             deadline=_deadline,
+            allow_recompute=allow_recompute,
         )
         packages = collection.get("work_packages_effective") or packages
         sub_queries = [
@@ -915,6 +939,8 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
     ]
     if packages:
         report["work_packages"] = packages; report["work_package_stages"] = stage_ids
+        if collection.get("work_package_plan"):
+            report["work_package_plan"] = collection["work_package_plan"]
         if collection.get("search_control"):
             report["search_control"] = collection["search_control"]
         if package_warnings:

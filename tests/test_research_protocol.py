@@ -1000,3 +1000,231 @@ class TestResearchBackfill(unittest.TestCase):
         self.assertEqual(collection["merged_results"], [{"u": 1}])
         self.assertEqual(collection["engines_used"], ["a", "b"])
         self.assertEqual(collection["elapsed_ms"], 15)
+
+
+class TestWorkPackageCompiler(unittest.TestCase):
+    def test_compile_effects_and_preflight_zero_io(self):
+        from research_work_packages import compile_work_packages, parse_work_packages
+
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as tf:
+            tf.write("a,b\n1,2\n")
+            csv_path = tf.name
+        try:
+            pkgs = parse_work_packages([
+                {
+                    "id": "paid-rec",
+                    "question": "计算同比增速",
+                    "priority_sources": ["tavily"],
+                    "file_inputs": [{"path": csv_path}],
+                    "recompute": {"script": "print(1)"},
+                    "depends_on": ["ghost"],
+                },
+                {
+                    "id": "login-url",
+                    "question": "小红书站内 固态电池口碑",
+                },
+                {
+                    "id": "known-url",
+                    "question": "https://example.com/report?utm_source=x&id=7",
+                },
+            ])
+            compiled = compile_work_packages(
+                pkgs,
+                allow_recompute=False,
+                engine_cost_lookup=lambda e: "paid" if e == "tavily" else "free",
+            )
+            self.assertEqual(compiled["effects"]["net_paid"], ["paid-rec"])
+            self.assertEqual(compiled["effects"]["net_free"], ["known-url", "login-url"])
+            self.assertEqual(compiled["effects"]["local_read"], ["paid-rec"])
+            self.assertEqual(compiled["effects"]["recompute"], ["paid-rec"])
+            self.assertEqual(compiled["effects"]["auth_required"], ["login-url"])
+
+            codes = {i["code"] for i in compiled["preflight_issues"]}
+            self.assertIn("recompute_unauthorized", codes)
+            self.assertIn("missing_dependency", codes)
+            self.assertIn("auth_required", codes)
+            self.assertIn("known_url_in_search", codes)
+            self.assertEqual(compiled["stats"]["known_url_count"], 1)
+            self.assertTrue(
+                any(r["kind"] == "known_url_canonicalized" for r in compiled["rewrites"])
+            )
+
+            # 显式授权 allow_recompute 后不应再报 recompute_unauthorized
+            authorized = compile_work_packages(
+                pkgs,
+                allow_recompute=True,
+                engine_cost_lookup=lambda e: "paid" if e == "tavily" else "free",
+            )
+            auth_codes = {i["code"] for i in authorized["preflight_issues"]}
+            self.assertNotIn("recompute_unauthorized", auth_codes)
+        finally:
+            os.unlink(csv_path)
+
+    def test_compile_strict_cycles_raises_and_default_warns(self):
+        from research_work_packages import compile_work_packages, parse_work_packages
+
+        pkgs = parse_work_packages([
+            {"id": "a", "question": "A", "depends_on": ["b"]},
+            {"id": "b", "question": "B", "depends_on": ["a"]},
+        ])
+        compiled = compile_work_packages(pkgs, strict_cycles=False)
+        self.assertTrue(any(i["code"] == "cycle_detected" for i in compiled["preflight_issues"]))
+        with self.assertRaises(ValueError):
+            compile_work_packages(pkgs, strict_cycles=True)
+
+    def test_compile_cse_normalizes_text_and_urls_but_respects_engine_order(self):
+        from research_work_packages import compile_work_packages, parse_work_packages
+
+        pkgs = parse_work_packages([
+            {"id": "p1", "question": "  Solid State  Battery "},
+            {"id": "p2", "question": "solid state battery"},
+            {"id": "u1", "question": "https://arxiv.org/abs/2401.00001?utm_source=twitter"},
+            {"id": "u2", "question": "https://arxiv.org/abs/2401.00001"},
+            {"id": "e1", "question": "solid state battery", "priority_sources": ["arxiv", "github"]},
+            {"id": "e2", "question": "solid state battery", "priority_sources": ["github", "arxiv"]},
+        ])
+        compiled = compile_work_packages(pkgs, engine_cost_lookup=lambda _: "free")
+        # 6 条逻辑查询：p1/p2 合并省 1，u1/u2 合并省 1，e1/e2 引擎顺序不同不合并 → 物理 4 条
+        self.assertEqual(compiled["stats"]["logical_queries"], 6)
+        self.assertEqual(compiled["stats"]["physical_queries"], 4)
+        self.assertEqual(compiled["stats"]["dedup_saved"], 2)
+
+    def test_runtime_cse_intra_and_cross_stage_fanout_handles_out_of_order_results(self):
+        from research import deep_research
+
+        calls: list[list[str]] = []
+
+        def fake_collect(sub_queries, *a, **kw):
+            calls.append([sq["query"] for sq in sub_queries])
+            # 故意逆序返回 sub_results，模拟并发乱序完成
+            sub_results = []
+            for sq in reversed(sub_queries):
+                q = sq["query"]
+                rows = [{
+                    "title": f"hit-{q}",
+                    "url": f"https://www.sec.gov/{hashlib.md5(q.encode()).hexdigest()[:8]}",
+                    "source": "sec_edgar",
+                    "snippet": q,
+                }]
+                sub_results.append({
+                    "sub_query": q,
+                    "intent": sq.get("intent", ""),
+                    "strategy": sq.get("strategy", ""),
+                    "package_id": sq.get("package_id"),
+                    "results": rows,
+                    "engines_used": ["sec_edgar"],
+                    "elapsed_ms": 1,
+                })
+            merged = [r for sr in sub_results for r in sr["results"]]
+            return {
+                "merged_results": merged,
+                "sub_results": sub_results,
+                "engines_used": ["sec_edgar"],
+                "total_results": len(merged),
+                "elapsed_ms": 1,
+                "budget_exhausted": False,
+                "budget_limit": None,
+            }
+
+        with patch("research.collect_sources", side_effect=fake_collect), \
+             patch("research.build_plan", create=True):
+            report = deep_research(
+                "固态电池量产",
+                max_results=2, timeout=5, depth="fast", mode="fast",
+                work_packages=[
+                    {"id": "s1-a", "question": "Solid State  2026"},
+                    {"id": "s1-b", "question": "solid state 2026"},
+                    {"id": "s1-c", "question": "电解质 成本"},
+                    {"id": "s2-reuse", "question": "SOLID STATE 2026", "depends_on": ["s1-a"]},
+                ],
+            )
+        # 阶段 1 只发 2 条物理查询（s1-a 与 s1-b 折叠），阶段 2 全部跨阶段复用零网络调用
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), 2)
+        plan = report["work_package_plan"]
+        self.assertEqual(plan["stats"]["logical_queries"], 4)
+        self.assertEqual(plan["stats"]["physical_queries"], 2)
+        self.assertEqual(plan["stats"]["runtime_dedup_saved"], 2)
+        # 直接验证乱序返回时，各包通过 CSE 扇出拿到的结果标题无串味
+        from research import _collect_work_packages
+        from research_work_packages import parse_work_packages
+        with patch("research.collect_sources", side_effect=fake_collect):
+            coll, _, _ = _collect_work_packages(
+                parse_work_packages([
+                    {"id": "s1-a", "question": "Solid State  2026"},
+                    {"id": "s1-b", "question": "solid state 2026"},
+                    {"id": "s1-c", "question": "电解质 成本"},
+                    {"id": "s2-reuse", "question": "SOLID STATE 2026", "depends_on": ["s1-a"]},
+                ]),
+                max_results=2, timeout=5, depth="fast", mode="fast",
+                engines_priority=None, profile=None, budget=None, route_strategy=None,
+            )
+        by_pkg = {sr["package_id"]: sr["results"][0]["title"] for sr in coll["sub_results"]}
+        self.assertEqual(by_pkg["s1-a"], "hit-Solid State  2026")
+        self.assertEqual(by_pkg["s1-b"], "hit-Solid State  2026")
+        self.assertEqual(by_pkg["s2-reuse"], "hit-Solid State  2026")
+        self.assertEqual(by_pkg["s1-c"], "hit-电解质 成本")
+        # 通过 search_control 核对所有包都执行且拿到一手来源
+        outcomes = {p["id"]: p for p in report["search_control"]["packages"]}
+        for pid in ("s1-a", "s1-b", "s1-c", "s2-reuse"):
+            self.assertEqual(outcomes[pid]["execution"], "ran")
+            self.assertTrue(outcomes[pid]["has_primary"], f"{pid} 应通过扇出拿到一手来源")
+
+    def test_runtime_cse_does_not_cache_failed_or_empty_results(self):
+        from research import deep_research
+
+        attempt = {"n": 0}
+
+        def fake_collect(sub_queries, *a, **kw):
+            attempt["n"] += 1
+            if attempt["n"] == 1:
+                return {
+                    "merged_results": [],
+                    "sub_results": [{
+                        "sub_query": sq["query"],
+                        "intent": sq.get("intent", ""),
+                        "strategy": sq.get("strategy", ""),
+                        "package_id": sq.get("package_id"),
+                        "results": [],
+                        "error": "timeout",
+                        "engines_used": [],
+                        "elapsed_ms": 1,
+                    } for sq in sub_queries],
+                    "engines_used": [],
+                    "total_results": 0,
+                    "elapsed_ms": 1,
+                    "budget_exhausted": False,
+                    "budget_limit": None,
+                }
+            rows = [{"title": "ok", "url": "https://arxiv.org/abs/1", "source": "arxiv", "snippet": "ok"}]
+            return {
+                "merged_results": rows,
+                "sub_results": [{
+                    "sub_query": sq["query"],
+                    "intent": sq.get("intent", ""),
+                    "strategy": sq.get("strategy", ""),
+                    "package_id": sq.get("package_id"),
+                    "results": rows,
+                    "engines_used": ["arxiv"],
+                    "elapsed_ms": 1,
+                } for sq in sub_queries],
+                "engines_used": ["arxiv"],
+                "total_results": 1,
+                "elapsed_ms": 1,
+                "budget_exhausted": False,
+                "budget_limit": None,
+            }
+
+        with patch("research.collect_sources", side_effect=fake_collect), \
+             patch("research.build_plan", create=True):
+            report = deep_research(
+                "retry test",
+                max_results=2, timeout=5, depth="fast", mode="fast",
+                work_packages=[
+                    {"id": "p1", "question": "same query"},
+                    {"id": "p2", "question": "same query", "depends_on": ["p1"]},
+                ],
+            )
+        self.assertEqual(attempt["n"], 2, "阶段 1 失败结果不得被缓存，阶段 2 必须重新执行")
+        outcomes = {p["id"]: p for p in report["search_control"]["packages"]}
+        self.assertTrue(outcomes["p2"]["has_primary"])
