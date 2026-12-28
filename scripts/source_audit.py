@@ -125,6 +125,8 @@ def audit(days: int = 90, verbose: bool = False) -> dict[str, Any]:
         elif calls > 0 and result_rate < 0.2:
             record["reason"] = f"交付率 {result_rate:.0%} < 20%（命中 {route_hits} 次，错误 {errors} 次）"
             quarantine.append(record)
+    if not os.environ.get("ARGO_CONTACT_EMAIL", "").strip():
+        info.append({"engine": "openalex/crossref", "explicit_only": False, "enabled": True, "route_hits": 0, "sampled_hits": 0, "flow_hits": 0, "calls": 0, "results": 0, "errors": 0, "result_rate": 0.0, "value_score": 0.0, "cost_per_call": 0.0, "domains": ["academic"], "reason": "建议配置 ARGO_CONTACT_EMAIL 进入学术礼貌池，避免匿名 HTTP 429 与 9s 慢池"})
     return {"days": days, "total_specs": len(all_specs), "enabled_specs": sum(1 for s in all_specs.values() if s.get("enabled", True)), "explicit_specs": sum(1 for s in all_specs.values() if s.get("explicit_only")), "used_engines": len(usage), "demote": demote, "review": review, "quarantine": quarantine, "info": info}
 def render(report: dict, verbose: bool = False) -> str:
     """渲染审计报告（人读）。"""

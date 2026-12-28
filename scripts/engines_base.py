@@ -69,22 +69,22 @@ def _lang_param(param: str, query: str) -> str:
     except ImportError:
         return ""
 def safe_search(fn: Callable) -> Callable:
-    """统一错误处理装饰器。所有异常返回 []，细粒度异常先于通用 Exception 匹配。"""
+    """统一错误处理装饰器。所有异常返回 []，并写入失败归因便笺供调度层升级状态。"""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs) -> list[dict[str, Any]]:
-        name = fn.__name__.replace("_engine", "").strip("_")
+        name = getattr(fn, "_engine_name", "") or fn.__name__.replace("_engine", "").strip("_")
         try:
             return fn(*args, **kwargs)
         except (subprocess.TimeoutExpired, TimeoutError) as e:
-            _get_logger().warning(f"引擎 {name} 超时: {e}")
+            _get_logger().warning(f"引擎 {name} 超时: {e}"); note_failure(name, _st.FAILURE_NETWORK, "timeout", str(e))
         except FileNotFoundError as e:
-            _get_logger().warning(f"引擎 {name} 命令不存在: {e}")
+            _get_logger().warning(f"引擎 {name} 命令不存在: {e}"); note_failure(name, _st.FAILURE_UNKNOWN, "not-found", str(e))
         except (urllib.error.URLError, urllib.error.HTTPError) as e:
-            _get_logger().warning(f"引擎 {name} HTTP 错误: {e}")
+            _get_logger().warning(f"引擎 {name} HTTP 错误: {e}"); note_failure(name, _st.FAILURE_NETWORK, "http-error", str(e), status=getattr(e, "code", None))
         except (json.JSONDecodeError, ValueError) as e:
-            _get_logger().warning(f"引擎 {name} 解析错误: {e}")
+            _get_logger().warning(f"引擎 {name} 解析错误: {e}"); note_failure(name, _st.FAILURE_UNKNOWN, "parse-error", str(e))
         except Exception as e:
-            _get_logger().error(f"引擎 {name} 未预期异常: {type(e).__name__}: {e}", exc_info=True)
+            _get_logger().error(f"引擎 {name} 未预期异常: {type(e).__name__}: {e}", exc_info=True); note_failure(name, _st.FAILURE_UNKNOWN, "exception", f"{type(e).__name__}: {e}")
         return []
     return wrapper
 RANK_DECAY = 0.03

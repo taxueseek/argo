@@ -31,7 +31,11 @@ def usage_log_dir() -> Path:
 def stream_dir() -> Path:
     """使用日志目录（公开读出口：stats 等读者需要展示数据在哪）。"""
     return usage_log_dir()
-def _enabled() -> bool: return not _SUPPRESSED and not _is_eval_entry() and env_flag("ARGO_USAGE_LOG")
+def _enabled() -> bool:
+    if _SUPPRESSED or _is_eval_entry(): return False
+    if os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("ARGO_USAGE_LOG", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    return env_flag("ARGO_USAGE_LOG")
 _SUPPRESSED = False
 _EVAL_ENTRY_TOKENS = ("eval", "bench", "regression", "replay", "benchmark", "calibrate", "probe")
 _PRODUCT_ENTRIES = ("search.py", "search_cli.py", "research.py", "mcp_server.py", "mcp_handlers.py", "daemon.py", "watch.py", "job.py", "settings_page.py", "local_seek.py", "local_seek_adapter.py", "x_search.py", "social_research.py")
@@ -43,7 +47,7 @@ def _is_eval_entry() -> bool:
     import sys
     name = os.path.basename(str(sys.argv[0] or "")).lower(); return any(tok in name for tok in _EVAL_ENTRY_TOKENS)
 _RENAMED_ALIAS_KEEP = frozenset({"openlibrary", "bing"})
-_FIXTURE_GUARDED_STREAMS = frozenset({"query", "cache_hit"})
+_FIXTURE_GUARDED_STREAMS = frozenset({"query", "cache_hit", "recovery"})
 def _canonical_engines(stream: str = "query") -> frozenset[str]:
     import sys
     if stream == "cache_hit" and "engines" not in sys.modules: return frozenset()
@@ -53,11 +57,14 @@ def _canonical_engines(stream: str = "query") -> frozenset[str]:
     except Exception:
         return frozenset()
 def _fixture_engines(record: dict[str, Any], stream: str = "query") -> list[str]:
-    used = record.get("engines_used")
-    if not isinstance(used, list) or not used: return []
+    names: list[Any] = []
+    for key in ("engines_used", "engines_tried", "engines"):
+        val = record.get(key)
+        if isinstance(val, list) and val: names.extend(val)
+    if not names: return []
     canon = _canonical_engines(stream)
     if not canon: return []
-    return [e for e in used if not isinstance(e, str) or e not in canon]
+    return [e for e in names if not isinstance(e, str) or e not in canon]
 def _sanitize_record(record: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(record, dict): return {}
     clean = dict(record)

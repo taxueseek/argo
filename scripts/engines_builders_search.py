@@ -69,12 +69,17 @@ def _build_parallel_free_engine(spec: dict[str, Any]) -> Any:
             try:
                 from engines_base import _note_http_failure
                 _note_http_failure("parallel_free", resp.get("status") or 0, resp.get("text") or resp.get("error", ""))
-            except Exception:
+            except ImportError:
                 pass
             return []
         try:
             data = json.loads(resp["text"])
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as e:
+            try:
+                from engines_base import _note_http_failure
+                _note_http_failure("parallel_free", resp.get("status") or 0, f"JSON 解析失败: {e}")
+            except ImportError:
+                pass
             return []
         mcp_err = _mcp_error_of(data, source="parallel_free")
         if mcp_err:

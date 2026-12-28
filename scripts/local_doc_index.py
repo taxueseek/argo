@@ -28,7 +28,8 @@ from typing import Any
 
 from local_image_fts import fts_split_cjk
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
+_FTS5_CONTENTLESS = sqlite3.sqlite_version_info >= (3, 43, 0)
 MAX_FILE_BYTES = 2 * 1024 * 1024
 DEFAULT_MAX_ROOT_AGE_DAYS = 30
 AUTO_PRUNE_INTERVAL_S = 86400.0
@@ -46,7 +47,8 @@ _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _TOKEN_RE = re.compile(r"[\u3040-\u30ff\uac00-\ud7af\u4e00-\u9fff]+|[A-Za-z0-9_]+")
 _REQUIRED_TABLES = ("meta", "docs", "chunks", "chunks_fts")
 
-_SCHEMA_SQL = """
+_FTS5_EXTRA = "    content='',\n    contentless_delete=1,\n" if _FTS5_CONTENTLESS else ""
+_SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -75,7 +77,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     root UNINDEXED,
     heading,
     body,
-    tokenize='unicode61'
+{_FTS5_EXTRA}    tokenize='unicode61'
 );
 """
 
@@ -538,7 +540,7 @@ def prune_stale_roots(
 
     freelist = conn.execute("PRAGMA freelist_count").fetchone()[0]
     vacuumed = False
-    if freelist > 0 and (force_vacuum or freelist >= _VACUUM_MIN_FREELIST_PAGES):
+    if (force_vacuum and (freelist > 0 or pruned_docs > 0)) or freelist >= _VACUUM_MIN_FREELIST_PAGES:
         try:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             conn.execute("VACUUM")
@@ -700,7 +702,7 @@ def search_docs(
                 "SELECT c.path, c.heading, c.line_start, c.snippet, "
                 "bm25(chunks_fts, 0.0, 0.0, 3.0, 1.0) AS rank "
                 "FROM chunks_fts "
-                "JOIN chunks c ON c.id = chunks_fts.chunk_id "
+                "JOIN chunks c ON c.id = chunks_fts.rowid "
                 f"{join_docs}"
                 f"WHERE chunks_fts MATCH ? AND c.path >= ? AND c.path < ?{extra_where} "
                 "ORDER BY rank ASC LIMIT ?"

@@ -330,7 +330,7 @@ def check_capability_surfaces() -> list[str]:
     return issues
 
 
-AUTO_EMPTY_PROFILE_BASELINE = 182
+AUTO_EMPTY_PROFILE_BASELINE = 181
 
 def _profile_docs(profiles: dict[str, Any], name: str) -> list[str]:
     v = profiles.get(name)

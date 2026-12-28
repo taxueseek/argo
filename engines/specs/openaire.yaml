@@ -15,7 +15,8 @@ method: GET
 url: https://api.openaire.eu/search/publications
 query_param: keywords
 format: json
-timeout: 15
+timeout: 8
+tier: research_only
 canary_query: "crispr"
 desc: "OpenAIRE 学术聚合（EU 资助项目维度，免 key，DOI 入口）"
 coverage: [academic, science, paper]

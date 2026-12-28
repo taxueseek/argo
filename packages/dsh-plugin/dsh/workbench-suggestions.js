@@ -133,10 +133,17 @@ function readFileTailSync(filePath, maxBytes) {
     }
   }
 }
+let legacyFeedCache = { path: '', mtimeMs: -1, size: -1, raw: null }
 function readLegacyFeedHotspots(lang) {
   const out = []; const seen = new Set()
   try {
-    const raw = JSON.parse(readFileSync(join(resolveStateDir(), 'feed_cache.json'), 'utf8'))
+    const file = join(resolveStateDir(), 'feed_cache.json')
+    const st = statSync(file)
+    let raw = legacyFeedCache.raw
+    if (legacyFeedCache.path !== file || legacyFeedCache.mtimeMs !== st.mtimeMs || legacyFeedCache.size !== st.size) {
+      raw = JSON.parse(readFileSync(file, 'utf8'))
+      legacyFeedCache = { path: file, mtimeMs: st.mtimeMs, size: st.size, raw }
+    }
     const entries = Object.entries(raw && typeof raw === 'object' ? raw : {})
       .sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0))
     for (const [, feed] of entries) {

@@ -147,10 +147,13 @@ def _build_anysearch_engine(spec: dict[str, Any]) -> Any:
             client = HttpClient(timeout=to, max_retries=0, jitter=False); resp = client.post(url, body=body, extra_headers=headers)
         except ImportError:
             return []
-        if resp.get("status", 0) >= 400 or not resp.get("text"): _note_http_failure("anysearch", resp.get("status") or 0, resp.get("text") or resp.get("error", "")); return []
+        if resp.get("status", 0) >= 400 or not resp.get("text"):
+            _note_http_failure("anysearch", resp.get("status") or 0, resp.get("text") or resp.get("error", ""))
+            return []
         try:
             data = json.loads(resp["text"])
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as e:
+            _note_http_failure("anysearch", resp.get("status") or 0, f"JSON 解析失败: {e}")
             return []
         mcp_err = _mcp_error_of(data)
         if mcp_err:

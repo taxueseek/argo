@@ -68,6 +68,55 @@ def _cache_dir() -> Path:
     return Path(os.path.expanduser("~/.cache/unified-search/trigram"))
 
 
+_TRIGRAM_PRUNE_INTERVAL_S = 6 * 3600.0
+_TRIGRAM_MAX_AGE_S = 30 * 86400.0
+_TRIGRAM_MAX_FILES = 24
+_TRIGRAM_MAX_BYTES = 128 * 1024 * 1024
+_last_trigram_prune_mono = 0.0
+
+
+def _prune_stale_trigrams(cache_dir: Path, *, keep: Path | None = None, force: bool = False) -> int:
+    """有界清理 trigram 缓存：淘汰过期、超量或超容量上限的最老 .zidx，永不删刚写入的 keep。"""
+    global _last_trigram_prune_mono
+    now_mono = time.monotonic()
+    if not force and (now_mono - _last_trigram_prune_mono) < _TRIGRAM_PRUNE_INTERVAL_S:
+        return 0
+    _last_trigram_prune_mono = now_mono
+    try:
+        entries: list[tuple[float, int, Path]] = []
+        for p in cache_dir.glob("tg-*.zidx"):
+            try:
+                st = p.stat()
+                entries.append((st.st_mtime, st.st_size, p))
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    entries.sort(key=lambda x: x[0], reverse=True)
+    cutoff = time.time() - _TRIGRAM_MAX_AGE_S
+    removed = 0
+    kept_count = 0
+    kept_bytes = 0
+    rest: list[tuple[float, int, Path]] = []
+    for mtime, size, p in entries:
+        if keep is not None and p == keep:
+            kept_count += 1
+            kept_bytes += size
+        else:
+            rest.append((mtime, size, p))
+    for mtime, size, p in rest:
+        if mtime >= cutoff and kept_count < _TRIGRAM_MAX_FILES and (kept_bytes + size) <= _TRIGRAM_MAX_BYTES:
+            kept_count += 1
+            kept_bytes += size
+            continue
+        try:
+            p.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def _index_path(root_real: str) -> Path:
     tag = hashlib.sha1(root_real.encode("utf-8")).hexdigest()[:16]
     return _cache_dir() / f"tg-{tag}.zidx"
@@ -167,6 +216,7 @@ class _TrigramIndex:
                     tmp.unlink()
             except OSError:
                 pass
+        _prune_stale_trigrams(path.parent, keep=path)
 
     @classmethod
     def load(cls, path: Path) -> "_TrigramIndex | None":

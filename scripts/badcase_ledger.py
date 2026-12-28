@@ -79,6 +79,10 @@ _DETAIL_RULES: tuple[tuple[str, str], ...] = (
     ("failure_kinds=quota", ROOT_CAUSE_QUOTA),
     ("failure_kinds=rate-limit", ROOT_CAUSE_RATE_LIMITED),
     ("failure_kinds=cooldown", ROOT_CAUSE_RATE_LIMITED),  # 冷却=限流的同族
+    ("rate_limit_", ROOT_CAUSE_RATE_LIMITED),             # 熔断限流冷却跳过不得误归为 parse_empty（兼容 40 字截断）
+    ("skipped-circuit-open", ROOT_CAUSE_BREAKER),
+    ("skipped-budget", ROOT_CAUSE_QUOTA),
+    ("skipped-quota", ROOT_CAUSE_QUOTA),
     ("failure_kinds=bot-wall", ROOT_CAUSE_BLOCKED),
     ("failure_kinds=transient", ROOT_CAUSE_NETWORK),      # 瞬时故障=网络层
     ("failure_kinds=unknown", ROOT_CAUSE_UNKNOWN),
@@ -227,6 +231,11 @@ def _rows_from_breaker(path: Path) -> list[dict[str, Any]]:
         state = st.get("state")
         if state == engine_states.BREAKER_CLOSED:
             continue
+        # 无历史失败/熔断计数的 half_open 仅表示等待探测槽，不属故障停用
+        if (state == engine_states.BREAKER_HALF_OPEN
+                and int(st.get("failures") or 0) == 0
+                and int(st.get("opens") or 0) == 0):
+            continue
         # 带时间戳且冷却已过期的历史 open/half_open 记录仅因长期未被调用而留在 JSON 中，
         # 并非今日新故障；仅保留仍在活跃冷却期内、无时间戳（待核实）或明确 disabled 的引擎。
         if state != engine_states.BREAKER_DISABLED:
@@ -264,6 +273,24 @@ def ingest() -> dict:
     try:
         con.execute(
             "DELETE FROM badcases WHERE kind = 'recovery' AND detail LIKE '%recovered=True%'"
+        )
+        con.execute(
+            "DELETE FROM badcases WHERE kind = 'breaker' AND detail LIKE 'state=half_open failures=0 opens=0%'"
+        )
+        con.execute(
+            "UPDATE badcases SET root_cause = ? WHERE kind = 'empty_result'"
+            " AND detail LIKE '%rate_limit_%' AND root_cause = ?",
+            (ROOT_CAUSE_RATE_LIMITED, ROOT_CAUSE_PARSE_EMPTY),
+        )
+        con.execute(
+            "UPDATE badcases SET root_cause = ? WHERE kind = 'empty_result'"
+            " AND detail LIKE '%skipped-circuit-open%' AND root_cause = ?",
+            (ROOT_CAUSE_BREAKER, ROOT_CAUSE_PARSE_EMPTY),
+        )
+        con.execute(
+            "UPDATE badcases SET root_cause = ? WHERE kind = 'empty_result'"
+            " AND (detail LIKE '%skipped-budget%' OR detail LIKE '%skipped-quota%') AND root_cause = ?",
+            (ROOT_CAUSE_QUOTA, ROOT_CAUSE_PARSE_EMPTY),
         )
         con.execute(
             "UPDATE badcases SET root_cause = ?"

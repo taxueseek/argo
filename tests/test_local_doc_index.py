@@ -375,7 +375,7 @@ def test_overlapping_roots_leave_no_orphan_chunks(tmp_path):
     conn = ldi.open_index(db)
     try:
         chunk_cnt = conn.execute("SELECT COUNT(*) FROM chunks WHERE path = ?", (str(doc),)).fetchone()[0]
-        fts_cnt = conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE path = ?)", (str(doc),)).fetchone()[0]
+        fts_cnt = conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)", (str(doc),)).fetchone()[0]
         orphan_cnt = conn.execute("SELECT COUNT(*) FROM chunks WHERE path = ? AND root = ?", (str(doc), str(outer))).fetchone()[0]
     finally:
         conn.close()

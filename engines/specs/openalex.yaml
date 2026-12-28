@@ -15,6 +15,8 @@ extra_params:
   # 未配置则参数不发送，礼貌池降级为普通池。此键只声明礼貌池意图。
   mailto: ''
   per_page: '{n}'
+  # 官方 select 参数跳过 abstract_inverted_index 与 referenced_works，大幅削减载荷
+  select: id,doi,title,publication_year,publication_date,cited_by_count,primary_location
 method: GET
 query_param: search
 timeout: 12
