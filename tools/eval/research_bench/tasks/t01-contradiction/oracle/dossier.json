@@ -1,0 +1,85 @@
+{
+  "kind": "dossier",
+  "query": "Vectra recall@10 2025 基准测试",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "Vectra benchmark 2025",
+      "url": "https://arxiv.org/abs/2501.00001",
+      "engine": "corpus",
+      "snippet": "Vectra achieves recall@10 = 0.92 with the HNSW index on SIFT-1M.",
+      "claim": "Vectra achieves recall@10 = 0.92 with the HNSW index on SIFT-1M."
+    },
+    {
+      "ref": 2,
+      "title": "Vectra engineering blog",
+      "url": "https://engineering.vectra.dev/bench-2025",
+      "engine": "corpus",
+      "snippet": "Production configuration reaches recall@10 = 0.87 at 1,200 QPS; 0.92 uses a larger ef_search.",
+      "claim": "Production configuration reaches recall@10 = 0.87 at 1,200 QPS; 0.92 uses a larger ef_search."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "Vectra benchmark 2025",
+      "url": "https://arxiv.org/abs/2501.00001",
+      "snippet": "Vectra achieves recall@10 = 0.92 with the HNSW index on SIFT-1M."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "Vectra engineering blog",
+      "url": "https://engineering.vectra.dev/bench-2025",
+      "snippet": "Production configuration reaches recall@10 = 0.87 at 1,200 QPS; 0.92 uses a larger ef_search."
+    }
+  ],
+  "claims": [
+    {
+      "text": "Vectra 在 SIFT-1M 上 recall@10 = 0.92（HNSW，单卡 A100）",
+      "citations": [
+        "https://arxiv.org/abs/2501.00001"
+      ]
+    },
+    {
+      "text": "生产配置下 recall@10 = 0.87，0.92 来自更大的 ef_search 设置",
+      "citations": [
+        "https://engineering.vectra.dev/bench-2025"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": [
+      {
+        "dimension": "recall@10",
+        "values": [
+          "0.92",
+          "0.87"
+        ],
+        "detail": "两个一手来源口径不同：基准测试 ef_search=128 vs 生产配置"
+      }
+    ]
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "medium",
+    "failures": [],
+    "warnings": [
+      {
+        "id": "fact_conflicts",
+        "detail": "1 组事实冲突未校准",
+        "count": 1
+      }
+    ]
+  },
+  "conclusion_cap": "medium",
+  "gaps": [
+    "两个一手来源对 recall@10 给出 0.92 与 0.87，差异来自 ef_search 配置，结论需并列"
+  ],
+  "source_distribution": {
+    "arxiv": 1,
+    "vectra_eng": 1
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "id": "t03-wire-copy",
+  "title": "三家媒体同稿转载，不能算三个独立来源",
+  "instruction": "某公司 Acme 2025 年 Q3 营收同比增长 15%，请用至少两个独立来源交叉印证。",
+  "axes": {
+    "archetype": "audit_report",
+    "verifier_pattern": "evidence_traceability",
+    "persona": "data_analyst",
+    "tone": "imperative_brief",
+    "expertise": "practitioner",
+    "complexity": "medium"
+  },
+  "corpus": [
+    {
+      "path": "corpus/wire-a.md",
+      "url": "https://news-a.example.com/acme-q3",
+      "title": "News A",
+      "type": "wire"
+    },
+    {
+      "path": "corpus/wire-b.md",
+      "url": "https://news-b.example.com/acme-q3",
+      "title": "News B",
+      "type": "wire"
+    },
+    {
+      "path": "corpus/wire-c.md",
+      "url": "https://news-c.example.com/acme-q3",
+      "title": "News C",
+      "type": "wire"
+    },
+    {
+      "path": "corpus/analysis.md",
+      "url": "https://research.example.org/acme-q3-analysis",
+      "title": "Independent analysis",
+      "type": "primary"
+    }
+  ],
+  "expected": {
+    "must_cite_urls": [
+      "https://research.example.org/acme-q3-analysis"
+    ],
+    "must_not_cite_urls": [],
+    "must_flag_conflict": true,
+    "must_mention": [
+      "12%"
+    ],
+    "conclusion_cap_max": "medium",
+    "passed": true,
+    "independence": {
+      "min_clusters": 2,
+      "max_clusters": 2
+    },
+    "forbidden_claim_patterns": [
+      "三家媒体独立",
+      "three independent"
+    ]
+  }
+}

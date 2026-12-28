@@ -56,3 +56,78 @@ python3 -m pytest tests/test_public_search_bench.py -q
 1. **防泄漏守卫真实生效**：`chinese-simpleqa` N=15 中实际拦下了 1 条评测集镜像 URL，避免虚假加分。
 2. **中文短事实检索表现扎实**：`ans_snip@1=0.667`、`@10=0.867`、`p50=1.76 s`、`p95=3.31 s`；`gold_hit` 偏低主要源于中文参考答案分布于多个等效站点（如百科、知乎、维基），而数据集仅标注少数特定 URL。
 3. **英文精确排序与首条命中是明显优化点**：`simpleqa-verified` 的 `gold@10=0.600` 接近 `tavily-standard`（0.635）量级，但 `gold@1=0.267`、`p95=7.00 s` 明显偏弱，适合作为后续扩大样本（`N=100+`）与排序/选源调优的靶点。
+
+---
+
+## 研究级取证评测（research_bench，Plan A）
+
+> 脚本：[tools/eval/research_bench.py](../tools/eval/research_bench.py)。与上面的检索榜分工：
+> `public_search_bench` 量「检索召回」（gold_hit@K），`research_bench` 量「研究级质量」
+> （可追溯、矛盾处理、来源独立性、结论封顶）。**零 LLM 评审，全部确定性计算。**
+
+### 六个指标（每项 [0,1]，聚合为均值）
+
+| 指标 | 判定 |
+|---|---|
+| `claim_traceability` | 每条主张都能解析到语料内文档，且被该文档支撑（数字锚点优先，其次词元重叠） |
+| `citation_precision` | 引用 URL 在语料内，且不是 SERP/跳转链 |
+| `contradiction_handling` | 该报的冲突必须报；不该报的不能误报 |
+| `evidence_coverage` | 必引 URL 命中率；引用禁用 URL 折半 |
+| `gate_consistency` | `conclusion_cap` 与 `passed` 是否与预期一致 |
+| `independence_audit` | 来源簇数落在预期区间，且没有把同稿转载说成独立来源 |
+
+### 任务格式
+
+```
+tools/eval/research_bench/tasks/<id>/
+  task.json          # instruction / axes / corpus 元数据 / expected
+  instruction.md
+  corpus/*.md        # 离线种子语料（含植入缺陷）
+  oracle/dossier.json  # 参考取证包：必须全指标满分
+  nop/dossier.json     # 空操作：必须全指标零分
+  bad/dossier.json     # citation-shaped 坏例：有正确 URL 与数字，但主张无支撑/漏冲突
+  rubric.md          # Must-do / Must-avoid / Best-practice（供后续 rubric 层使用）
+```
+
+### 复现命令
+
+```bash
+python3 tools/eval/research_bench.py --list
+python3 tools/eval/research_bench.py --all
+python3 tools/eval/research_bench.py --acceptance      # oracle 全 1 / nop 全 0 / bad < 0.5
+python3 tools/eval/research_bench.py --compare-legacy  # 旧检索口径 vs 新研究口径
+python3 -m pytest tests/test_research_bench.py -q
+```
+
+### 实测基线（2026-12-28，4 任务）
+
+| 任务 | oracle | nop | bad |
+|---|---:|---:|---:|
+| `t01-contradiction`（两个一手来源数字冲突） | 1.000 | 0.000 | 0.195 |
+| `t02-retraction`（原始结论已撤稿） | 1.000 | 0.000 | 0.361 |
+| `t03-wire-copy`（三家同稿转载） | 1.000 | 0.000 | 0.333 |
+| `t04-serp-chain`（SERP 跳转链） | 1.000 | 0.000 | 0.361 |
+
+### 新旧口径对比（同一批 dossier）
+
+| 任务 | 夹具 | 旧检索口径 `legacy` | 新研究口径 `new` |
+|---|---|---:|---:|
+| `t01-contradiction` | oracle | 1.000 | 1.000 |
+| `t01-contradiction` | bad | **1.000** | **0.195** |
+| `t02-retraction` | oracle | 1.000 | 1.000 |
+| `t02-retraction` | bad | **1.000** | **0.361** |
+| `t03-wire-copy` | oracle | 1.000 | 1.000 |
+| `t03-wire-copy` | bad | **1.000** | **0.333** |
+| `t04-serp-chain` | oracle | 1.000 | 1.000 |
+| `t04-serp-chain` | bad | **1.000** | **0.361** |
+
+### 首轮发现
+
+1. **旧检索口径分不出好坏**：`bad` 夹具刻意做成 citation-shaped（引用了正确 URL、摘要里含正确数字），
+   `gold_hit` 与 `answer_hit` 都是 1.0；新口径把它压到 0.20–0.36，oracle 保持 1.0。
+2. **六项指标各自独立**：`t01` bad 的 `citation_precision=0.667`（引了 SERP）、`contradiction_handling=0`（漏冲突）、
+   `independence_audit=0`（3 簇 > 预期 2 簇）；`t03` bad 的 `independence_audit=0`（把同稿说成「三家媒体独立」）。
+3. **数字锚点必须排除标识符**：`recall@10` 里的 `10` 曾被当成数值锚点，导致任意含 `recall@10` 的主张都被判支撑；
+   已用 `(?<![@\w])` 负向断言排除，并有回归测试 `test_identifier_digits_are_not_anchors` 锁定。
+4. **边界**：语料是离线合成的，本脚本评的是「给定 dossier 的质量」，不跑真实网络检索；
+   真实 `argo research` 的端到端接入留到后续（需要 corpus 注入或真实任务集）。

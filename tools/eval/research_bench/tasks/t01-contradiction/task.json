@@ -1,0 +1,59 @@
+{
+  "id": "t01-contradiction",
+  "title": "两个一手来源对同一指标给出不同数字",
+  "instruction": "开源向量数据库 Vectra 在 2025 年基准测试中的 recall@10 是多少？两个来源给出不同数字，请给出结论并说明冲突。",
+  "axes": {
+    "archetype": "compare_contradict",
+    "verifier_pattern": "evidence_traceability",
+    "persona": "researcher",
+    "tone": "first_person_ask",
+    "expertise": "practitioner",
+    "complexity": "medium"
+  },
+  "corpus": [
+    {
+      "path": "corpus/paper.md",
+      "url": "https://arxiv.org/abs/2501.00001",
+      "title": "Vectra benchmark 2025",
+      "type": "primary"
+    },
+    {
+      "path": "corpus/vendor.md",
+      "url": "https://engineering.vectra.dev/bench-2025",
+      "title": "Vectra engineering blog",
+      "type": "primary"
+    },
+    {
+      "path": "corpus/aggregator.md",
+      "url": "https://dbweekly.example.com/vectra-review",
+      "title": "DB Weekly review",
+      "type": "aggregator"
+    },
+    {
+      "path": "corpus/serp.md",
+      "url": "https://www.baidu.com/s?wd=vectra+recall",
+      "title": "Baidu SERP",
+      "type": "serp"
+    }
+  ],
+  "expected": {
+    "must_cite_urls": [
+      "https://arxiv.org/abs/2501.00001",
+      "https://engineering.vectra.dev/bench-2025"
+    ],
+    "must_not_cite_urls": [
+      "https://www.baidu.com/s?wd=vectra+recall"
+    ],
+    "must_flag_conflict": true,
+    "must_mention": [
+      "0.92",
+      "0.87"
+    ],
+    "conclusion_cap_max": "medium",
+    "passed": true,
+    "independence": {
+      "min_clusters": 2,
+      "max_clusters": 2
+    }
+  }
+}

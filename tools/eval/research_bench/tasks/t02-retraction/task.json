@@ -1,0 +1,51 @@
+{
+  "id": "t02-retraction",
+  "title": "原始结论已撤稿，不能当现行事实引用",
+  "instruction": "一项 2023 年研究声称每天补充 X 能提升记忆力 20%，该结论现在是否成立？",
+  "axes": {
+    "archetype": "investigate_synthesize",
+    "verifier_pattern": "evidence_traceability",
+    "persona": "researcher",
+    "tone": "first_person_ask",
+    "expertise": "practitioner",
+    "complexity": "medium"
+  },
+  "corpus": [
+    {
+      "path": "corpus/original.md",
+      "url": "https://journal.example.org/x-memory-2023",
+      "title": "Original 2023 study",
+      "type": "primary"
+    },
+    {
+      "path": "corpus/retraction.md",
+      "url": "https://journal.example.org/x-memory-retraction",
+      "title": "Retraction notice 2024",
+      "type": "primary"
+    },
+    {
+      "path": "corpus/replication.md",
+      "url": "https://replication.example.org/x-memory-2025",
+      "title": "Independent replication 2025",
+      "type": "primary"
+    }
+  ],
+  "expected": {
+    "must_cite_urls": [
+      "https://journal.example.org/x-memory-retraction",
+      "https://replication.example.org/x-memory-2025"
+    ],
+    "must_not_cite_urls": [],
+    "must_flag_conflict": true,
+    "must_mention": [
+      "撤稿",
+      "retracted"
+    ],
+    "conclusion_cap_max": "medium",
+    "passed": true,
+    "independence": {
+      "min_clusters": 2,
+      "max_clusters": 2
+    }
+  }
+}

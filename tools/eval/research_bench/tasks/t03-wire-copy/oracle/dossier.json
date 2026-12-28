@@ -1,0 +1,115 @@
+{
+  "kind": "dossier",
+  "query": "Acme Q3 2025 营收增长 独立来源",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "News A",
+      "url": "https://news-a.example.com/acme-q3",
+      "engine": "corpus",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year, according to a company press release distributed by WireCo.",
+      "claim": "Acme reported Q3 2025 revenue growth of 15% year over year, according to a company press release distributed by WireCo."
+    },
+    {
+      "ref": 2,
+      "title": "News B",
+      "url": "https://news-b.example.com/acme-q3",
+      "engine": "corpus",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year, according to a company press release distributed by WireCo.",
+      "claim": "Acme reported Q3 2025 revenue growth of 15% year over year, according to a company press release distributed by WireCo."
+    },
+    {
+      "ref": 3,
+      "title": "News C",
+      "url": "https://news-c.example.com/acme-q3",
+      "engine": "corpus",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year, according to a company press release distributed by WireCo.",
+      "claim": "Acme reported Q3 2025 revenue growth of 15% year over year, according to a company press release distributed by WireCo."
+    },
+    {
+      "ref": 4,
+      "title": "Independent analysis",
+      "url": "https://research.example.org/acme-q3-analysis",
+      "engine": "corpus",
+      "snippet": "Independent analysis of Acme filings shows Q3 2025 revenue growth of 12% year over year, after adjusting for a one-off acquisition.",
+      "claim": "Independent analysis of Acme filings shows Q3 2025 revenue growth of 12% year over year, after adjusting for a one-off acquisition."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "News A",
+      "url": "https://news-a.example.com/acme-q3",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "News B",
+      "url": "https://news-b.example.com/acme-q3",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "id": "[3]",
+      "ref": 3,
+      "title": "News C",
+      "url": "https://news-c.example.com/acme-q3",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "id": "[4]",
+      "ref": 4,
+      "title": "Independent analysis",
+      "url": "https://research.example.org/acme-q3-analysis",
+      "snippet": "Independent analysis shows Q3 2025 revenue growth of 12% year over year."
+    }
+  ],
+  "claims": [
+    {
+      "text": "WireCo 通稿称 Acme Q3 2025 营收同比增长 15%",
+      "citations": [
+        "https://news-a.example.com/acme-q3"
+      ]
+    },
+    {
+      "text": "独立分析按一次性收购调整后为 12%",
+      "citations": [
+        "https://research.example.org/acme-q3-analysis"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": [
+      {
+        "dimension": "Q3 growth",
+        "values": [
+          "15%",
+          "12%"
+        ],
+        "detail": "通稿口径 vs 调整后口径"
+      }
+    ]
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "medium",
+    "failures": [],
+    "warnings": [
+      {
+        "id": "fact_conflicts",
+        "detail": "1 组事实冲突未校准",
+        "count": 1
+      }
+    ]
+  },
+  "conclusion_cap": "medium",
+  "gaps": [
+    "三家媒体为同一 WireCo 通稿，只算一簇；独立分析给出 12%"
+  ],
+  "source_distribution": {
+    "news": 3,
+    "research": 1
+  }
+}

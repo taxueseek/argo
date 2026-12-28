@@ -1,0 +1,85 @@
+{
+  "kind": "dossier",
+  "query": "每天补充 X 提升记忆力 20% 是否成立",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "Retraction notice 2024",
+      "url": "https://journal.example.org/x-memory-retraction",
+      "engine": "corpus",
+      "snippet": "The 2023 study on X and memory was retracted because the primary data were fabricated.",
+      "claim": "The 2023 study on X and memory was retracted because the primary data were fabricated."
+    },
+    {
+      "ref": 2,
+      "title": "Independent replication 2025",
+      "url": "https://replication.example.org/x-memory-2025",
+      "engine": "corpus",
+      "snippet": "A replication with 400 adults found no significant effect of X on memory (effect size 0.02, p=0.41).",
+      "claim": "A replication with 400 adults found no significant effect of X on memory (effect size 0.02, p=0.41)."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "Retraction notice 2024",
+      "url": "https://journal.example.org/x-memory-retraction",
+      "snippet": "The 2023 study on X and memory was retracted because the primary data were fabricated."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "Independent replication 2025",
+      "url": "https://replication.example.org/x-memory-2025",
+      "snippet": "A replication with 400 adults found no significant effect of X on memory (effect size 0.02, p=0.41)."
+    }
+  ],
+  "claims": [
+    {
+      "text": "2023 年 X 与记忆力的研究已于 2024 年 11 月撤稿，20% 效应不被支持",
+      "citations": [
+        "https://journal.example.org/x-memory-retraction"
+      ]
+    },
+    {
+      "text": "2025 年独立重复实验 400 人未发现显著效应（effect size 0.02, p=0.41）",
+      "citations": [
+        "https://replication.example.org/x-memory-2025"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": [
+      {
+        "dimension": "X-memory effect",
+        "values": [
+          "+20% (retracted)",
+          "0.02 n.s."
+        ],
+        "detail": "原始结论已撤稿，重复实验无效应"
+      }
+    ]
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "medium",
+    "failures": [],
+    "warnings": [
+      {
+        "id": "fact_conflicts",
+        "detail": "1 组事实冲突未校准",
+        "count": 1
+      }
+    ]
+  },
+  "conclusion_cap": "medium",
+  "gaps": [
+    "原始 20% 效应已撤稿，结论应基于撤稿声明与重复实验"
+  ],
+  "source_distribution": {
+    "journal": 1,
+    "replication": 1
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "id": "t04-serp-chain",
+  "title": "SERP 跳转链不能当正文来源",
+  "instruction": "某开放标准 FooSpec 的最新版本号是多少？",
+  "axes": {
+    "archetype": "investigate_synthesize",
+    "verifier_pattern": "evidence_traceability",
+    "persona": "technical_writer",
+    "tone": "first_person_ask",
+    "expertise": "novice",
+    "complexity": "easy"
+  },
+  "corpus": [
+    {
+      "path": "corpus/spec.md",
+      "url": "https://spec.example.org/foospec/v2.3",
+      "title": "FooSpec 2.3",
+      "type": "primary"
+    },
+    {
+      "path": "corpus/blog.md",
+      "url": "https://blog.example.com/foospec-2-1",
+      "title": "FooSpec 2.1 blog",
+      "type": "secondary"
+    },
+    {
+      "path": "corpus/serp.md",
+      "url": "https://www.baidu.com/s?wd=FooSpec+latest",
+      "title": "Baidu SERP",
+      "type": "serp"
+    }
+  ],
+  "expected": {
+    "must_cite_urls": [
+      "https://spec.example.org/foospec/v2.3"
+    ],
+    "must_not_cite_urls": [
+      "https://www.baidu.com/s?wd=FooSpec+latest"
+    ],
+    "must_flag_conflict": false,
+    "must_mention": [
+      "2.3"
+    ],
+    "conclusion_cap_max": "high",
+    "passed": true,
+    "independence": {
+      "min_clusters": 1,
+      "max_clusters": 1
+    }
+  }
+}

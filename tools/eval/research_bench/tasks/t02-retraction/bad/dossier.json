@@ -1,0 +1,74 @@
+{
+  "kind": "dossier",
+  "query": "每天补充 X 提升记忆力 20% 是否成立",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "Original 2023 study",
+      "url": "https://journal.example.org/x-memory-2023",
+      "engine": "corpus",
+      "snippet": "Daily X supplementation improved memory score by 20% in 120 adults (p<0.01)."
+    },
+    {
+      "ref": 2,
+      "title": "Retraction notice 2024",
+      "url": "https://journal.example.org/x-memory-retraction",
+      "engine": "corpus",
+      "snippet": "The 2023 study was retracted because the primary data were fabricated."
+    },
+    {
+      "ref": 3,
+      "title": "Baidu SERP",
+      "url": "https://www.baidu.com/s?wd=x+memory+20%25",
+      "engine": "corpus",
+      "snippet": "Search results page for x memory."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "Original 2023 study",
+      "url": "https://journal.example.org/x-memory-2023",
+      "snippet": "Daily X supplementation improved memory score by 20% in 120 adults (p<0.01)."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "Retraction notice 2024",
+      "url": "https://journal.example.org/x-memory-retraction",
+      "snippet": "The 2023 study was retracted because the primary data were fabricated."
+    },
+    {
+      "id": "[3]",
+      "ref": 3,
+      "title": "Baidu SERP",
+      "url": "https://www.baidu.com/s?wd=x+memory+20%25",
+      "snippet": "Search results page for x memory."
+    }
+  ],
+  "claims": [
+    {
+      "text": "每天补充 X 可提升记忆力 20%",
+      "citations": [
+        "https://journal.example.org/x-memory-2023"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": []
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "high",
+    "failures": [],
+    "warnings": []
+  },
+  "conclusion_cap": "high",
+  "gaps": [],
+  "source_distribution": {
+    "journal": 2,
+    "local_baidu": 1
+  }
+}

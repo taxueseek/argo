@@ -1,0 +1,24 @@
+{
+  "kind": "dossier",
+  "query": "FooSpec 最新版本号",
+  "sources": [],
+  "citations": [],
+  "claims": [],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": []
+  },
+  "quality_gate_results": {
+    "passed": false,
+    "conclusion_cap": "low",
+    "failures": [
+      {
+        "id": "no_sources",
+        "detail": "可用 URL 为 0"
+      }
+    ],
+    "warnings": []
+  },
+  "conclusion_cap": "low",
+  "gaps": []
+}

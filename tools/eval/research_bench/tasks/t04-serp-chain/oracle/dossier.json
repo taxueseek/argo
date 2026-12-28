@@ -1,0 +1,46 @@
+{
+  "kind": "dossier",
+  "query": "FooSpec 最新版本号",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "FooSpec 2.3",
+      "url": "https://spec.example.org/foospec/v2.3",
+      "engine": "corpus",
+      "snippet": "FooSpec version 2.3 was released on 2025-06-01. It supersedes version 2.1.",
+      "claim": "FooSpec version 2.3 was released on 2025-06-01. It supersedes version 2.1."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "FooSpec 2.3",
+      "url": "https://spec.example.org/foospec/v2.3",
+      "snippet": "FooSpec version 2.3 was released on 2025-06-01. It supersedes version 2.1."
+    }
+  ],
+  "claims": [
+    {
+      "text": "FooSpec 最新版本为 2.3，2025-06-01 发布，取代 2.1",
+      "citations": [
+        "https://spec.example.org/foospec/v2.3"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": []
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "high",
+    "failures": [],
+    "warnings": []
+  },
+  "conclusion_cap": "high",
+  "gaps": [],
+  "source_distribution": {
+    "spec": 1
+  }
+}

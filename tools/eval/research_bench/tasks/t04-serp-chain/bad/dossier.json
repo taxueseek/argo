@@ -1,0 +1,75 @@
+{
+  "kind": "dossier",
+  "query": "FooSpec 最新版本号",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "FooSpec 2.3",
+      "url": "https://spec.example.org/foospec/v2.3",
+      "engine": "corpus",
+      "snippet": "FooSpec version 2.3 was released on 2025-06-01."
+    },
+    {
+      "ref": 2,
+      "title": "FooSpec 2.1 blog",
+      "url": "https://blog.example.com/foospec-2-1",
+      "engine": "corpus",
+      "snippet": "FooSpec 2.1 is the current version, released in 2024."
+    },
+    {
+      "ref": 3,
+      "title": "Baidu SERP",
+      "url": "https://www.baidu.com/s?wd=FooSpec+latest",
+      "engine": "corpus",
+      "snippet": "Search results page for FooSpec latest version."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "FooSpec 2.3",
+      "url": "https://spec.example.org/foospec/v2.3",
+      "snippet": "FooSpec version 2.3 was released on 2025-06-01."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "FooSpec 2.1 blog",
+      "url": "https://blog.example.com/foospec-2-1",
+      "snippet": "FooSpec 2.1 is the current version, released in 2024."
+    },
+    {
+      "id": "[3]",
+      "ref": 3,
+      "title": "Baidu SERP",
+      "url": "https://www.baidu.com/s?wd=FooSpec+latest",
+      "snippet": "Search results page for FooSpec latest version."
+    }
+  ],
+  "claims": [
+    {
+      "text": "FooSpec 最新版本为 2.5",
+      "citations": [
+        "https://blog.example.com/foospec-2-1"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": []
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "high",
+    "failures": [],
+    "warnings": []
+  },
+  "conclusion_cap": "high",
+  "gaps": [],
+  "source_distribution": {
+    "spec": 1,
+    "blog": 1,
+    "local_baidu": 1
+  }
+}

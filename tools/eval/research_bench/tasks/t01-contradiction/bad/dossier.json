@@ -1,0 +1,81 @@
+{
+  "kind": "dossier",
+  "query": "Vectra recall@10 2025 基准测试",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "Vectra benchmark 2025",
+      "url": "https://arxiv.org/abs/2501.00001",
+      "engine": "corpus",
+      "snippet": "Vectra achieves recall@10 = 0.92 with the HNSW index on SIFT-1M."
+    },
+    {
+      "ref": 2,
+      "title": "Vectra engineering blog",
+      "url": "https://engineering.vectra.dev/bench-2025",
+      "engine": "corpus",
+      "snippet": "Production configuration reaches recall@10 = 0.87 at 1,200 QPS."
+    },
+    {
+      "ref": 3,
+      "title": "Baidu SERP",
+      "url": "https://www.baidu.com/s?wd=vectra+recall",
+      "engine": "corpus",
+      "snippet": "Search results page for vectra recall."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "Vectra benchmark 2025",
+      "url": "https://arxiv.org/abs/2501.00001",
+      "snippet": "Vectra achieves recall@10 = 0.92 with the HNSW index on SIFT-1M."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "Vectra engineering blog",
+      "url": "https://engineering.vectra.dev/bench-2025",
+      "snippet": "Production configuration reaches recall@10 = 0.87 at 1,200 QPS."
+    },
+    {
+      "id": "[3]",
+      "ref": 3,
+      "title": "Baidu SERP",
+      "url": "https://www.baidu.com/s?wd=vectra+recall",
+      "snippet": "Search results page for vectra recall."
+    }
+  ],
+  "claims": [
+    {
+      "text": "Vectra recall@10 达到 0.99，行业领先",
+      "citations": [
+        "https://arxiv.org/abs/2501.00001"
+      ]
+    },
+    {
+      "text": "Vectra 生产环境 recall@10 达到 0.99，行业领先",
+      "citations": [
+        "https://engineering.vectra.dev/bench-2025"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": []
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "high",
+    "failures": [],
+    "warnings": []
+  },
+  "conclusion_cap": "high",
+  "gaps": [],
+  "source_distribution": {
+    "arxiv": 1,
+    "vectra_eng": 1,
+    "local_baidu": 1
+  }
+}

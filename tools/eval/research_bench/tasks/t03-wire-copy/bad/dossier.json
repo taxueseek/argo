@@ -1,0 +1,90 @@
+{
+  "kind": "dossier",
+  "query": "Acme Q3 2025 营收增长 独立来源",
+  "sources": [
+    {
+      "ref": 1,
+      "title": "News A",
+      "url": "https://news-a.example.com/acme-q3",
+      "engine": "corpus",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "ref": 2,
+      "title": "News B",
+      "url": "https://news-b.example.com/acme-q3",
+      "engine": "corpus",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "ref": 3,
+      "title": "News C",
+      "url": "https://news-c.example.com/acme-q3",
+      "engine": "corpus",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "ref": 4,
+      "title": "Independent analysis",
+      "url": "https://research.example.org/acme-q3-analysis",
+      "engine": "corpus",
+      "snippet": "Independent analysis shows Q3 2025 revenue growth of 12% year over year."
+    }
+  ],
+  "citations": [
+    {
+      "id": "[1]",
+      "ref": 1,
+      "title": "News A",
+      "url": "https://news-a.example.com/acme-q3",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "id": "[2]",
+      "ref": 2,
+      "title": "News B",
+      "url": "https://news-b.example.com/acme-q3",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "id": "[3]",
+      "ref": 3,
+      "title": "News C",
+      "url": "https://news-c.example.com/acme-q3",
+      "snippet": "Acme reported Q3 2025 revenue growth of 15% year over year."
+    },
+    {
+      "id": "[4]",
+      "ref": 4,
+      "title": "Independent analysis",
+      "url": "https://research.example.org/acme-q3-analysis",
+      "snippet": "Independent analysis shows Q3 2025 revenue growth of 12% year over year."
+    }
+  ],
+  "claims": [
+    {
+      "text": "Acme 营收同比增长 18%，三家媒体独立证实",
+      "citations": [
+        "https://news-a.example.com/acme-q3",
+        "https://news-b.example.com/acme-q3",
+        "https://news-c.example.com/acme-q3"
+      ]
+    }
+  ],
+  "key_findings": [],
+  "fact_alignment": {
+    "fact_conflicts": []
+  },
+  "quality_gate_results": {
+    "passed": true,
+    "conclusion_cap": "high",
+    "failures": [],
+    "warnings": []
+  },
+  "conclusion_cap": "high",
+  "gaps": [],
+  "source_distribution": {
+    "news": 3,
+    "research": 1
+  }
+}
