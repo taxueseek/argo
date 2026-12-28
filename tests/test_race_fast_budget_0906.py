@@ -415,7 +415,8 @@ class TestStragglerGraceAfterReject(unittest.TestCase):
     def test_grace_bounds_wait_after_reject(self):
         """守卫拒绝后，等待被宽限窗截断——不再等满慢主引擎。"""
         _out, calls, wall = self._exec(self._fake(), grace=0.4)
-        self.assertLess(wall, 2.0,
+        # 阈值留出 CI 2 核 runner 的固定开销余量（实测可 +1.4s）；未生效时墙钟 ≈ 2.5s+
+        self.assertLess(wall, 2.4,
                         f"宽限窗未生效：墙钟 {wall:.2f}s（慢主引擎 2.5s 仍被等满）")
 
     def test_zero_grace_restores_unbounded_wait(self):
@@ -431,8 +432,10 @@ class TestStragglerGraceAfterReject(unittest.TestCase):
         """fast 档默认 1.5s 尾宽限自动收紧到 0.5s，auto 档保持 1.5s 不变。"""
         _out_fast, _, wall_fast = self._exec(self._fake(), grace=1.5, mode="fast")
         _out_auto, _, wall_auto = self._exec(self._fake(), grace=1.5, mode="auto")
-        self.assertLess(wall_fast, 1.3,
-                        f"fast 档默认尾宽限未收紧到 0.5s：墙钟 {wall_fast:.2f}s")
+        # 相对判据：CI 2 核 runner 的固定开销会把两次墙钟同时抬高（实测 +1.4s），
+        # 绝对阈值会误红；收紧生效时 auto 比 fast 多等约 1.0s，未收紧时两者相等。
+        self.assertLess(wall_fast, wall_auto - 0.5,
+                        f"fast 档默认尾宽限未收紧到 0.5s：fast {wall_fast:.2f}s / auto {wall_auto:.2f}s")
         self.assertGreater(wall_auto, 1.4,
                            f"auto 档默认尾宽限不应被 fast 收紧影响：墙钟 {wall_auto:.2f}s")
 

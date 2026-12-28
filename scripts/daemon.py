@@ -616,7 +616,17 @@ class _Server:
                 lock_path = _pid_path() + ".lock"
                 os.makedirs(os.path.dirname(lock_path), exist_ok=True)
                 _lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-                fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # 退役中的旧实例可能仍持锁（socket 已摘、正在收尾）：短暂重试等它释放，
+                # 否则陈旧自愈的新实例会直接放弃启动，start 等成「启动超时」。
+                _lock_deadline = time.monotonic() + 3.0
+                while True:
+                    try:
+                        fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= _lock_deadline:
+                            raise
+                        time.sleep(0.05)
             except BlockingIOError:
                 print(f"[daemon] 已有实例持有锁，跳过重复启动 pid={os.getpid()}", flush=True)
                 if _lock_fd is not None:
@@ -710,6 +720,11 @@ class _Server:
                     continue
                 threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
             with contextlib.suppress(OSError): listen_sock.close()
+            # 先放锁再摘 socket：_quiet_stop 以 socket 消失为「旧实例已停」判据，
+            # 锁若留到 finally 才放，新实例会在 socket 消失后抢锁失败直接退出。
+            if _lock_fd is not None:
+                with contextlib.suppress(OSError): os.close(_lock_fd)
+                _lock_fd = None
             for p in (_sock_path(), _pointer_path(), _marker_path()):
                 with contextlib.suppress(OSError): os.unlink(p)
             deadline = time.monotonic() + _STOP_GRACE_S
