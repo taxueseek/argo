@@ -318,7 +318,8 @@ def test_seek_cli_merges_fts5_doc_index_like_search_pipeline():
     )
     assert r.returncode == 0, r.stderr[-300:]
     payload = json.loads(r.stdout)
-    assert payload["mode"] == "fts5" and payload["engine"] == "fts5+rg", payload
+    # 代码侧引擎随环境而定（有 rg 用 rg，无 rg 退回 grep）；合并事实看 fts5+ 前缀
+    assert payload["mode"] == "fts5" and payload["engine"] in ("fts5+rg", "fts5+grep"), payload
     assert payload["count"] >= 1
     assert any(str(p.get("path", "")).endswith("RELEASE_NOTES_v2.30.0.md") for p in payload["results"]), payload
 
@@ -331,7 +332,7 @@ def test_seek_cli_merges_fts5_doc_index_like_search_pipeline():
     )
     assert r2.returncode == 0, r2.stderr[-300:]
     payload2 = json.loads(r2.stdout)
-    assert payload2["engine"] == "rg" and payload2["mode"] == "fast", payload2
+    assert payload2["engine"] in ("rg", "grep") and payload2["mode"] == "fast", payload2
 
 
 def test_seek_cli_count_mode_not_polluted_by_fts5():
@@ -347,7 +348,8 @@ def test_seek_cli_count_mode_not_polluted_by_fts5():
     )
     assert r.returncode == 0, r.stderr[-300:]
     payload = json.loads(r.stdout)
-    assert payload["mode"] == "deep" and "fts5" not in payload["engine"], payload
+    # 只断言「未被 fts5 污染」；mode 的 deep/fast 取决于代码侧引擎（rg 路径 count 记 deep，grep 回退记 fast）
+    assert "fts5" not in payload["engine"] and "fts5" not in payload["mode"], payload
 
 
 # ── 4. deepseek_search：country 操作符不得冒充 localization（官方口径是 IP）──

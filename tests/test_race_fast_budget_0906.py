@@ -174,14 +174,15 @@ class TestWave1Hedged(unittest.TestCase):
                 time.sleep(0.02)
                 return _good("quick")
             if eng == "slow_second":
-                time.sleep(0.45)
+                time.sleep(2.0)
                 return _good("slow2")
             return []
 
         out, calls, wall = self._execute(
             self._decision(["quick_primary", "slow_second"]), fake)
-        self.assertIn("quick_primary", calls)
-        self.assertLess(wall, 0.4, f"早停未跳过慢次引擎等待：墙钟 {wall:.2f}s")
+        # 确定性判据：早停时次引擎根本不该被调用（墙钟阈值只做兜底，CI 2 核抖动下放宽）
+        self.assertEqual(calls, ["quick_primary"], f"早停仍调用了次引擎：{calls}")
+        self.assertLess(wall, 0.8, f"早停未跳过慢次引擎等待：墙钟 {wall:.2f}s")
         self.assertIn("quick", " ".join(r.get("title", "") for r in out["results"]))
 
     def test_hedge_both_bad_falls_to_wave2(self):
