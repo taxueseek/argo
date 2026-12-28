@@ -93,7 +93,7 @@ class TestLiveRun(unittest.TestCase):
             res = rb.score_dossier(dossier, task, task["_corpus"])
             self.assertEqual(res["outcome"], "ok", task["id"])
             self.assertGreater(res["aggregate"], 0.0, task["id"])
-            self.assertLess(res["aggregate"], 1.0, task["id"])
+            self.assertLessEqual(res["aggregate"], 1.0, task["id"])
 
     def test_run_is_deterministic(self):
         task = rb.load_task(TASKS_DIR / "t01-contradiction")

@@ -159,3 +159,26 @@ python3 tools/eval/research_bench.py --run
    `t01`/`t04` 因把聚合站/SERP 也算进来源，簇数超预期得 0。
 4. **边界**：corpus 模式绕过真实路由/排序/缓存，测的是「取证与综合」，不是「检索召回」
    （后者看 `public_search_bench`）。
+
+### fact_align 修复后的真实基线（2026-12-28）
+
+修复三处（`scripts/fact_align.py` + `research_dossier.py` 调用阈值）：
+
+1. **新增 `ratio` 事实类型**：裸小数（`0.92`/`0.87`）按「指标名」分组比较，
+   避免把 `effect size 0.02` 与 `p=0.41` 这类不同指标误判为冲突；
+   标识符内数字（`recall@10` 的 `10`）不作为锚点。
+2. **version 取代信号**：同一文档出现多个版本且带 `supersede/取代/升级` 时，
+   只保留最高版本为当前值，被取代值全局排除（区分「过时」与「冲突」）。
+3. **研究 dossier 的 `min_results` 3 → 2**：2 是冲突的最小来源数；同稿折叠后
+   常只剩 2 条（wire copy + 独立分析），阈值 3 会让这类取证包直接跳过事实交叉标记。
+
+| 任务 | 修复前 | 修复后 | 变化 |
+|---|---:|---:|---|
+| `t01-contradiction` | 0.542 | **0.708** | `contradiction_handling` 0 → 1（ratio `recall@10` 冲突被标出） |
+| `t02-retraction` | 0.750 | 0.750 | 撤稿冲突非数值型，仍待 rubric/judge 层 |
+| `t03-wire-copy` | 0.833 | **1.000** | `contradiction_handling` 0 → 1（percent 15% vs 12%） |
+| `t04-serp-chain` | 0.528 | 0.528 | 分数不变（被 SERP 引用拖累），但 `fact_conflicts` 由 1 → 0（误报消除） |
+| **均值** | 0.663 | **0.747** | +0.084 |
+
+> 边界：`t02` 的撤稿冲突（原始 20% 效应 vs 撤稿声明）不是数值冲突，
+> 确定性 `fact_align` 抓不到；这正是后续 rubric/judge 层要补的过程质量维度。

@@ -322,7 +322,9 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
     source_leads = _build_source_leads(sub_results, source_grades); cross_verification = _build_cross_verification(merged, query, sub_results); fact_alignment = None
     if align_facts is not None:
         try:
-            fact_alignment = align_facts(merged, min_results=3, mode=mode, depth=depth)
+            # 2 是冲突的最小来源数：同稿折叠后常只剩 2 条（wire copy + 独立分析），
+            # 阈值 3 会让这类取证包直接跳过事实交叉标记（2026-12-28 实测 t03）。
+            fact_alignment = align_facts(merged, min_results=2, mode=mode, depth=depth)
         except Exception:
             fact_alignment = None
     # 学术画像层（方案 B）：专题分层 + 三层缺口，只吃 publication 行；<2 篇论文则诚实空
