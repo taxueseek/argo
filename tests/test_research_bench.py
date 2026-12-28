@@ -76,6 +76,35 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(res["aggregate"], 0.0)
 
 
+class TestLiveRun(unittest.TestCase):
+    def test_run_one_task_returns_corpus_dossier(self):
+        task = rb.load_task(TASKS_DIR / "t01-contradiction")
+        dossier, err = rb.run_task(task)
+        self.assertIsNone(err)
+        self.assertEqual(dossier.get("kind"), "dossier")
+        urls = {c.get("url") for c in dossier.get("citations") or []}
+        self.assertIn("https://arxiv.org/abs/2501.00001", urls)
+
+    def test_run_all_tasks_scores_between_zero_and_one(self):
+        for task_dir in rb.list_tasks(TASKS_DIR):
+            task = rb.load_task(task_dir)
+            dossier, err = rb.run_task(task)
+            self.assertIsNone(err, task["id"])
+            res = rb.score_dossier(dossier, task, task["_corpus"])
+            self.assertEqual(res["outcome"], "ok", task["id"])
+            self.assertGreater(res["aggregate"], 0.0, task["id"])
+            self.assertLess(res["aggregate"], 1.0, task["id"])
+
+    def test_run_is_deterministic(self):
+        task = rb.load_task(TASKS_DIR / "t01-contradiction")
+        a, _ = rb.run_task(task)
+        b, _ = rb.run_task(task)
+        self.assertEqual(
+            rb.score_dossier(a, task, task["_corpus"])["metrics"],
+            rb.score_dossier(b, task, task["_corpus"])["metrics"],
+        )
+
+
 class TestCli(unittest.TestCase):
     def test_acceptance_exits_zero(self):
         self.assertEqual(rb.main(["--acceptance"]), 0)

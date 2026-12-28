@@ -169,7 +169,7 @@ def evidence_tier(source: str, source_grades: dict[str, Any] | None) -> str:
             if not isinstance(it, str): continue
             if source == it or source.startswith(it) or it in source: return tier
     s = source.lower()
-    if any(k in s for k in ("arxiv", "openalex", "crossref", "semantic_scholar", "pubmed", "europepmc", "github", "cninfo", "fred", "worldbank", "nbs_stats", "sina_quote", "tencent_quote")): return "primary"
+    if any(k in s for k in ("arxiv", "openalex", "crossref", "semantic_scholar", "pubmed", "europepmc", "github", "cninfo", "fred", "worldbank", "nbs_stats", "sina_quote", "tencent_quote", "corpus")): return "primary"
     if any(k in s for k in ("zhihu", "eastmoney", "byted", "bocha", "octen", "cls_telegraph", "em_global_news", "jin10")): return "secondary"
     if any(k in s for k in ("twitter", "reddit", "weibo", "bilibili", "xiaohongshu", "douban", "v2ex", "hackernews", "local_sogou", "local_baidu")): return "tertiary"
     return "unknown"

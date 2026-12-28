@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 201 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 202 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（57）
+### 能力开关（58）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -41,6 +41,7 @@
 | `ARGO_RAW_BUDGET_S` | 正文直达（`--raw-content`／学术标题类默认）全局墙钟预算（秒） | 默认 8：到点未回的条目标 `fetch_failed`；单条另有 2.5s 墙钟硬顶 |
 | `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（industry/academic 预设自动开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto；=0 关闭，=1 强制开启 |
 | `ARGO_RESEARCH_AUTO_HOP` | 深度研究自动桥接跳（常规档、无工作包且首轮稀疏/有失败子查询时执行 1 轮） | 默认开；=0 关闭；fast/budget 档不启用 |
+| `ARGO_RESEARCH_CORPUS` | 深度研究离线语料目录（设置后检索走 corpus_search，不调 super_search；评测/离线复现用） | 默认空（走真实检索）；指向含 task.json 的语料目录时启用 |
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |
 | `ARGO_LOCAL_IMAGE` | 本地图片检索能力（local-image 子命令） | 具备 macOS+swiftc+numpy 时自动启用；=0 强制关闭，=1 强制开启 |
 | `ARGO_LOCAL_RERANK` | 本地五维重排算子（相关性/权威度/时效/完整性/多样性） | 默认开；=0 关闭 |

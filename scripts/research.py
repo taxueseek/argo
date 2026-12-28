@@ -170,6 +170,18 @@ def collect_sources(sub_queries: list[dict[str, str]], max_results: int = 5,
         else:
             sq_intent = None
         def _run(engine_override: str | None, boost_override: list[str] | None) -> dict:
+            corpus_dir = os.environ.get("ARGO_RESEARCH_CORPUS") or ""
+            if corpus_dir:
+                from corpus_search import search as corpus_search
+                hits = corpus_search(sq["query"], corpus_dir, max_results)
+                return {
+                    "results": hits,
+                    "engines_used": ["corpus"] if hits else [],
+                    "elapsed_ms": 0,
+                    "cached": False,
+                    "domain": "corpus",
+                    "route_reason": "corpus_mode",
+                }
             return super_search(
                 sq["query"], n=max_results, timeout=timeout,
                 depth=depth, mode=mode, skip_cache=False,

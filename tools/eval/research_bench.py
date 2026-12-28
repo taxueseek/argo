@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -346,6 +348,35 @@ def _score_fixture(task: dict[str, Any], path: Path) -> dict[str, Any] | None:
     return score_dossier(dossier, task, task["_corpus"])
 
 
+def run_task(task: dict[str, Any], timeout_s: float = 60.0) -> tuple[dict[str, Any] | None, str | None]:
+    """用真实 research.py 在离线语料上跑一次，返回 (dossier, error)。"""
+    env = dict(os.environ)
+    env["ARGO_RESEARCH_CORPUS"] = str(task["_dir"])
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["ARGO_NO_CACHE"] = "1"
+    env["ARGO_NO_DAEMON"] = "1"
+    wp = json.dumps([{"id": "wp-1", "question": str(task.get("instruction") or "")}], ensure_ascii=False)
+    cmd = [
+        sys.executable, str(ROOT / "scripts" / "research.py"),
+        str(task.get("instruction") or ""),
+        "--work-packages", wp,
+        "--json", "--no-archive", "--no-auto-topic",
+        "--timeout", "5",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=timeout_s, env=env)
+    except subprocess.TimeoutExpired:
+        return None, f"timeout>{timeout_s}s"
+    except OSError as exc:
+        return None, f"os: {exc}"
+    if proc.returncode != 0:
+        return None, (proc.stderr or proc.stdout or "").strip()[-400:]
+    try:
+        return json.loads(proc.stdout), None
+    except json.JSONDecodeError as exc:
+        return None, f"json: {exc}; stdout={proc.stdout[:200]!r}"
+
+
 def _print_table(rows: list[dict[str, Any]]) -> None:
     header = f"{'task':<22}{'fixture':<8}{'agg':>7}  " + " ".join(f"{m[:9]:>9}" for m in METRICS)
     print(header)
@@ -363,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--all", action="store_true", help="评全部任务的 oracle/nop/bad 夹具")
     parser.add_argument("--acceptance", action="store_true", help="验收门：oracle 全 1、nop 全 0、bad 低于 oracle")
     parser.add_argument("--compare-legacy", action="store_true", help="对比旧检索口径与新研究口径")
+    parser.add_argument("--run", action="store_true", help="用真实 research.py 在离线语料上跑每个任务并评分")
     parser.add_argument("--json", action="store_true", help="JSON 输出")
     args = parser.parse_args(argv)
 
@@ -408,6 +440,25 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"passed": passed, "tasks": len(task_dirs), "problems": problems}
         print(dumps(payload) if args.json else json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if passed else 1
+
+    if args.run:
+        rows = []
+        for p in task_dirs:
+            task = load_task(p)
+            dossier, err = run_task(task)
+            if dossier is None:
+                rows.append({"task": task["id"], "outcome": "error", "error": err, "aggregate": 0.0, "metrics": {m: 0.0 for m in METRICS}})
+                continue
+            res = score_dossier(dossier, task, task["_corpus"])
+            rows.append({"task": task["id"], **res})
+        if args.json:
+            print(dumps(rows))
+        else:
+            print(f"{'task':<22}{'outcome':<8}{'agg':>7}  " + " ".join(f"{m[:9]:>9}" for m in METRICS))
+            for r in rows:
+                vals = " ".join(f"{r['metrics'][m]:>9.3f}" for m in METRICS)
+                print(f"{r['task']:<22}{r['outcome']:<8}{r['aggregate']:>7.3f}  {vals}")
+        return 0
 
     if args.compare_legacy:
         rows = []

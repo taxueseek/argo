@@ -131,3 +131,31 @@ python3 -m pytest tests/test_research_bench.py -q
    已用 `(?<![@\w])` 负向断言排除，并有回归测试 `test_identifier_digits_are_not_anchors` 锁定。
 4. **边界**：语料是离线合成的，本脚本评的是「给定 dossier 的质量」，不跑真实网络检索；
    真实 `argo research` 的端到端接入留到后续（需要 corpus 注入或真实任务集）。
+
+### 真实 Argo 端到端基线（`--run`，2026-12-28）
+
+`--run` 用 `ARGO_RESEARCH_CORPUS=<task_dir>` 让真实 `scripts/research.py` 在离线语料上跑一遍，
+再用同一套六指标评分。单任务约 0.1s，全程离线、确定性（两次运行逐字节一致）。
+
+```bash
+python3 tools/eval/research_bench.py --run
+```
+
+| 任务 | outcome | 聚合 | claim_trace | citation_prec | contradiction | evidence_cov | gate_cons | independence |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `t01-contradiction` | ok | 0.542 | 1.000 | 0.750 | 0.000 | 0.500 | 1.000 | 0.000 |
+| `t02-retraction` | ok | 0.750 | 1.000 | 1.000 | 0.000 | 0.500 | 1.000 | 1.000 |
+| `t03-wire-copy` | ok | 0.833 | 1.000 | 1.000 | 0.000 | 1.000 | 1.000 | 1.000 |
+| `t04-serp-chain` | ok | 0.528 | 1.000 | 0.667 | 0.000 | 0.500 | 1.000 | 0.000 |
+
+**首轮真实基线发现**：
+
+1. **矛盾处理是最大短板**：4 个任务 `contradiction_handling` 全为 0。`fact_align` 只认
+   percent/version/money/date/law_code 五类事实，`0.92` vs `0.87` 这类裸小数抓不到；
+   反过来 `t04` 把「2.3 取代 2.1」误判成 `fact_conflicts`（分不清「过时」与「冲突」）。
+2. **SERP 跳转链仍会进引用**：`t01`/`t04` 的 `citation_precision` 分别 0.750/0.667，
+   且触发 `evidence_coverage` 折半——`corpus_search` 不做 SERP 过滤，暴露的是取证链路本身。
+3. **来源独立性在 t03 已生效**：三家同稿被 `cluster_sources` 折叠成 1 簇，`independence_audit=1.0`；
+   `t01`/`t04` 因把聚合站/SERP 也算进来源，簇数超预期得 0。
+4. **边界**：corpus 模式绕过真实路由/排序/缓存，测的是「取证与综合」，不是「检索召回」
+   （后者看 `public_search_bench`）。
