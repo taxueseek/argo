@@ -96,6 +96,7 @@ class _SearchRun:
     budget_used_ms: int | None = None
     budget_total_ms: int | None = None
     elapsed: int = 0
+    effect_row: dict[str, Any] | None = None
 _FALLBACK_ENGINES: tuple[str, ...] = ("anysearch", "local_bing", "wikipedia", "octen")
 def _fallback_candidates(already: set[str], available: set[str], breaker: Any = None, mode: str = "auto", lang: str = "") -> list[str]:
     try:
@@ -493,7 +494,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
     if on_progress: on_progress(Stage.DONE, {"count": len(merged), "elapsed_ms": elapsed})
     if req.emit_usage_log is not None and not is_synthetic_run(raw_results):
         try:
-            req.emit_usage_log("query", {"query": (query[:60] if query else query), "count": len(merged), "elapsed_ms": round(elapsed), "engines_used": list(raw_results.keys())[:8], **usage_log_attribution(engine_latency, engine_outcomes=engine_outcomes, decision=decision), "recovered": bool(recovery_info.get("recovered")) if recovery_info else False, "early_stopped": bool(early_stopped), "depth": depth, "mode": mode, "domain": domain, "max_results": max_results, "skip_cache": bool(skip_cache)})
+            req.emit_usage_log("query", {"query": (query[:60] if query else query), "count": len(merged), "elapsed_ms": round(elapsed), "engines_used": list(raw_results.keys())[:8], **usage_log_attribution(engine_latency, engine_outcomes=engine_outcomes, decision=decision), "recovered": bool(recovery_info.get("recovered")) if recovery_info else False, "early_stopped": bool(early_stopped), "depth": depth, "mode": mode, "domain": domain, "max_results": max_results, "skip_cache": bool(skip_cache), **({"effect_row": run.effect_row} if run.effect_row else {})})
         except SHAPE_BENIGN:
             pass
     tfidf_scores = decision.get("tfidf_scores", [])

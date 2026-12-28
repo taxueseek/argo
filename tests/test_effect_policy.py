@@ -115,10 +115,10 @@ class _Cache:
         pass
 
 
-def _run_dispatch(search_fn, *, specs):
+def _run_dispatch(search_fn, *, specs, engines=None):
     from engine_dispatch import classify_engine_outcome, run_dispatch
     return run_dispatch(
-        query="q", retrieval_query="q", engines=["fake_eng"],
+        query="q", retrieval_query="q", engines=list(engines or ["fake_eng"]),
         decision={"early_stop_min_results": 99}, parallel=False,
         domain="general", mode="balanced", depth="balanced",
         max_results=5, timeout=10, net_timeout=5.0,
@@ -194,3 +194,114 @@ def test_bounded_run_does_not_swallow_effect_denied():
 
     with pytest.raises(EffectDenied):
         run_bounded(["a"], worker, wait_s=1.0, max_workers=1)
+
+
+# ---------------------------------------------------------------------------
+# 自明性缺口（2026-12-28 实测）：skipped-policy 必须进「被跳过源」归因与「状态类失败」判定
+# ---------------------------------------------------------------------------
+
+def test_skipped_policy_is_state_failure_and_attributed():
+    """策略拒绝是状态类失败（不写负缓存/不记熔断），且零结果归因要说「被跳过」而不是「没召回」。"""
+    from cache_guard import is_state_failure_outcome
+    from search_attribution import skipped_sources, zero_result_recovery_note
+    o = {"engine": "deepseek_search", "status": st.OUTCOME_SKIPPED_POLICY,
+         "detail": "effect-denied: paid @ engine:deepseek_search"}
+    assert is_state_failure_outcome(o) is True
+    assert skipped_sources([o]) == ["deepseek_search"]
+    note = zero_result_recovery_note({"triggered": True, "recovered": False, "note": "x"}, [o])
+    assert "skipped/failed sources" in note and "deepseek_search" in note
+    assert "no recall" not in note
+
+
+def test_every_skipped_status_has_failure_meta():
+    """门禁：所有 skipped-* 结局都必须有 _FAILURE_META 映射（新增 skipped 状态漏映射即红）。"""
+    import engine_states as es
+    from output_transparency import _FAILURE_META
+    skipped = sorted(s for s in es.get_states("outcome") if s.startswith(es.OUTCOME_SKIPPED_PREFIX))
+    assert skipped, "outcome 词表里没有 skipped-* 状态"
+    missing = [s for s in skipped if s not in _FAILURE_META]
+    assert not missing, f"skipped-* 状态缺 _FAILURE_META 映射：{missing}"
+
+
+# ---------------------------------------------------------------------------
+# P2-lite：计划级预算预检（effect_row × 剩余预算 → 发起前剔除付不起单次的付费引擎）
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def _isolated_budget(tmp_path, monkeypatch):
+    """独占 quota 状态与全局单例：其它配额用例用 monkeypatch.setattr 设过
+    QUOTA_STATE_PATH（__getattr__ 算出的旧值会被写回模块属性），不显式覆盖会串味。"""
+    import quota
+    monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ARGO_BUDGET_FILE", str(tmp_path / "budgets.json"))
+    monkeypatch.delenv("ARGO_BUDGETS_JSON", raising=False)
+    monkeypatch.delenv("ARGO_BUDGET_DEEPSEEK_SEARCH", raising=False)
+    monkeypatch.delenv("ARGO_PAID_BUDGET_BYPASS", raising=False)
+    monkeypatch.setattr(quota, "QUOTA_STATE_PATH", tmp_path / "quota.json", raising=False)
+    monkeypatch.setattr(quota, "_manager", None, raising=False)
+    yield tmp_path
+
+
+def _deepseek_spec():
+    from config import get_engines, load_config
+    return get_engines(load_config(include_local=False), routable_only=False)["deepseek_search"]
+
+
+def test_preflight_reports_effect_row_and_estimated_cost(_isolated_budget):
+    from budget import plan_budget_preflight
+    specs = {"deepseek_search": _deepseek_spec(), "local_wikipedia": {"type": "http", "cost_tier": "free"}}
+    out = plan_budget_preflight(["deepseek_search", "local_wikipedia"], specs)
+    assert out["effect_row"]["counts"]["paid"] == 1 and out["effect_row"]["counts"]["read-net"] == 1
+    assert out["paid"] == ["deepseek_search"]
+    assert out["estimated_cost"] == pytest.approx(0.005)
+    assert out["drop"] == {}
+
+
+def test_preflight_drops_paid_engine_when_remaining_below_one_call(_isolated_budget):
+    """剩余 0.002 < 单次 0.005：旧口径 is_over_budget=False 仍放行（超支），预检提前剔除。"""
+    import budget
+    from quota import get_quota_manager
+    budget.set_budget("deepseek_search", 0.012, currency="CNY", period="month")
+    qm = get_quota_manager()
+    qm.record("deepseek_search", success=True)
+    qm.record("deepseek_search", success=True)  # cost_used = 0.010，剩余 0.002
+    assert qm.is_over_budget("deepseek_search") is False  # 旧口径：没超，放行
+    out = budget.plan_budget_preflight(["deepseek_search"], {"deepseek_search": _deepseek_spec()})
+    assert "deepseek_search" in out["drop"]
+    assert "计划级预算预检" in out["drop"]["deepseek_search"] and "0.0020" in out["drop"]["deepseek_search"]
+
+
+def test_preflight_no_drop_when_affordable_or_bypass(_isolated_budget, monkeypatch):
+    import budget
+    from quota import get_quota_manager
+    budget.set_budget("deepseek_search", 0.012, currency="CNY", period="month")
+    qm = get_quota_manager()
+    qm.record("deepseek_search", success=True)  # 剩余 0.007 >= 0.005
+    specs = {"deepseek_search": _deepseek_spec()}
+    assert budget.plan_budget_preflight(["deepseek_search"], specs)["drop"] == {}
+    qm.record("deepseek_search", success=True)  # 剩余 0.002 < 0.005
+    assert "deepseek_search" in budget.plan_budget_preflight(["deepseek_search"], specs)["drop"]
+    monkeypatch.setenv("ARGO_PAID_BUDGET_BYPASS", "1")
+    assert budget.plan_budget_preflight(["deepseek_search"], specs)["drop"] == {}
+
+
+def test_dispatch_drops_paid_engine_before_call_with_plan_detail(_isolated_budget):
+    """被预检剔除的付费引擎：0 次调用、结局 skipped-budget、detail 带计划级数字；effect_row 随结果返回。"""
+    import budget
+    from quota import get_quota_manager
+    budget.set_budget("deepseek_search", 0.012, currency="CNY", period="month")
+    qm = get_quota_manager()
+    qm.record("deepseek_search", success=True)
+    qm.record("deepseek_search", success=True)
+    calls = []
+
+    def search(q, eng, **kw):
+        calls.append(eng)
+        return [{"title": "t", "url": "https://example.com", "snippet": "s"}]
+
+    res = _run_dispatch(search, specs={"deepseek_search": _deepseek_spec()}, engines=["deepseek_search"])
+    assert calls == [], "预检剔除后仍发起了付费调用"
+    outcome = res.engine_outcomes[0]
+    assert outcome["status"] == st.OUTCOME_SKIPPED_BUDGET
+    assert "计划级预算预检" in outcome["detail"]
+    assert res.effect_row and res.effect_row["paid"] == 1

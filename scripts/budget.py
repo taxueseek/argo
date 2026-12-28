@@ -120,6 +120,63 @@ def over_budget_error(engine: str) -> str | None:
         return (f"本月预算已用完（{st.get('cost_used', 0)}/{st.get('budget')} " f"{st.get('budget_currency') or ''}）；" f"可用 ARGO_PAID_BUDGET_BYPASS=1 单次放行")
     except Exception:
         return None
+def plan_budget_preflight(engines: list[str], specs: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """计划级预算预检（P2-lite）：把计划里的引擎压成 effect_row，按剩余预算决定谁还能跑。
+
+    与逐次 over_budget_error 的差别：
+    - over_budget_error 只看「已花 >= 预算」；剩余 0.001 而单次 0.005 仍会放行 → 超支；
+    - 本函数看「剩余 < 单次成本」→ 发起前剔除，并给出计划级 effect_row 与估算总成本。
+
+    返回 {"effect_row": {...}, "paid": [...], "estimated_cost": float, "drop": {engine: reason}}。
+    未配预算 / 成本未知（cost_per_call 非数值）/ ARGO_PAID_BUDGET_BYPASS=1 的引擎不剔除。
+    """
+    from effect_stamp import effect_of, effect_row
+    spec_map = specs if isinstance(specs, dict) else {}
+    effects = {e: effect_of(spec_map.get(e) or {}) for e in engines}
+    out: dict[str, Any] = {"effect_row": effect_row(effects.values()), "paid": [], "estimated_cost": 0.0, "drop": {}, "notes": {}}
+    paid = [e for e in engines if effects.get(e) == "paid"]
+    out["paid"] = paid
+    if not paid:
+        return out
+    try:
+        from engine_env import env_flag
+        if env_flag("ARGO_PAID_BUDGET_BYPASS", default=False):
+            return out
+    except Exception:
+        if (os.environ.get("ARGO_PAID_BUDGET_BYPASS", "").strip().lower() in ("1", "true", "yes", "on")):
+            return out
+    try:
+        from quota import get_quota_manager
+        qm = get_quota_manager()
+    except Exception:
+        return out
+    estimated = 0.0
+    notes: dict[str, str] = out["notes"]
+    for eng in paid:
+        try:
+            cost = float(qm.get_cost_per_call(eng) or 0.0)
+        except Exception as exc:  # 失败可见：记 note，按 0 计（不剔除，不静默）
+            notes[eng] = f"单次成本读取失败（{type(exc).__name__}）：按 0 计，不剔除"
+            cost = 0.0
+        estimated += cost
+        if cost <= 0:
+            continue
+        try:
+            st = qm.budget_status(eng) or {}
+        except Exception as exc:  # 失败可见：记 note，按未超预算处理（不剔除，不静默）
+            notes[eng] = f"预算快照读取失败（{type(exc).__name__}）：按未超预算处理，不剔除"
+            continue
+        budget = st.get("budget")
+        if budget is None:
+            continue
+        remaining = float(budget) - float(st.get("cost_used") or 0.0)
+        if remaining < cost:
+            out["drop"][eng] = (f"计划级预算预检：剩余 {remaining:.4f} {st.get('budget_currency') or ''} < 单次 {cost:.4f}；"
+                                f"已花 {st.get('cost_used')}/{budget} {st.get('budget_currency') or ''}")
+    out["estimated_cost"] = round(estimated, 6)
+    return out
+
+
 def set_budget(engine: str, amount: float, *, currency: str = "CNY", period: str = "month") -> dict[str, Any]:
     """写入一条预算（保留文件里其他引擎）。返回归一后的条目。"""
     norm = _valid({"amount": amount, "currency": currency, "period": period})

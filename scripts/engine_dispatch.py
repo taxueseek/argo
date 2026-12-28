@@ -276,6 +276,14 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     first_sufficient_at: float | None = None
     _now = time.monotonic if t0_mono is not None else time.time; _budget_base = t0_mono if t0_mono is not None else t0; early_stopped = False
     to_run = [e for e in engines if e not in _exhausted_marks] + [e for e in engines if e in _exhausted_marks]; allow_early = mode in ("fast", "auto", "budget") and depth != "deep"
+    # 计划级预算预检（P2-lite）：把计划压成 effect_row，按剩余预算在发起前剔除付不起单次的付费引擎。
+    # 拒绝可见（skipped-budget + 计划级 detail），不是静默消失；逐次 over_budget_error 仍保留作兜底。
+    from budget import plan_budget_preflight
+    _preflight = plan_budget_preflight(to_run, _engine_specs)
+    for _eng, _why in (_preflight.get("drop") or {}).items():
+        if _eng in to_run:
+            to_run.remove(_eng)
+            _ingest(_eng, [], {**classify_outcome(_eng, [], 0, _s.OUTCOME_SKIPPED_BUDGET), "detail": _why}, 0)
     budget_s = {"fast": fast_budget_s, "auto": auto_budget_s, "budget": auto_budget_s}.get(mode)
     if budget_s is None and mode == "deep" and deep_budget_s: budget_s = deep_budget_s
     _deadline = _budget_base + (budget_s if budget_s is not None else float("inf")); early_min = decision.get("early_stop_min_results"); no_early = bool(decision.get("no_early_stop", False))
@@ -435,4 +443,4 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             if _run_engines_bounded(to_run, _serial_wait, stop=_serial_stop if allow_early else None, stagger_s=stagger, start_before_s=_start_before, tail_grace_s=0.0 if no_early else straggler_grace_s, max_concurrency_cap=_DEFAULT_MAX_PARALLEL): early_stopped = True
     budget_total_ms = int(budget_s * 1000) if budget_s is not None else None; wall_ms = int((_now() - _budget_base) * 1000)
     _acc = summarize_dispatch(wall_ms=wall_ms, contributed_ms=contributed_ms, first_result_at=first_result_at, first_sufficient_at=first_sufficient_at, base=_budget_base, abandoned_ms=abandoned_ms)
-    return DispatchResult(raw_results, engine_outcomes, engine_latency, _acc["abandoned_engine_ms"], early_stopped, _run_one, _ingest, budget_used_ms=wall_ms, budget_total_ms=budget_total_ms, useful_ms=_acc["useful_ms"], first_sufficient_ms=_acc["first_sufficient_ms"], tail_wait_ms=_acc["tail_wait_ms"], abandoned_engine_ms=_acc["abandoned_engine_ms"], stranded=stranded)
+    return DispatchResult(raw_results, engine_outcomes, engine_latency, _acc["abandoned_engine_ms"], early_stopped, _run_one, _ingest, budget_used_ms=wall_ms, budget_total_ms=budget_total_ms, useful_ms=_acc["useful_ms"], first_sufficient_ms=_acc["first_sufficient_ms"], tail_wait_ms=_acc["tail_wait_ms"], abandoned_engine_ms=_acc["abandoned_engine_ms"], stranded=stranded, effect_row=_preflight.get("effect_row"))
