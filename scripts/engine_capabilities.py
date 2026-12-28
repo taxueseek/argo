@@ -10,6 +10,8 @@ CLI 与 MCP 共用 ``validate_request``：不支持的能力直接报错，不�
 from __future__ import annotations
 from typing import Any
 
+from effect_stamp import effect_of
+
 DEFAULT_INPUT_KINDS: tuple[str, ...] = ("text",)
 VALID_INPUT_KINDS: frozenset[str] = frozenset({"text", "image_url", "image_local"})
 REVERSE_IMAGE_ENGINES: frozenset[str] = frozenset({
@@ -44,6 +46,7 @@ def capability_fields(spec: dict[str, Any] | None) -> dict[str, Any]:
         "input_kinds": input_kinds(spec),
         "supports_as_of": supports_as_of(spec),
         "requires_as_of": requires_as_of(spec),
+        "effect": effect_of(spec),
     }
 
 

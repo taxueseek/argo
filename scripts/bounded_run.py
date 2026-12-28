@@ -59,5 +59,14 @@ def run_bounded(items: list[I], worker: Callable[[I], O], wait_s: float, max_wor
         if queue and stagger_s > 0 and last_start is not None: wait_step = min(wait_step, max(0.0, stagger_s - (clock() - last_start)))
         step = min(poll, wait_step) if poll > 0 else wait_step; poll_wait(step, done_evt)
     _harvest()
+    _reraise_policy_denied(finished)
     unfinished: list[I] = list(queue) + [item for _th, item, _h in running]
     return finished, unfinished
+
+
+def _reraise_policy_denied(finished: list[tuple[Any, Any]]) -> None:
+    """策略拒绝不可被有界并发吞掉：EffectDenied 必须冒泡（对应「cannot swallow sandbox error」）。"""
+    from effect_policy import EffectDenied
+    for _item, value in finished:
+        if isinstance(value, TaskError) and isinstance(value.exc, EffectDenied):
+            raise value.exc

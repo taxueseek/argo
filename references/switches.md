@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 198 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 201 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（54）
+### 能力开关（57）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -26,6 +26,9 @@
 | `ARGO_DOMAIN_CONCENTRATION` | 域级聚合惩罚（同域结果占比过半时降权） | 默认开；=0 关闭 |
 | `ARGO_DISABLE_ENGINES` | 临时强行禁用的引擎名单（逗号分隔） | 覆盖 config.yaml 的启用状态 |
 | `ARGO_ENABLE_ENGINES` | 临时强行启用的引擎名单（逗号分隔） | 覆盖 config.yaml 的禁用状态 |
+| `ARGO_EFFECT_PRESET` | 代数沙箱策略预设（read-only / staged / workspace） | 默认 staged（与既有行为逐位一致）；未知预设 fail-closed 拒绝 |
+| `ARGO_EFFECT_ALLOW` | 追加允许的效果层（逗号分隔：pure,read-net,paid,write-local,world） | 默认空；未知效果 fail-closed 拒绝 |
+| `ARGO_EFFECT_DENY` | 显式拒绝的效果层（逗号分隔） | 默认空；优先级高于 ARGO_EFFECT_ALLOW |
 | `ARGO_ENGINE_HTTP_CLIENT` | HttpClient 渐进增强层（UA 轮换/自适应节流/重试） | 默认开；=0 回退 urllib 保底 |
 | `ARGO_ENV_FILE` | 单一配置真源文件的绝对路径 | 默认读取 ~/.config/argo/env；指定时只读此文件不做合并 |
 | `ARGO_USER_ENGINES_DIR` | 用户级自定义外置引擎目录的绝对路径 | 默认读取 ~/.config/argo/engines（Windows 为 %APPDATA%\argo\engines），优先级高于仓库 engines/specs/ |

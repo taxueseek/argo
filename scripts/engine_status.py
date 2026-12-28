@@ -134,11 +134,12 @@ def compact_engine_row(row: dict[str, Any]) -> dict[str, Any]:
     if row.get("input_kinds") and row.get("input_kinds") != ["text"]: slim["input_kinds"] = row["input_kinds"]
     if row.get("supports_as_of"): slim["supports_as_of"] = True
     if row.get("requires_as_of"): slim["requires_as_of"] = True
+    if row.get("effect"): slim["effect"] = row["effect"]
     if row.get("quota_exhausted") and row.get("quota_exhausted_reason"): slim["quota_exhausted_reason"] = row["quota_exhausted_reason"]
     failure = (row.get("runtime") or {}).get("failure") or {}
     if failure: slim["failure"] = {"category": failure.get("category"), "evidence": failure.get("evidence")}
     return slim
-COMPACT_FIELDS: tuple[str, ...] = ("engine_id", "enabled", "type", "cost_tier", "status", "explicit_only", "env_ready", "routable", "quota_exhausted", "quarantined", "dep_ready", "missing_env", "missing_deps", "disabled_reason", "quota_exhausted_reason", "failure")
+COMPACT_FIELDS: tuple[str, ...] = ("engine_id", "enabled", "type", "cost_tier", "status", "explicit_only", "env_ready", "routable", "quota_exhausted", "quarantined", "dep_ready", "effect", "missing_env", "missing_deps", "disabled_reason", "quota_exhausted_reason", "failure")
 def compact_engine_table(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """把逐条投影打成**列式** JSON：{"fields": [...], "rows": [[...], ...]}。"""
     cols: list[list[Any]] = []

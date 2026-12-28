@@ -35,4 +35,56 @@
 | `epochal_time_portal` | 未完成真实联网验收（本机缺 EPOCHAL_API_KEY）；补 key 验收后启用 |
 | `realtime_index` | 运行时按 realtime-index CLI 是否存在翻转（config._validate_engine_paths）；未安装 CLI 时等效停用，装好后无需改代码自动启用 |
 
+## 四、效果戳（`effect`）
+
+每个引擎声明一个效果层（由 `type` + `cost_tier` 派生，不手工维护）；策略默认 `staged`：
+
+| 效果层 | 含义 | 引擎数 |
+|---|---|---|
+| `:pure` | 本地计算，无外部效果（可并行、可缓存） | 0 |
+| `:read-net` | 免费只读网络观测（幂等、可缓存、可并行） | 297 |
+| `:paid` | 消耗配额/预算的只读观测（幂等、可并行，但计费） | 27 |
+| `:write-local` | 写本地状态（note / ledger / archive） | 0 |
+| `:world` | 不透明外部效果（recompute 执行、浏览器/CUA、登录态操作） | 0 |
+
+非默认（非 `:read-net`）引擎清单：
+
+| 引擎 | 效果 | 说明 |
+|---|---|---|
+| `bocha` | `:paid` | 博查搜索 API（中文，freshness 按查询时效动态化） |
+| `bocha_ai` | `:paid` | 博查 AI 搜索（ai-search 端点网页结果直连） |
+| `deepseek_image` | `:paid` | DeepSeek 官方以文搜图（type=text_to_image，返回 7 天临时图片直链、缩略图、来源页、长摘要与权威等级） |
+| `deepseek_search` | `:paid` | DeepSeek 官方文本搜索（type=text，支持操作符编译、长摘要 summary、ori_question、localization 与 need_content 正文直达） |
+| `deepseek_visual` | `:paid` | DeepSeek 官方以图搜图（type=image_to_image，支持公网 URL/本地 Base64、region 区域裁剪与辅助文本检索） |
+| `epochal` | `:paid` | Epochal Live Search（自建索引，返回正文摘要 + published_at；垂类参数未启用） |
+| `epochal_time_portal` | `:paid` | Epochal Time Portal（按 --as-of 时刻检索历史网页快照；需 EPOCHAL_API_KEY） |
+| `exa` | `:paid` | Exa 语义搜索（embedding 匹配 + 内容摘要，新户 $20 赠金 + 每月 $10 赠金） |
+| `felo` | `:paid` | Felo AI 搜索 API（需自备 API key，显式指定 --engine felo 时生效） |
+| `firecrawl` | `:paid` | Firecrawl 云搜索（search+全文markdown，JS渲染/学术/PDF垂直，keyless 免费层 1000 credits/月） |
+| `google_lens` | `:paid` | Google Lens 通用视觉反查（query 为公网图片 URL 或本地图片路径，本地图经 SerpAPI Image API 上传，付费档 250 次/月免费额度，回精确匹配/视觉相似/相关网页三档）；cost_per_call ¥0.11 按 Developer 计划 $75/5000 次折算，仅面板估算，不代表实扣 |
+| `grok_web` | `:paid` | Grok 服务端网页检索，返回引用和生成摘要，按工具调用和模型用量计费。 |
+| `grok_x` | `:paid` | Grok 服务端检索 X 帖子，返回引用和生成摘要，按获取量和模型用量计费。 |
+| `helve` | `:paid` | Helve web search API (/v1/search，按次付费，仅 --engine helve 显式调用) |
+| `metaso_doc` | `:paid` | — |
+| `metaso_image` | `:paid` | — |
+| `metaso_podcast` | `:paid` | — |
+| `metaso_scholar` | `:paid` | — |
+| `metaso_video` | `:paid` | — |
+| `octen` | `:paid` | Octen AI 高速搜索（需 OCTEN_API_KEY；支持 broad-search） |
+| `parallel` | `:paid` | Parallel AI 批量搜索（excerpts 长文摘录，结果自带正文省 fetch） |
+| `sciverse` | `:paid` | — |
+| `seltz` | `:paid` | Seltz 搜索（英文主力，news 语料；结果带发布日期与正文摘录；中文无召回价值已用 langs 排除） |
+| `tavily` | `:paid` | Tavily AI 搜索 API（免费层 1000 次/月，超出按美元计费；与 exa 同为 api 档） |
+| `you` | `:paid` | You.com 网页+新闻搜索（时效性强，官方一手源，web/news 合并） |
+| `yuanbao` | `:paid` | — |
+| `zhihu_global` | `:paid` | 知乎开放平台全网搜索（SearchDB=all 全网索引 + Filter host== 站点限定；需 ZHIHU_ACCESS_SECRET） |
+
+策略预设（`effect_policy.PRESETS`，default-deny / fail-closed；`ARGO_EFFECT_PRESET` 切换）：
+
+| 预设 | 允许的效果 |
+|---|---|
+| `read-only` | `:pure`, `:read-net` |
+| `staged` | `:pure`, `:read-net`, `:paid`, `:write-local` |
+| `workspace` | `:pure`, `:read-net`, `:paid`, `:write-local`, `:world` |
+
 统计：共 324 个引擎声明；支持 as_of 1 个；非纯文本输入 6 个；停用 3 个。

@@ -247,6 +247,22 @@ def _env_allowed() -> bool:
                     expand=False, strict=True)
 
 
+def _world_denied(allow_exec: bool) -> str | None:
+    """:world 效果的策略门：默认预设（staged）拒绝；显式授权位（--allow-exec / ARGO_ALLOW_RECOMPUTE=1）才放行。
+
+    返回拒绝文案（None 表示放行）。文案保留「未显式授权」字样——既有测试与用户文档都按这句识别默认拒绝。
+    """
+    from effect_policy import EffectDenied, check_effect, current_policy
+    try:
+        pol = current_policy()
+        if allow_exec or _env_allowed():
+            pol = pol.with_allowed("world")
+        check_effect("world", op="recompute", policy=pol)
+    except EffectDenied as denied:
+        return f"默认拒绝：未显式授权（--allow-exec / ARGO_ALLOW_RECOMPUTE=1）—— {denied}"
+    return None
+
+
 def run_recompute(
     script: str,
     inputs: list[dict[str, Any]] | None,
@@ -259,12 +275,9 @@ def run_recompute(
     """受限执行计算脚本，返回结构化结果（永不抛异常）。"""
     if not script or not script.strip():
         return {"ok": False, "skipped_reason": "script 为空"}
-    if not (allow_exec or _env_allowed()):
-        return {
-            "ok": False,
-            "skipped_reason": "默认拒绝：未显式授权（--allow-exec / "
-                              "ARGO_ALLOW_RECOMPUTE=1）",
-        }
+    denied = _world_denied(allow_exec)
+    if denied:
+        return {"ok": False, "skipped_reason": denied}
     allowed = _allowed_paths(inputs or [])
     if not allowed:
         return {"ok": False, "skipped_reason": "无白名单输入文件（file_inputs 未声明）"}
@@ -365,13 +378,9 @@ def run_recompute_sql(
     """受限执行只读 SQL 复算（复用 file_inputs 白名单与默认拒绝门禁）。"""
     if not sql or not sql.strip():
         return {"ok": False, "mode": "sql", "skipped_reason": "sql 为空"}
-    if not (allow_exec or _env_allowed()):
-        return {
-            "ok": False,
-            "mode": "sql",
-            "skipped_reason": "默认拒绝：未显式授权（--allow-exec / "
-                              "ARGO_ALLOW_RECOMPUTE=1）",
-        }
+    denied = _world_denied(allow_exec)
+    if denied:
+        return {"ok": False, "mode": "sql", "skipped_reason": denied}
     allowed = _allowed_paths(inputs or [])
     if not allowed:
         return {

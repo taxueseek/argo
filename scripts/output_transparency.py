@@ -34,6 +34,7 @@ _FAILURE_META: dict[str, tuple[str, str, bool]] = {
     engine_states.OUTCOME_SKIPPED_QUOTA: ("quota", "配额耗尽，本轮跳过", False),
     engine_states.OUTCOME_SKIPPED_CIRCUIT_OPEN: ("cooldown", "熔断冷却中，稍后自动恢复", True),
     engine_states.OUTCOME_SKIPPED_BUDGET: ("budget", "本轮预算不足，未执行", True),
+    engine_states.OUTCOME_SKIPPED_POLICY: ("policy", "策略拒绝（default-deny）；检查 ARGO_EFFECT_PRESET / ARGO_EFFECT_ALLOW", False),
 }
 def build_failures(result: dict[str, Any], limit: int = 6) -> list[dict[str, Any]]:
     """把引擎 outcome 压成 Agent 可行动的结构化失败清单。"""

@@ -48,6 +48,7 @@ def test_capability_fields_explicit_metadata():
     tp = load_engines()["epochal_time_portal"]
     assert capability_fields(tp) == {
         "input_kinds": ["text"], "supports_as_of": True, "requires_as_of": True,
+        "effect": "paid",  # cost_tier=api + cost_per_call>0 → :paid（effect_stamp 派生）
     }
     assert tp.get("enabled") is False and "验收" in tp.get("disabled_reason", "")
     img = engines["byted_global_image"]

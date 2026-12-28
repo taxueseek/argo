@@ -19,6 +19,14 @@ if str(SCRIPTS_DIR) not in sys.path:
 from argo_paths import atomic_write_text  # noqa: E402
 from engine_capabilities import input_kinds, supports_as_of, requires_as_of  # noqa: E402
 
+_EFFECT_MEANING = {
+    "pure": "本地计算，无外部效果（可并行、可缓存）",
+    "read-net": "免费只读网络观测（幂等、可缓存、可并行）",
+    "paid": "消耗配额/预算的只读观测（幂等、可并行，但计费）",
+    "write-local": "写本地状态（note / ledger / archive）",
+    "world": "不透明外部效果（recompute 执行、浏览器/CUA、登录态操作）",
+}
+
 
 def _specs() -> dict[str, dict[str, Any]]:
     from config import load_config
@@ -53,6 +61,11 @@ def render() -> str:
     as_of_engines = sorted(n for n, s in specs.items() if supports_as_of(s))
     image_engines = sorted(n for n, s in specs.items() if any(k != "text" for k in input_kinds(s)))
     disabled = sorted(n for n, s in specs.items() if not s.get("enabled", True))
+    from effect_stamp import EFFECTS, effect_of
+    from effect_policy import PRESETS
+    by_effect: dict[str, list[str]] = {e: [] for e in EFFECTS}
+    for name, s in specs.items():
+        by_effect[effect_of(s)].append(name)
     L: list[str] = []
     L.append("# Argo 引擎能力支持矩阵（自动生成）")
     L.append("")
@@ -97,6 +110,33 @@ def render() -> str:
         L.append(f"| `{name}` | {reason} |")
     if not disabled:
         L.append("| — | 无 |")
+    L.append("")
+    L.append("## 四、效果戳（`effect`）")
+    L.append("")
+    L.append("每个引擎声明一个效果层（由 `type` + `cost_tier` 派生，不手工维护）；策略默认 `staged`：")
+    L.append("")
+    L.append("| 效果层 | 含义 | 引擎数 |")
+    L.append("|---|---|---|")
+    for e in EFFECTS:
+        L.append(f"| `:{e}` | {_EFFECT_MEANING[e]} | {len(by_effect[e])} |")
+    L.append("")
+    L.append("非默认（非 `:read-net`）引擎清单：")
+    L.append("")
+    L.append("| 引擎 | 效果 | 说明 |")
+    L.append("|---|---|---|")
+    for e in EFFECTS:
+        if e == "read-net":
+            continue
+        for name in sorted(by_effect[e]):
+            desc = str(specs[name].get("desc") or "").replace("|", "／").strip() or "—"
+            L.append(f"| `{name}` | `:{e}` | {desc} |")
+    L.append("")
+    L.append("策略预设（`effect_policy.PRESETS`，default-deny / fail-closed；`ARGO_EFFECT_PRESET` 切换）：")
+    L.append("")
+    L.append("| 预设 | 允许的效果 |")
+    L.append("|---|---|")
+    for preset, allowed in PRESETS.items():
+        L.append(f"| `{preset}` | {', '.join('`:' + e + '`' for e in EFFECTS if e in allowed)} |")
     L.append("")
     L.append(f"统计：共 {len(specs)} 个引擎声明；支持 as_of {len(as_of_engines)} 个；非纯文本输入 {len(image_engines)} 个；停用 {len(disabled)} 个。")
     L.append("")

@@ -12,6 +12,8 @@ from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classif
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
 from search_outcome import make_error_outcome, normalize_engine_rows
 from engine_budget import propagate as _budget_propagate
+from effect_policy import EffectDenied, check_effect
+from effect_stamp import effect_of
 import engine_states as _s
 _CONTRIBUTING_STATUS = _s.CONTRIBUTING_OUTCOMES
 _BREAKER_FAIL_KIND = dict(_s.OUTCOME_TO_BREAKER_KIND)
@@ -181,6 +183,11 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         from engines_base import pop_failure_note
         t_eng = _now(); missing_env = missing_env_for(eng)
         if missing_env: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_MISSING_ENV); outcome["detail"] = (f"缺少环境变量：{' / '.join(missing_env)}（配置后重试）"); return eng, [], outcome, lat
+        # 效果策略（Algebraic Sandbox）：执行前挂在效果上，default-deny；拒绝必须可见、不可吞。
+        try:
+            check_effect(effect_of((_engine_specs or {}).get(eng) or {}), op=f"engine:{eng}")
+        except EffectDenied as denied:
+            lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_POLICY); outcome["detail"] = str(denied); return eng, [], outcome, lat
         # 缓存键记录实际请求的时间窗；引擎是否回传 published_at 只影响结果后过滤。
         cache_since = since_iso if (since_iso or until_iso) else None
         cache_until = until_iso if (since_iso or until_iso) else None
@@ -216,6 +223,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             if eng_to is not None and eng_to >= 8.0: eff_to = min(float(timeout), cap)
         try:
             raw_res = _exec_engine(eng, eff_timeout=eff_to)
+        except EffectDenied as denied:
+            lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_POLICY); outcome["detail"] = str(denied); return eng, [], outcome, lat
         except Exception as e:
             raw_res = make_error_outcome(eng, str(e), source=eng)
         normalized = normalize_engine_rows(eng, raw_res); res = normalized["items"] + normalized["errors"]; lat = int((_now() - t_eng) * 1000)
@@ -280,6 +289,8 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         def _work() -> None:
             try:
                 holder["r"] = _run_one(eng)
+            except EffectDenied as denied:
+                outcome = classify_outcome(eng, [], 0, status_hint=_s.OUTCOME_SKIPPED_POLICY); outcome["detail"] = str(denied); holder["r"] = (eng, [], outcome, 0)
             except Exception as exc:
                 normalized = make_error_outcome(eng, str(exc), source=eng)
                 outcome = classify_outcome(eng, normalized["errors"], 0); outcome["errors"] = normalized["errors"]; holder["r"] = (eng, normalized["items"], outcome, 0)

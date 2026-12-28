@@ -416,7 +416,14 @@ def _call_key(query: str, engine: str, n: int, kwargs: dict[str, Any], *, timeou
         to_seg = str(timeout)
     return f"{engine}|{n}|{query}|{params}|{depth}|{mode}|{to_seg}"
 def search(query: str, engine: str, n: int = 5, timeout: float = 8, depth: str = "fast", mode: str = "fast", **kwargs) -> list[dict[str, Any]]:
-    """统一引擎调用入口；失败返回空 list，不抛异常。kwargs 透传到引擎 builder（如 since/until 时间窗）。"""
+    """统一引擎调用入口；失败返回空 list，不抛异常。kwargs 透传到引擎 builder（如 since/until 时间窗）。
+
+    例外：效果策略拒绝抛 EffectDenied（BaseException）——它不可被 except Exception 吞掉，
+    必须由调用边界显式接住并转成可见结局（见 engine_dispatch._run_one）。
+    """
+    from effect_policy import check_effect
+    from effect_stamp import effect_of
+    check_effect(effect_of(get_engine_spec(engine) or {}), op=f"engine:{engine}")
     registry = get_registry(); fn = registry.get(engine)
     if not fn:
         _warn_unknown_engine(engine); return []
