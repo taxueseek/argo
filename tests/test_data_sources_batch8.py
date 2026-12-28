@@ -583,3 +583,50 @@ class TestHttpClientLocationFix:
         assert resp["status"] == 200
         # 第二跳请求行是补编码后的 path（无裸 CJK）
         assert seen_paths[1] == "/hans/%E9%81%93"
+
+
+class TestCnFlashTimestampGuard:
+    """单条坏时间戳不得清空整个引擎（2026-12-28 实测：3 条里 1 条字符串 ctime → 引擎 0 条）。"""
+
+    def test_cls_telegraph_bad_ctime_keeps_other_items(self, monkeypatch):
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"data": {"roll_data": [
+                    {"title": "正常条目", "content": "内容A", "ctime": 1798000000},
+                    {"title": "坏时间戳", "content": "内容B", "ctime": "2026-12-26 10:00:00"},
+                    {"title": "正常条目2", "content": "内容C", "ctime": 1798000100},
+                ]}}).encode("utf-8")
+
+        _mock_open(monkeypatch, engines_builders_cn, lambda req, timeout, engine="?": FakeResp())
+        eng = engines_builders_cn._build_cls_telegraph_engine({"_name": "cls_telegraph", "timeout": 2})
+        out = eng("快讯", n=5)
+        assert len(out) == 3
+        assert {r["title"] for r in out} == {"正常条目", "坏时间戳", "正常条目2"}
+
+    def test_wallstreetcn_bad_display_time_keeps_other_items(self, monkeypatch):
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"data": {"items": [
+                    {"title": "快讯A", "content_text": "内容A", "display_time": 1798000000,
+                     "uri": "https://wallstreetcn.com/live/1"},
+                    {"title": "快讯B", "content_text": "内容B", "display_time": "bad",
+                     "uri": "https://wallstreetcn.com/live/2"},
+                ]}}).encode("utf-8")
+
+        _mock_open(monkeypatch, engines_builders_cn, lambda req, timeout, engine="?": FakeResp())
+        eng = engines_builders_cn._build_wallstreetcn_engine({"_name": "wallstreetcn", "timeout": 2})
+        out = eng("快讯", n=5)
+        assert len(out) == 2
+        assert {r["title"] for r in out} == {"快讯A", "快讯B"}

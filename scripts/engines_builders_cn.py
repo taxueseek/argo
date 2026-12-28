@@ -6,6 +6,7 @@ from typing import Any
 from engine_env import get_env; from search_outcome import make_error_outcome
 from engine_budget import sleep as _budget_sleep  # 引擎内退避吃调用方预算，越过即截断
 from engines_base import safe_search, _run, _resolve, _get_path, _coerce_field, _http_get_raw, http_open, rank_score, UA
+from time_utils import fmt_epoch as _fmt_epoch
 logger = logging.getLogger("unified_search.engines")
 def _build_ths_hot_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 10)
@@ -39,7 +40,6 @@ def _build_cls_telegraph_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 10, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         import hashlib
-        from datetime import datetime
         to = _timeout or timeout; fetch_n = max(int(n) * 3, 10)
         params = {"appName": "CailianpressWeb", "os": "web", "sv": "7.7.5", "last_time": "", "refresh_type": "1", "rn": str(fetch_n)}
         qs = "&".join(f"{k}={params[k]}" for k in sorted(params)); sign = hashlib.md5(hashlib.sha1(qs.encode()).hexdigest().encode()).hexdigest()
@@ -51,7 +51,7 @@ def _build_cls_telegraph_engine(spec: dict[str, Any]) -> Any:
             results = []
             for item in d.get("data", {}).get("roll_data", []) or []:
                 ts = item.get("ctime")
-                t = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts else ""
+                t = _fmt_epoch(ts, "%Y-%m-%d %H:%M:%S")
                 title = item.get("title", "") or item.get("brief", "")
                 if _should_filter(query):
                     keywords = query.strip().split()
@@ -927,7 +927,6 @@ def _build_wallstreetcn_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 10)
     @safe_search
     def _engine(query: str, n: int = 10, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
-        from datetime import datetime
         to = _timeout or timeout; fetch_n = min(max(int(n) * 5, 60), 100)
         url = ("https://api-one.wallstcn.com/apiv1/content/lives" f"?channel=global-channel&limit={fetch_n}")
         headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://wallstreetcn.com/"}
@@ -940,7 +939,7 @@ def _build_wallstreetcn_engine(spec: dict[str, Any]) -> Any:
                 title = str(it.get("title") or "").strip(); content = str(it.get("content_text") or "")
                 if keywords and not any(k.lower() in (title + content).lower() for k in keywords): continue
                 ts = it.get("display_time")
-                t = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else ""
+                t = _fmt_epoch(ts, "%Y-%m-%d %H:%M")
                 results.append({"title": (title or content[:60]).strip()[:100], "url": str(it.get("uri") or "https://wallstreetcn.com/live/global"), "snippet": (f"{t} | {content}" if t else content)[:220], "source": "wallstreetcn", "published_at": t})
             return results
         except Exception as e:

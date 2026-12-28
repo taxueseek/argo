@@ -14,29 +14,77 @@ from serp_spec import SEARCH_URLS, build_body_js, build_serp_js, resolve_target 
 from runtime import env_opt  # noqa: E402  双读：ARGO_SEARCH_*（新）> EGO_SEARCH_*（旧回退）
 WEBBRIDGE_URL = env_opt("WEBBRIDGE_URL", "http://127.0.0.1:10086/command")
 DEFAULT_TIMEOUT = int(env_opt("WEBBRIDGE_TIMEOUT", "90"))
-def _parse_time(s: str | None) -> str | None:
-    if not s: return None
-    s = str(s).strip()
-    if m := re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s): return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}"
-    try: return datetime.fromisoformat(s.replace("Z", "+00:00")).date().isoformat()
+def _parse_time_fallback(text: str, *, is_upper: bool = False) -> str | None:
+    """主仓 time_utils 不可用时的最小实现（独立安装子技能场景）。"""
+    import calendar
+    m = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", text)
+    if m:
+        yr = int(m[1]); mo = int(m[2]) if m[2] else (12 if is_upper else 1)
+        try: return datetime(yr, mo, calendar.monthrange(yr, mo)[1] if is_upper else 1).date().isoformat()
+        except ValueError: return None
+    m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", text)
+    if m:
+        try: return datetime(int(m[1]), int(m[2]), int(m[3])).date().isoformat()
+        except ValueError: return None
+    if text.isdigit() and len(text) == 10:
+        try: return datetime.fromtimestamp(int(text)).date().isoformat()
+        except (ValueError, OSError): return None
+    try: return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
     except ValueError: pass
-    if m := re.fullmatch(r"(\d+)([hdwmy])", s.lower()):
+    m = re.fullmatch(r"(\d+)([hdwmy])", text.lower())
+    if m:
         n, u = int(m[1]), m[2]
         return (datetime.now() - {"h": timedelta(hours=n), "d": timedelta(days=n), "w": timedelta(weeks=n), "m": timedelta(days=30 * n), "y": timedelta(days=365 * n)}[u]).date().isoformat()
     return None
+def _parse_time(s: str | None, *, is_upper: bool = False) -> str | None:
+    """时间窗入参 → YYYY-MM-DD，与主仓 time_utils 同一判据（不另写一套正则）。
+
+    支持 7d/24h/2w/1m/1y、YYYY、YYYY-MM、YYYY-MM-DD、YYYYMMDD、ISO 8601 与 epoch 秒；
+    非法日历值（2026-02-30 / 2026-13-01）返回 None，不再原样透传成「看似生效」的边界；
+    粗粒度上界（until=YYYY / YYYY-MM）锚定年末/月末，与主仓 normalize_time_window 同口径。
+    """
+    if not s: return None
+    text = str(s).strip()
+    if not text: return None
+    m = re.fullmatch(r"(\d+)([my])", text.lower())
+    if m:  # 主仓相对时间只认 d/h/w；m/y 是子技能既有承诺，先本地换算
+        n = int(m[1]); days = 30 * n if m[2] == "m" else 365 * n
+        return (datetime.now() - timedelta(days=days)).date().isoformat()
+    try:
+        from time_utils import normalize_time_window, parse_time_value
+    except ImportError:
+        return _parse_time_fallback(text, is_upper=is_upper)
+    if is_upper:
+        _si, u_iso, _st, u_ts = normalize_time_window(None, text)
+        return u_iso[:10] if (u_ts is not None and u_iso) else None
+    iso, ts = parse_time_value(text)
+    return iso[:10] if (ts is not None and iso) else None
 def time_url_params(engine: str, since: str | None, until: str | None) -> dict[str, str]:
-    s_iso, u_iso = _parse_time(since), _parse_time(until)
+    s_iso, u_iso = _parse_time(since), _parse_time(until, is_upper=True)
     if engine == "google" and (s_iso or u_iso): return {"tbs": ",".join(["cdr:1"] + ([f"cd_min:{s_iso}"] if s_iso else []) + ([f"cd_max:{u_iso}"] if u_iso else []))}
     if engine == "bing" and s_iso: return {"qft": f"+filterui:age-lt{max((datetime.now() - datetime.fromisoformat(s_iso)).days, 1) * 86400}"}
     if engine == "baidu" and (s_iso or u_iso):
         ms = lambda x: str(int(datetime.fromisoformat(x).timestamp() * 1000)) if x else ""
         return {"gpc": f"stf={ms(s_iso)},{ms(u_iso) or str(int(datetime.now().timestamp() * 1000))}|stftype=2"}
     return {}
+def _date_key(value: Any) -> tuple[int, int, int] | None:
+    """published_at → (年, 月, 日)；带时刻的 ISO 串只取日期段，解析不了返回 None。"""
+    m = re.match(r"\s*(\d{4})-(\d{1,2})-(\d{1,2})", str(value or ""))
+    if not m: return None
+    return int(m[1]), int(m[2]), int(m[3])
 def filter_window(results: list, since: str | None, until: str | None) -> list:
-    s_iso, u_iso = _parse_time(since), _parse_time(until)
+    s_iso, u_iso = _parse_time(since), _parse_time(until, is_upper=True)
     if not s_iso and not u_iso: return results
-    key = lambda d: tuple(int(x) for x in str(d).split("-"))
-    return [r for r in results if isinstance(r, dict) and (pa := r.get("published_at")) and (not s_iso or key(pa) >= key(s_iso)) and (not u_iso or key(pa) <= key(u_iso))]
+    s_key, u_key = _date_key(s_iso), _date_key(u_iso)
+    out = []
+    for r in results:
+        if not isinstance(r, dict): continue
+        k = _date_key(r.get("published_at"))
+        if k is None: continue
+        if s_key and k < s_key: continue
+        if u_key and k > u_key: continue
+        out.append(r)
+    return out
 def _command(action: str, args: dict | None, session: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
     req = urllib.request.Request(WEBBRIDGE_URL, data=json.dumps({"action": action, "args": args or {}, "session": session}, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"}, method="POST")
     try:

@@ -327,3 +327,16 @@ def normalize_epoch(value: Any, *, precise: bool = False) -> str:
         instant = datetime.fromtimestamp(seconds, tz=timezone.utc); return instant.isoformat() if precise else instant.strftime("%Y-%m-%d")
     except (OverflowError, OSError, ValueError):
         return text
+
+def fmt_epoch(ts: Any, fmt: str) -> str:
+    """epoch 秒 → 本地时间串；坏时间戳（字符串/毫秒/越界）返回空串，不拖垮调用方。
+
+    引擎解析里一条坏时间戳此前直接 datetime.fromtimestamp(ts) 抛错，被外层 except
+    吞成「整引擎返回空」（2026-12-28 实测：3 条里 1 条字符串 ctime → 引擎 0 条）。
+    """
+    if ts in (None, ""):
+        return ""
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime(fmt)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return ""

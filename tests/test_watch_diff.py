@@ -83,5 +83,36 @@ class TestTrim(unittest.TestCase):
         self.assertEqual(entry["snapshots"][1]["content"], "new")
 
 
+class TestCheckIsolation(unittest.TestCase):
+    def test_one_url_exception_does_not_abort_check(self):
+        """单个 URL 快照抛异常只记该 URL 的 error，不再拖垮整次 check。
+
+        2026-12-28 实测：并发 pool.map 下任一 URL 抛 RuntimeError，整次 cmd_check
+        直接抛出，其余 URL 的快照与落盘全部丢失。
+        """
+        from unittest import mock
+        import watch
+
+        prev_good = {"fetched_at": "y", "hash": "h", "length": 1, "title": "t", "method": "m",
+                     "head": "h", "content": "c", "success": True, "error": ""}
+        data = {"urls": {"https://bad.example/": {"note": "", "snapshots": []},
+                         "https://good.example/": {"note": "", "snapshots": [dict(prev_good)]}}}
+        good = {"fetched_at": "x", "hash": "h", "length": 1, "title": "t", "method": "m",
+                "head": "h", "content": "c", "success": True, "error": ""}
+
+        def fake_snap(url, skip_cache=True):
+            if "bad" in url:
+                raise RuntimeError("boom")
+            return dict(good)
+
+        with mock.patch.object(watch, "_load", return_value=data), \
+                mock.patch.object(watch, "_save", lambda d: None), \
+                mock.patch.object(watch, "_snapshot", side_effect=fake_snap):
+            out = watch.cmd_check(None, max_workers=2)
+        by_url = {r["url"]: r for r in out}
+        self.assertIn("boom", by_url["https://bad.example/"]["error"])
+        self.assertIs(by_url["https://good.example/"]["changed"], False)
+
+
 if __name__ == "__main__":
     unittest.main()

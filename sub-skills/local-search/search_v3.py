@@ -104,27 +104,53 @@ def _resolve(template: str | list[str], query: str, n: int, **extra: Any) -> str
     s = str(template).replace("{query}", query).replace("{n}", str(n))
     for k, v in extra.items(): s = s.replace(f"{{{k}}}", str(v))
     return s
-def _parse_time(s: str | None) -> str | None:
+def _parse_time_fallback(text: str, *, is_upper: bool = False) -> str | None:
+    """主仓 time_utils 不可用时的最小实现（独立安装子技能场景）。"""
+    import calendar
+    m = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", text)
+    if m:
+        yr = int(m[1]); mo = int(m[2]) if m[2] else (12 if is_upper else 1)
+        try: return datetime(yr, mo, calendar.monthrange(yr, mo)[1] if is_upper else 1).date().isoformat()
+        except ValueError: return None
+    m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", text)
+    if m:
+        try: return datetime(int(m[1]), int(m[2]), int(m[3])).date().isoformat()
+        except ValueError: return None
+    if text.isdigit() and len(text) == 10:
+        try: return datetime.fromtimestamp(int(text)).date().isoformat()
+        except (ValueError, OSError): return None
+    try: return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
+    except ValueError: pass
+    m = re.fullmatch(r"(\d+)([hdwmy])", text.lower())
+    if m:
+        n, u = int(m[1]), m[2]
+        return (datetime.now() - {"h": timedelta(hours=n), "d": timedelta(days=n), "w": timedelta(weeks=n), "m": timedelta(days=30 * n), "y": timedelta(days=365 * n)}[u]).date().isoformat()
+    return None
+def _parse_time(s: str | None, *, is_upper: bool = False) -> str | None:
+    """时间窗入参 → YYYY-MM-DD，与主仓 time_utils 同一判据（不另写一套正则）。
+
+    支持 7d/24h/2w/1m/1y、YYYY、YYYY-MM、YYYY-MM-DD、YYYYMMDD、ISO 8601 与 epoch 秒；
+    非法日历值（2026-02-30 / 2026-13-01）返回 None，不再原样透传成「看似生效」的边界；
+    粗粒度上界（until=YYYY / YYYY-MM）锚定年末/月末，与主仓 normalize_time_window 同口径。
+    """
     if not s: return None
-    s = str(s).strip(); m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
-    if m: return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    text = str(s).strip()
+    if not text: return None
+    m = re.fullmatch(r"(\d+)([my])", text.lower())
+    if m:  # 主仓相对时间只认 d/h/w；m/y 是子技能既有承诺，先本地换算
+        n = int(m[1]); days = 30 * n if m[2] == "m" else 365 * n
+        return (datetime.now() - timedelta(days=days)).date().isoformat()
     try:
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return dt.date().isoformat()
-    except ValueError:
-        pass
-    m = re.fullmatch(r"(\d+)([hdwmy])", s.lower())
-    if not m: return None
-    n = int(m.group(1)); unit = m.group(2); now = datetime.now()
-    if unit == "h": delta = timedelta(hours=n)
-    elif unit == "d": delta = timedelta(days=n)
-    elif unit == "w": delta = timedelta(weeks=n)
-    elif unit == "m": delta = timedelta(days=30 * n)
-    else:  # y
-        delta = timedelta(days=365 * n)
-    return (now - delta).date().isoformat()
-def _to_epoch(s: str | None) -> str | None:
-    iso = _parse_time(s)
+        from time_utils import normalize_time_window, parse_time_value
+    except ImportError:
+        return _parse_time_fallback(text, is_upper=is_upper)
+    if is_upper:
+        _si, u_iso, _st, u_ts = normalize_time_window(None, text)
+        return u_iso[:10] if (u_ts is not None and u_iso) else None
+    iso, ts = parse_time_value(text)
+    return iso[:10] if (ts is not None and iso) else None
+def _to_epoch(s: str | None, *, is_upper: bool = False) -> str | None:
+    iso = _parse_time(s, is_upper=is_upper)
     if not iso: return None
     try:
         return str(int(datetime.fromisoformat(iso).timestamp()))
@@ -158,7 +184,7 @@ def _normalize_date(v: Any) -> str | None:
         return None
 def _date_key(s: str) -> tuple[int, ...]: return tuple(int(x) for x in str(s).split("-"))
 def _apply_time_window(results: list[dict[str, Any]], since: str | None, until: str | None) -> list[dict[str, Any]]:
-    since_iso = _parse_time(since); until_iso = _parse_time(until)
+    since_iso = _parse_time(since); until_iso = _parse_time(until, is_upper=True)
     if not since_iso and not until_iso: return results
     kept: list[dict[str, Any]] = []
     for r in results:
@@ -242,7 +268,7 @@ def _build_url(spec: dict[str, Any], query: str, n: int, since: str | None = Non
         if k in ("setlang", "hl", "lang", "uselang"): v = _lang_param(k, query) or v
         params[k] = _resolve(str(v), query, n)
     filter_args = spec.get("filter_args", {})
-    time_vals = {"since": since, "until": until, "since_iso": _parse_time(since), "until_iso": _parse_time(until), "since_epoch": _to_epoch(since), "until_epoch": _to_epoch(until)}
+    time_vals = {"since": since, "until": until, "since_iso": _parse_time(since), "until_iso": _parse_time(until, is_upper=True), "since_epoch": _to_epoch(since), "until_epoch": _to_epoch(until, is_upper=True)}
     for key, tmpls in filter_args.items():
         raw = time_vals.get(key)
         if raw in (None, ""): continue

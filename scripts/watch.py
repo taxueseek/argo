@@ -136,6 +136,17 @@ def _snapshot(url: str, skip_cache: bool = True) -> dict:
         "error": str(r.get("error") or "")[:200],
     }
 
+def _safe_snapshot(url: str) -> dict:
+    """单 URL 快照异常隔离：并发下任一 URL 抛错只记该 URL 的 error，不拖垮整次 check。"""
+    try:
+        return _snapshot(url)
+    except Exception as e:
+        return {
+            "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "hash": "", "length": 0,
+            "title": "", "method": "", "head": "", "content": "", "success": False,
+            "error": f"snapshot error: {type(e).__name__}: {str(e)[:120]}",
+        }
+
 def _trim_contents(entry: dict) -> None:
     """只保留最新一帧正文，历史帧删掉内容字段（旧数据本来就没有）。"""
     snaps = entry.get("snapshots") or []
@@ -170,10 +181,10 @@ def cmd_check(only_url: str | None, *, goal: str = "", max_workers: int = 8) -> 
         return []
     workers = max(1, min(int(max_workers or 1), len(urls)))
     if workers == 1 or len(urls) == 1:
-        snaps = {u: _snapshot(u) for u in urls}
+        snaps = {u: _safe_snapshot(u) for u in urls}
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            snaps = dict(zip(urls, pool.map(_snapshot, urls)))
+            snaps = dict(zip(urls, pool.map(_safe_snapshot, urls)))
     reports = []
     for url in urls:
         prev = _latest(url, data); snap = snaps[url]

@@ -471,3 +471,27 @@ def test_workbench_state_path_matches_python(tmp_path):
         assert os.path.realpath(js.stdout.strip()) == os.path.realpath(py), (
             f"{label}: 工作台与 Python 解析到了不同文件\n  js = {js.stdout.strip()}\n  py = {py}"
         )
+
+
+def test_webbridge_parse_time_aligns_with_main_cli():
+    """argo-search 时间窗入参与主仓 time_utils 同源：YYYY/YYYY-MM/YYYYMMDD/epoch 生效，非法日历值拒绝。"""
+    from datetime import datetime
+    assert wb._parse_time("2026") == "2026-01-01"
+    assert wb._parse_time("2026-02") == "2026-02-01"
+    assert wb._parse_time("20261226") == "2026-12-26"
+    assert wb._parse_time("1789000000") == datetime.fromtimestamp(1789000000).date().isoformat()
+    assert wb._parse_time("2026-02-30") is None
+    assert wb._parse_time("2026-13-01") is None
+    assert wb._parse_time("2026", is_upper=True) == "2026-12-31"
+    assert wb._parse_time("2026-02", is_upper=True) == "2026-02-28"
+
+
+def test_webbridge_filter_window_tolerates_iso_datetime():
+    """published_at 带时刻（ISO datetime）此前 ValueError 炸掉整次搜索；现只取日期段比较。"""
+    rows = [
+        {"title": "a", "published_at": "2026-12-26T10:00:00Z"},
+        {"title": "b", "published_at": "2026-12-20"},
+        {"title": "c", "published_at": ""},
+        {"title": "d", "published_at": "2026-11-30"},
+    ]
+    assert [r["title"] for r in wb.filter_window(rows, "2026-12-01", "2026-12-31")] == ["a", "b"]

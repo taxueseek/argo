@@ -224,3 +224,28 @@ def test_cli_health_probe_shortcircuits_on_missing_binary(monkeypatch):
     assert rep["available"] is False
     assert rep["fail_reason"] == "cli_not_found"
     assert rep["latency_ms"] == 0
+
+
+# ── 6. 子技能时间窗入参与主仓 time_utils 同源（2026-12-28） ────────────────────
+
+def test_parse_time_accepts_main_cli_forms():
+    """主仓 CLI 承诺的 YYYY / YYYY-MM / YYYYMMDD / epoch 秒此前在 local-search 静默失效。"""
+    assert search_v3._parse_time("2026") == "2026-01-01"
+    assert search_v3._parse_time("2026-02") == "2026-02-01"
+    assert search_v3._parse_time("20261226") == "2026-12-26"
+    assert search_v3._parse_time("1789000000") == datetime.fromtimestamp(1789000000).date().isoformat()
+    assert search_v3._parse_time("7d") is not None
+    assert search_v3._parse_time("1m") is not None  # 子技能既有承诺（30 天）
+
+
+def test_parse_time_rejects_invalid_calendar_dates():
+    """非法日历值不再原样透传成「看似生效」的过滤边界。"""
+    assert search_v3._parse_time("2026-02-30") is None
+    assert search_v3._parse_time("2026-13-01") is None
+    assert search_v3._parse_time("garbage") is None
+
+
+def test_parse_time_upper_anchors_coarse_bounds():
+    """until=YYYY / YYYY-MM 锚定年末/月末，与主仓 normalize_time_window 同口径。"""
+    assert search_v3._parse_time("2026", is_upper=True) == "2026-12-31"
+    assert search_v3._parse_time("2026-02", is_upper=True) == "2026-02-28"

@@ -313,44 +313,53 @@ def browser_fetch(url: str, max_chars: int = 8000, timeout: float = 15.0, action
         return fail_result(url, "chrome_cdp not available")
 
     use_pool = cacheable_call and _warm_pool_enabled()
-    cdp = _WARM_POOL.acquire() if use_pool else None
-    warm_reused = cdp is not None
-    if cdp is None:
-        try:
-            cdp = ChromeCDP(auto_start=True, user_data_dir=auth_profile)
-        except Exception as e:
-            err = f"Chrome failed to start: {str(e)[:100]}"
-            if auth_profile: err += "（登录态 profile 启动失败：关掉占用它的 Chrome，或 argo auth logout 后重登）"
-            return fail_result(url, err)
+    # 暖池实例是跨请求复用的常驻进程：它可能在空闲期死掉（Chrome 崩溃/被杀/OOM）。
+    # 复用实例失败时丢弃并重试一次全新实例——否则一次死实例会把本可成功的抓取
+    # 直接判成失败（2026-12-28 实测：暖池复用死实例 r2 success=False，无重试）。
+    for attempt in (0, 1):
+        cdp = _WARM_POOL.acquire() if use_pool else None
+        warm_reused = cdp is not None
+        if cdp is None:
+            try:
+                cdp = ChromeCDP(auto_start=True, user_data_dir=auth_profile)
+            except Exception as e:
+                err = f"Chrome failed to start: {str(e)[:100]}"
+                if auth_profile: err += "（登录态 profile 启动失败：关掉占用它的 Chrome，或 argo auth logout 后重登）"
+                return fail_result(url, err)
 
-    healthy = False
-    try:
-        cdp.navigate(url, wait_until="networkidle", timeout=max(float(timeout or 15.0), 2.0))
-        if actions: cdp.execute_actions(actions)
-        html = cdp.get_html() if include_html else ""
-        text = cdp.get_text(); title = cdp.get_title(); final_url = cdp.get_url() or url
-        healthy = True
-        extra = {"browser_warm_reused": warm_reused} if use_pool else None
-        if auth_profile:
-            from browser_auth import detect_page_auth_state, touch
-            auth_state = detect_page_auth_state(final_url, title or "", text or "")
-            if engine_states.is_page_auth_non_retryable(auth_state):
-                return _blocked_result(final_url, title or "", auth_state, engine_states.FETCH_CHROME_CDP, authenticated=True)
-            extra = {"login_state_used": True, "cache_eligible": False, "auth_state": auth_state}
-            touch(url)
-        res = ok_result(final_url, text or "", html or "", title or "", max_chars, engine_states.FETCH_CHROME_CDP,
-                        extra=extra, include_html=include_html)
-        if cacheable_call:
-            res = _maybe_block_anonymous(res)
-            _RENDER_CACHE.put(url, max_chars, res, include_html=include_html)
-        return res
-    except Exception as e:
-        return fail_result(url, f"CDP error: {str(e)[:100]}")
-    finally:
-        if use_pool:
-            _WARM_POOL.release(cdp, healthy=healthy)
-        else:
-            _stop_quietly(cdp)
+        healthy = False
+        retry_fresh = False
+        try:
+            cdp.navigate(url, wait_until="networkidle", timeout=max(float(timeout or 15.0), 2.0))
+            if actions: cdp.execute_actions(actions)
+            html = cdp.get_html() if include_html else ""
+            text = cdp.get_text(); title = cdp.get_title(); final_url = cdp.get_url() or url
+            healthy = True
+            extra = {"browser_warm_reused": warm_reused} if use_pool else None
+            if auth_profile:
+                from browser_auth import detect_page_auth_state, touch
+                auth_state = detect_page_auth_state(final_url, title or "", text or "")
+                if engine_states.is_page_auth_non_retryable(auth_state):
+                    return _blocked_result(final_url, title or "", auth_state, engine_states.FETCH_CHROME_CDP, authenticated=True)
+                extra = {"login_state_used": True, "cache_eligible": False, "auth_state": auth_state}
+                touch(url)
+            res = ok_result(final_url, text or "", html or "", title or "", max_chars, engine_states.FETCH_CHROME_CDP,
+                            extra=extra, include_html=include_html)
+            if cacheable_call:
+                res = _maybe_block_anonymous(res)
+                _RENDER_CACHE.put(url, max_chars, res, include_html=include_html)
+            return res
+        except Exception as e:
+            if warm_reused and attempt == 0:
+                retry_fresh = True  # 暖池实例可能已死：丢弃后换全新实例重试一次
+            else:
+                return fail_result(url, f"CDP error: {str(e)[:100]}")
+        finally:
+            if use_pool:
+                _WARM_POOL.release(cdp, healthy=healthy and not retry_fresh)
+            else:
+                _stop_quietly(cdp)
+    return fail_result(url, "CDP error: warm pool retry exhausted")
 
 
 def browser_fetch_batch(urls: list[str], max_chars: int = 8000, timeout: float = 15.0,

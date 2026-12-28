@@ -267,3 +267,23 @@ def test_include_html_false_strips_html_from_blood_backend():
     assert res["html"] == ""
     assert res["content"] == "Markdown body."
 
+
+
+def test_warm_pool_reused_dead_instance_retries_fresh():
+    """暖池复用实例在空闲期死掉时，本次抓取换全新实例重试一次，不再直接判失败。
+
+    2026-12-28 实测：第一次成功把 cdp1 放进暖池，第二次复用 cdp1 时 navigate 抛
+    RuntimeError（Chrome 崩溃/被杀/OOM 的典型形态），旧实现直接返回 success=False
+    且不再尝试全新实例——一次死实例把本可成功的抓取判成失败。
+    """
+    cdp1 = _make_fake_cdp(url="https://a.example/")
+    cdp2 = _make_fake_cdp(url="https://b.example/", text="Recovered")
+    with patch("chrome_cdp.ChromeCDP", side_effect=[cdp1, cdp2]) as cls:
+        r1 = fetch_browser.browser_fetch("https://a.example/")
+        cdp1.navigate.side_effect = RuntimeError("browser closed")
+        r2 = fetch_browser.browser_fetch("https://b.example/")
+    assert r1["success"] is True and r1["browser_warm_reused"] is False
+    assert r2["success"] is True and "Recovered" in r2["content"]
+    assert r2["browser_warm_reused"] is False
+    assert cls.call_count == 2
+    assert cdp1.stop.call_count == 1
