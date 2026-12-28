@@ -27,7 +27,7 @@
   <a href="https://glama.ai/mcp/servers/taxueseek/argo"><img alt="taxueseek/argo MCP server" src="https://glama.ai/mcp/servers/taxueseek/argo/badges/score.svg"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.30.2-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.30.3-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -271,6 +271,7 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 
 | Version | Highlights |
 | :--- | :--- |
+| **v2.30.3** | Local Markdown document index merged into \`argo seek\`, Blood read-only browser backend, anonymous ChromeCDP warm pool, X browse/batch and Firecrawl lanes, research work-package preflight, time-window and engine-attribution hardening, and hot-path speedups. |
 | **v2.30.2** | DeepSeek Search three-modality support, Keenable cloud fetch and keyless fallback tiering, X Article reconstruction and Guest GraphQL fallback, `site:`/date-window cache isolation, hot-path speedups, and security hardening. |
 | **v2.30.1** | **What's New**: |
 | **v2.30.0** | **What's New**: |
@@ -294,9 +295,11 @@ When running inside **Antigravity** (CLI &amp; Desktop), Argo pairs natively wit
 | **v2.13.0** | Documentation consolidation, 22-state-machine SSOT, dispatch tail grace |
 
 <details>
-<summary>v2.30.2 Release Summary &amp; Capability Snapshot</summary>
+<summary>v2.30.3 Release Summary &amp; Capability Snapshot</summary>
 
-### Capabilities (v2.30.2)
+### Capabilities (v2.30.3)
+
+v2.30.3 adds a rebuildable Markdown document index merged into `argo seek` (overlapping-root switching 66–80 ms → 1.60 ms, Chinese phrase recall 20% → 100%, duplicate scan −29.5%), an opt-in Blood Browser read-only fetch backend (`ARGO_FETCH_BROWSER=blood`), an anonymous ChromeCDP warm pool with opt-in render cache, X browse/batch and Firecrawl scrape lanes, and zero-I/O research work-package preflight with cross-stage dedup (physical queries 7 → 4, −42.9%); hardens date operators, time windows and engine error attribution; and cuts `argo seek` median latency 193.9 ms → 105.7 ms (−45.5%) with daemon single-instance locking, a 16 MiB response-cache cap and connection-pool eviction.
 
 v2.30.2 expands DeepSeek Search into three mutually exclusive modalities (text with native operators, text-to-image, and image-to-image visual search); adds Keenable as a cloud L1 fetch lane and switches keyless search to REST JSON with reliability-based fallback tiering and YouTube fallback; reconstructs X Article bodies (e.g. `0 → 1,102` chars via `tweet`, `1,275` chars in `528.5 ms` via `fetch`), fixes thread ordering and author self-reply classification, and adds Guest GraphQL fallback; restores `site:`/multi-site/path pushdown and date-window cache-key isolation; cuts workspace fingerprinting overhead by `91.6%` and RSS cache write amplification by `85.2%`; and adds MCP SSRF guards, gzip decompression caps, cross-thread accounting isolation, and unified `ARGO_NO_CACHE=y` bypass.
 
@@ -327,6 +330,10 @@ v2.20.0 shifts the focus from capability expansion to underlying reliability —
 v2.19.0 delivers Agent-native compact YAML output (`argo search --yaml`, reducing payload size by 39.8%–46.7% with lossless evidence) and offline `--schema` self-description; upgrades local code search with identifier-aware full-text indexing (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1 symbol hits), core-definition ranking, `--block` one-hop enclosing boundaries (-47.5% latency), and syntax-aware structural matching (`ast-grep` optional); adds `argo table` read-only SQL analytics with PDF table extraction and local image indexing (`ARGO_LOCAL_IMAGE=1`); fixes hot-topic aggregation issues, polishes the DSH plugin (`plugin-fast-adapt` continuous adaptation), and strengthens cross-platform launching and release preflight.
 
 v2.18.0 unifies Agent-first entrypoints, specialized URL fetching, and community social-retrieval upgrades: adds `--agent` and `--intent` routing (`intent_router.py`), unified URL dispatch (`fetch_dispatch.py` for WeChat, X tweets, arXiv papers, and PDFs), modular `local-seek` (`--outline` spans and `--symbol-body` one-hop reads) wired directly into Argo Workbench (`/argo/api/local-inspect` and `/argo/api/note-study`), L2 change-aware test selection (`affected_tests.py`), and four community PRs from `@OMSociety` (#52/#53/#54/#55: exact Zhihu answer fetch with `--answer-offset`, verified X keyword routing &amp; single-tweet FxTwitter fallback bringing total sources to 314, agent-tier image metadata retention, and DSH lock directory initialization).
+
+### v2.30.3: Local document index & \`argo seek\` merge, Blood browser backend, X/Firecrawl lanes, research preflight, and hot-path speedups
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.30.2: DeepSeek Search three-modality support, Keenable cloud fetch & keyless fallback, X Article reconstruction, cache isolation, and hot-path hardening
 

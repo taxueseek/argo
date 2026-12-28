@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.30.2-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.30.3-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 | バージョン | 主な変更点 |
 | :--- | :--- |
+| **v2.30.3** | Markdown 文書インデックスの \`argo seek\` 統合、Blood 読み取り専用ブラウザ、匿名 ChromeCDP ウォームプール、X/Firecrawl 取得レーン、研究ワークパッケージ事前検査、時間窓・エラー帰属の強化とホットパス高速化。 |
 | **v2.30.2** | DeepSeek Search 3モダリティ対応、Keenable クラウド取得・キーレスフォールバック再編、X Article 本文復元と Guest GraphQL 予備経路、`site:`/日付窓キャッシュ分離、ホットパス高速化とセキュリティ強化。 |
 | **v2.30.1** | **What's New**: |
 | **v2.30.0** | **What's New**: |
@@ -115,9 +116,11 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 | **v2.13.0** | ドキュメント統合、22 ステートマシン SSOT、ディスパッチ待機改善 |
 
 <details>
-<summary>v2.30.2 リリース概要・機能サマリー</summary>
+<summary>v2.30.3 リリース概要・機能サマリー</summary>
 
-### 現時点の能力概要（v2.30.2）
+### 現時点の能力概要（v2.30.3）
+
+v2.30.3 では再構築可能な Markdown 文書インデックスを `argo seek` に統合（重複ルート切替 66–80 ms → 1.60 ms、中国語非連続語の再現率 20% → 100%、重複スキャン −29.5%）、任意有効の Blood 読み取り専用ブラウザ取得バックエンド（`ARGO_FETCH_BROWSER=blood`）、匿名 ChromeCDP ウォームプールと任意レンダーキャッシュ、X 閲覧/バッチと Firecrawl 取得レーン、研究ワークパッケージのゼロ I/O 事前検査と段階間重複排除（物理クエリ 7 → 4、−42.9%）を追加しました。日付演算子・時間窓・エンジンエラー帰属を強化し、`argo seek` 中央値 193.9 ms → 105.7 ms（−45.5%）、デーモン単一インスタンスロック、16 MiB レスポンスキャッシュ上限、接続プール淘汰も導入しています。
 
 v2.30.2 では DeepSeek Search の 3 モダリティ（テキスト・テキストから画像・画像から画像）とネイティブ演算子に対応し、Keenable クラウド L1 取得と REST JSON キーレス検索（信頼性・キー有無に基づく段階再編と YouTube フォールバック含む）を追加しました。X Article 本文の復元（`tweet` で `0 → 1,102` 文字、`fetch` で `528.5 ms` / `1,275` 文字）、スレッド順序と自己返信分類の修正、Guest GraphQL フォールバック、複数 `site:`/パス下押しと日付窓キャッシュ分離、フィンガープリント `91.6%` 高速化・RSS 書き込み増幅 `85.2%` 削減、MCP SSRF 防御と `ARGO_NO_CACHE=y` 統一バイパスも実施しています。
 
@@ -148,6 +151,10 @@ v2.20.0 は新規ソースを追加せず、能力拡張から基盤の可用性
 v2.19.0 では Agent 向けコンパクト YAML 出力（`argo search --yaml`、サイズ 39.8%–46.7% 削減）とオフライン `--schema` を追加し、ローカルコード検索で識別子展開（`ARGO_LOCAL_FTS=1`、0.55ms ヒット）、コア定義優先順位付け、`--block` ワンホップ範囲取得（所要時間 -47.5%）、構文ベース構造検索（`ast-grep` 任意対応）を実現しました。さらに `argo table` 読み取り専用 SQL 分析・ローカル画像検索（`ARGO_LOCAL_IMAGE=1`）・ホットトピック検索修正・DSH プラグインの安定化（`plugin-fast-adapt` 継続最適化）を反映しています。
 
 v2.18.0 では Agent 向けエントリーポイント・専用 URL 取得・コミュニティ由来の SNS 検索を統合強化しました。`--agent` と `--intent` ルーティング（`intent_router.py`）、WeChat・X・arXiv・PDF を自動振り分けする `fetch_dispatch.py`、`local-seek` の `--outline` 範囲表示と `--symbol-body` 直読および Workbench 直結（`local-inspect`・`note-study`）、L2 変更検知テスト選択（`affected_tests.py`）を追加。さらに `@OMSociety` 氏による 4 件のコミュニティ PR（#52/#53/#54/#55：Zhihu 指定回答の本文・ページング要約取得、X キーワード検索検証と単体ポスト補完（313→314）、agent 出力での画像メタデータ保持、DSH 状態ロックディレクトリ初期化修正）を原作者署名付きで取り込みました。
+
+### v2.30.3: 文書インデックスと \`argo seek\` 統合、Blood ブラウザ、X/Firecrawl レーン、研究事前検査、ホットパス高速化
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.30.2: DeepSeek Search 3モダリティ対応、Keenable クラウド取得、X Article 本文復元、キャッシュ分離と高速化
 
