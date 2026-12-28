@@ -84,6 +84,35 @@ class TestLiveRun(unittest.TestCase):
         self.assertEqual(dossier.get("kind"), "dossier")
         urls = {c.get("url") for c in dossier.get("citations") or []}
         self.assertIn("https://arxiv.org/abs/2501.00001", urls)
+        self.assertNotIn("https://www.baidu.com/s?wd=vectra+recall", urls)
+
+    def test_dossier_drops_serp_shell_urls_from_citations_and_sources(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from research_dossier import build_dossier
+
+        rows = [
+            {"title": "Primary", "url": "https://arxiv.org/abs/2501.00001", "snippet": "recall@10 = 0.92", "source": "arxiv", "score": 1.0},
+            {"title": "Baidu SERP", "url": "https://www.baidu.com/s?wd=vectra", "snippet": "Search results page", "source": "baidu", "score": 0.9},
+            {"title": "Google Jump", "url": "https://www.google.com/search?q=vectra", "snippet": "Search results", "source": "google", "score": 0.8},
+        ]
+        col = {
+            "merged_results": list(rows),
+            "sub_results": [{"intent": "main", "strategy": "work_package", "query": "q", "results": list(rows)}],
+            "total_results": len(rows),
+            "engines_used": ["arxiv", "baidu", "google"],
+            "elapsed_ms": 10,
+        }
+        dos = build_dossier("q", col, [])
+        self.assertEqual([c["url"] for c in dos["citations"]], ["https://arxiv.org/abs/2501.00001"])
+        self.assertEqual([s["url"] for s in dos["sources"]], ["https://arxiv.org/abs/2501.00001"])
+        self.assertEqual(dos.get("filtered_shell_count"), 2)
+
+    def test_t02_retraction_flags_conflict_on_live_run(self):
+        task = rb.load_task(TASKS_DIR / "t02-retraction")
+        dossier, err = rb.run_task(task)
+        self.assertIsNone(err)
+        res = rb.score_dossier(dossier, task, task["_corpus"])
+        self.assertEqual(res["metrics"]["contradiction_handling"], 1.0)
 
     def test_run_all_tasks_scores_between_zero_and_one(self):
         for task_dir in rb.list_tasks(TASKS_DIR):

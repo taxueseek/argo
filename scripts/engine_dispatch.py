@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """engine_dispatch.py — 一次搜索的引擎编排。"""
 from __future__ import annotations
-import time, os, threading
+import os, sys, threading, time
 from typing import Any, Callable
 from cache_guard import (attempt_cache_write, is_state_failure_outcome, no_cache_enabled)
 from budget import over_budget_error
@@ -12,8 +12,8 @@ from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classif
 from engine_failure import NOTE_STATUS as _NOTE_STATUS
 from search_outcome import make_error_outcome, normalize_engine_rows
 from engine_budget import propagate as _budget_propagate
-from effect_policy import EffectDenied, check_effect
-from effect_stamp import effect_of
+from effect_policy import EffectDenied, check_effect, current_policy
+from effect_stamp import effect_of, effect_row
 import engine_states as _s
 _CONTRIBUTING_STATUS = _s.CONTRIBUTING_OUTCOMES
 _BREAKER_FAIL_KIND = dict(_s.OUTCOME_TO_BREAKER_KIND)
@@ -125,7 +125,6 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     try:
         _engine_specs = get_engines_fn()
     except Exception as e:
-        import sys
         sys.stderr.write(f"[dispatch] 引擎规格加载失败（{type(e).__name__}），" f"本次按无声明超时/重试\n"); _engine_specs = {}
     def _declared_timeout(eng: str) -> float | None:
         spec = (_engine_specs or {}).get(eng) or {}
@@ -185,7 +184,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if missing_env: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_MISSING_ENV); outcome["detail"] = (f"缺少环境变量：{' / '.join(missing_env)}（配置后重试）"); return eng, [], outcome, lat
         # 效果策略（Algebraic Sandbox）：执行前挂在效果上，default-deny；拒绝必须可见、不可吞。
         try:
-            check_effect(effect_of((_engine_specs or {}).get(eng) or {}), op=f"engine:{eng}")
+            check_effect(effect_of((_engine_specs or {}).get(eng) or {}), op=f"engine:{eng}", policy=_active_policy)
         except EffectDenied as denied:
             lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, status_hint=_s.OUTCOME_SKIPPED_POLICY); outcome["detail"] = str(denied); return eng, [], outcome, lat
         # 缓存键记录实际请求的时间窗；引擎是否回传 published_at 只影响结果后过滤。
@@ -276,10 +275,23 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     first_sufficient_at: float | None = None
     _now = time.monotonic if t0_mono is not None else time.time; _budget_base = t0_mono if t0_mono is not None else t0; early_stopped = False
     to_run = [e for e in engines if e not in _exhausted_marks] + [e for e in engines if e in _exhausted_marks]; allow_early = mode in ("fast", "auto", "budget") and depth != "deep"
-    # 计划级预算预检（P2-lite）：把计划压成 effect_row，按剩余预算在发起前剔除付不起单次的付费引擎。
+    # 策略优先（fail-closed）：先校验全局策略，再按效果拒绝不允许的引擎，最后才做预算预检。
+    # 这样：① 非法预设直接 fail-closed 抛 EffectDenied（不被吞成逐引擎 skipped-policy）；
+    # ② 被策略禁止的付费引擎记为 skipped-policy，不会因预算也紧而被错标成 skipped-budget。
+    _active_policy = current_policy()
+    _plan_effect_row = effect_row(effect_of((_engine_specs or {}).get(e) or {}) for e in to_run)
+    for _eng in list(to_run):
+        try:
+            check_effect(effect_of((_engine_specs or {}).get(_eng) or {}), op=f"engine:{_eng}", policy=_active_policy)
+        except EffectDenied as _denied:
+            to_run.remove(_eng)
+            _ingest(_eng, [], {**classify_outcome(_eng, [], 0, _s.OUTCOME_SKIPPED_POLICY), "detail": str(_denied)}, 0)
+    # 计划级预算预检（P2-lite）：对策略放行的引擎按剩余预算剔除付不起单次的付费引擎。
     # 拒绝可见（skipped-budget + 计划级 detail），不是静默消失；逐次 over_budget_error 仍保留作兜底。
     from budget import plan_budget_preflight
     _preflight = plan_budget_preflight(to_run, _engine_specs)
+    for _eng, _note_txt in (_preflight.get("notes") or {}).items():
+        sys.stderr.write(f"[dispatch] budget preflight note ({_eng}): {_note_txt}\n")
     for _eng, _why in (_preflight.get("drop") or {}).items():
         if _eng in to_run:
             to_run.remove(_eng)
@@ -443,4 +455,4 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             if _run_engines_bounded(to_run, _serial_wait, stop=_serial_stop if allow_early else None, stagger_s=stagger, start_before_s=_start_before, tail_grace_s=0.0 if no_early else straggler_grace_s, max_concurrency_cap=_DEFAULT_MAX_PARALLEL): early_stopped = True
     budget_total_ms = int(budget_s * 1000) if budget_s is not None else None; wall_ms = int((_now() - _budget_base) * 1000)
     _acc = summarize_dispatch(wall_ms=wall_ms, contributed_ms=contributed_ms, first_result_at=first_result_at, first_sufficient_at=first_sufficient_at, base=_budget_base, abandoned_ms=abandoned_ms)
-    return DispatchResult(raw_results, engine_outcomes, engine_latency, _acc["abandoned_engine_ms"], early_stopped, _run_one, _ingest, budget_used_ms=wall_ms, budget_total_ms=budget_total_ms, useful_ms=_acc["useful_ms"], first_sufficient_ms=_acc["first_sufficient_ms"], tail_wait_ms=_acc["tail_wait_ms"], abandoned_engine_ms=_acc["abandoned_engine_ms"], stranded=stranded, effect_row=_preflight.get("effect_row"))
+    return DispatchResult(raw_results, engine_outcomes, engine_latency, _acc["abandoned_engine_ms"], early_stopped, _run_one, _ingest, budget_used_ms=wall_ms, budget_total_ms=budget_total_ms, useful_ms=_acc["useful_ms"], first_sufficient_ms=_acc["first_sufficient_ms"], tail_wait_ms=_acc["tail_wait_ms"], abandoned_engine_ms=_acc["abandoned_engine_ms"], stranded=stranded, effect_row=_plan_effect_row)

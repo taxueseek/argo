@@ -325,3 +325,109 @@ def test_dispatch_drops_paid_engine_before_call_with_plan_detail(_isolated_budge
     assert outcome["status"] == st.OUTCOME_SKIPPED_BUDGET
     assert "计划级预算预检" in outcome["detail"]
     assert res.effect_row and res.effect_row["paid"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 自明性与缓存隔离补齐（2026-12-28 MECE 审计）：
+# 1. combo 缓存键必须感知 ARGO_EFFECT_PRESET / ALLOW / DENY，防止跨策略缓存绕过或污染
+# 2. 非法策略预设在 prepare() 读缓存前与 run_dispatch() 入口必须 fail-closed 抛 EffectDenied
+# 3. 策略拒绝先于预算预检：被策略禁用的付费引擎不得错标为 skipped-budget
+# 4. 预算预检读取失败的 notes 必须可见输出，不静默丢弃
+# ---------------------------------------------------------------------------
+
+def test_combo_cache_key_isolates_effect_policy_envs(monkeypatch):
+    """切换 ARGO_EFFECT_PRESET / ALLOW / DENY 时，SearchCache._key 必须换键。"""
+    import cache_key_vdom as ckv
+    from cache import SearchCache
+
+    ckv._stamp_memo.clear()
+    base = SearchCache._key("quantum computing", "auto", 5)
+    for name, val in (
+        ("ARGO_EFFECT_PRESET", "read-only"),
+        ("ARGO_EFFECT_ALLOW", "world"),
+        ("ARGO_EFFECT_DENY", "paid"),
+    ):
+        monkeypatch.setenv(name, val)
+        ckv._stamp_memo.clear()
+        changed = SearchCache._key("quantum computing", "auto", 5)
+        assert changed != base, f"combo 缓存键未感知 {name}={val}"
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_prepare_fails_closed_on_invalid_policy_before_cache_hit(monkeypatch):
+    """非法策略预设在 prepare() 读缓存前即 fail-closed 抛 EffectDenied，不得被旧缓存绕过。"""
+    import search_entry
+
+    class _HitCache:
+        def get(self, *_a, **_k):
+            return {"results": [{"title": "stale", "url": "https://example.com"}], "engines_used": ["fake"]}
+
+    hooks = search_entry._SearchHooks(
+        engine_search=lambda *a, **k: [], available_engines=lambda: [],
+        get_cost_factor=lambda _e: 1.0, get_engines=lambda: {},
+        get_execution_config=lambda: {}, missing_env_for=lambda _e: [],
+        classify_outcome=lambda *a, **k: {}, note_quota_exhausted=lambda *a: None,
+        per_engine_budget_s=8.0, fast_budget_s=4.0, auto_budget_s=6.0,
+        primary_grace_s=5.0, straggler_grace_s=1.5, serial_stagger_s=0.8,
+    )
+    monkeypatch.setenv("ARGO_EFFECT_PRESET", "typo-preset")
+    with pytest.raises(EffectDenied) as ei:
+        search_entry.prepare(
+            "q", {"domain": "general", "engines": ["fake"]}, 5, 10, "balanced",
+            _HitCache(), False, hooks=hooks,
+        )
+    assert "未知预设" in str(ei.value)
+
+
+def test_dispatch_fails_closed_on_invalid_policy_preset(monkeypatch):
+    """直接调用 run_dispatch 时，非法策略预设同样 fail-closed 抛 EffectDenied，不被吞成 skipped-policy。"""
+    monkeypatch.setenv("ARGO_EFFECT_PRESET", "typo-preset")
+    with pytest.raises(EffectDenied) as ei:
+        _run_dispatch(lambda *a, **k: [], specs={"fake_eng": {"type": "http", "cost_tier": "free"}})
+    assert "未知预设" in str(ei.value)
+
+
+def test_policy_denial_precedes_budget_preflight(_isolated_budget, monkeypatch):
+    """策略拒绝与预算不足同时命中时，必须报 skipped-policy 而不是 skipped-budget。"""
+    import budget
+    from quota import get_quota_manager
+
+    budget.set_budget("deepseek_search", 0.012, currency="CNY", period="month")
+    qm = get_quota_manager()
+    qm.record("deepseek_search", success=True)
+    qm.record("deepseek_search", success=True)  # 剩余 0.002 < 单次 0.005
+    monkeypatch.setenv("ARGO_EFFECT_DENY", "paid")
+    calls = []
+    res = _run_dispatch(
+        lambda q, eng, **kw: calls.append(eng) or [],
+        specs={"deepseek_search": _deepseek_spec()},
+        engines=["deepseek_search"],
+    )
+    assert calls == []
+    assert res.engine_outcomes[0]["status"] == st.OUTCOME_SKIPPED_POLICY
+    assert "effect-denied" in res.engine_outcomes[0]["detail"]
+    assert res.effect_row and res.effect_row["paid"] == 1
+
+
+def test_dispatch_surfaces_preflight_notes_to_stderr(monkeypatch, capsys):
+    """计划级预算预检读取失败时的 notes 必须透出到 stderr，不能被 dispatch 静默丢弃。"""
+    import budget
+
+    monkeypatch.setattr(
+        budget,
+        "plan_budget_preflight",
+        lambda _engines, _specs=None: {
+            "effect_row": {"paid": 1, "counts": {"paid": 1}},
+            "paid": ["fake_eng"],
+            "estimated_cost": 0.0,
+            "drop": {},
+            "notes": {"fake_eng": "预算快照读取失败（RuntimeError）：按未超预算处理，不剔除"},
+        },
+    )
+    _run_dispatch(
+        lambda *a, **k: [{"title": "ok", "url": "https://example.com", "snippet": "s"}],
+        specs={"fake_eng": {"type": "http", "cost_tier": "paid"}},
+        engines=["fake_eng"],
+    )
+    err = capsys.readouterr().err
+    assert "预算快照读取失败" in err and "fake_eng" in err

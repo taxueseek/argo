@@ -262,7 +262,12 @@ def _build_cross_verification(merged: list[dict[str, Any]], query: str, sub_resu
         return base
 def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], source_grades: dict[str, Any] | None = None, mode: str = "auto", depth: str = "balanced", file_inputs: list[dict[str, Any]] | None = None, recompute_results: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """合成取证包。兼容旧名 synthesize_report。"""
-    merged = collection["merged_results"]; sub_results = collection["sub_results"]; key_findings = []
+    from serp_guard import drop_shell_urls
+    raw_merged = collection["merged_results"]
+    merged = drop_shell_urls(raw_merged)
+    filtered_shell_count = max(0, len(raw_merged) - len(merged))
+    sub_results = [{**sr, "results": drop_shell_urls(sr.get("results") or [])} for sr in collection["sub_results"]]
+    key_findings = []
     for sr in sub_results:
         if sr["results"]:
             best = sr["results"][0]
@@ -348,7 +353,7 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
             import logging as _plg
             _plg.getLogger("unified_search.research").debug(f"dossier 画像层跳过: {type(_pe).__name__}")
             topic_pack = None; research_gaps = []
-    return {
+    out_dossier = {
         "kind": "dossier",
         "query": query,
         "key_findings": key_findings,
@@ -373,4 +378,7 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
         "sub_query_count": len(sub_results),
         "protocol": "references/research-protocol.md",
     }
+    if filtered_shell_count:
+        out_dossier["filtered_shell_count"] = filtered_shell_count
+    return out_dossier
 synthesize_report = build_dossier

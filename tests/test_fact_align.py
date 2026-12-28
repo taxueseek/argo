@@ -90,5 +90,45 @@ class TestMinResults(unittest.TestCase):
         self.assertIsNone(align_facts(results, mode="auto", depth="deep"))
 
 
+class TestRetractionConflict(unittest.TestCase):
+    def test_retraction_notice_flags_conflict_even_on_same_journal_domain(self):
+        results = [
+            _r(
+                "Original 2023 study",
+                "Daily X supplementation improved memory score by 20% in 120 adults.",
+                "https://journal.example.org/x-memory-2023",
+            ),
+            _r(
+                "Retraction notice 2024",
+                "The 2023 study on X and memory was retracted because the primary data were fabricated.",
+                "https://journal.example.org/x-memory-retraction",
+            ),
+        ]
+        out = align_facts(results, min_results=2, mode="auto", depth="deep")
+        self.assertIsNotNone(out)
+        retr = [c for c in out["fact_conflicts"] if c["type"] == "retraction"]
+        self.assertEqual(len(retr), 1)
+        vals = {v["value"] for v in retr[0]["values"]}
+        self.assertEqual(vals, {"retracted", "unretracted_claim"})
+
+    def test_chinese_retraction_and_debunk_signal_flags_conflict(self):
+        results = [
+            _r("某研究称喝咖啡可逆转衰老", "实验称每日三杯可提升指标 18%", "https://a.example.com/study"),
+            _r("期刊撤稿声明", "该论文因数据造假已撤稿，结论不成立", "https://b.example.com/notice"),
+        ]
+        out = align_facts(results, min_results=2, mode="auto", depth="deep")
+        self.assertIsNotNone(out)
+        self.assertIn("retraction", {c["type"] for c in out["fact_conflicts"]})
+
+    def test_all_retraction_notices_without_original_claim_do_not_self_conflict(self):
+        results = [
+            _r("Retraction A", "Study was retracted due to fabricated data.", "https://a.example.com/1"),
+            _r("Retraction B", "Notice of retraction: paper withdrawn.", "https://b.example.com/2"),
+        ]
+        out = align_facts(results, min_results=2, mode="auto", depth="deep")
+        conflicts = (out or {}).get("fact_conflicts") or []
+        self.assertEqual([c for c in conflicts if c["type"] == "retraction"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

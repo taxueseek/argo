@@ -21,6 +21,9 @@ _DEFAULT_POLICY_STAMP_FILES = POLICY_STAMP_FILES
 # 路由/排序/停止判定的决策模块。新增这类模块必须同时进这里；门禁
 # tests/test_plan_a_selector_algebra.py 会检查 route*.py 自动覆盖，并钉住本表。
 _POLICY_STAMP_DECISION_MODULES: tuple[str, ...] = (
+    "scripts/budget.py",
+    "scripts/effect_policy.py",
+    "scripts/effect_stamp.py",
     "scripts/engine_dispatch.py",
     "scripts/engine_policy.py",
     "scripts/engine_state_view.py",
@@ -41,7 +44,7 @@ _POLICY_STAMP_DECISION_MODULES: tuple[str, ...] = (
     "scripts/stop_control.py",
     "scripts/text_fingerprint.py",
 )
-_POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD", "ARGO_ROUTER_V2", "ARGO_SELECT_UCB", "ARGO_PATTERN_SEEDS", "ARGO_ENABLE_ENGINES", "ARGO_DISABLE_ENGINES")
+_POLICY_STAMP_ENVS: tuple[str, ...] = ("ARGO_RELEVANCE_BM25", "ARGO_PAID_SEARCH", "ARGO_PAID_HEDGE_DEFER", "ARGO_GENERAL_FALLBACK_LEAD", "ARGO_ROUTER_V2", "ARGO_SELECT_UCB", "ARGO_PATTERN_SEEDS", "ARGO_ENABLE_ENGINES", "ARGO_DISABLE_ENGINES", "ARGO_EFFECT_PRESET", "ARGO_EFFECT_ALLOW", "ARGO_EFFECT_DENY")
 _DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STAMP_TTL_S = 1.0
 _stamp_memo: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}

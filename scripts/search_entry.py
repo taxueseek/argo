@@ -80,6 +80,8 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
     if (decision or {}).get("video_only"): cache_engine_key += "|video=1"
     _min_d = (decision or {}).get("min_duration"); _max_d = (decision or {}).get("max_duration")
     if _min_d is not None or _max_d is not None: cache_engine_key += f"|dur={_min_d or 0}-{_max_d or 0}"
+    from effect_policy import current_policy
+    current_policy()  # fail-closed：非法预设/效果必须在读缓存前拒绝，不得被旧缓存绕过
     from cache_guard import no_cache_enabled
     _bypass_cache = no_cache_enabled(skip_cache)
     if on_progress: on_progress(Stage.ROUTING, {"domain": domain, "engine": engine_label, "engines": engines})

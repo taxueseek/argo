@@ -31,6 +31,10 @@ _RATIO_RE = re.compile(
 _SUPERSEDE_RE = re.compile(
     r"(?i)\b(?:supersed\w*|replac\w*|deprecat\w*|obsolet\w*)\b|取代|替代|更新为|升级为|已废弃|不再使用"
 )
+_RETRACTION_RE = re.compile(
+    r"(?i)\b(?:retract(?:ed|ion|s)?|withdrawn|fabricated|falsified|debunked|refuted)\b"
+    r"|撤稿|已撤回|数据造假|学术造假|证伪|辟谣"
+)
 
 
 def _normalize_value(fact_type: str, raw: str) -> str:
@@ -105,14 +109,15 @@ def align_facts(results: list[dict[str, Any]], min_results: int = 3, mode: str =
     """对多源结果做事实交叉标记。"""
     if mode == "fast" or depth == "fast": return None
     if not results or len(results) < min_results: return None
-    extracted: list[tuple[str, str, list[dict[str, Any]]]] = []
+    extracted: list[tuple[str, str, str, list[dict[str, Any]]]] = []
     for r in results:
         if not isinstance(r, dict): continue
-        text = f"{r.get('title', '')} {r.get('snippet', '')}"; domain = _domain_of(r.get("url", "")) or (r.get("source", "") or "unknown")
-        extracted.append((domain, text, _extract_facts_meta(text)))
+        url = str(r.get("url", "") or "")
+        text = f"{r.get('title', '')} {r.get('snippet', '')}"; domain = _domain_of(url) or (r.get("source", "") or "unknown")
+        extracted.append((domain, url, text, _extract_facts_meta(text)))
     # 被取代的版本值全局排除：区分「过时」与「冲突」。
     global_superseded: set[str] = set()
-    for _domain, text, facts in extracted:
+    for _domain, _url, text, facts in extracted:
         if _SUPERSEDE_RE.search(text):
             versions = [f["value"] for f in facts if f["type"] == "version"]
             if len(versions) >= 2:
@@ -120,14 +125,26 @@ def align_facts(results: list[dict[str, Any]], min_results: int = 3, mode: str =
                 global_superseded.update(v for v in versions if v != top)
     tv_domains: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     type_values: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for domain, _text, facts in extracted:
+    retraction_domains: set[str] = set()
+    claim_domains: set[str] = set()
+    retraction_urls: set[str] = set()
+    claim_urls: set[str] = set()
+    for domain, url, text, facts in extracted:
+        src_id = url or domain
+        if _RETRACTION_RE.search(text):
+            retraction_domains.add(domain)
+            retraction_urls.add(src_id)
+        else:
+            claim_domains.add(domain)
+            claim_urls.add(src_id)
         for f in facts:
             if f["type"] in ("version", "ratio") and f["value"] in global_superseded:
                 continue
             key = (f["type"], f["metric"])
             tv_domains[(f["type"], f["metric"], f["value"])].add(domain)
             type_values[key].add(f["value"])
-    if not tv_domains: return None
+    has_retraction_conflict = bool(retraction_urls and claim_urls and retraction_urls != claim_urls)
+    if not tv_domains and not has_retraction_conflict: return None
     corroborated = []
     for (ftype, metric, val), domains in tv_domains.items():
         if len(domains) >= 2:
@@ -142,6 +159,14 @@ def align_facts(results: list[dict[str, Any]], min_results: int = 3, mode: str =
             entry = {"type": ftype, "values": value_entries}
             if metric: entry["metric"] = metric
             conflicts.append(entry)
+    if has_retraction_conflict:
+        conflicts.append({
+            "type": "retraction",
+            "values": [
+                {"value": "retracted", "domains": sorted(retraction_domains)},
+                {"value": "unretracted_claim", "domains": sorted(claim_domains)},
+            ],
+        })
     return {"enabled": True, "fact_conflicts": conflicts, "fact_corroborated": corroborated, "stats": {"facts_extracted": len(tv_domains), "conflicts": len(conflicts), "corroborated": len(corroborated)}}
 
 
