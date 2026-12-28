@@ -213,6 +213,26 @@ def test_skipped_policy_is_state_failure_and_attributed():
     assert "no recall" not in note
 
 
+def test_skipped_budget_and_circuit_open_are_attributed():
+    """零结果归因：skipped-budget / skipped-circuit-open 也必须点名源，不能谎称 no recall。"""
+    from search_attribution import skipped_sources, zero_result_recovery_note
+    for status in (st.OUTCOME_SKIPPED_BUDGET, st.OUTCOME_SKIPPED_CIRCUIT_OPEN):
+        o = {"engine": "deepseek_search", "status": status, "detail": "x"}
+        assert skipped_sources([o]) == ["deepseek_search"], status
+        note = zero_result_recovery_note({"triggered": True, "recovered": False, "note": "x"}, [o])
+        assert "skipped/failed sources" in note and "deepseek_search" in note, status
+        assert "no recall" not in note, status
+
+
+def test_every_skipped_status_is_attributed_as_skipped_source():
+    """门禁：所有 skipped-* 结局都必须进 SKIPPED_SOURCE_STATUSES（新增 skipped 状态漏归因即红）。"""
+    import engine_states as es
+    from search_attribution import SKIPPED_SOURCE_STATUSES
+    skipped = sorted(s for s in es.get_states("outcome") if s.startswith(es.OUTCOME_SKIPPED_PREFIX))
+    missing = [s for s in skipped if s not in SKIPPED_SOURCE_STATUSES]
+    assert not missing, f"skipped-* 状态缺 SKIPPED_SOURCE_STATUSES 归因：{missing}"
+
+
 def test_every_skipped_status_has_failure_meta():
     """门禁：所有 skipped-* 结局都必须有 _FAILURE_META 映射（新增 skipped 状态漏映射即红）。"""
     import engine_states as es

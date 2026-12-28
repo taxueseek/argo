@@ -47,7 +47,7 @@ _SYNTHETIC_ENGINES: frozenset[str] = frozenset({"dead_primary", "dead_backup", "
 def is_synthetic_run(engines: Iterable[str] | None) -> bool:
     """这组引擎是否来自基准/测试的合成组合（有一个即判合成）。"""
     return any(str(e) in _SYNTHETIC_ENGINES for e in (engines or []))
-SKIPPED_SOURCE_STATUSES: frozenset[str] = frozenset({engine_states.OUTCOME_SKIPPED_QUOTA, engine_states.OUTCOME_SKIPPED_MISSING_ENV, engine_states.OUTCOME_QUOTA_EXHAUSTED, engine_states.OUTCOME_AUTH_FAILED, engine_states.OUTCOME_SKIPPED_POLICY})
+SKIPPED_SOURCE_STATUSES: frozenset[str] = frozenset({engine_states.OUTCOME_SKIPPED_QUOTA, engine_states.OUTCOME_SKIPPED_MISSING_ENV, engine_states.OUTCOME_QUOTA_EXHAUSTED, engine_states.OUTCOME_AUTH_FAILED, engine_states.OUTCOME_SKIPPED_POLICY, engine_states.OUTCOME_SKIPPED_BUDGET, engine_states.OUTCOME_SKIPPED_CIRCUIT_OPEN})
 def skipped_sources(engine_outcomes: Iterable[dict[str, Any]] | None, limit: int = 4) -> list[str]:
     """空结果时被跳过/鉴权失败的引擎名（去重、保序、限量）。"""
     out: list[str] = []
