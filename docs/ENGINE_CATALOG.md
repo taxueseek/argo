@@ -630,7 +630,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `tech_deep` | `openalex` | `openalex`、`arxiv`、`semantic_scholar`、`github` |
 | `shopping` | `zhihu` | `zhihu`、`anysearch` |
 | `semantic_discovery` | `exa` | `exa`、`mwmbl`、`mojeek`、`anysearch`、`lieu`、`marginalia`、`searchmysite`、`wiby`、`uapi`、`parallel_free`、`tavily`、`firecrawl` |
-| `code_search` | `github` | `github`、`grep_app`、`mdn`、`huggingface`、`anysearch` |
+| `code_search` | `github` | `github`、`anysearch`、`grep_app`、`mdn`、`huggingface` |
 | `meme_slang` | `itotii` | `itotii`、`urban_dictionary`、`know_your_meme`、`anysearch` |
 | `fact_check` | `wikipedia` | `wikipedia`、`anysearch`、`uapi`、`tavily`、`octen`、`byted` |
 | `global_event` | `google_news` | `google_news`、`em_global_news`、`cls_telegraph` |

@@ -1116,18 +1116,24 @@ domains:
   priority: 460
   parallel: false
   patterns:
-  - (?i)\b(LLM|GPT|Claude|Gemini|GLM|Llama|Mistral|DeepSeek|Qwen|Grok|ChatGPT|OpenAI\s+o[134](?:-mini|-pro)?)\b
+  # 2026-12-29 MECE 护栏：模型名+论文/arXiv/源码仓库让位学术或代码域，models.dev 目录不含论文与源码。
+  - match: '(?i)\b(LLM|GPT|Claude|Gemini|GLM|Llama|Mistral|DeepSeek|Qwen|Grok|ChatGPT|OpenAI\s+o[134](?:-mini|-pro)?)\b'
+    unless:
+    - '(?i)(论文|\bpaper\b|\barxiv\b|综述|survey|预印本|preprint|technical\s+report|\b\d{4}\.\d{4,5}\b|开源仓库|源码|source\s+code)'
   # 2026-10-25 补 unless：综述/论文语境让位给 tech_deep（openalex/arxiv）——
   # 实测「大模型 长上下文 综述」被本域 models_dev 抢走，模型目录答不了综述。
   # 2026-11-06 补 unless：比较决策题（「A 和 B 对比/区别/哪个好」）整类让位通用域，
   # 与 cn_encyclopedia「是什么」尾巴、fact_check「是多少」尾巴共用 @compare_or_award
   # 宏的既有口径一致（2026-10-31 评测基线）。此前「模型定价对比」这类查询被
   # 本域 intent_required 的「对比」豁免词留住，models_dev 目录答不了横向对比。
+  # 2026-12-29 补 unless：协议/规范/标准（如 Model Context Protocol、OSI model）与论文/源码让位通用/学术域。
   - match: '(?i)(模型|model).{0,24}(价格|定价|成本|pricing|多少钱|上下文|context|token|支持视觉|vision|能力|免费|开源)'
     unless:
     - '(?i)(综述|survey|论文|文献|研究进展|预印本|state\s+of\s+the\s+art|SOTA)'
+    - '(?i)(\bprotocol\b|\bspecification\b|\brfc\b|\bstandard\b|协议|规范|标准|开源仓库|\bpaper\b|\barxiv\b|\b\d{4}\.\d{4,5}\b)'
     - '@compare_or_award'
-  - (?i)(API price|pricing|context window|token limit|vision model|tool call)
+  # 裸 pricing/API price 会误吸 Stripe/Tavily/AWS 等非 LLM 的 SaaS 定价查询，收敛到模型/token 语境。
+  - (?i)((?:LLM|model|token|inference)\s+(?:API\s+)?pric(?:e|ing)|context window|token limit|vision model|tool call)
   # 点查域意图豁免词（语义见 route_domains.intent_required）
   # 扩展（2026-10-06）：意图门 token 门槛降到 4 后，4 token 的真点查
   # （「claude opus 4.5 模型」「claude api 定价」）需要意图词兜底不被误伤；
@@ -1828,12 +1834,14 @@ domains:
   - (?i)(有哪些值得关注|行业格局|赛道分析|盘点一下|梳理一下)
   primary: exa
 - desc: 代码搜索/开源项目
+  # 2026-12-29：与 ai_model/security_search 同口径，将通用兜底源 anysearch 留在前 2 位
+  # （combo_budget=2），避免仓库查询退化为 github+mdn 双窄源而漏召权威仓库与官方文档。
   engines_combo:
   - github
+  - anysearch
   - grep_app
   - mdn
   - huggingface
-  - anysearch
   fallback: github
   name: code_search
   priority: 200
@@ -1860,12 +1868,13 @@ domains:
   # 绕过否决（实测「github repo 本地搜索 代码」仍被本域接走）。
   - match: '(?i)\b(repo|repository|library|package|npm|pip|cargo)\b'
     unless: '@local_channel'
-  # API 在「A vs B / 对比 / 区别」句里要的是概念解释，不是代码仓库：
-  # 实测「kubernetes ingress vs gateway api」被 code_search 接走，GitHub 回
-  # 两个示例仓、MDN 回 502/504 错误页。让位给 english_tech 的通用组合。
+  # API 在「A vs B / 对比 / 区别」与商业定价/计费/配额文档句里要的不是代码仓库：
+  # 实测「kubernetes ingress vs gateway api」「Tavily API credits pricing」被 code_search
+  # 接走，GitHub/MDN 回无关仓或 Web API 页。让位给 english_tech/general 通用组合。
   - match: '(?i)\b(API|api)\b'
     unless:
     - '(?i)(\bvs\b|\bversus\b|\bcompare\b|\bcomparison\b|\bdifference\b|对比|区别|差异)'
+    - '(?i)(\bpricing\b|\bprice\b|\bcredits?\b|\bbilling\b|\bquota\b|\brate\s*limits?\b|\bcost\b|\bplans?\b|定价|价格|计费|额度|收费)'
     - '@local_channel'
   - (?i)\b(example|examples|example\s+code)\b
   primary: github

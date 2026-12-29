@@ -122,3 +122,43 @@ def test_china_macro_queries_front_worldbank_not_fred():
     # 同一句话里同时有美国词时不能误判成中国口径
     assert is_foreign_macro_query("美国 统计局 CPI") is False
     assert route_query("美国 统计局 CPI").get("engines_combo", [None])[0] == "fred"
+
+
+def test_ai_model_does_not_hijack_protocol_spec_or_paper_queries():
+    """MECE 护栏：协议/规范、论文/arXiv ID 与非 LLM 的 SaaS 定价不进 ai_model（models_dev）。"""
+    for q in (
+        "Model Context Protocol specification modelcontextprotocol.io",
+        "OSI model layer specification RFC",
+        "DeepSeek-R1 开源仓库 论文 2501.12948",
+        "Qwen 2.5 technical report paper 2412.15115",
+        "Stripe API pricing billing documentation",
+    ):
+        d = route_query(q)
+        assert d.get("domain") != "ai_model", (q, d.get("domain"), d.get("engines_combo"))
+
+    # 正向对照：真实 LLM 模型规格/定价查询仍必须命中 ai_model
+    for q in (
+        "GPT-4o 上下文窗口 多少",
+        "Claude Sonnet API pricing token limit",
+    ):
+        d = route_query(q)
+        assert d.get("domain") == "ai_model", (q, d.get("domain"))
+
+
+def test_code_search_api_guard_and_general_web_backstop():
+    """商业 API 定价/计费/配额文档不进 code_search；真实代码仓查询前 2 位含通用兜底 anysearch。"""
+    for q in (
+        "Tavily API credits pricing documentation docs.tavily.com",
+        "Stripe API pricing billing documentation",
+        "Twilio SMS API rate limit quota",
+    ):
+        d = route_query(q)
+        assert d.get("domain") not in ("code_search", "ai_model"), (q, d.get("domain"), d.get("engines_combo"))
+
+    # 正向对照：真实代码仓与代码示例仍走 code_search，且前 2 位包含 anysearch 兜底
+    d_repo = route_query("astral-sh uv python package installer github")
+    assert d_repo.get("domain") == "code_search", d_repo
+    assert "anysearch" in (d_repo.get("engines_combo") or [])[:2], d_repo.get("engines_combo")
+
+    d_code = route_query("python requests API example code")
+    assert d_code.get("domain") == "code_search", d_code

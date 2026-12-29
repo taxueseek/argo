@@ -76,3 +76,56 @@ class TestArxivSpecAndUrlBuilder:
         assert "sortBy=relevance" in url
         assert "max_results=5" in url
         assert "search_query=all%3A%22attention%20is%20all%20you%20need%22" in url
+
+
+class TestEmbeddedArxivIdExtraction:
+    """混合查询内嵌 arXiv ID 时必须走 id_list= 直查，不能把 ID 塞进 all:"..." 导致零召回。"""
+
+    def test_extracts_modern_and_legacy_ids_and_rejects_invalid_yymm(self):
+        assert engines_base._extract_arxiv_ids("Attention Is All You Need arxiv 1706.03762") == ["1706.03762"]
+        assert engines_base._extract_arxiv_ids("Language Models are Few-Shot Learners 2005.14165v4") == ["2005.14165v4"]
+        assert engines_base._extract_arxiv_ids("compare 1706.03762 and 1810.04805 and 1706.03762") == [
+            "1706.03762",
+            "1810.04805",
+        ]
+        assert engines_base._extract_arxiv_ids("string theory hep-th/9901001 overview") == ["hep-th/9901001"]
+        # 非法月份（24/34/00）与普通小数绝不能误判为 arXiv ID
+        assert engines_base._extract_arxiv_ids("Python 3.13 release 2024.1000 price 1234.5678") == []
+        assert engines_base._extract_arxiv_ids("version 2500.12345 build 0601.1234") == []
+
+    def test_http_builder_uses_id_list_when_embedded_arxiv_id_present(self):
+        cfg = load_config(include_local=False)
+        spec = dict(cfg["engines"]["arxiv"])
+        spec["_name"] = "arxiv"
+        engine = engines_base._build_http_engine(spec)
+        captured: list[str] = []
+
+        def fake_get(url: str, headers: dict, timeout: float, engine: str = "?"):
+            captured.append(url)
+            return "<feed xmlns='http://www.w3.org/2005/Atom'></feed>"
+
+        with patch.object(engines_base, "_http_get_raw", side_effect=fake_get):
+            engine("Attention Is All You Need arxiv 1706.03762", n=5)
+
+        assert len(captured) == 1
+        url = captured[0]
+        assert "id_list=1706.03762" in url
+        assert "search_query=" not in url
+
+    def test_http_builder_keeps_search_query_for_explicit_arxiv_syntax(self):
+        cfg = load_config(include_local=False)
+        spec = dict(cfg["engines"]["arxiv"])
+        spec["_name"] = "arxiv"
+        engine = engines_base._build_http_engine(spec)
+        captured: list[str] = []
+
+        def fake_get(url: str, headers: dict, timeout: float, engine: str = "?"):
+            captured.append(url)
+            return "<feed xmlns='http://www.w3.org/2005/Atom'></feed>"
+
+        with patch.object(engines_base, "_http_get_raw", side_effect=fake_get):
+            engine("cat:cs.CL AND 1706.03762", n=5)
+
+        assert len(captured) == 1
+        assert "search_query=" in captured[0]
+        assert "id_list=" not in captured[0]
