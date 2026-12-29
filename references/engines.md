@@ -145,6 +145,7 @@ python3 scripts/redskill/redskill_engine.py rank use -n 10      # use|new|today|
 免 key 通用搜索后端（按平台白名单逐个 site: 下推 + 后置过滤）：`keenable_free` / `firecrawl`；
 免 key 直连源：`workable`（公开搜索 API，带 query）/ `jobspresso`（RSS）/ `wellfound`（页面 __NEXT_DATA__）/ `chinajob`（中国公共招聘网，官方）；
 SEO 聚合页 / 公司页 / 城市站首页按 `_JOB_NOISE_URL_RE` 剔除，计入 `dropped_noise`。
+海外查询：地区词经 `data/city_aliases.json` 展开英文别名（伦敦→London、东京→Tokyo）；白名单未命中时按 `_norm_overseas` 放行「招聘语义 URL 且非社交/UGC/博客」的本地招聘站。
 国家级免密钥直连按城市启用：英国 NHS、瑞典 JobTech、挪威 NAV、瑞士 job-room、新加坡 MyCareersFuture、EURES（德法荷等已收录国家；不与挪威、瑞士、瑞典、英国重复启用）。
 平台白名单：BOSS / 猎聘 / 智联 / 前程无忧 / 597 / 今日招聘 + 卓博 / 鱼泡 / 中华英才 /
 智通 / 58 / 国聘 / 24365 / 91job / yingjiesheng / JobsDB / JobStreet / 苏州人社局。

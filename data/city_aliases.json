@@ -1,0 +1,504 @@
+{
+ "_comment": "中文城市/国家 → 英文写法。region_words 合并后，海外中文城市名查询的英文结果才能通过 judge 地区过滤。",
+ "cities": {
+  "新加坡": [
+   "Singapore"
+  ],
+  "东京": [
+   "Tokyo"
+  ],
+  "東京": [
+   "Tokyo"
+  ],
+  "大阪": [
+   "Osaka"
+  ],
+  "名古屋": [
+   "Nagoya"
+  ],
+  "京都": [
+   "Kyoto"
+  ],
+  "横滨": [
+   "Yokohama"
+  ],
+  "横浜": [
+   "Yokohama"
+  ],
+  "神户": [
+   "Kobe"
+  ],
+  "神戸": [
+   "Kobe"
+  ],
+  "福冈": [
+   "Fukuoka"
+  ],
+  "福岡": [
+   "Fukuoka"
+  ],
+  "札幌": [
+   "Sapporo"
+  ],
+  "首尔": [
+   "Seoul"
+  ],
+  "釜山": [
+   "Busan"
+  ],
+  "仁川": [
+   "Incheon"
+  ],
+  "大邱": [
+   "Daegu"
+  ],
+  "纽约": [
+   "New York"
+  ],
+  "洛杉矶": [
+   "Los Angeles"
+  ],
+  "旧金山": [
+   "San Francisco"
+  ],
+  "西雅图": [
+   "Seattle"
+  ],
+  "芝加哥": [
+   "Chicago"
+  ],
+  "波士顿": [
+   "Boston"
+  ],
+  "休斯顿": [
+   "Houston"
+  ],
+  "达拉斯": [
+   "Dallas"
+  ],
+  "亚特兰大": [
+   "Atlanta"
+  ],
+  "圣何塞": [
+   "San Jose"
+  ],
+  "奥斯汀": [
+   "Austin"
+  ],
+  "圣地亚哥": [
+   "San Diego"
+  ],
+  "费城": [
+   "Philadelphia"
+  ],
+  "多伦多": [
+   "Toronto"
+  ],
+  "温哥华": [
+   "Vancouver"
+  ],
+  "蒙特利尔": [
+   "Montreal"
+  ],
+  "卡尔加里": [
+   "Calgary"
+  ],
+  "渥太华": [
+   "Ottawa"
+  ],
+  "伦敦": [
+   "London"
+  ],
+  "伦敦市": [
+   "London"
+  ],
+  "曼彻斯特": [
+   "Manchester"
+  ],
+  "伯明翰": [
+   "Birmingham"
+  ],
+  "爱丁堡": [
+   "Edinburgh"
+  ],
+  "格拉斯哥": [
+   "Glasgow"
+  ],
+  "柏林": [
+   "Berlin"
+  ],
+  "慕尼黑": [
+   "Munich"
+  ],
+  "法兰克福": [
+   "Frankfurt"
+  ],
+  "汉堡": [
+   "Hamburg"
+  ],
+  "斯图加特": [
+   "Stuttgart"
+  ],
+  "科隆": [
+   "Cologne"
+  ],
+  "巴黎": [
+   "Paris"
+  ],
+  "里昂": [
+   "Lyon"
+  ],
+  "马赛": [
+   "Marseille"
+  ],
+  "悉尼": [
+   "Sydney"
+  ],
+  "墨尔本": [
+   "Melbourne"
+  ],
+  "布里斯班": [
+   "Brisbane"
+  ],
+  "珀斯": [
+   "Perth"
+  ],
+  "阿德莱德": [
+   "Adelaide"
+  ],
+  "堪培拉": [
+   "Canberra"
+  ],
+  "奥克兰": [
+   "Auckland"
+  ],
+  "惠灵顿": [
+   "Wellington"
+  ],
+  "基督城": [
+   "Christchurch"
+  ],
+  "阿姆斯特丹": [
+   "Amsterdam"
+  ],
+  "鹿特丹": [
+   "Rotterdam"
+  ],
+  "海牙": [
+   "The Hague"
+  ],
+  "苏黎世": [
+   "Zurich"
+  ],
+  "日内瓦": [
+   "Geneva"
+  ],
+  "巴塞尔": [
+   "Basel"
+  ],
+  "斯德哥尔摩": [
+   "Stockholm"
+  ],
+  "哥德堡": [
+   "Gothenburg"
+  ],
+  "奥斯陆": [
+   "Oslo"
+  ],
+  "卑尔根": [
+   "Bergen"
+  ],
+  "哥本哈根": [
+   "Copenhagen"
+  ],
+  "奥胡斯": [
+   "Aarhus"
+  ],
+  "赫尔辛基": [
+   "Helsinki"
+  ],
+  "都柏林": [
+   "Dublin"
+  ],
+  "科克": [
+   "Cork"
+  ],
+  "罗马": [
+   "Rome"
+  ],
+  "米兰": [
+   "Milan"
+  ],
+  "都灵": [
+   "Turin"
+  ],
+  "马德里": [
+   "Madrid"
+  ],
+  "巴塞罗那": [
+   "Barcelona"
+  ],
+  "里斯本": [
+   "Lisbon"
+  ],
+  "波尔图": [
+   "Porto"
+  ],
+  "维也纳": [
+   "Vienna"
+  ],
+  "格拉茨": [
+   "Graz"
+  ],
+  "布鲁塞尔": [
+   "Brussels"
+  ],
+  "安特卫普": [
+   "Antwerp"
+  ],
+  "迪拜": [
+   "Dubai"
+  ],
+  "阿布扎比": [
+   "Abu Dhabi"
+  ],
+  "多哈": [
+   "Doha"
+  ],
+  "利雅得": [
+   "Riyadh"
+  ],
+  "吉达": [
+   "Jeddah"
+  ],
+  "特拉维夫": [
+   "Tel Aviv"
+  ],
+  "耶路撒冷": [
+   "Jerusalem"
+  ],
+  "班加罗尔": [
+   "Bangalore"
+  ],
+  "孟买": [
+   "Mumbai"
+  ],
+  "新德里": [
+   "New Delhi"
+  ],
+  "海得拉巴": [
+   "Hyderabad"
+  ],
+  "浦那": [
+   "Pune"
+  ],
+  "曼谷": [
+   "Bangkok"
+  ],
+  "清迈": [
+   "Chiang Mai"
+  ],
+  "河内": [
+   "Hanoi"
+  ],
+  "胡志明市": [
+   "Ho Chi Minh"
+  ],
+  "岘港": [
+   "Da Nang"
+  ],
+  "吉隆坡": [
+   "Kuala Lumpur"
+  ],
+  "槟城": [
+   "Penang"
+  ],
+  "新山": [
+   "Johor"
+  ],
+  "雅加达": [
+   "Jakarta"
+  ],
+  "泗水": [
+   "Surabaya"
+  ],
+  "万隆": [
+   "Bandung"
+  ],
+  "马尼拉": [
+   "Manila"
+  ],
+  "宿务": [
+   "Cebu"
+  ],
+  "墨西哥城": [
+   "Mexico City"
+  ],
+  "蒙特雷": [
+   "Monterrey"
+  ],
+  "圣保罗": [
+   "Sao Paulo"
+  ],
+  "里约热内卢": [
+   "Rio de Janeiro"
+  ],
+  "莫斯科": [
+   "Moscow"
+  ],
+  "圣彼得堡": [
+   "Saint Petersburg"
+  ],
+  "香港": [
+   "Hong Kong"
+  ],
+  "九龙": [
+   "Kowloon"
+  ],
+  "新界": [
+   "New Territories"
+  ],
+  "澳门": [
+   "Macau"
+  ],
+  "台北": [
+   "Taipei"
+  ],
+  "新北": [
+   "New Taipei"
+  ],
+  "台中": [
+   "Taichung"
+  ],
+  "台南": [
+   "Tainan"
+  ],
+  "高雄": [
+   "Kaohsiung"
+  ],
+  "新竹": [
+   "Hsinchu"
+  ]
+ },
+ "countries": {
+  "英国": [
+   "United Kingdom",
+   "Britain",
+   "UK"
+  ],
+  "日本": [
+   "Japan"
+  ],
+  "美国": [
+   "United States",
+   "USA"
+  ],
+  "加拿大": [
+   "Canada"
+  ],
+  "德国": [
+   "Germany"
+  ],
+  "法国": [
+   "France"
+  ],
+  "澳大利亚": [
+   "Australia"
+  ],
+  "新西兰": [
+   "New Zealand"
+  ],
+  "荷兰": [
+   "Netherlands"
+  ],
+  "瑞士": [
+   "Switzerland"
+  ],
+  "瑞典": [
+   "Sweden"
+  ],
+  "挪威": [
+   "Norway"
+  ],
+  "丹麦": [
+   "Denmark"
+  ],
+  "芬兰": [
+   "Finland"
+  ],
+  "爱尔兰": [
+   "Ireland"
+  ],
+  "意大利": [
+   "Italy"
+  ],
+  "西班牙": [
+   "Spain"
+  ],
+  "葡萄牙": [
+   "Portugal"
+  ],
+  "奥地利": [
+   "Austria"
+  ],
+  "比利时": [
+   "Belgium"
+  ],
+  "阿联酋": [
+   "UAE",
+   "United Arab Emirates"
+  ],
+  "卡塔尔": [
+   "Qatar"
+  ],
+  "沙特阿拉伯": [
+   "Saudi Arabia"
+  ],
+  "以色列": [
+   "Israel"
+  ],
+  "印度": [
+   "India"
+  ],
+  "泰国": [
+   "Thailand"
+  ],
+  "越南": [
+   "Vietnam"
+  ],
+  "马来西亚": [
+   "Malaysia"
+  ],
+  "印度尼西亚": [
+   "Indonesia"
+  ],
+  "菲律宾": [
+   "Philippines"
+  ],
+  "墨西哥": [
+   "Mexico"
+  ],
+  "巴西": [
+   "Brazil"
+  ],
+  "俄罗斯": [
+   "Russia"
+  ],
+  "香港": [
+   "Hong Kong"
+  ],
+  "澳门": [
+   "Macau"
+  ],
+  "台湾": [
+   "Taiwan"
+  ],
+  "新加坡": [
+   "Singapore"
+  ],
+  "韩国": [
+   "South Korea",
+   "Korea"
+  ]
+ }
+}

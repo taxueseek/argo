@@ -875,6 +875,38 @@ class TestNationalDirectSources:
         assert job.search("护士", city="上海", num=1)["backends"] == []
 
 
+class TestOverseasRegionAliases:
+    """海外中文城市名：地区词必须带英文别名，否则英文结果全被 judge 判 L0。"""
+
+    def test_chinese_city_has_english_alias(self):
+        assert "London" in job.region_words("伦敦") and "英国" in job.region_words("伦敦")
+        assert "Tokyo" in job.region_words("东京")
+        assert "New York" in job.region_words("纽约")
+        assert "Sydney" in job.region_words("悉尼")
+
+    def test_ascii_word_boundary_in_judge(self):
+        """ASCII 地区词按词边界匹配：usa 不命中 usage，但命中 New York, USA。"""
+        assert job.judge({"title": "Usage analytics engineer", "url": "https://example.com/1", "snippet": ""}, ["usa"])[0] == 0
+        assert job.judge({"title": "Accountant - New York, USA", "url": "https://example.com/1", "snippet": ""}, ["usa"])[0] == 1
+
+    def test_overseas_loose_whitelist(self):
+        """海外宽松白名单：招聘语义 URL 放行，社交/UGC/博客与无招聘语义的 URL 拒绝。"""
+        ok = job._norm_overseas({"title": "Accountant", "url": "https://www.roberthalf.com/us/en/jobs/new-york/accounting", "snippet": ""})
+        assert ok is not None and ok["platform"] == "www.roberthalf.com"
+        assert job._norm_overseas({"title": "x", "url": "https://www.instagram.com/reel/abc", "snippet": ""}) is None
+        assert job._norm_overseas({"title": "x", "url": "https://example.com/about", "snippet": ""}) is None
+
+    def test_himalayas_guid_url_and_greenhouse_trusted(self, monkeypatch):
+        """Himalayas 字段改名（url→guid/applicationLink）；Greenhouse 自定义招聘域名结果不再被白名单误杀。"""
+        monkeypatch.setattr(job, "_get", lambda url, timeout=20: {"jobs": [{"title": "Nurse", "guid": "https://himalayas.app/companies/x/jobs/nurse", "applicationLink": "https://himalayas.app/companies/x/jobs/nurse?utm_source=api", "locationRestrictions": ["United Kingdom"], "pubDate": 1798506704, "excerpt": "desc", "companyName": "Acme"}]})
+        rows = job._search_himalayas("nurse", 5)
+        assert rows[0]["url"] == "https://himalayas.app/companies/x/jobs/nurse"
+        assert rows[0]["location"] == "United Kingdom"
+        assert rows[0]["date"] == "2026-12-29"
+        gh = job._norm({"title": "Engineer", "url": "https://careers.godaddy/jobs?gh_jid=1", "snippet": "", "trusted": True, "_platform": "Greenhouse"})
+        assert gh is not None and gh["platform"] == "Greenhouse"
+
+
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 
 def _has_keys():

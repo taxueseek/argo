@@ -156,9 +156,9 @@ def search_weworkremotely(q: str, n: int) -> list:
 
 def search_nhs_uk(q: str, n: int) -> list:
     """英国 NHS 国民医疗服务体系官方全英医疗招聘 XML API（支持按英国城市精准筛选）。"""
-    parts = (q or "").strip().split()
-    kw = parts[0] if parts else ""
-    loc_q = parts[-1] if len(parts) > 1 else ""
+    hit = _hit(q, _UK_CITIES)
+    loc_q = hit[0] if hit else ""
+    kw = _role_keyword(q) or ((q or "").strip().split()[0] if (q or "").strip() else "")
     url_q = f"https://www.jobs.nhs.uk/api/v1/search_xml?keyword={quote(kw)}" + (f"&location={quote(loc_q)}" if loc_q else "")
     root = ET.fromstring(_get_raw(url_q, timeout=12))
     out = []
@@ -175,7 +175,7 @@ def search_nhs_uk(q: str, n: int) -> list:
 
 def search_sweden_jobtech(q: str, n: int) -> list:
     """瑞典国家就业局（JobTech / Platsbanken）官方免密钥全行业 JSON API。"""
-    kw = (q or "").strip().split()[0] if (q or "").strip() else ""
+    kw = _role_keyword(q) or ((q or "").strip().split()[0] if (q or "").strip() else "")
     d = json.loads(_get_raw(f"https://jobsearch.api.jobtechdev.se/search?q={quote(kw)}&limit={max(10, n * 3)}", timeout=12))
     out = []
     for h in d.get("hits") or []:
@@ -212,6 +212,17 @@ _CH_CITIES = (
 )
 _CH_COUNTRY = (("瑞士", "switzerland"), "", "瑞士 Switzerland")
 _SG_PLACE = (("新加坡", "singapore"), "", "新加坡 Singapore")
+_UK_CITIES = (
+    (("伦敦", "london"), "London", "伦敦 London"),
+    (("曼彻斯特", "manchester"), "Manchester", "曼彻斯特 Manchester"),
+    (("伯明翰", "birmingham"), "Birmingham", "伯明翰 Birmingham"),
+    (("爱丁堡", "edinburgh"), "Edinburgh", "爱丁堡 Edinburgh"),
+    (("格拉斯哥", "glasgow"), "Glasgow", "格拉斯哥 Glasgow"),
+)
+_SE_CITIES = (
+    (("斯德哥尔摩", "stockholm"), "Stockholm", "斯德哥尔摩 Stockholm"),
+    (("哥德堡", "gothenburg"), "Gothenburg", "哥德堡 Gothenburg"),
+)
 _EURES_COUNTRIES = (
     (("德国", "柏林", "慕尼黑", "法兰克福", "汉堡", "斯图加特", "科隆", "berlin", "munich", "frankfurt", "hamburg", "stuttgart", "cologne", "germany"), "DE", "德国 Germany"),
     (("法国", "巴黎", "里昂", "马赛", "paris", "lyon", "marseille", "france"), "FR", "法国 France"),
@@ -227,7 +238,7 @@ _EURES_COUNTRIES = (
 )
 def _place_token_list() -> tuple:
     found = []
-    for table in (_NAV_CITIES, _CH_CITIES, _EURES_COUNTRIES):
+    for table in (_NAV_CITIES, _CH_CITIES, _EURES_COUNTRIES, _UK_CITIES, _SE_CITIES):
         for tokens, _param, _label in table:
             found.extend(tokens)
     found.extend(_NAV_COUNTRY[0])

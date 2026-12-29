@@ -3,7 +3,7 @@
 import argparse, json, os, re, subprocess, sys, threading, time, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from typing import Optional
 from engine_env import get_env  # 密钥别名唯一真源（漏 import 曾令全部后端 NameError）
 from net_proxy import http_get, open_url  # 出口调度唯一入口（issue #13 同类修复）
@@ -41,6 +41,13 @@ def _build_index() -> dict:
     for cname, info in countries.items():
         for cty in info["cities"]: idx.setdefault(cty, set()).update({cty, cname})
         idx.setdefault(cname, set()).update(info["cities"])
+    # 中英别名：中文城市/国家 → 英文写法。海外中文城市名查询的英文结果必须靠它过 judge 地区过滤
+    try:
+        with open(os.path.join(DATA_DIR, "city_aliases.json"), encoding="utf-8") as f: aliases = json.load(f)
+    except Exception:
+        aliases = {}
+    for zh, names in (aliases.get("cities") or {}).items(): idx.setdefault(zh, set()).update(names)
+    for zh, names in (aliases.get("countries") or {}).items(): idx.setdefault(zh, set()).update(names)
     return idx
 def _load_countries() -> dict:
     global _COUNTRIES
@@ -68,14 +75,19 @@ _JOB_NOISE_URL_RE = re.compile(
     r"|m\.zhaopin\.com/position/|m\.zhipin\.com/(?:zhaopin|companys)/"
     r"|jrzp\.com/?$|jrzp\.com/(?:gaoxiaozhaopin|nView_)",
     re.I)
+def _hit_word(hay: str, w: str) -> bool:
+    """地区词命中：ASCII 词按词边界匹配（避免 usa 命中 usage），中文按子串。"""
+    if w.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", hay) is not None
+    return w in hay
 def judge(item: dict, words: list) -> tuple:
     """返回 (level, reason)。words 为空时全部 L1（无地区约束）。"""
     if not words: return 1, "无地区约束"
-    url = item.get("url", ""); title = (item.get("title", "") or "").lower(); snippet = (item.get("snippet", "") or "").lower(); words = [w.lower() for w in words]; is_gov = bool(GOV_RE.search(url)); tl = any(w in title for w in words)
-    sh = any(w in snippet[:120] for w in words)
-    st = any(w in snippet[120:] for w in words)
+    url = item.get("url", ""); title = (item.get("title", "") or "").lower(); snippet = (item.get("snippet", "") or "").lower(); words = [w.lower() for w in words]; is_gov = bool(GOV_RE.search(url)); tl = any(_hit_word(title, w) for w in words)
+    sh = any(_hit_word(snippet[:120], w) for w in words)
+    st = any(_hit_word(snippet[120:], w) for w in words)
     if tl: return 1, "标题命中"
-    if item.get("official") and any(w in (item.get("location") or "").lower() for w in words): return 1, "官方地点命中"
+    if item.get("official") and any(_hit_word((item.get("location") or "").lower(), w) for w in words): return 1, "官方地点命中"
     if sh: return 2, "摘要头部命中"
     if st and not is_gov: return 3, "摘要尾部命中"
     if is_gov: return 2, "政府源"
@@ -235,6 +247,20 @@ def _norm(item: dict) -> dict:
     if not platform:
         return None  # 非白名单且非全球主流/政府招聘域：剔除
     item["platform"] = platform; item["date"] = extract_date(item); return item
+# 海外查询的宽松白名单：域名/路径含招聘语义且非社交/UGC/博客，即视为岗位页。
+# 白名单只覆盖主流全球板，海外本地招聘站（randstad / roberthalf / michaelpage / careercross…）全被误杀。
+_OVERSEAS_JOB_URL_RE = re.compile(r"(?:^|[./_-])(?:jobs?|careers?|recruit\w*|hiring|talent|vacanc\w*|employ\w*|positions?|staffing)(?:[./_-]|$)", re.I)
+_OVERSEAS_NOISE_URL_RE = re.compile(r"threads\.com|instagram\.com|facebook\.com|twitter\.com|x\.com|tiktok\.com|pinterest\.|reddit\.com|youtube\.com|weibo\.com|xiaohongshu\.com|zhihu\.com|douyin\.com|163\.com|sohu\.com|qq\.com|sina\.com|blog|news|article|wiki|baike|datatables", re.I)
+def _norm_overseas(item: dict) -> Optional[dict]:
+    """海外查询兜底归一：白名单未命中时，按「招聘语义 URL 且非社交/UGC/博客」放行。"""
+    url = item.get("url") or ""
+    if not url or _OVERSEAS_NOISE_URL_RE.search(url):
+        return None
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if not (_OVERSEAS_JOB_URL_RE.search(host) or _OVERSEAS_JOB_URL_RE.search(parts.path or "")):
+        return None
+    item["platform"] = host or "海外招聘站"; item["date"] = extract_date(item); return item
 def _search_exa(q: str, n: int, *, overseas: bool = False) -> list:
     body = {"query": f"{q} jobs" if overseas else q, "numResults": n * 3, "type": "auto"}
     if not overseas: body["includeDomains"] = DOMAINS
@@ -304,7 +330,12 @@ def _search_remotive(q: str, n: int) -> list:
     return [{"title": j.get("title", ""), "url": j.get("url", ""), "snippet": (j.get("candidate_required_location", "") or "")[:200], "location": j.get("candidate_required_location", ""), "date": j.get("publication_date", "")} for j in d.get("jobs", [])]
 def _search_himalayas(q: str, n: int) -> list:
     d = _get(f"https://himalayas.app/jobs/api?limit={n * 3}&query={quote(q)}")
-    return [{"title": j.get("title", ""), "url": j.get("url", ""), "snippet": (j.get("excerpt") or "")[:200], "location": j.get("location", "") or j.get("country", ""), "date": ""} for j in d.get("jobs", [])]
+    out = []
+    for j in d.get("jobs", []):
+        locs = j.get("locationRestrictions") or []
+        loc = ", ".join(str(x) for x in locs) if isinstance(locs, list) else str(locs or "")
+        out.append({"title": j.get("title", ""), "url": j.get("guid") or j.get("applicationLink") or j.get("url", ""), "snippet": (j.get("excerpt") or "")[:200], "location": loc, "date": _ts2date(j.get("pubDate")) if j.get("pubDate") else "", "trusted": True, "_platform": "Himalayas", "_preset_fields": {**({"company": j.get("companyName")} if j.get("companyName") else {})}})
+    return out
 def _search_jobicy(q: str, n: int) -> list:
     d = _get(f"https://jobicy.com/api/v2/remote-jobs?count={n * 3}&tag={quote(q)}")
     return [{"title": j.get("jobTitle", ""), "url": j.get("url", ""), "snippet": (j.get("jobGeo", "") or "")[:200], "location": j.get("jobGeo", ""), "date": ""} for j in d.get("jobs", [])]
@@ -324,7 +355,7 @@ def _search_greenhouse(q: str, n: int) -> list:
             elif isinstance(lo, str): loc = lo
             hay = (j.get("title", "") + " " + loc).lower()
             if ql in hay or any(w in hay for w in qw):
-                with lock: out.append({"title": j.get("title", ""), "url": j.get("absolute_url", ""), "snippet": loc[:200], "location": loc, "date": ""})
+                with lock: out.append({"title": j.get("title", ""), "url": j.get("absolute_url", ""), "snippet": loc[:200], "location": loc, "date": "", "trusted": True, "_platform": "Greenhouse"})
     threads = [threading.Thread(target=_one, args=(b,)) for b in GREENHOUSE_BOARDS]
     for t in threads: t.start()
     for t in threads: t.join(timeout=12)
@@ -664,8 +695,8 @@ SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjob
 ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **GENERAL_CN_BACKENDS, **GENERAL_FREE_BACKENDS, **FREE_BACKENDS, **REGIONAL_PUBLIC_BACKENDS, **SLOW_BACKENDS)
 DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "keenable_free", "firecrawl", "ncss_24365", "iguopin", "eleduck", "chinajob", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance", "workable", "jobspresso", "wellfound"]
 _BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in GENERAL_CN_BACKENDS}, **{k: "free" for k in GENERAL_FREE_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, **{k: "free" for k in REGIONAL_PUBLIC_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
-_UK_CITY_RE = re.compile(r"英国|uk|united kingdom|london|manchester|birmingham|edinburgh|glasgow|bristol|leeds|liverpool|oxford|cambridge", re.I)
-_SE_CITY_RE = re.compile(r"瑞典|sweden|stockholm|gothenburg|malm[oö]|uppsala", re.I)
+_UK_CITY_RE = re.compile(r"英国|uk|united kingdom|london|manchester|birmingham|edinburgh|glasgow|bristol|leeds|liverpool|oxford|cambridge|伦敦|曼彻斯特|伯明翰|爱丁堡|格拉斯哥", re.I)
+_SE_CITY_RE = re.compile(r"瑞典|sweden|stockholm|gothenburg|malm[oö]|uppsala|斯德哥尔摩|哥德堡", re.I)
 def _backend_down(name: str) -> bool:
     try:
         from quota import get_quota_manager
@@ -800,6 +831,8 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     kept, dropped_url, dropped_region, dropped_edu, dropped_irrelevant, dropped_noise = [], 0, 0, 0, 0, 0
     for r in results:
         nr = _norm(r)
+        if nr is None and overseas:
+            nr = _norm_overseas(r)
         if nr is not None and platforms and nr.get("platform") not in {l for _, l in plat_list}: nr = None  # 指定平台时只留所选平台
         if nr is None:
             dropped_url += 1  # 非白名单 URL 剔除（修复 byted site: 混入）
