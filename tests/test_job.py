@@ -634,6 +634,42 @@ class TestPlanBUpgrades:
         assert ranked[0]["official_confirmed"] is True and ranked[0]["title"] == "AI工程师" and ranked[0]["date"] == today
         assert "anthropic" in job.GREENHOUSE_BOARDS and "cohere" in job.ASHBY_BOARDS and "palantir" in job.LEVER_BOARDS
 
+    def test_global_small_town_gate_and_jsonld_and_adaptive_skip(self, monkeypatch):
+        """全球小地方与普通行业：主流/政府招聘域放行、JSON-LD 通用解析、海外与非科技自适应跳过。"""
+        # 1. 全球小城镇识别（含未进 countries.json 的纯英文小镇）
+        assert job.is_overseas("Kelowna") is True
+        assert job.is_overseas("义乌") is False
+        # 2. 全球主流与政府招聘域放行，同时不误放企查查/无关站
+        assert job._norm({"title": "Nurse", "url": "https://jobs.tewhatuora.govt.nz/jobtools/1", "snippet": ""})["platform"] == "人社局/政府"
+        assert job._norm({"title": "Nurse", "url": "https://www.seek.co.nz/job/93394124", "snippet": ""})["platform"] == "Seek NZ"
+        assert job._norm({"title": "Elektriker", "url": "https://www.stepstone.de/jobs/1", "snippet": ""})["platform"] == "StepStone"
+        assert job._norm({"title": "x", "url": "https://m.qcc.com/jobdetail/1", "snippet": ""}) is None
+        # 3. Schema.org JobPosting JSON-LD 通用解析（含 @graph 嵌套）
+        html = '''<html><head><script type="application/ld+json">
+        {"@graph":[{"@type":"Organization","name":"Ignore"},{"@type":"JobPosting",
+        "hiringOrganization":{"name":"Canterbury Hospital"},
+        "baseSalary":{"currency":"NZD","value":{"minValue":75000,"maxValue":95000,"unitText":"YEAR"}},
+        "jobLocation":{"address":{"addressLocality":"Christchurch","addressCountry":"NZ"}},
+        "datePosted":"2026-12-20","validThrough":"2027-01-31","employmentType":"FULL_TIME"}]}
+        </script></head></html>'''
+        parsed = job.parse_jsonld_job(html)
+        assert parsed["company"] == "Canterbury Hospital"
+        assert parsed["salary"] == "NZD75000-95000/YEAR"
+        assert parsed["location"] == "Christchurch, NZ"
+        assert parsed["valid_through"] == "2027-01-31"
+        # 4. 非科技行业自动跳过国内大厂官方源并在 backend_stats 自明记录
+        _patch_states(monkeypatch)
+        called = []
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["exa", "tencent"])
+        monkeypatch.setattr(job, "ALL_BACKENDS", {
+            "exa": lambda q, n: (called.append("exa"), [{"title": "义乌电工", "url": "https://www.yupao.com/zhaogong/1.html", "snippet": "义乌"}])[1],
+            "tencent": lambda q, n: (called.append("tencent"), [])[1],
+        })
+        r = job.search("电工", city="义乌", engine="all", num=3)
+        assert called == ["exa"]
+        assert r["backend_stats"]["tencent"]["status"] == "skipped"
+        assert r["backend_stats"]["tencent"]["reason"] == "non_tech_role"
+
 
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 

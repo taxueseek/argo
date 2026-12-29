@@ -14,8 +14,11 @@ EXTRA = [("jobcn.com", "卓博人才网"), ("yupao.com", "鱼泡直聘"), ("chin
 DOMAINS = [d for d, _ in PLATFORMS] + [d for d, _ in EXTRA]
 ALL_LABELS = dict(PLATFORMS + EXTRA)
 FREE_DOMAINS = [("remotive.com", "Remotive"), ("remote.co", "Remote.co"), ("himalayas.app", "Himalayas"), ("jobicy.com", "Jobicy"), ("arbeitnow.com", "Arbeitnow"), ("boards-api.greenhouse.io", "Greenhouse"), ("boards.greenhouse.io", "Greenhouse"), ("jobs.ashbyhq.com", "Ashby"), ("jobs.lever.co", "Lever"), ("api.lever.co", "Lever"), ("remoteok.com", "RemoteOK")]
+GLOBAL_JOB_DOMAINS = [("indeed.", "Indeed"), ("seek.co.nz", "Seek NZ"), ("seek.com.au", "Seek AU"), ("linkedin.com/jobs", "LinkedIn"), ("glassdoor.", "Glassdoor"), ("talent.com", "Talent.com"), ("jooble.org", "Jooble"), ("adzuna.", "Adzuna"), ("monster.", "Monster"), ("ziprecruiter.com", "ZipRecruiter"), ("simplyhired.", "SimplyHired"), ("reed.co.uk", "Reed"), ("totaljobs.com", "Totaljobs"), ("stepstone.", "StepStone"), ("naukri.com", "Naukri"), ("jobbank.gc.ca", "JobBank CA"), ("usajobs.gov", "USAJOBS"), ("myworkdayjobs.com", "Workday"), ("smartrecruiters.com", "SmartRecruiters"), ("icims.com", "iCIMS"), ("workable.com", "Workable"), ("breezy.hr", "Breezy"), ("recruitee.com", "Recruitee"), ("zhaodagong.com", "招大工")]
 GOV_RE = re.compile(r"(hrss|rsj|rlsbj|srs)\.[\w-]+\.gov\.cn")
+GLOBAL_GOV_JOB_RE = re.compile(r"//(?:jobs|careers)\.[^/]+\.(?:govt?\.[a-z]{2}|gov|nhs\.uk)(?:/|$)")
 GOV_LABEL = "人社局/政府"
+_NON_TECH_RE = re.compile(r"电工|焊工|钳工|木工|瓦工|水电|厨师|保洁|保安|司机|快递|外卖|分拣|普工|操作工|装配工|叉车|车工|铣工|护士|护工|医生|医师|药师|幼师|教师|老师|会计|出纳|收银|导购|前台|文员|客服|服务员|理发|美容|维修|物业|仓管|nurse|electrician|plumber|welder|driver|chef|cook|teacher|accountant|cashier|cleaner|mechanic|carpenter|dentist|pharmacist", re.I)
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "data")
 STALE_DAYS = 365  # 距今超过该天数的岗位标记过期
 _INDEX = None
@@ -51,11 +54,11 @@ def region_words(city: str) -> list:
     for c in city.split(): words.update(_INDEX.get(c, {c}))
     return [w for w in words if len(w) >= 2]
 def is_overseas(city: str) -> bool:
-    """city 是否命中海外国家/城市词表（用于自动启用免 key 国际源）。"""
+    """city 是否命中海外国家/城市词表（含任意未收录的纯英文海外小城镇）。"""
     cdata = _load_countries()
     for c in city.split():
         if c in cdata or any(c in info["cities"] for info in cdata.values()): return True
-    return False
+    return bool(re.search(r"[A-Za-z]{3,}", city)) and not re.search(r"[\u4e00-\u9fa5]", city)
 INFO_RE = re.compile(r"工资待遇|就业前景|如何入行|怎么样|薪资待遇|工资多少|工资高吗|" r"(多少钱|什么水平|行情|趋势|新闻|资讯|百科|怎么样\?|盘点|一览|指南)")
 CLOSED_RE = re.compile(r"职位已关闭|已下线|已停招|招聘已结束|暂停招聘|已下架|停止招聘")
 def judge(item: dict, words: list) -> tuple:
@@ -158,6 +161,55 @@ def _post(url: str, body: dict, headers: Optional[dict] = None, timeout: int = 2
 def _get(url: str, timeout: int = 20) -> dict:
     body, _ = http_get(url, {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"}, timeout=timeout)
     return json.loads(body.decode("utf-8"))
+_JSONLD_RE = re.compile(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.I | re.S)
+def parse_jsonld_job(html: str) -> dict:
+    """通用提取 Schema.org JobPosting（JSON-LD），覆盖全球任意医院/学校/工厂官网招聘页。"""
+    if not html: return {}
+    def _walk(obj):
+        if isinstance(obj, list):
+            for x in obj:
+                yield from _walk(x)
+        elif isinstance(obj, dict):
+            t = obj.get("@type")
+            types = t if isinstance(t, list) else [t]
+            if any(str(x).endswith("JobPosting") for x in types if x):
+                yield obj
+            if "@graph" in obj:
+                yield from _walk(obj["@graph"])
+    for raw in _JSONLD_RE.findall(html):
+        try:
+            data = json.loads(raw.strip())
+        except Exception:
+            continue
+        for jp in _walk(data):
+            out = {}
+            org = jp.get("hiringOrganization")
+            if isinstance(org, dict) and org.get("name"): out["company"] = str(org["name"]).strip()
+            elif isinstance(org, str) and org.strip(): out["company"] = org.strip()
+            bs = jp.get("baseSalary")
+            if isinstance(bs, dict):
+                cur = bs.get("currency") or ""
+                val = bs.get("value")
+                if isinstance(val, dict):
+                    lo, hi, v = val.get("minValue"), val.get("maxValue"), val.get("value")
+                    unit = val.get("unitText") or ""
+                    if lo is not None and hi is not None: out["salary"] = f"{cur}{lo}-{hi}/{unit}".strip("/")
+                    elif v is not None: out["salary"] = f"{cur}{v}/{unit}".strip("/")
+                elif val is not None: out["salary"] = f"{cur}{val}".strip()
+            loc = jp.get("jobLocation")
+            if isinstance(loc, list) and loc: loc = loc[0]
+            if isinstance(loc, dict):
+                addr = loc.get("address")
+                if isinstance(addr, dict):
+                    parts = [str(addr.get(k)).strip() for k in ("addressLocality", "addressRegion", "addressCountry") if addr.get(k)]
+                    if parts: out["location"] = ", ".join(parts)
+            if jp.get("validThrough"): out["valid_through"] = str(jp["validThrough"])[:10]
+            if jp.get("datePosted"): out["date_posted"] = str(jp["datePosted"])[:10]
+            if jp.get("employmentType"):
+                et = jp["employmentType"]
+                out["employment_type"] = ", ".join(et) if isinstance(et, list) else str(et)
+            if out: return out
+    return {}
 def _norm(item: dict) -> dict:
     url = item.get("url", "")
     if item.get("trusted"): item["platform"] = item.get("_platform") or "直连源"; item["date"] = extract_date(item); return item
@@ -168,15 +220,23 @@ def _norm(item: dict) -> dict:
     if not platform:
         for d, label in FREE_DOMAINS:
             if d in url_l: platform = label; break
-    if not platform and not GOV_RE.search(url_l):
-        return None  # 非白名单 URL：剔除
-    if not platform: platform = GOV_LABEL
+    if not platform:
+        for d, label in GLOBAL_JOB_DOMAINS:
+            if d in url_l: platform = label; break
+    if not platform and (GOV_RE.search(url_l) or GLOBAL_GOV_JOB_RE.search(url_l)):
+        platform = GOV_LABEL
+    if not platform:
+        return None  # 非白名单且非全球主流/政府招聘域：剔除
     item["platform"] = platform; item["date"] = extract_date(item); return item
-def _search_exa(q: str, n: int) -> list:
-    d = _post("https://api.exa.ai/search", {"query": q, "includeDomains": DOMAINS, "numResults": n * 3, "type": "auto"}, {"x-api-key": get_env(["ARGO_EXA_API_KEY", "EXA_API_KEY"])})
+def _search_exa(q: str, n: int, *, overseas: bool = False) -> list:
+    body = {"query": f"{q} jobs" if overseas else q, "numResults": n * 3, "type": "auto"}
+    if not overseas: body["includeDomains"] = DOMAINS
+    d = _post("https://api.exa.ai/search", body, {"x-api-key": get_env(["ARGO_EXA_API_KEY", "EXA_API_KEY"])})
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("text") or "")[:200], "date": r.get("publishedDate", "")} for r in d.get("results", [])]
-def _search_tavily(q: str, n: int) -> list:
-    d = _post("https://api.tavily.com/search", {"api_key": get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]), "query": q, "include_domains": DOMAINS, "max_results": n * 3, "search_depth": "basic", "days": 90})
+def _search_tavily(q: str, n: int, *, overseas: bool = False) -> list:
+    body = {"api_key": get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]), "query": f"{q} jobs" if overseas else q, "max_results": n * 3, "search_depth": "basic", "days": 90}
+    if not overseas: body["include_domains"] = DOMAINS
+    d = _post("https://api.tavily.com/search", body)
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("content") or "")[:200], "date": ""} for r in d.get("results", [])]
 def _search_byted(q: str, n: int) -> list:
     out = []; token = get_env(["ARGO_BYTED_API_KEY", "ARGO_WEB_SEARCH_API_KEY", "WEB_SEARCH_API_KEY"])
@@ -584,17 +644,20 @@ def _mark_source_down(name: str, detail: str) -> None:
 def _fetch_detail(url: str, timeout: int = 10, local_only: bool = False) -> Optional[dict]:
     try:
         from fetch_v3 import fetch_v3
-        r = fetch_v3(url, max_chars=3000, timeout=timeout, use_browser_fallback=False, local_only=local_only)
+        r = fetch_v3(url, max_chars=3000, timeout=timeout, use_browser_fallback=False, need_html=True, local_only=local_only)
         if not r or not r.get("success"): return None
+        fields = parse_jsonld_job(r.get("html") or "")
         content = (r.get("content") or "")[:3000]
-        fields = {}; m = _SALARY_RE.search(content)
-        if m: fields["salary"] = m.group(0).strip()
+        if "salary" not in fields:
+            m = _SALARY_RE.search(content)
+            if m: fields["salary"] = m.group(0).strip()
         m = _EDU_RE.search(content)
         if m: fields["education"] = m.group(1)
         m = _EXP_RE.search(content)
         if m: fields["experience"] = m.group(1).strip()
-        m = _COMPANY_RE.search((r.get("title") or "") + content[:500])
-        if m: fields["company"] = m.group(1).strip()
+        if "company" not in fields:
+            m = _COMPANY_RE.search((r.get("title") or "") + content[:500])
+            if m: fields["company"] = m.group(1).strip()
         return fields if fields else None
     except Exception:
         return None
@@ -628,10 +691,12 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     plat_list = PLATFORMS
     if platforms: wanted = {p.strip() for p in platforms.split(",")}; plat_list = [(d, l) for d, l in PLATFORMS if d.split(".")[0] in wanted]
     if not plat_list: raise ValueError("未识别的平台，可用: zhipin,liepin,zhaopin,51job,597,jrzp")
+    overseas = is_overseas(city) if city else False
+    non_tech = bool(_NON_TECH_RE.search(query or ""))
     engines = []
     if engine == "all":
         engines = list(DEFAULT_ENGINES)
-        if is_overseas(city):
+        if overseas:
             engines += list(FREE_BACKENDS)  # 海外自动启用免 key 源
     elif engine == "free": engines = list(FREE_BACKENDS)
     else:
@@ -640,12 +705,19 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock()
     def run(name: str):
         tier = _BACKEND_COST_TIER.get(name, "api"); t0 = time.monotonic()
+        if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name == "byted"):
+            with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "overseas_city"}
+            return
+        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or (overseas and name in ("greenhouse", "ashby", "lever"))):
+            with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "non_tech_role"}
+            return
         if _backend_down(name):
             skipped.append(name)
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "breaker_or_quota_down"}
             return
         try:
-            fn = ALL_BACKENDS[name]; rows = fn(full_query, num)
+            fn = ALL_BACKENDS[name]
+            rows = fn(full_query, num, overseas=overseas) if (overseas and name in ("exa", "tavily")) else fn(full_query, num)
             for r in rows: r["backend"] = name; results.append(r)
             with stats_lock: backend_stats[name] = {"status": "ok" if rows else "empty", "elapsed_ms": int((time.monotonic() - t0) * 1000), "raw_count": len(rows), "cost_tier": tier, "reason": ""}
         except Exception as e:
