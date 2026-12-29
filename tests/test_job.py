@@ -670,6 +670,50 @@ class TestPlanBUpgrades:
         assert r["backend_stats"]["tencent"]["status"] == "skipped"
         assert r["backend_stats"]["tencent"]["reason"] == "non_tech_role"
 
+    def test_general_direct_sources_cn_and_global(self, monkeypatch):
+        """离线回归 8 个通用全行业与国家级免密钥直连源（job_general.py）。"""
+        import job_general
+
+        def fake_get(url, headers=None, timeout=10):
+            if "ncss.cn" in url:
+                return '{"data":{"list":[{"jobId":"J1","jobName":"电工","recName":"某新能源厂","areaCodeName":"义乌","lowMonthPay":5,"highMonthPay":8,"degreeName":"专科及以上","updateDate":1775533679766}]}}'
+            if "eleduck.com" in url:
+                return '{"posts":[{"id":"E1","title":"远程AI开发","summary":"支持全职远程","published_at":"2026-12-28T10:00:00+08:00","closed":false,"deleted":false},{"id":"E2","title":"已关闭岗位","summary":"AI","closed":true,"deleted":false}]}'
+            if "hn.algolia.com" in url:
+                return '{"hits":[{"objectID":"123","title":"Acme (YC S25) Is Hiring AI Engineer","url":"https://ycombinator.com/jobs/1","created_at":"2026-12-25T00:00:00Z"}]}'
+            if "workingnomads.com" in url:
+                return '[{"url":"https://workingnomads.com/1","title":"AI Engineer","company_name":"NomadCo","tags":"python,ai","location":"Global","pub_date":"2026-12-21T10:00:00Z"}]'
+            if "weworkremotely.com" in url:
+                return '<rss><channel><item><title>AI Engineer</title><link>https://weworkremotely.com/1</link><region>Anywhere</region><category>Programming</category><skills>AI</skills><pubDate>Mon, 28 Dec 2026 12:00:00 +0000</pubDate></item></channel></rss>'
+            if "jobs.nhs.uk" in url:
+                return '<nhsJobs><vacancyDetails><title>Clinical Nurse</title><url>https://beta.jobs.nhs.uk/1</url><employer>Barts NHS</employer><salary>£50000</salary><closeDate>2027-01-10</closeDate><postDate>2026-12-23T10:00:00</postDate></vacancyDetails></nhsJobs>'
+            if "jobtechdev.se" in url:
+                return '{"hits":[{"headline":"School Nurse","webpage_url":"https://arbetsformedlingen.se/1","employer":{"name":"Stockholm School"},"workplace_address":{"municipality":"Stockholm"},"application_deadline":"2027-01-09T23:59:59","publication_date":"2026-12-20T00:00:00"}]}'
+            return "{}"
+
+        monkeypatch.setattr(job_general, "_get_raw", fake_get)
+        monkeypatch.setattr(job_general, "_post_json", lambda url, body, headers=None, timeout=10: {
+            "data": {"list": [{"job_id": "G1", "job_name": "电气工程师", "company_name": "国家电投", "district_list": [{"area_cn": "上海"}], "min_wage": 15000, "max_wage": 25000, "wage_unit_cn": "元/月", "education_cn": "本科", "experience_cn": "3-5年", "update_time": "2026-12-20"}]}
+        })
+
+        ncss = job._search_ncss_24365("电工 义乌", 5)[0]
+        gp = job._search_iguopin("电工 上海", 5)[0]
+        ed = job._search_eleduck("AI 上海", 5)
+        hn = job_general.search_hn_yc("AI", 5)[0]
+        wn = job_general.search_workingnomads("AI", 5)[0]
+        wwr = job_general.search_weworkremotely("AI", 5)[0]
+        nhs = job_general.search_nhs_uk("Nurse London", 5)[0]
+        se = job_general.search_sweden_jobtech("Nurse Stockholm", 5)[0]
+
+        assert ncss["_platform"] == "新职业24365(官方)" and ncss["_preset_fields"]["salary"] == "5-8K" and ncss["official"] is True
+        assert gp["_platform"] == "国聘(官方)" and gp["_preset_fields"]["company"] == "国家电投" and gp["_preset_fields"]["salary"] == "15000-25000元/月"
+        assert len(ed) == 1 and ed[0]["_platform"] == "电鸭(远程)"  # 已关闭帖子被剔除
+        assert hn["_platform"] == "YC/HN" and hn["date"] == "2026-12-25"
+        assert wn["_platform"] == "WorkingNomads" and wn["_preset_fields"]["company"] == "NomadCo"
+        assert wwr["_platform"] == "WeWorkRemotely" and wwr["date"] == "2026-12-28"
+        assert nhs["_platform"] == "NHS UK(官方)" and nhs["_preset_fields"]["valid_through"] == "2027-01-10" and "London" in nhs["location"]
+        assert se["_platform"] == "JobTech SE(官方)" and se["location"] == "Stockholm" and se["_preset_fields"]["valid_through"] == "2027-01-09"
+
 
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 

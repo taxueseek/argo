@@ -608,13 +608,24 @@ def _search_monid(q: str, n: int) -> list:
         comp = j.get("company_name") or ""; loc = j.get("location") or ""
         out.append({"title": f"{j.get('title') or ''} @ {comp}".strip(" @")[:120], "url": url, "snippet": f"{loc} | {(j.get('description') or '')[:150]}"[:200], "location": str(loc), "date": "", "trusted": True, "_platform": "Monid-GoogleJobs", "_preset_fields": {**({"company": comp} if comp else {})}})
     return out
+import job_general
+def _search_ncss_24365(q: str, n: int) -> list:
+    return job_general.search_ncss_24365(q, n, core_kws=_core_keywords, split_city=_split_query_city, prioritize_city=_prioritize_city, ts2date=_ts2date)
+def _search_iguopin(q: str, n: int) -> list:
+    return job_general.search_iguopin(q, n, core_kws=_core_keywords, split_city=_split_query_city, prioritize_city=_prioritize_city)
+def _search_eleduck(q: str, n: int) -> list:
+    return job_general.search_eleduck(q, n, split_city=_split_query_city)
 BACKENDS = {"exa": _search_exa, "tavily": _search_tavily, "byted": _search_byted, "bocha": _search_bocha, "octen": _search_octen}
 OFFICIAL_BACKENDS = {"tencent": _search_tencent, "tencent_social": _search_tencent_social, "netease": _search_netease, "xiaohongshu": _search_xiaohongshu, "meituan": _search_meituan, "bytedance": _search_bytedance}
-FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "jobicy": _search_jobicy, "arbeitnow": _search_arbeitnow, "greenhouse": _search_greenhouse, "ashby": _search_ashby, "lever": _search_lever, "remoteok": _search_remoteok}
+GENERAL_CN_BACKENDS = {"ncss_24365": _search_ncss_24365, "iguopin": _search_iguopin, "eleduck": _search_eleduck}
+FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "jobicy": _search_jobicy, "arbeitnow": _search_arbeitnow, "greenhouse": _search_greenhouse, "ashby": _search_ashby, "lever": _search_lever, "remoteok": _search_remoteok, "hn_yc": job_general.search_hn_yc, "workingnomads": job_general.search_workingnomads, "weworkremotely": job_general.search_weworkremotely}
+REGIONAL_PUBLIC_BACKENDS = {"nhs_uk": job_general.search_nhs_uk, "sweden_jobtech": job_general.search_sweden_jobtech}
 SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjobs": _search_mcpjobs, "monid": _search_monid}
-ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **FREE_BACKENDS, **SLOW_BACKENDS)
-DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance"]
-_BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
+ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **GENERAL_CN_BACKENDS, **FREE_BACKENDS, **REGIONAL_PUBLIC_BACKENDS, **SLOW_BACKENDS)
+DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "ncss_24365", "iguopin", "eleduck", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance"]
+_BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in GENERAL_CN_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, **{k: "free" for k in REGIONAL_PUBLIC_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
+_UK_CITY_RE = re.compile(r"英国|uk|united kingdom|london|manchester|birmingham|edinburgh|glasgow|bristol|leeds|liverpool|oxford|cambridge", re.I)
+_SE_CITY_RE = re.compile(r"瑞典|sweden|stockholm|gothenburg|malm[oö]|uppsala", re.I)
 def _backend_down(name: str) -> bool:
     try:
         from quota import get_quota_manager
@@ -698,6 +709,10 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         engines = list(DEFAULT_ENGINES)
         if overseas:
             engines += list(FREE_BACKENDS)  # 海外自动启用免 key 源
+        if city and _UK_CITY_RE.search(city):
+            engines.append("nhs_uk")
+        if city and _SE_CITY_RE.search(city):
+            engines.append("sweden_jobtech")
     elif engine == "free": engines = list(FREE_BACKENDS)
     else:
         engines = [engine]
@@ -705,10 +720,10 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock()
     def run(name: str):
         tier = _BACKEND_COST_TIER.get(name, "api"); t0 = time.monotonic()
-        if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name == "byted"):
+        if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name in GENERAL_CN_BACKENDS or name == "byted"):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "overseas_city"}
             return
-        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or (overseas and name in ("greenhouse", "ashby", "lever"))):
+        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or (overseas and name in ("greenhouse", "ashby", "lever", "hn_yc"))):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "non_tech_role"}
             return
         if _backend_down(name):
