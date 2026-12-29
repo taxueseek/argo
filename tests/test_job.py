@@ -575,6 +575,65 @@ class TestPlanBUpgrades:
         assert r["local_only"] is True
         assert "jina" in r["blocked_third_party_lanes"] and "wayback" in r["blocked_third_party_lanes"]
 
+    def test_ts2date_milliseconds_and_core_keywords(self):
+        """13 位毫秒级时间戳与 10 位秒级时间戳均能正确转日期；核心词退化含同义词。"""
+        assert job._ts2date(1775533679766) == "2026-04-07"
+        assert job._ts2date("1750000000") == "2025-06-15"
+        assert job._core_keywords("AI工程师 上海") == ["AI工程师", "AI", "大模型"]
+        role, cwords = job._split_query_city("AI工程师 上海")
+        assert role == "AI工程师" and "上海" in cwords
+
+    def test_five_new_official_backends_parse_and_city_priority(self, monkeypatch):
+        """离线验证 5 家新增国内官方源 JSON 解析、字段提取与目标城市优先前置。"""
+        monkeypatch.setattr(job, "_get", lambda url, timeout=10: {
+            "Data": {"Posts": [
+                {"PostURL": "http://careers.tencent.com/jobdesc.html?postId=1", "RecruitPostName": "AI Infra",
+                 "LocationName": "北京", "BGName": "IEG", "RequireWorkYearsName": "3年以上", "LastUpdateTime": "2026年12月14日", "Responsibility": "开发"},
+                {"PostURL": "http://careers.tencent.com/jobdesc.html?postId=2", "RecruitPostName": "AI Agent",
+                 "LocationName": "上海", "BGName": "WXG", "RequireWorkYearsName": "1年以上", "LastUpdateTime": "2026年12月20日", "Responsibility": "研发"},
+            ]}
+        })
+        ts_rows = job._search_tencent_social("AI工程师 上海", 5)
+        assert ts_rows[0]["location"] == "上海" and ts_rows[0]["url"].startswith("https://")
+        assert ts_rows[0]["official"] is True and ts_rows[0]["_platform"] == "腾讯社招(官方)"
+
+        def fake_post(url, body, headers=None, timeout=10):
+            if "hr.163.com" in url:
+                return {"data": {"list": [{"id": 11, "name": "AI研发", "workPlaceNameList": ["上海市"], "reqEducationName": "不限", "reqWorkYearsName": "3-5年", "productName": "网易游戏", "firstDepName": "技术中心", "requirement": "熟悉Python", "updateTime": 1775533679766}]}}
+            if "xiaohongshu.com" in url:
+                return {"data": {"list": [{"positionId": 22, "positionName": "AI应用", "workplace": "上海市", "publishTime": "2026-12-22", "qualification": "本科及以上", "jobType": "后端"}]}}
+            if "meituan.com" in url:
+                return {"data": {"list": [{"jobUnionId": "33", "name": "AI安全", "cityList": [{"name": "上海市"}], "refreshTime": 1775533679766, "jobRequirement": "本科及以上", "jobFamily": "技术类"}]}}
+            if "bytedance.com" in url:
+                return {"data": {"job_post_list": [{"id": "44", "title": "AI效能", "city_info": {"name": "上海"}, "job_category": {"name": "研发"}, "requirement": "硕士优先", "publish_time": 1775533679766}]}}
+            return {}
+
+        monkeypatch.setattr(job, "_post", fake_post)
+        ne = job._search_netease("AI 上海", 5)[0]
+        xhs = job._search_xiaohongshu("AI 上海", 5)[0]
+        mt = job._search_meituan("AI 上海", 5)[0]
+        bd = job._search_bytedance("AI 上海", 5)[0]
+        assert ne["_platform"] == "网易(官方)" and ne["_preset_fields"]["education"] == "学历不限" and ne["date"] == "2026-04-07"
+        assert xhs["_platform"] == "小红书(官方)" and xhs["url"].endswith("/22") and xhs["date"] == "2026-12-22"
+        assert mt["_platform"] == "美团(官方)" and "jobUnionId=33" in mt["url"]
+        assert bd["_platform"] == "字节跳动(官方)" and bd["url"].endswith("/44/detail")
+
+    def test_official_location_l1_and_sort_l0_last_and_freshness(self):
+        """官方源 location 命中目标城市判 L1；sort_jobs 确保 L1 > L2 > L0 且同级优先官方/精确标题/近期。"""
+        lvl, reason = job.judge({"title": "AI安全专家", "url": "https://zhaopin.meituan.com/1", "snippet": "", "official": True, "location": "上海市"}, ["上海"])
+        assert lvl == 1 and reason == "官方地点命中"
+        today = date.today().isoformat()
+        old = (date.today() - timedelta(days=120)).isoformat()
+        ranked = job.sort_jobs([
+            {"title": "无关标题", "hit_level": 0, "stale": False, "official_confirmed": True, "date": today, "source_count": 3},
+            {"title": "AI工程师", "hit_level": 1, "stale": False, "official_confirmed": False, "date": today, "source_count": 1},
+            {"title": "AI安全专家", "hit_level": 1, "stale": False, "official_confirmed": True, "date": old, "source_count": 1},
+            {"title": "AI工程师", "hit_level": 1, "stale": False, "official_confirmed": True, "date": today, "source_count": 1},
+        ], query="AI工程师")
+        assert [x["hit_level"] for x in ranked] == [1, 1, 1, 0]
+        assert ranked[0]["official_confirmed"] is True and ranked[0]["title"] == "AI工程师" and ranked[0]["date"] == today
+        assert "anthropic" in job.GREENHOUSE_BOARDS and "cohere" in job.ASHBY_BOARDS and "palantir" in job.LEVER_BOARDS
+
 
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 

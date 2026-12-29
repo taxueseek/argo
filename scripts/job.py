@@ -65,6 +65,7 @@ def judge(item: dict, words: list) -> tuple:
     sh = any(w in snippet[:120] for w in words)
     st = any(w in snippet[120:] for w in words)
     if tl: return 1, "标题命中"
+    if item.get("official") and any(w in (item.get("location") or "").lower() for w in words): return 1, "官方地点命中"
     if sh: return 2, "摘要头部命中"
     if st and not is_gov: return 3, "摘要尾部命中"
     if is_gov: return 2, "政府源"
@@ -197,8 +198,8 @@ def _search_octen(q: str, n: int) -> list:
     d = _post("https://api.octen.ai/search", {"query": q, "count": min(n * 3, 10), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}, {"X-Api-Key": get_env(["ARGO_OCTEN_API_KEY", "OCTEN_API_KEY"])})
     items = (d.get("data") or {}).get("results") or []
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("highlight") or "")[:200], "date": ""} for r in items]
-GREENHOUSE_BOARDS = ["asana", "stripe", "airbnb", "reddit", "shopify", "duolingo", "figma", "cloudflare", "datadog", "mongodb", "notion", "instacart", "pinterest", "doordash", "pagerduty", "box", "adobe", "godaddy", "docusign", "dropbox"]
-ASHBY_BOARDS = ["notion", "openai", "figma", "linear", "vercel", "airtable", "plaid", "ramp", "rippling", "paddle", "perplexity", "midjourney"]
+GREENHOUSE_BOARDS = ["asana", "stripe", "airbnb", "reddit", "shopify", "duolingo", "figma", "cloudflare", "datadog", "mongodb", "notion", "instacart", "pinterest", "doordash", "pagerduty", "box", "adobe", "godaddy", "docusign", "dropbox", "anthropic", "databricks", "scaleai", "discord"]
+ASHBY_BOARDS = ["notion", "openai", "figma", "linear", "vercel", "airtable", "plaid", "ramp", "rippling", "paddle", "perplexity", "midjourney", "cohere", "elevenlabs"]
 def _search_remotive(q: str, n: int) -> list:
     d = _get(f"https://remotive.com/api/remote-jobs?limit={n * 3}&search={quote(q)}")
     return [{"title": j.get("title", ""), "url": j.get("url", ""), "snippet": (j.get("candidate_required_location", "") or "")[:200], "location": j.get("candidate_required_location", ""), "date": j.get("publication_date", "")} for j in d.get("jobs", [])]
@@ -244,10 +245,12 @@ def _search_ashby(q: str, n: int) -> list:
     for t in threads: t.start()
     for t in threads: t.join(timeout=12)
     return out[: n * 3]
-LEVER_BOARDS = ["kraken", "outreach"]
+LEVER_BOARDS = ["kraken", "outreach", "palantir"]
 def _ts2date(v) -> str:
     try:
-        return datetime.fromtimestamp(int(v), timezone.utc).date().isoformat()
+        ts = int(v)
+        if ts > 10**11: ts //= 1000  # 兼容 13 位毫秒级时间戳（网易/美团/字节）
+        return datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
     except Exception:
         return str(v or "")[:10]
 def _search_lever(q: str, n: int) -> list:
@@ -410,18 +413,38 @@ def _search_mcpjobs(q: str, n: int) -> list:
             out.append({"title": title, "url": url, "snippet": f"{loc} {sal}".strip()[:200], "location": str(loc), "date": "", "trusted": True, "_platform": "mcp-jobs"})
     if not out: raise RuntimeError("mcp-jobs 无结果（爬虫源可能被反爬拦截）")
     return out
+_SYNONYMS = {"ai": "大模型", "llm": "大模型", "前端": "web前端", "后端": "服务端"}
+def _split_query_city(q: str) -> tuple[str, list[str]]:
+    """从 full_query 拆出核心职位词与可能的地区词（用于官方源下推重排）。"""
+    parts = (q or "").strip().split()
+    if not parts: return "", []
+    if len(parts) >= 2:
+        cwords = region_words(parts[-1])
+        if cwords and len(cwords) > 1 or parts[-1] in _load_countries():
+            return " ".join(parts[:-1]), cwords
+    return parts[0], []
+def _core_keywords(q: str) -> list[str]:
+    """统一核心词提取：原词 → 剥离职位后缀核心词 → 轻量同义词（零多余请求，查空才退化）。"""
+    role, _ = _split_query_city(q)
+    raw_kw = role.strip()[:30]
+    stripped = re.sub(r"(?:高级|资深|初级|实习)?(?:工程师|开发|研发|专员|经理|实习生|岗位?)$", "", raw_kw).strip()
+    syn = _SYNONYMS.get(stripped.lower() or raw_kw.lower(), "")
+    return [k for k in dict.fromkeys((raw_kw, stripped, syn)) if k] or [""]
+def _prioritize_city(rows: list[dict], cwords: list[str], limit: int) -> list[dict]:
+    """官方源大页拉取后按目标城市优先前置再截断，提升单城市有效召回。"""
+    if not cwords: return rows[:limit]
+    wl = [w.lower() for w in cwords]
+    rows.sort(key=lambda r: any(w in (str(r.get("location") or "") + " " + str(r.get("title") or "")).lower() for w in wl), reverse=True)
+    return rows[:limit]
 def _search_tencent(q: str, n: int) -> list:
     """腾讯校招官网免鉴权一手官方 API（join.qq.com/api/v1，纯标准库零密钥）。"""
-    raw_kw = (q or "").strip().split()[0][:30] if (q or "").strip() else ""
-    fallback_kw = re.sub(r"(?:高级|资深|初级|实习)?(?:工程师|开发|研发|专员|经理|实习生|岗位?)$", "", raw_kw).strip()
-    kws = [k for k in dict.fromkeys((raw_kw, fallback_kw)) if k] or [""]
-    rows = []
-    for kw in kws:
+    _, cwords = _split_query_city(q); ps = max(25, min(n * 5, 50)); rows = []
+    for kw in _core_keywords(q):
         ts = int(time.time() * 1000)
-        body = {"projectIdList": [1, 2, 3, 4, 5, 14], "projectMappingIdList": [], "keyword": kw, "bgList": [], "workCountryType": 0, "workCityList": [], "recruitCityList": [], "positionFidList": [], "pageIndex": 1, "pageSize": max(1, min(n * 3, 50))}
+        body = {"projectIdList": [1, 2, 3, 4, 5, 14], "projectMappingIdList": [], "keyword": kw, "bgList": [], "workCountryType": 0, "workCityList": [], "recruitCityList": [], "positionFidList": [], "pageIndex": 1, "pageSize": ps}
         d = _post(f"https://join.qq.com/api/v1/position/searchPosition?timestamp={ts}", body, {"Referer": "https://join.qq.com/post.html", "User-Agent": "Mozilla/5.0"}, timeout=10)
-        if d.get("status") != 0: raise RuntimeError(d.get("message") or "腾讯招聘接口返回异常")
-        rows = ((d.get("data") or {}).get("positionList") or [])[: n * 3]
+        if d.get("status") != 0: raise RuntimeError(d.get("message") or "腾讯校招接口返回异常")
+        rows = (d.get("data") or {}).get("positionList") or []
         if rows: break
     out = []
     for x in rows:
@@ -429,7 +452,85 @@ def _search_tencent(q: str, n: int) -> list:
         if not pid: continue
         cities = (x.get("workCities") or "").strip(); bgs = (x.get("bgs") or "").strip(); proj = (x.get("projectName") or "").strip()
         out.append({"title": x.get("positionTitle") or "", "url": f"https://join.qq.com/post_detail.html?postid={quote(pid)}", "snippet": f"{cities} | {proj} | {bgs}".strip(" |")[:200], "location": cities, "date": "", "trusted": True, "official": True, "_platform": "腾讯校招(官方)", "_preset_fields": {"company": "腾讯", **({"department": bgs} if bgs else {}), **({"project": proj} if proj else {})}})
-    return out
+    return _prioritize_city(out, cwords, n * 3)
+def _search_tencent_social(q: str, n: int) -> list:
+    """腾讯社招官网免鉴权一手官方 API（careers.tencent.com，纯标准库零密钥）。"""
+    _, cwords = _split_query_city(q); ps = max(25, min(n * 5, 50)); rows = []
+    for kw in _core_keywords(q):
+        ts = int(time.time() * 1000)
+        d = _get(f"https://careers.tencent.com/tencentcareer/api/post/Query?timestamp={ts}&keyword={quote(kw)}&pageIndex=1&pageSize={ps}&language=zh-cn&area=cn", timeout=10)
+        rows = (d.get("Data") or {}).get("Posts") or []
+        if rows: break
+    out = []
+    for x in rows:
+        url = (x.get("PostURL") or "").replace("http://", "https://")
+        if not url: continue
+        loc = (x.get("LocationName") or "").strip(); bg = (x.get("BGName") or "").strip(); exp = (x.get("RequireWorkYearsName") or "").strip()
+        resp = (x.get("Responsibility") or "").replace("\n", " ").strip()
+        out.append({"title": x.get("RecruitPostName") or "", "url": url, "snippet": f"{loc} | {exp} | {resp}"[:200], "location": loc, "date": x.get("LastUpdateTime") or "", "trusted": True, "official": True, "_platform": "腾讯社招(官方)", "_preset_fields": {"company": "腾讯", **({"department": bg} if bg else {}), **({"experience": exp} if exp else {})}})
+    return _prioritize_city(out, cwords, n * 3)
+def _search_netease(q: str, n: int) -> list:
+    """网易官网免鉴权一手官方 API（hr.163.com，含学历/经验/要求原文字段）。"""
+    _, cwords = _split_query_city(q); ps = max(25, min(n * 5, 50)); rows = []
+    for kw in _core_keywords(q):
+        d = _post("https://hr.163.com/api/hr163/position/queryPage", {"currentPage": 1, "pageSize": ps, "keyword": kw}, {"Referer": "https://hr.163.com/", "User-Agent": "Mozilla/5.0"}, timeout=10)
+        rows = (d.get("data") or {}).get("list") or []
+        if rows: break
+    out = []
+    for x in rows:
+        pid = x.get("id")
+        if not pid: continue
+        loc = " ".join(x.get("workPlaceNameList") or []); edu = (x.get("reqEducationName") or "").strip(); exp = (x.get("reqWorkYearsName") or "").strip()
+        dept = " ".join(p for p in (x.get("productName"), x.get("firstDepName")) if p); req_txt = (x.get("requirement") or "").replace("\n", " ").strip()
+        preset = {"company": "网易", **({"department": dept} if dept else {}), **({"education": "学历不限" if edu == "不限" else edu} if edu else {}), **({"experience": "经验不限" if exp == "不限" else exp} if exp else {})}
+        out.append({"title": x.get("name") or "", "url": f"https://hr.163.com/job-detail.html?id={pid}", "snippet": f"{loc} | {preset.get('education', '')} {preset.get('experience', '')} | {req_txt}"[:200], "location": loc, "date": _ts2date(x.get("updateTime")), "trusted": True, "official": True, "_platform": "网易(官方)", "_preset_fields": preset})
+    return _prioritize_city(out, cwords, n * 3)
+def _search_xiaohongshu(q: str, n: int) -> list:
+    """小红书官网免鉴权一手官方 API（job.xiaohongshu.com，含发布日与任职资格）。"""
+    _, cwords = _split_query_city(q); ps = max(25, min(n * 5, 50)); rows = []
+    for kw in _core_keywords(q):
+        d = _post("https://job.xiaohongshu.com/websiterecruit/position/pageQueryPosition", {"pageNum": 1, "pageSize": ps, "positionName": kw, "recruitType": "social"}, {"Referer": "https://job.xiaohongshu.com/", "User-Agent": "Mozilla/5.0"}, timeout=10)
+        rows = (d.get("data") or {}).get("list") or []
+        if rows: break
+    out = []
+    for x in rows:
+        pid = x.get("positionId")
+        if not pid: continue
+        loc = (x.get("workplace") or "").strip(); qual = (x.get("qualification") or "").replace("\n", " ").strip(); jt = (x.get("jobType") or "").strip()
+        out.append({"title": x.get("positionName") or "", "url": f"https://job.xiaohongshu.com/social/position/{pid}", "snippet": f"{loc} | {qual}"[:200], "location": loc, "date": (x.get("publishTime") or "")[:10], "trusted": True, "official": True, "_platform": "小红书(官方)", "_preset_fields": {"company": "小红书", **({"department": jt} if jt else {})}})
+    return _prioritize_city(out, cwords, n * 3)
+def _search_meituan(q: str, n: int) -> list:
+    """美团官网免鉴权一手官方 API（zhaopin.meituan.com，含刷新时间与任职要求）。"""
+    _, cwords = _split_query_city(q); ps = max(25, min(n * 5, 50)); rows = []
+    for kw in _core_keywords(q):
+        d = _post("https://zhaopin.meituan.com/api/official/job/getJobList", {"page": {"pageNo": 1, "pageSize": ps}, "jobShareType": "1", "keywords": kw, "cityList": [], "department": [], "jfJgList": [], "jobType": []}, {"Referer": "https://zhaopin.meituan.com/", "User-Agent": "Mozilla/5.0"}, timeout=10)
+        rows = (d.get("data") or {}).get("list") or []
+        if rows: break
+    out = []
+    for x in rows:
+        jid = x.get("jobUnionId")
+        if not jid: continue
+        loc = " ".join(c.get("name", "") for c in (x.get("cityList") or []) if isinstance(c, dict)).strip()
+        req_txt = (x.get("jobRequirement") or x.get("jobDuty") or "").replace("\n", " ").strip(); fam = (x.get("jobFamily") or "").strip()
+        out.append({"title": x.get("name") or "", "url": f"https://zhaopin.meituan.com/web/position/detail?jobUnionId={jid}&highlightType=social", "snippet": f"{loc} | {req_txt}"[:200], "location": loc, "date": _ts2date(x.get("refreshTime")), "trusted": True, "official": True, "_platform": "美团(官方)", "_preset_fields": {"company": "美团", **({"department": fam} if fam else {})}})
+    return _prioritize_city(out, cwords, n * 3)
+def _search_bytedance(q: str, n: int) -> list:
+    """字节跳动官网免鉴权一手官方 API（jobs.bytedance.com，含完整职位要求与发布时间）。"""
+    _, cwords = _split_query_city(q); ps = max(10, min(n * 4, 20)); rows = []
+    hdrs = {"Referer": "https://jobs.bytedance.com/", "Accept": "application/json", "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+    for kw in _core_keywords(q):
+        d = _post("https://jobs.bytedance.com/api/v1/search/job/posts", {"keyword": kw, "limit": ps, "offset": 0, "job_category_id_list": [], "location_code_list": [], "subject_id_list": [], "recruitment_id_list": [], "portal_type": 2, "portal_entrance": 1}, hdrs, timeout=10)
+        rows = (d.get("data") or {}).get("job_post_list") or []
+        if rows: break
+    out = []
+    for x in rows:
+        pid = x.get("id")
+        if not pid: continue
+        ci = x.get("city_info") or {}; loc = (ci.get("name") if isinstance(ci, dict) else "") or " ".join(c.get("name", "") for c in (x.get("city_list") or []) if isinstance(c, dict))
+        cat = (x.get("job_category") or {}).get("name", "") if isinstance(x.get("job_category"), dict) else ""
+        req_txt = (x.get("requirement") or x.get("description") or "").replace("\n", " ").strip()
+        out.append({"title": x.get("title") or "", "url": f"https://jobs.bytedance.com/experienced/position/{pid}/detail", "snippet": f"{loc} | {req_txt}"[:200], "location": str(loc).strip(), "date": _ts2date(x.get("publish_time")), "trusted": True, "official": True, "_platform": "字节跳动(官方)", "_preset_fields": {"company": "字节跳动", **({"department": cat} if cat else {})}})
+    return _prioritize_city(out, cwords, n * 3)
 def _search_monid(q: str, n: int) -> list:
     """Monid 显式按需付费补位（serpapi /google/jobs，仅 --engine monid 触发，默认零扣费）。"""
     payload = json.dumps({"q": q, "num": max(1, min(n * 2, 20))}, ensure_ascii=False)
@@ -448,11 +549,11 @@ def _search_monid(q: str, n: int) -> list:
         out.append({"title": f"{j.get('title') or ''} @ {comp}".strip(" @")[:120], "url": url, "snippet": f"{loc} | {(j.get('description') or '')[:150]}"[:200], "location": str(loc), "date": "", "trusted": True, "_platform": "Monid-GoogleJobs", "_preset_fields": {**({"company": comp} if comp else {})}})
     return out
 BACKENDS = {"exa": _search_exa, "tavily": _search_tavily, "byted": _search_byted, "bocha": _search_bocha, "octen": _search_octen}
-OFFICIAL_BACKENDS = {"tencent": _search_tencent}
+OFFICIAL_BACKENDS = {"tencent": _search_tencent, "tencent_social": _search_tencent_social, "netease": _search_netease, "xiaohongshu": _search_xiaohongshu, "meituan": _search_meituan, "bytedance": _search_bytedance}
 FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "jobicy": _search_jobicy, "arbeitnow": _search_arbeitnow, "greenhouse": _search_greenhouse, "ashby": _search_ashby, "lever": _search_lever, "remoteok": _search_remoteok}
 SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjobs": _search_mcpjobs, "monid": _search_monid}
 ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **FREE_BACKENDS, **SLOW_BACKENDS)
-DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "tencent"]
+DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance"]
 _BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
 def _backend_down(name: str) -> bool:
     try:
@@ -497,11 +598,30 @@ def _fetch_detail(url: str, timeout: int = 10, local_only: bool = False) -> Opti
         return fields if fields else None
     except Exception:
         return None
-def sort_jobs(items: list[dict]) -> list[dict]:
-    """岗位排序（唯一来源）：级别 L1 > L2 > L3 > 0 为主键，同级优先官方一手源与多源交叉印证。"""
+def _freshness_bucket(dstr: str, stale: bool = False) -> int:
+    """时效分档：30天内=3，90天内=2，365天内=1，无日期=0，已过期=-1。"""
+    if stale: return -1
+    if not dstr: return 0
+    try:
+        days = (date.today() - date.fromisoformat(dstr)).days
+    except ValueError:
+        return 0
+    if days <= 30: return 3
+    if days <= 90: return 2
+    return 1 if days <= STALE_DAYS else -1
+def _title_match_score(item: dict, query: str) -> int:
+    """标题相关度分：精确含完整查询词=2，含核心词=1，其余=0。"""
+    if not query: return 0
+    tl = (item.get("title") or "").lower()
+    kws = _core_keywords(query)
+    if kws and kws[0].lower() in tl: return 2
+    if any(k.lower() in tl for k in kws[1:]): return 1
+    return 0
+def sort_jobs(items: list[dict], query: str = "") -> list[dict]:
+    """岗位排序（唯一来源）：级别 L1 > L2 > L3 > 0 为主键，同级按官方一手/标题相关度/时效分档/多源印证排序。"""
     out = list(items)
-    out.sort(key=lambda r: (bool(r.get("official_confirmed")), int(r.get("source_count", 1)), r.get("date", "")), reverse=True)
-    out.sort(key=lambda r: (r.get("hit_level", 0), r.get("stale", False)))
+    out.sort(key=lambda r: (bool(r.get("official_confirmed")), _title_match_score(r, query), _freshness_bucket(r.get("date", ""), bool(r.get("stale"))), int(r.get("source_count", 1)), r.get("date", "")), reverse=True)
+    out.sort(key=lambda r: (r.get("hit_level", 0) or 99, r.get("stale", False)))
     return out
 def search(query: str, city: str = "", num: int = 5, engine: str = "all", platforms: str = "", loose: bool = False, fetch_n: int = 0, edu: str = "", local_only: bool = False) -> dict:
     """聚合搜索主链（CLI 与 MCP 共用）。"""
@@ -591,7 +711,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         winner["sources"] = merged_sources; winner["source_count"] = len(merged_sources)
         winner["official_confirmed"] = merged_off; winner["fields"] = merged_fields
         seen_fp[fp] = winner
-    unique = list(seen_fp.values()); unique = sort_jobs(unique)
+    unique = list(seen_fp.values()); unique = sort_jobs(unique, query=query)
     return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
 def main():
     ap = argparse.ArgumentParser(description="求职岗位搜索：职位 + 地区 → 该地区在招岗位"); ap.add_argument("query", help="职位关键词，如：工艺工程师、会计、电工"); ap.add_argument("--city", default="", help="地区：任意省/市/县（四川、成都、昆山…）或海外国家/城市" "（新加坡、东京、Sydney…），多个用空格分隔")
