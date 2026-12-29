@@ -153,6 +153,21 @@ final        = 0.35·selection + 0.30·absorption + 0.15·freshness + 0.10·engi
 
 停止判据集中在 `scripts/stop_control.py`：研究、爬取与搜索只负责收集增量，原因词由同一张表给出；`research_control.decide_stop` 仍是原接口，行为与旧实现一致。
 
+## 统一状态闸门（engine_state_view）
+
+引擎「能不能用、为什么不能用」只有一个读点（2026-12-29 收口）：
+
+- `check_paid_gate(engine, mode, paid_candidates, paid_enabled)`：付费候选源闸门——白名单/模式/开关 + env/admission/quota/lifecycle/breaker 五层；
+- `check_engine_gate(engine, mode, enabled, paid_candidates, paid_enabled)`：单引擎统一闸门——付费候选走 `check_paid_gate`，其余走 `enabled` + 五层硬门禁；
+- `evaluate_candidates(...)`：逐候选 `(engine, 可用, 原因码)`，`filter_usable_candidates` 与 `snapshot_engine`（`argo list-engines --detail --state-view`）共用同一份判定；
+- `paid_policy` 的付费对冲就绪判据走 `check_engine_gate`，不再自持 `_key_ready` / `_budget_ok` 等第二套判定。
+
+原因码逐层可辨：`disabled` / `mode_or_not_paid` / `paid_disabled` / `missing_env` / `env_disabled` /
+`env_error` / `admission_blocked` / `admission_error` / `hard_down` / `quota_error` /
+`quota_exhausted` / `quota_unavailable` / `quarantined` / `breaker_open`。
+配额层失败语义：计费档（`cost_tier` ∈ paid/api）fail-closed（`quota_error` 拒绝，不花钱），
+免费档 fail-open（配额模块不可读不阻断可用性，只记 debug 日志）。
+
 ## 成本感知路由
 
 ```

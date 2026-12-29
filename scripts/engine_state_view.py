@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""engine_state_view.py — 六层引擎状态统一只读视图 + 衰减 Beta-Thompson 延迟效用。"""
+"""engine_state_view.py — 六层引擎状态统一只读视图 + 衰减 Beta-Thompson 延迟效用。
+
+准入闸门（2026-12-29 收口）：
+  - check_paid_gate：付费候选源闸门（白名单/模式/开关 + env/admission/quota/lifecycle/breaker）；
+  - check_engine_gate：单引擎统一闸门（付费候选走 check_paid_gate，其余走 enabled + 五层硬门禁）；
+  - evaluate_candidates：逐候选 (engine, 可用, 原因码)，filter 与诊断共用同一份判定。
+配额层失败语义：计费档（cost_tier ∈ paid/api）fail-closed（quota_error 拒绝，不花钱）；
+免费档 fail-open（配额模块不可读不阻断可用性，只记 debug 日志）。
+"""
 from __future__ import annotations
 
 import logging
@@ -11,7 +19,6 @@ from typing import Callable, Iterable
 import _argo_rank_bridge  # noqa: F401
 import engine_states
 from argo_rank.select.algebra import posterior_utility as _posterior_utility
-from except_sets import IO_BENIGN, SHAPE_BENIGN
 
 _LOG = logging.getLogger("unified_search")
 _REL_CACHE: dict[str, tuple[float, float]] = {}
@@ -128,12 +135,33 @@ def slow_capped_utility(
     )
 
 
-def check_paid_gate(engine: str, *, mode: str, paid_candidates: frozenset[str], paid_enabled: bool) -> tuple[bool, str]:
-    """付费候选源的统一准入闸门（env/admission/quota/lifecycle 四层合一）。"""
-    if engine not in paid_candidates or mode in ("fast", "budget"):
-        return False, "mode_or_not_paid"
-    if not paid_enabled:
-        return False, "paid_disabled"
+def _breaker_blocked_readonly(engine: str) -> bool:
+    """只读熔断判据（不推进 half-open 探测槽、不翻转 disabled）。"""
+    try:
+        from circuit_breaker import get_breaker
+        st = get_breaker().status(engine)
+    except Exception:
+        return False
+    if not engine_states.is_breaker_routable(st.get("state")):
+        return True
+    return int(st.get("cooldown_remain") or 0) > 0
+
+
+def _is_paid_tier(engine: str) -> bool:
+    """引擎是否计费档（cost_tier ∈ paid/api）——配额不可读时决定 fail-closed/fail-open。"""
+    try:
+        from config import cost_tier_of
+        return cost_tier_of(engine) in ("paid", "api")
+    except Exception:
+        return False
+
+
+def _check_layers(engine: str) -> tuple[bool, str]:
+    """env / admission / quota / lifecycle / breaker 五层硬门禁（原因码逐层可辨）。
+
+    配额层失败语义：计费档（cost_tier ∈ paid/api）fail-closed（quota_error 拒绝），
+    免费档 fail-open（配额模块不可读不阻断可用性，只记 debug 日志）。
+    """
     try:
         from engine_env import is_engine_allowed_by_env, missing_env_for
         if missing_env_for(engine):
@@ -154,15 +182,96 @@ def check_paid_gate(engine: str, *, mode: str, paid_candidates: frozenset[str], 
         from quota import get_quota_manager
         if get_quota_manager().is_hard_down(engine):
             return False, "hard_down"
-    except Exception:
-        return False, "quota_error"
+    except Exception as exc:
+        _LOG.debug("配额检查异常（计费档 fail-closed，免费档 fail-open）: %s", type(exc).__name__)
+        if _is_paid_tier(engine):
+            return False, "quota_error"
     try:
         from source_lifecycle import is_quarantined
         if is_quarantined(engine):
             return False, "quarantined"
     except Exception:
         pass
+    if _breaker_blocked_readonly(engine):
+        return False, "breaker_open"
     return True, ""
+
+
+def check_paid_gate(engine: str, *, mode: str, paid_candidates: frozenset[str], paid_enabled: bool) -> tuple[bool, str]:
+    """付费候选源的统一准入闸门（白名单/模式/开关 + env/admission/quota/lifecycle/breaker）。"""
+    if engine not in paid_candidates or mode in ("fast", "budget"):
+        return False, "mode_or_not_paid"
+    if not paid_enabled:
+        return False, "paid_disabled"
+    return _check_layers(engine)
+
+
+def check_engine_gate(
+    engine: str,
+    *,
+    mode: str = "auto",
+    enabled: set[str] | None = None,
+    paid_candidates: frozenset[str] = frozenset(),
+    paid_enabled: bool = True,
+) -> tuple[bool, str]:
+    """单引擎统一准入闸门：付费候选走 check_paid_gate，其余走 enabled + 五层硬门禁。"""
+    if engine in paid_candidates:
+        return check_paid_gate(engine, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled)
+    if enabled is not None and engine not in enabled:
+        return False, "disabled"
+    return _check_layers(engine)
+
+
+def evaluate_candidates(
+    candidates: Iterable[str],
+    *,
+    enabled: set[str],
+    mode: str = "auto",
+    paid_candidates: frozenset[str] = frozenset(),
+    paid_enabled: bool = True,
+) -> list[tuple[str, bool, str]]:
+    """逐候选给出 (engine, 可用, 原因码)——filter 与诊断共用同一份判定。"""
+    out: list[tuple[str, bool, str]] = []
+    qm = None
+    quota_broken = False
+    try:
+        from quota import get_quota_manager
+        qm = get_quota_manager()
+    except Exception as exc:
+        quota_broken = True
+        _LOG.debug("quota 管理器不可读（计费档 fail-closed，免费档 fail-open）: %s", type(exc).__name__)
+    exhausted: set[str] = set()
+    if qm is not None:
+        try:
+            exhausted = set(qm.remote_exhausted_marks())
+        except Exception as exc:
+            quota_broken = True
+            _LOG.debug("quota 远端耗尽标记不可读（计费档 fail-closed，免费档 fail-open）: %s", type(exc).__name__)
+    for eng in candidates:
+        if eng in enabled:
+            if eng in exhausted:
+                out.append((eng, False, "quota_exhausted"))
+                continue
+            if quota_broken and _is_paid_tier(eng):
+                out.append((eng, False, "quota_error"))
+                continue
+            if mode in ("fast", "budget") and qm is not None:
+                try:
+                    if not qm.is_available(eng, mode=mode):
+                        out.append((eng, False, "quota_unavailable"))
+                        continue
+                except Exception as exc:
+                    _LOG.debug("quota 可用性过滤异常（计费档 fail-closed，免费档 fail-open）: %s", type(exc).__name__)
+                    if _is_paid_tier(eng):
+                        out.append((eng, False, "quota_error"))
+                        continue
+            out.append((eng, True, ""))
+            continue
+        ok, reason = check_engine_gate(
+            eng, mode=mode, enabled=enabled, paid_candidates=paid_candidates, paid_enabled=paid_enabled
+        )
+        out.append((eng, ok, reason))
+    return out
 
 
 def filter_usable_candidates(
@@ -173,29 +282,11 @@ def filter_usable_candidates(
     paid_candidates: frozenset[str] = frozenset(),
     paid_enabled: bool = True,
 ) -> list[str]:
-    """统一收口配额耗尽、fast/budget 配额门禁与付费白名单准入。"""
-    out = list(candidates)
-    try:
-        from quota import get_quota_manager
-        qm = get_quota_manager()
-        try:
-            exhausted = qm.remote_exhausted_marks()
-            out = [e for e in out if e not in exhausted]
-        except IO_BENIGN + SHAPE_BENIGN:
-            pass
-        if mode in ("fast", "budget"):
-            out = [e for e in out if qm.is_available(e, mode=mode)]
-    except Exception as exc:
-        _LOG.debug("quota 可用性过滤跳过（fail-open）: %s", type(exc).__name__)
-    kept: list[str] = []
-    for eng in out:
-        if eng in enabled:
-            kept.append(eng)
-            continue
-        ok, _ = check_paid_gate(eng, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled)
-        if ok:
-            kept.append(eng)
-    return kept
+    """统一收口配额耗尽、fast/budget 配额门禁与付费白名单准入（原因码见 evaluate_candidates）。"""
+    rows = evaluate_candidates(
+        candidates, enabled=enabled, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled
+    )
+    return [eng for eng, ok, _ in rows if ok]
 
 
 def snapshot_engine(
@@ -211,15 +302,11 @@ def snapshot_engine(
     score_fn: Callable[[str, str, str, str], tuple[float, int]] | None = None,
 ) -> EngineStateSnapshot:
     """返回单个引擎的六层统一只读快照（供路由与诊断复用）。"""
-    usable = filter_usable_candidates(
+    rows = evaluate_candidates(
         [engine], enabled=enabled, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled
     )
-    admissible = bool(usable)
-    reason = ""
-    if not admissible and engine not in enabled:
-        _, reason = check_paid_gate(engine, mode=mode, paid_candidates=paid_candidates, paid_enabled=paid_enabled)
-    elif not admissible:
-        reason = "quota_or_exhausted"
+    admissible = bool(rows and rows[0][1])
+    reason = "" if admissible else (rows[0][2] if rows else "")
     if score_fn is None:
         try:
             from adaptive import get_learner

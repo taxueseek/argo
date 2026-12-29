@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""paid_policy.py — 付费搜索的自动对冲位（2026-10-21，方案一）。"""
+"""paid_policy.py — 付费搜索的自动对冲位（2026-10-21，方案一）。
+
+就绪判据统一走 engine_state_view.check_engine_gate（2026-12-29 收口）：
+付费源按付费白名单闸门（env/admission/quota/lifecycle/breaker），免费回落源按
+enabled + 五层硬门禁；本模块不再自持 _key_ready/_budget_ok/_env_allowed 等第二套判定。
+"""
 from __future__ import annotations
 import os
 __all__ = ["PAID_DOMAIN_HEDGES", "paid_search_enabled", "hedge_for", "insert_hedge"]
@@ -39,46 +44,20 @@ def paid_search_enabled() -> bool:
     except Exception:
         raw = os.environ.get("ARGO_PAID_SEARCH", "auto")
     return raw.strip().lower() not in ("off", "0", "false", "no", "disable", "disabled")
-def _key_ready(engine: str) -> bool:
+def _hedge_ready(engine: str, *, mode: str, enabled: set[str] | None, paid: bool) -> bool:
+    """统一闸门就绪判据：paid=True 走付费白名单闸门，False 走免费回落闸门。"""
     try:
-        from engine_env import missing_env_for
-        return not missing_env_for(engine)
+        from engine_state_view import check_engine_gate
+        ok, _ = check_engine_gate(
+            engine,
+            mode=mode,
+            enabled=enabled,
+            paid_candidates=frozenset({engine}) if paid else frozenset(),
+            paid_enabled=True,
+        )
+        return ok
     except Exception:
         return False
-def _budget_ok(engine: str) -> bool:
-    try:
-        from quota import get_quota_manager
-        return not get_quota_manager().is_hard_down(engine)
-    except Exception:
-        return False
-def _healthy_and_enabled(engine: str, enabled: set[str] | None) -> bool:
-    if enabled is not None and engine not in enabled: return False
-    try:
-        from route_combo import _breaker_blocked
-        if _breaker_blocked(engine): return False
-    except Exception:
-        pass
-    return True
-def _env_allowed(engine: str) -> bool:
-    try:
-        from engine_env import is_engine_allowed_by_env
-        return bool(is_engine_allowed_by_env(engine))
-    except Exception:
-        return True
-def _admission_ok(engine: str) -> bool:
-    try:
-        from engine_admission import is_blocked
-        return not is_blocked(engine)
-    except Exception:
-        return True
-def _paid_hedge_ready(engine: str) -> bool:
-    if not _env_allowed(engine) or not _admission_ok(engine): return False
-    try:
-        from route_combo import _breaker_blocked
-        if _breaker_blocked(engine): return False
-    except Exception:
-        pass
-    return _key_ready(engine) and _budget_ok(engine)
 def hedge_for(domain: str, mode: str = "auto", enabled: set[str] | None = None, lang: str = "") -> list[str]:
     """返回该域应插入的付费/回落引擎（0 或 1 个）。永不抛异常。"""
     if not paid_search_enabled() or mode in ("fast", "budget"): return []
@@ -86,8 +65,8 @@ def hedge_for(domain: str, mode: str = "auto", enabled: set[str] | None = None, 
     if not engine and domain == "general_search" and str(lang or "") == "en": engine = "deepseek_search"
     if not engine: return []
     try:
-        if _paid_hedge_ready(engine): return [engine]
-        if (_healthy_and_enabled(_FREE_FALLBACK, enabled) and _key_ready(_FREE_FALLBACK) and _budget_ok(_FREE_FALLBACK)): return [_FREE_FALLBACK]
+        if _hedge_ready(engine, mode=mode, enabled=enabled, paid=True): return [engine]
+        if _hedge_ready(_FREE_FALLBACK, mode=mode, enabled=enabled, paid=False): return [_FREE_FALLBACK]
     except Exception:
         return []
     return []

@@ -25,6 +25,29 @@ import budget  # noqa: E402
 import paid_policy  # noqa: E402
 
 
+def _stub_layers(monkeypatch):
+    """把统一闸门（engine_state_view.check_engine_gate）各层打桩为通过。
+
+    2026-12-29 收口后 paid_policy 不再自持 _key_ready/_budget_ok 等判定，
+    测试改为翻转统一闸门的单层，验证的是真实闸门而不是替身。
+    """
+    import engine_admission
+    import engine_env
+    import engine_state_view
+    import quota
+    import source_lifecycle
+
+    monkeypatch.setattr(engine_env, "missing_env_for", lambda *a, **k: [])
+    monkeypatch.setattr(engine_env, "is_engine_allowed_by_env", lambda *a, **k: True)
+    monkeypatch.setattr(engine_admission, "is_blocked", lambda *a, **k: False)
+    monkeypatch.setattr(source_lifecycle, "is_quarantined", lambda *a, **k: False)
+    monkeypatch.setattr(engine_state_view, "_breaker_blocked_readonly", lambda *a, **k: False)
+    qm = quota.get_quota_manager()
+    monkeypatch.setattr(qm, "is_hard_down", lambda *a, **k: False)
+    monkeypatch.setattr(qm, "is_available", lambda *a, **k: True)
+    monkeypatch.setattr(qm, "remote_exhausted_marks", lambda *a, **k: {})
+
+
 @pytest.fixture()
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path / "state"))
@@ -83,11 +106,11 @@ def test_hedge_off_and_fast(monkeypatch):
 
 def test_hedge_prefers_deepseek_then_tinyfish(monkeypatch):
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
+    _stub_layers(monkeypatch)
     assert paid_policy.hedge_for("english_tech", "auto") == ["deepseek_search"]
-    monkeypatch.setattr(paid_policy, "_budget_ok",
-                        lambda e: e != "deepseek_search")
+    import quota
+    qm = quota.get_quota_manager()
+    monkeypatch.setattr(qm, "is_hard_down", lambda e: e == "deepseek_search")
     assert paid_policy.hedge_for("english_tech", "auto") == ["tinyfish"]
     assert paid_policy.hedge_for("academic", "auto") == []
 
@@ -136,20 +159,19 @@ def test_budget_hot_reload_and_breaker_respect(isolated, monkeypatch):
     assert qm.budget_status("deepseek_search")["budget"] == pytest.approx(12.5)
 
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
+    _stub_layers(monkeypatch)
     # 2026-10-26 修复：deepseek_search 是 explicit_only，本来就不在 enabled；
     # 付费对冲是显式白名单，不能再拿 enabled 判一次（否则策略永远不触发）。
     assert paid_policy.hedge_for(
         "english_tech", "auto", enabled={"tinyfish"}) == ["deepseek_search"]
     # 真正的禁用门槛仍生效：env 禁用 / 准入拉黑 → 回落 tinyfish
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: False)
+    import engine_env
+    monkeypatch.setattr(engine_env, "is_engine_allowed_by_env", lambda e: e != "deepseek_search")
     assert paid_policy.hedge_for(
         "english_tech", "auto", enabled={"tinyfish"}) == ["tinyfish"]
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: False)
+    monkeypatch.setattr(engine_env, "is_engine_allowed_by_env", lambda e: True)
+    import engine_admission
+    monkeypatch.setattr(engine_admission, "is_blocked", lambda e: e == "deepseek_search")
     assert paid_policy.hedge_for(
         "english_tech", "auto", enabled={"tinyfish"}) == ["tinyfish"]
 
@@ -164,11 +186,7 @@ def test_paid_hedge_works_with_real_routable_enabled(monkeypatch):
     assert "deepseek_search" not in enabled
 
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
-    monkeypatch.setattr(route_combo, "_breaker_blocked", lambda e: False)
+    _stub_layers(monkeypatch)
 
     assert paid_policy.hedge_for(
         "english_tech", "auto", enabled=enabled) == ["deepseek_search"]
@@ -182,11 +200,7 @@ def test_hedge_position_default_and_defer(monkeypatch):
 
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
     monkeypatch.delenv("ARGO_PAID_HEDGE_DEFER", raising=False)
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
-    monkeypatch.setattr(route_combo, "_breaker_blocked", lambda e: False)
+    _stub_layers(monkeypatch)
 
     assert paid_policy.insert_hedge(
         ["anysearch", "exa"], "english_tech", "auto",
@@ -218,10 +232,7 @@ def test_hedge_language_gate_for_general(monkeypatch):
     """
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
     monkeypatch.delenv("ARGO_PAID_HEDGE_DEFER", raising=False)
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
+    _stub_layers(monkeypatch)
     import route_combo
     monkeypatch.setattr(route_combo, "_breaker_blocked", lambda e: False)
 
@@ -245,10 +256,7 @@ def test_general_hedge_position_and_defer(monkeypatch):
     """通用英文对冲默认第二位；DEFER=1 时第三位（免费源先跑）。"""
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
     monkeypatch.delenv("ARGO_PAID_HEDGE_DEFER", raising=False)
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
+    _stub_layers(monkeypatch)
     import route_combo
     monkeypatch.setattr(route_combo, "_breaker_blocked", lambda e: False)
 
@@ -279,7 +287,10 @@ def test_paid_gates_require_key_present(isolated, monkeypatch):
     import engine_env
     engine_env.reset_envfile_cache()
     assert engine_env.missing_env_for("deepseek_search") == ["DEEPSEEK_API_KEY"]
-    assert paid_policy._key_ready("deepseek_search") is False
+    from engine_state_view import check_engine_gate
+    ok, reason = check_engine_gate(
+        "deepseek_search", mode="auto", paid_candidates=frozenset({"deepseek_search"}))
+    assert (ok, reason) == (False, "missing_env")
     assert paid_policy.hedge_for(
         "english_tech", mode="auto",
         enabled={"deepseek_search", "anysearch"}, lang="en") == []
@@ -295,7 +306,10 @@ def test_paid_gates_pass_with_key(isolated, monkeypatch):
     import engine_env
     engine_env.reset_envfile_cache()
     assert engine_env.missing_env_for("deepseek_search") == []
-    assert paid_policy._key_ready("deepseek_search") is True
+    from engine_state_view import check_engine_gate
+    ok, reason = check_engine_gate(
+        "deepseek_search", mode="auto", paid_candidates=frozenset({"deepseek_search"}))
+    assert ok is True, reason
     assert paid_policy.hedge_for(
         "english_tech", mode="auto",
         enabled={"deepseek_search", "anysearch"}, lang="en") == ["deepseek_search"]
@@ -317,11 +331,7 @@ def test_hedge_auto_defers_when_budget_tight(monkeypatch):
 
     monkeypatch.setenv("ARGO_PAID_SEARCH", "auto")
     monkeypatch.delenv("ARGO_PAID_HEDGE_DEFER", raising=False)
-    monkeypatch.setattr(paid_policy, "_key_ready", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_budget_ok", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_env_allowed", lambda e: True)
-    monkeypatch.setattr(paid_policy, "_admission_ok", lambda e: True)
-    monkeypatch.setattr(route_combo, "_breaker_blocked", lambda e: False)
+    _stub_layers(monkeypatch)
 
     monkeypatch.setattr(paid_policy, "_budget_tight", lambda engine="deepseek_search", threshold=0.25: True)
     assert paid_policy.insert_hedge(
