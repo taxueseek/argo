@@ -165,18 +165,24 @@ def test_engine_prefers_yuanbao_rows_without_page_enrichment(monkeypatch):
 
 def test_wechat_intent_detected_in_query_understanding():
     from query_understanding import classify_intents
-    for q in ["固态电池 搜一搜", "微信搜一搜 固态电池", "微信推文 固态电池", "固态电池 微信文章"]:
+    for q in ["微信搜一搜 固态电池", "微信 搜一搜 固态电池", "微信推文 固态电池", "固态电池 微信文章",
+              "搜一搜 公众号 固态电池", "搜一搜 微信文章 固态电池"]:
         assert "wechat_article" in classify_intents(q), q
-    # 不误伤：微信支付 / 普通主题词
+    # 不误伤：微信支付 / 普通主题词 / 裸「搜一搜」（通用动词，不是微信信号）
     assert "wechat_article" not in classify_intents("微信支付 怎么退款")
     assert "wechat_article" not in classify_intents("固态电池")
+    for q in ["帮我搜一搜 天气", "搜一搜 固态电池", "搜一搜 是什么", "搜一搜 Python 教程"]:
+        assert "wechat_article" not in classify_intents(q), q
 
 
 def test_wechat_intent_routes_to_wechat_search_early():
     from route import route_query
-    for q in ["固态电池 搜一搜", "微信搜一搜 固态电池", "微信推文 固态电池"]:
+    for q in ["微信搜一搜 固态电池", "微信 搜一搜 固态电池", "微信推文 固态电池"]:
         d = route_query(q, mode="auto", depth="fast")
         assert d.get("domain") == "wechat_search", (q, d.get("domain"))
-    # 不误伤：微信支付、纯主题词仍走通用域
+    # 不误伤：微信支付、纯主题词、裸「搜一搜」仍走通用域
     assert route_query("微信支付 怎么退款", mode="auto", depth="fast").get("domain") != "wechat_search"
     assert route_query("固态电池", mode="auto", depth="fast").get("domain") != "wechat_search"
+    for q in ["帮我搜一搜 天气", "搜一搜 固态电池", "搜一搜 是什么"]:
+        d = route_query(q, mode="auto", depth="fast")
+        assert d.get("domain") != "wechat_search", (q, d.get("domain"))

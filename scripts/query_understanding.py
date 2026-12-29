@@ -139,9 +139,12 @@ def parse_geo(query: str) -> dict[str, Any] | None:
     return {"has_geo": True, "trigger": trigger_m.group(1)}
 _INTENT_PATTERNS: dict[str, re.Pattern] = {
     # 公众号/微信文章意图：在查询理解层（最左）识别，供域路由直接消费——
-    # 不再只靠域 patterns 里的「公众号」字面词（推文/搜一搜/微信搜一搜 等说法也要进公众号域）。
+    # 不再只靠域 patterns 里的「公众号」字面词（推文/微信搜一搜 等说法也要进公众号域）。
+    # 「搜一搜」单独出现是通用动词（「帮我搜一搜 天气」「搜一搜 固态电池」），
+    # 不构成微信信号；只有与「微信」同现（微信搜一搜 / 微信 搜一搜 X）才算。
     "wechat_article": re.compile(
-        r"(公众号|微信文章|微信推文|公众号推文|搜公众号|搜狗微信|微信搜索|微信搜一搜|搜一搜"
+        r"(公众号|微信文章|微信推文|公众号推文|搜公众号|搜狗微信|微信搜索|微信搜一搜"
+        r"|微信.{0,6}搜一搜"
         r"|mp\.weixin\.qq\.com|weixin\.qq\.com|wechat\s*(?:article|official\s*account))",
         re.I,
     ),
