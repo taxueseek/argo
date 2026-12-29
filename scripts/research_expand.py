@@ -57,6 +57,7 @@ _PRONOUN_ONLY = {"it", "this", "that", "they", "them", "he", "she", "we", "you"}
 # 学术意图判据唯一真源（topic_research_profiles 共享此正则，避免双实现口径漂移）
 ACADEMIC_INTENT_RE = re.compile(
     r"(?i)论文|paper|arxiv|学术|综述|survey|meta-analysis|文献|doi|preprint|临床试验|荟萃分析"
+    r"|(?:systematic|literature|scoping|peer)\s+review"
 )
 
 

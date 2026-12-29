@@ -9,6 +9,7 @@ from engine_env import get_env  # 密钥别名唯一真源（漏 import 曾令�
 from net_proxy import http_get, open_url  # 出口调度唯一入口（issue #13 同类修复）
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
 from cli_io import dumps
+from effect_policy import EffectDenied  # 策略拒绝不可吞（BaseException，须在调度层冒泡）
 PLATFORMS = [("zhipin.com", "BOSS直聘"), ("liepin.com", "猎聘"), ("zhaopin.com", "智联招聘"), ("51job.com", "前程无忧"), ("597.com", "597直聘"), ("jrzp.com", "今日招聘")]
 EXTRA = [("jobcn.com", "卓博人才网"), ("yupao.com", "鱼泡直聘"), ("chinahr.com", "中华英才网"), ("job5156.com", "智通人才网"), ("58.com", "58同城"), ("iguopin.com", "国聘"), ("ncss.cn", "新职业24365"), ("91job.org.cn", "校园就业联盟"), ("yingjiesheng.com", "应届生求职网"), ("bysjy.com.cn", "北京高校毕业生就业信息网"), ("jobsdb.com", "JobsDB"), ("jobstreet.com", "JobStreet"), ("hrss.suzhou.gov.cn", "苏州人社局"), ("81rc.81.cn", "军队人才网"), ("gaoxiaojob.com", "高校人才网"), ("jybzp.chsi.com.cn", "教育部直属单位公招"), ("mohrss.gov.cn", "人社部事业单位招聘")]
 DOMAINS = [d for d, _ in PLATFORMS] + [d for d, _ in EXTRA]
@@ -310,11 +311,15 @@ def _search_general_free(engine: str, q: str, n: int) -> list:
     from engines import search as engine_search
     from query_operators import filter_results_by_sites
     out, lock = [], threading.Lock()
+    denied: list[EffectDenied] = []
     def _one(domain: str):
         try:
             rows = engine_search(q, engine, max(n * 2, 10), 15, operators={"sites": [domain]})
             rows, _ = filter_results_by_sites(rows, [domain])
-        except BaseException:
+        except EffectDenied as exc:
+            with lock: denied.append(exc)
+            return
+        except Exception:
             return
         with lock:
             for r in rows[: n * 2]:
@@ -324,6 +329,7 @@ def _search_general_free(engine: str, q: str, n: int) -> list:
     threads = [threading.Thread(target=_one, args=(d,)) for d, _ in PLATFORMS]
     for t in threads: t.start()
     for t in threads: t.join(timeout=12)
+    if denied: raise denied[0]
     return out[: n * 6]
 def _search_keenable_free(q: str, n: int) -> list: return _search_general_free("keenable_free", q, n)
 def _search_firecrawl(q: str, n: int) -> list: return _search_general_free("firecrawl", q, n)
@@ -815,7 +821,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     else:
         engines = [engine]
     full_query = f"{query} {city}".strip(); words = region_words(city) if city else []; results, errors = [], []
-    skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock()
+    skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock(); denied: list[EffectDenied] = []
     def run(name: str):
         tier = _BACKEND_COST_TIER.get(name, "api"); t0 = time.monotonic()
         if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name in GENERAL_CN_BACKENDS or name in GENERAL_FREE_BACKENDS or name == "byted"):
@@ -833,6 +839,8 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
             rows = fn(full_query, num, overseas=overseas) if (overseas and name in ("exa", "tavily")) else fn(full_query, num)
             for r in rows: r["backend"] = name; results.append(r)
             with stats_lock: backend_stats[name] = {"status": "ok" if rows else "empty", "elapsed_ms": int((time.monotonic() - t0) * 1000), "raw_count": len(rows), "cost_tier": tier, "reason": ""}
+        except EffectDenied as exc:
+            with stats_lock: denied.append(exc)
         except Exception as e:
             ms = int((time.monotonic() - t0) * 1000)
             if _is_quota_exhausted(e):
@@ -845,6 +853,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     threads = [threading.Thread(target=run, args=(e,)) for e in engines]
     for t in threads: t.start()
     for t in threads: t.join(timeout=12)
+    if denied: raise denied[0]
     for e in engines:
         if e not in backend_stats:
             backend_stats[e] = {"status": "error", "elapsed_ms": 12000, "raw_count": 0, "cost_tier": _BACKEND_COST_TIER.get(e, "api"), "reason": engine_states.OUTCOME_TIMEOUT}

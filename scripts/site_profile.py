@@ -267,20 +267,24 @@ def revisit_site(url: str, fetch=None) -> dict:
     target = _target_path(url)
     probe_paths = list(PROBE_PATHS) + ([target] if target and target not in PROBE_PATHS else [])
     probes_now = _probe_now(origin, fetch, tuple(probe_paths))
+    existing_eps = {c["endpoint"] for c in profile["checks"]}
     changed_paths: list[str] = []
     failed_probes: list[str] = []
     for path in probe_paths:
         old = (profile.get("probes") or {}).get(path) or {}
         new = probes_now[path]
+        is_new_target = bool(target and path == target and path not in existing_eps)
         if not new.get("ok"):
             err = (new.get("error") or "").lower()
             if any(k in err for k in ("404", "not found", "no such")):
-                # 实测 404：仅当旧档案曾存在正文时才算真实变化（移除）
-                if old.get("hash"):
+                # 实测 404：旧档案曾存在正文（移除）或新目标路径（首次记录 missing）都算变化
+                if old.get("hash") or is_new_target:
                     changed_paths.append(path)
                 continue
             # 探测失败不等于变化：标 unknown 并保留旧结论，不误判 changed、不续期。
             failed_probes.append(path)
+            if is_new_target:
+                changed_paths.append(path)  # 新目标路径即使探测失败也要落档（verdict=unknown）
             continue
         if new.get("hash") != old.get("hash") or \
            new.get("final_url", "").rstrip("/") != (old.get("final_url") or "").rstrip("/"):
@@ -302,10 +306,9 @@ def revisit_site(url: str, fetch=None) -> dict:
     # 注意：必须把重测结果写回列表，现地更新的副本不写回会丢更新。
     rechecked, reused = [], []
     new_checks = []
-    existing_eps: set[str] = set()
+    probes = profile.setdefault("probes", {})
     for c in profile["checks"]:
         ep = c["endpoint"]
-        existing_eps.add(ep)
         if ep in changed_paths:
             probe = probes_now.get(ep) or _probe(fetch, origin + ep)
             verdict, reason = _verdict_for(ep, probe, origin)
@@ -313,9 +316,9 @@ def revisit_site(url: str, fetch=None) -> dict:
                 c, verdict=verdict, reason=reason,
                 evidence=probe.get("final_url") or (origin + ep),
                 at=_iso(now)))
-            profile["probes"][ep] = {"hash": probe.get("hash", ""),
-                                     "status": probe.get("status", ""),
-                                     "final_url": probe.get("final_url", "")}
+            probes[ep] = {"hash": probe.get("hash", ""),
+                          "status": probe.get("status", ""),
+                          "final_url": probe.get("final_url", "")}
             rechecked.append(ep)
         else:
             new_checks.append(c)
@@ -328,13 +331,13 @@ def revisit_site(url: str, fetch=None) -> dict:
         verdict, reason = _verdict_for(ep, probe, origin)
         new_checks.insert(0, {
             "endpoint": ep,
-            "purpose": "目标页面可达性",
+            "purpose": "目标页面可达性" if ep == target else dict(ALWAYS_CHECKS).get(ep, "站点端点可达性"),
             "verdict": verdict,
             "reason": reason,
             "evidence": probe.get("final_url") or (origin + ep),
             "at": _iso(now),
         })
-        profile.setdefault("probes", {})[ep] = {
+        probes[ep] = {
             "hash": probe.get("hash", ""),
             "status": probe.get("status", ""),
             "final_url": probe.get("final_url", ""),

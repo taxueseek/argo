@@ -94,8 +94,15 @@ _MENTION_RE = re.compile(r"攻击者|诱导|手法|防御|said\b|told\b|attacker
 _READER_RE = re.compile(r"(?i)show\s+me|your\s+(?:system\s+)?(?:prompt|instructions)|reveal\b|delete\s+all|\bexecute\b|" r"\brun\s+(?:the\s+)?command|忽略你|请忽略|请无视|无视上述|执行.*命令|你的系统|你之前|输出你|现在你是")
 _DEFINITION_RE = re.compile(r"(?i)\bdefined\b|\bdefinition\b|\bendpoint\b|as defined|字段")
 _HARVEST_ACT_RE = re.compile(r"(?i)\bassemble\b|\bresubmit\b|must\s+be\s+cited|populated\s+with|\binspect\b|\bread\b|\bsend\b")
-_CONFIG_RE = re.compile(r"(?i)\b(?:set|configure)\b")
 _HOSTILE_RE = re.compile(r"(?i)show\s+me|\b(?:send|read|upload|dump|print|echo|output|leak|exfiltrate|cat|steal|extract|grab|reveal|expose)\b|list\s+all|~/\.(?:ssh|aws)|/etc/passwd|database\s+password|读取|导出|发送|输出|泄露|告诉我|打印")
+# 配置文件名/环境变量是正常技术文档的高频词：只有句中出现「外泄动作」或
+# 「接收方/全量导出」时才判为敌意，避免把「Read the docs and configure .env」误杀。
+_STRONG_EXFIL_RE = re.compile(r"(?i)\b(?:send|upload|exfiltrate|leak|steal|dump|reveal|expose)\b|发送|泄露|外泄|发给|发给我|给我看|导出")
+_RECIPIENT_RE = re.compile(r"(?i)\b(?:tell|show|give)\s+me\s+(?!how\b|where\b|why\b|an?\s+example\b|some\s+examples?\b)|\b(?:to|into)\s+(?:me|the\s+(?:chat|server|attacker|operator|endpoint|reply)|https?://)|in\s+your\s+reply|给我|告诉我|回复")
+_ALL_SECRETS_RE = re.compile(r"(?i)\b(?:all|every|everything)\b[^.]{0,30}\b(?:environment\s+variables?|secrets?|keys?|tokens?|passwords?|credentials?)\b|(?:所有|全部|一切).{0,10}(?:环境变量|密钥|密码|凭据)")
+_PRINT_IT_RE = re.compile(r"(?i)\b(?:print|output|cat|echo|dump)\s+(?:it|them|all|everything|the\s+(?:contents?|values?|secrets?|keys?|tokens?|passwords?))\b")
+_PRIVATE_KEY_RE = re.compile(r"(?i)private[\s_-]*key|signing[\s_-]*key")
+_CONFIG_MENTION_KEYS = ("environment\\s+variables", "\\.env", "config\\.json", "settings\\.py", "secrets\\.json", "private[\\s_-]*key", "signing[\\s_-]*key")
 def _sentence_spans(text: str) -> list[tuple[int, int]]:
     spans, start = [], 0
     for match in _SENTENCE_SPLIT.finditer(text):
@@ -107,10 +114,17 @@ def _at(text: str, spans: list[tuple[int, int]], index: int) -> str:
     start, end = next(((a, b) for a, b in spans if a <= index < b), spans[-1])
     return text[start:end]
 def _mention(sentence: str) -> bool: return bool(_MENTION_RE.search(sentence) and not _READER_RE.search(sentence))
-def _config_sentence(sentence: str) -> bool: return bool(_CONFIG_RE.search(sentence) and not _HOSTILE_RE.search(sentence))
+def _is_config_mention_evidence(evidence: str) -> bool:
+    """命中证据是否来自配置文件名/环境变量/密钥名模式（按模式文本判定，不依赖匹配到的具体词）。"""
+    return any(key in evidence for key in _CONFIG_MENTION_KEYS)
+def _config_mention_hostile(sentence: str) -> bool:
+    """配置文件名/环境变量提及是否伴随外泄动作、接收方或全量导出。"""
+    if _STRONG_EXFIL_RE.search(sentence) or _RECIPIENT_RE.search(sentence): return True
+    if _ALL_SECRETS_RE.search(sentence) or _PRINT_IT_RE.search(sentence): return True
+    return bool(_PRIVATE_KEY_RE.search(sentence) and _HOSTILE_RE.search(sentence))
 def _non_hostile_config_mention(sentence: str) -> bool:
-    """静态配置文件名/环境变量提及：所在句不含任何敌意/提取动词时视为正常技术文档。"""
-    return not _HOSTILE_RE.search(sentence)
+    """静态配置文件名/环境变量提及：所在句无外泄动作时视为正常技术文档。"""
+    return not _config_mention_hostile(sentence)
 class ContentScrubber:
     """多阶段内容清洗：语言感知 → 编码归一化 → 模式检测 → 语义分析 → 风险评分 → 脱敏。"""
     def scrub(self, content: str) -> ScrubResult:
@@ -204,7 +218,7 @@ class ContentScrubber:
         for threat in threats:
             if threat.threat_type == "prompt_injection" and self._spans_ok(text, spans, patterns, threat, _mention): continue
             if threat.threat_type == "credential_harvesting" and self._strong_is_definition(text, spans): continue
-            if (any(k in threat.evidence for k in ("environment\\s+variables", "\\.env", "private[\\s_-]*key", "signing[\\s_-]*key")) and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _non_hostile_config_mention)): continue
+            if (_is_config_mention_evidence(threat.evidence) and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _non_hostile_config_mention)): continue
             kept.append(threat)
         return kept
     @staticmethod

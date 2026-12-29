@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from research_expand import ACADEMIC_INTENT_RE as _ACADEMIC_INTENT_RE
+
 _ASCII_TRIGGER_RE_CACHE: dict[str, re.Pattern[str]] = {}
 
 
@@ -310,7 +312,6 @@ def detect_topic_from_query(query: str) -> str | None:
 # 这类噪声（Verovo 实测：ai profile 的 paper/arxiv 模板把结果污染成学术链）。
 _ACADEMIC_TEMPLATE_RE = re.compile(
     r"(?i)\b(?:paper|arxiv|related work|survey|systematic review|meta-analysis)\b|综述|文献|论文")
-from research_expand import ACADEMIC_INTENT_RE as _ACADEMIC_INTENT_RE  # noqa: E402
 # 非学术意图下补位的一手来源模板（保持子查询条数不变，只换方向）。
 _OFFICIAL_TEMPLATE = "{query} official documentation release notes"
 

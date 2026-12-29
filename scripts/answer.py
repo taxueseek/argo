@@ -57,7 +57,7 @@ def _fallback_citations(results: list[dict]) -> list[dict]:
     return cits
 
 
-def _fallback_answer(original: str, results: list[dict]) -> str:
+def _fallback_answer(results: list[dict]) -> str:
     head = "答案引擎未覆盖该查询（疑似答非所问），已回退检索："
     if not results:
         return head + "检索也无结果。"
@@ -104,7 +104,7 @@ def main() -> None:
         fb_cits = _fallback_citations(results)
         fb_conf = {"citations": len(fb_cits), "unique_domains": _unique_domains(fb_cits)}
         envelope = {"status": "completed", "query": args.query, "scope": args.scope or "news",
-                    "model": args.model or "seltz-base", "answer": _fallback_answer("", results),
+                    "model": args.model or "seltz-base", "answer": _fallback_answer(results),
                     "citations": fb_cits, "confidence": fb_conf,
                     "engine": "seltz", "outcome": "search_fallback",
                     "grounding": {"grounded": False, "reason": "seltz_error"},
@@ -126,7 +126,7 @@ def main() -> None:
         fb_cits = _fallback_citations(results)
         fb_conf = {"citations": len(fb_cits), "unique_domains": _unique_domains(fb_cits)}
         envelope = {"status": "completed", "query": args.query, "scope": scope, "model": model,
-                    "answer": _fallback_answer(answer_text, results), "citations": fb_cits,
+                    "answer": _fallback_answer(results), "citations": fb_cits,
                     "confidence": fb_conf, "rejected_citations": citations,
                     "engine": "seltz", "outcome": "search_fallback",
                     "grounding": grounding, "results": results, "elapsed_ms": elapsed_ms}

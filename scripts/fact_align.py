@@ -31,6 +31,8 @@ _RATIO_RE = re.compile(
 _SUPERSEDE_RE = re.compile(
     r"(?i)\b(?:supersed\w*|replac\w*|deprecat\w*|obsolet\w*)\b|取代|替代|更新为|升级为|已废弃|不再使用"
 )
+# 自然表述「3.12 supersedes 3.11」里被取代版本常无 version 前缀，补裸版本号提取。
+_BARE_VERSION_RE = re.compile(r"(?<![\d.])\d{1,3}\.\d{1,3}(?:\.\d{1,3})?(?![\d.])")
 _RETRACTION_RE = re.compile(
     r"(?i)\b(?:retract(?:ed|ion|s)?|withdrawn|fabricated|falsified|debunked|refuted)\b"
     r"|撤稿|已撤回|数据造假|学术造假|证伪|辟谣"
@@ -120,6 +122,8 @@ def align_facts(results: list[dict[str, Any]], min_results: int = 3, mode: str =
     for _domain, _url, text, facts in extracted:
         if _SUPERSEDE_RE.search(text):
             versions = [f["value"] for f in facts if f["type"] == "version"]
+            versions += [m.group(0) for m in _BARE_VERSION_RE.finditer(text)]
+            versions = list(dict.fromkeys(v.lower().lstrip("v") for v in versions))
             if len(versions) >= 2:
                 top = max(versions, key=_version_key)
                 global_superseded.update(v for v in versions if v != top)

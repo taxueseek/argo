@@ -344,11 +344,7 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
             # 保留口径：有 ≥1 篇论文即保留分层（1 篇的包是线索），缺口独立保留；
             # 0 篇论文时整包诚实空（不把噪声网页包装成学术画像）
             if not topic_pack or not topic_pack.get("counts") or topic_pack["counts"].get("total_publications", 0) < 1:
-                topic_pack = None
-                if not research_gaps:
-                    research_gaps = []
-                elif topic_pack and topic_pack.get("counts", {}).get("total_publications", 0) == 0:
-                    research_gaps = research_gaps
+                topic_pack = None  # 0 篇论文时整包诚实空；research_gaps 独立保留
         except (ImportError, TypeError, ValueError, AttributeError) as _pe:
             import logging as _plg
             _plg.getLogger("unified_search.research").debug(f"dossier 画像层跳过: {type(_pe).__name__}")

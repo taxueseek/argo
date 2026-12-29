@@ -173,7 +173,9 @@ def _build_pypi_engine(spec: dict[str, Any]) -> Any:
         q2 = re.sub(r"\s+", " ", q2).strip()
         cands: list[str] = []
         tokens = [t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,80}", q2) if t.lower() not in _PYPI_STOPWORDS]
-        for raw in (q2, q, *tokens):
+        # 单词查询直接试整词；多词查询先试去停用词后的真实包名候选，避免先打两个 404 垃圾名。
+        primary = [q2] if q2 and " " not in q2 else []
+        for raw in (*primary, *tokens, q2, q):
             name = raw.strip().strip("\"'").lower().replace(" ", "-"); name = re.sub(r"[^a-z0-9._-]", "", name)
             if len(name) >= 2 and name not in cands: cands.append(name)
         return cands[:8]
