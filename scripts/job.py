@@ -125,10 +125,18 @@ def edu_compatible(item: dict, edu: str) -> bool:
     reqs = [_EDU_RANK[m] for m in _EDU_RE.findall(hay) if m in _EDU_RANK]
     return not reqs or min(reqs) <= target
 _BROAD_FREE_BACKENDS = frozenset({"remotive", "jobicy", "arbeitnow", "himalayas"})
+_OVERSEAS_REMOTE_TECH_BACKENDS = frozenset({"greenhouse", "ashby", "lever", "hn_yc", "remoteok", "remotive", "jobicy", "himalayas", "weworkremotely", "workingnomads", "jobspresso", "wellfound"})
 _QUERY_STOPWORDS = frozenset({"engineer", "developer", "manager", "specialist", "senior", "junior", "lead", "staff", "remote", "job", "jobs", "工程师", "招聘", "岗位"})
+def _bilingual_query(query: str) -> str:
+    """含中文职位词时追加英文译词（如 护士 → 护士 nurse），修复海外中文查询的过滤与排序断层。"""
+    q = (query or "").strip()
+    if not q or not re.search(r"[\u4e00-\u9fa5]", q): return q
+    en = job_general._role_keyword(q)
+    return f"{q} {en}".strip() if en and en.lower() not in q.lower() else q
 def _query_relevant(item: dict, query: str) -> bool:
-    """过滤宽泛国际免费源返回的高噪音无关岗位（短英文词强制词边界匹配）。"""
-    tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*|[\u4e00-\u9fa5]{2,}", query or "")]
+    """过滤宽泛国际免费源返回的高噪音无关岗位（短英文词强制词边界匹配，支持中英双语职位词）。"""
+    q = _bilingual_query(query)
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*|[\u4e00-\u9fa5]{2,}", q)]
     core = [t for t in tokens if t not in _QUERY_STOPWORDS] or tokens
     if not core: return True
     hay = f"{item.get('title') or ''} {item.get('snippet') or ''}".lower()
@@ -754,13 +762,24 @@ def _freshness_bucket(dstr: str, stale: bool = False) -> int:
     if days <= 30: return 3
     if days <= 90: return 2
     return 1 if days <= STALE_DAYS else -1
+def _record_auth_failure(name: str, exc: Exception) -> None:
+    """401/403 鉴权失败写入熔断器，连续失败自动冷却跳过，避免每次查询白撞 403。"""
+    s = str(exc).lower()
+    if not any(k in s for k in ("http error 401", "http error 403", "unauthorized", "invalid api key")):
+        return
+    try:
+        from circuit_breaker import get_breaker
+        get_breaker().record_failure(name, kind=engine_states.BREAKER_KIND_ERROR)
+    except (ImportError, OSError):
+        return
 def _title_match_score(item: dict, query: str) -> int:
-    """标题相关度分：精确含完整查询词=2，含核心词=1，其余=0。"""
+    """标题相关度分：精确含完整查询词=2，含核心词或双语译词=1，其余=0。"""
     if not query: return 0
     tl = (item.get("title") or "").lower()
     kws = _core_keywords(query)
     if kws and kws[0].lower() in tl: return 2
-    if any(k.lower() in tl for k in kws[1:]): return 1
+    en = job_general._role_keyword(query).lower() if re.search(r"[\u4e00-\u9fa5]", query) else ""
+    if any(k.lower() in tl for k in kws[1:]) or (en and en in tl): return 1
     return 0
 def sort_jobs(items: list[dict], query: str = "") -> list[dict]:
     """岗位排序（唯一来源）：级别 L1 > L2 > L3 > 0 为主键，同级按官方一手/标题相关度/时效分档/多源印证排序。"""
@@ -802,7 +821,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name in GENERAL_CN_BACKENDS or name in GENERAL_FREE_BACKENDS or name == "byted"):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "overseas_city"}
             return
-        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or (overseas and name in ("greenhouse", "ashby", "lever", "hn_yc"))):
+        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or (overseas and name in _OVERSEAS_REMOTE_TECH_BACKENDS)):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "non_tech_role"}
             return
         if _backend_down(name):
@@ -820,6 +839,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
                 _mark_source_down(name, str(e))
                 with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": engine_states.FAILURE_QUOTA_EXHAUSTED}
                 return
+            _record_auth_failure(name, e)
             errors.append(f"{name}: {e}")
             with stats_lock: backend_stats[name] = {"status": "error", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": str(e)[:120]}
     threads = [threading.Thread(target=run, args=(e,)) for e in engines]
@@ -883,7 +903,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         winner["official_confirmed"] = merged_off; winner["fields"] = merged_fields
         seen_fp[fp] = winner
     unique = list(seen_fp.values()); unique = sort_jobs(unique, query=query)
-    return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
+    return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "route_context": {"overseas": overseas, "non_tech": non_tech}, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
 def main():
     ap = argparse.ArgumentParser(description="求职岗位搜索：职位 + 地区 → 该地区在招岗位"); ap.add_argument("query", help="职位关键词，如：工艺工程师、会计、电工"); ap.add_argument("--city", default="", help="地区：任意省/市/县（四川、成都、昆山…）或海外国家/城市" "（新加坡、东京、Sydney…），多个用空格分隔")
     ap.add_argument("-n", "--num", type=int, default=5, help="每后端条数")
@@ -918,7 +938,7 @@ def main():
     else:
         mode = "严格" if strict else "宽松" if args.loose else "全部"
         b_sum = " ".join(f"{k}:{v['status']}({v['raw_count']},{v['elapsed_ms']}ms,{v['cost_tier']})" for k, v in (out.get("backend_stats") or {}).items())
-        print(f"查询: {query} | {mode} | {len(unique)} 条 | 过滤(url={out['dropped_url']},region={out['dropped_region']},edu={out['dropped_edu']},irrelevant={out['dropped_irrelevant']})")
+        print(f"查询: {query} | {mode} | {len(unique)} 条 | 过滤(url={out['dropped_url']},noise={out['dropped_noise']},region={out['dropped_region']},edu={out['dropped_edu']},irrelevant={out['dropped_irrelevant']})")
         if b_sum: print(f"后端账本: {b_sum}")
         marks = {1: "●", 2: "◐", 3: "○"}
         for r in unique:

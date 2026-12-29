@@ -906,6 +906,39 @@ class TestOverseasRegionAliases:
         gh = job._norm({"title": "Engineer", "url": "https://careers.godaddy/jobs?gh_jid=1", "snippet": "", "trusted": True, "_platform": "Greenhouse"})
         assert gh is not None and gh["platform"] == "Greenhouse"
 
+    def test_bilingual_relevance_and_overseas_non_tech_skip_and_auth_breaker(self, monkeypatch):
+        """双语相关度/标题评分、海外非科技跳过远程 IT 尾延迟、403 鉴权失败喂入熔断器与 route_context 自明性。"""
+        assert job._query_relevant({"title": "Registered Nurse - London", "snippet": "NHS"}, "护士") is True
+        assert job._query_relevant({"title": "Senior Accountant", "snippet": "NY"}, "会计") is True
+        assert job._query_relevant({"title": "Truck Driver", "snippet": "NY"}, "护士") is False
+        assert job._title_match_score({"title": "Registered Nurse"}, "护士") == 1
+
+        _patch_states(monkeypatch)
+        called = []
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["exa"])
+        monkeypatch.setattr(job, "FREE_BACKENDS", {"remoteok": lambda q, n: (called.append("remoteok"), [])[1]})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {
+            "exa": lambda q, n, overseas=False: (called.append("exa"), [{"title": "Registered Nurse", "url": "https://www.seek.co.nz/job/1", "snippet": "Christchurch"}])[1],
+            "remoteok": lambda q, n: (called.append("remoteok"), [])[1],
+        })
+        r = job.search("护士", city="Christchurch", engine="all", num=3)
+        assert called == ["exa"]
+        assert r["backend_stats"]["remoteok"]["status"] == "skipped"
+        assert r["backend_stats"]["remoteok"]["reason"] == "non_tech_role"
+        assert r["route_context"] == {"overseas": True, "non_tech": True}
+
+        recorded = []
+
+        class _FakeBreaker:
+            def record_failure(self, name, kind=""):
+                recorded.append((name, kind))
+
+        import circuit_breaker
+        monkeypatch.setattr(circuit_breaker, "get_breaker", lambda: _FakeBreaker())
+        job._record_auth_failure("bocha", RuntimeError("HTTP Error 403: Forbidden"))
+        job._record_auth_failure("other", RuntimeError("Connection reset"))
+        assert recorded == [("bocha", job.engine_states.BREAKER_KIND_ERROR)]
+
 
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 
