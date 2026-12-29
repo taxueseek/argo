@@ -857,6 +857,90 @@ class TestCli(unittest.TestCase):
             self.assertFalse(Path(res["run_dir"]).exists(), f"leaked temp run_dir: {res['run_dir']}")
 
 
+
+class TestRelevanceHomogenizationFollowup(unittest.TestCase):
+    """2026-12-29 三项短板回归：轨道同质化、相关性门禁、离题自动补漏。"""
+
+    def test_annotate_relevance_marks_anchor_misses_off_topic(self):
+        from wide_research import annotate_relevance
+
+        sources = [
+            {"title": "Verovo README", "claim": "Verovo 是开源核验工具", "excerpt": "", "url": "https://github.com/roy-tong/Verovo"},
+            {"title": "Roy Tong Obituary", "claim": "Roy Tong obituary notice", "excerpt": "", "url": "https://legacy.example.com/roy-tong"},
+        ]
+        summary = annotate_relevance(sources, "roy-tong/Verovo 是否可信")
+        self.assertEqual(summary["anchor"], "verovo")
+        self.assertFalse(sources[0]["off_topic"])
+        self.assertTrue(sources[1]["off_topic"], "同名人物未命中实体锚点必须判离题")
+        self.assertEqual((summary["relevant"], summary["off_topic"]), (1, 1))
+
+    def test_relevance_and_homogenization_gates(self):
+        from wide_research import evaluate_gates
+
+        sources = [{"key": "S1", "url": "https://x.com", "confidence": "high"}]
+        ledger = [{"track_id": "t1", "error": None, "status": "completed", "findings": [], "source_keys": ["S1"], "gaps": [], "disagreements": []}]
+        warn = evaluate_gates(sources, ledger, [], [], relevance={"threshold": 0.35, "total": 2, "relevant": 1, "off_topic": 1, "max_score": 0.9, "anchor": "verovo"})
+        self.assertIn("low_relevance_sources", [w["id"] for w in warn["warnings"]])
+        fail = evaluate_gates(sources, ledger, [], [], relevance={"threshold": 0.35, "total": 1, "relevant": 0, "off_topic": 1, "max_score": 0.1, "anchor": "verovo"})
+        self.assertFalse(fail["passed"])
+        self.assertIn("no_relevant_sources", [f["id"] for f in fail["failures"]])
+        hom = evaluate_gates(sources, ledger, [], [], homogenization={"homogenized": True, "mean_jaccard": 1.0, "threshold": 0.6})
+        self.assertIn("track_homogenization", [w["id"] for w in hom["warnings"]])
+
+    def test_detect_homogenization_and_differentiate(self):
+        from wide_research import detect_track_homogenization, differentiate_tracks, question_anchor, question_entity
+
+        same = [normalize_track_result({"sources": [{"title": "A", "url": "https://a.com/1", "claim": "c"}]}, "t1"),
+                normalize_track_result({"sources": [{"title": "A", "url": "https://a.com/1", "claim": "c"}]}, "t2")]
+        self.assertTrue(detect_track_homogenization(same)["homogenized"])
+        diff = [normalize_track_result({"sources": [{"title": "A", "url": "https://a.com/1", "claim": "c"}]}, "t1"),
+                normalize_track_result({"sources": [{"title": "B", "url": "https://b.com/2", "claim": "c"}]}, "t2")]
+        self.assertFalse(detect_track_homogenization(diff)["homogenized"])
+        self.assertEqual(question_entity("roy-tong/Verovo 是否可信"), "roy-tong/Verovo")
+        self.assertEqual(question_anchor("roy-tong/Verovo 是否可信"), "verovo")
+        out = differentiate_tracks([{"id": "t1", "title": "核心架构、实现原理与官方文档", "question": "q"}], "roy-tong/Verovo 是否可信")
+        self.assertEqual(out[0]["question"], "roy-tong/Verovo 核心架构 实现原理与官方文档")
+
+    def test_relevance_gap_followup_uses_short_query(self):
+        from wide_research import plan_followup
+
+        ledger = [{"track_id": "t1", "error": None, "gaps": ["轨道「独立第三方评价」5 条来源均未命中实体锚点「verovo」（最高分 1.00），缺少直接证据。"], "source_keys": []}]
+        tracks = [{"id": "t1", "title": "独立第三方评价", "question": "Verovo / OVO Lab / roy-tong 是否有独立第三方评测、媒体报道、HN/Reddit/X 讨论或真实用户采用案例？"}]
+        fus = plan_followup(ledger, tracks, max_tracks=2, research_question="roy-tong/Verovo 是否可信")
+        self.assertEqual(len(fus), 1)
+        self.assertEqual(fus[0]["question"], "roy-tong/Verovo 独立第三方评价")
+
+    def test_run_wide_research_redifferentiates_homogenized_tracks(self) -> None:
+        from unittest import mock
+        import wide_research as wr
+
+        shared = [
+            {"title": "Verovo README", "url": "https://github.com/roy-tong/Verovo", "snippet": "Verovo 是开源 AI 账单核验工具", "source": "github", "score": 0.9},
+            {"title": "Roy Tong Obituary", "url": "https://legacy.example.com/roy-tong", "snippet": "Roy Tong obituary notice", "source": "web", "score": 0.5},
+        ]
+        seen: list[str] = []
+        counter = {"n": 0}
+
+        def fake_super_search(**kwargs):
+            q = kwargs.get("query", "")
+            seen.append(q)
+            if any(k in q for k in ("核心架构", "性能基准", "生产实践", "生态演进")):
+                counter["n"] += 1
+                return {"results": [{"title": f"Verovo doc {counter['n']}", "url": f"https://docs.example.org/verovo/{counter['n']}",
+                                     "snippet": f"Verovo 实现说明 {counter['n']}", "source": "web", "score": 0.8}]}
+            return {"results": shared}
+
+        wr.clear_wide_run_cache()
+        with mock.patch("search.super_search", side_effect=fake_super_search):
+            res = wr.run_wide_research("roy-tong/Verovo 是否可信", preset="tech", followup=False, use_cache=False)
+        self.assertTrue(res["homogenization"]["detected"])
+        self.assertEqual(res["stats"]["redifferentiatedTracks"], 4)
+        self.assertGreater(res["stats"]["sourceCount"], 2)
+        self.assertIn("track_homogenization", [w["id"] for w in res["quality_gate_results"]["warnings"]])
+        self.assertGreater(res["relevance"]["off_topic"], 0)
+        self.assertTrue(any("核心架构" in q for q in seen), "同质化后必须用短查询（主实体+轨道关键词）重跑")
+
+
 if __name__ == "__main__":
     unittest.main()
 

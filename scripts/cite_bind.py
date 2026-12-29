@@ -29,6 +29,7 @@ _RANGE_SPACE_RE = re.compile(_RULES["range_space_re"])
 _NUMERIC_UNITS = _RULES["numeric_units"]
 _MAGNITUDE_TAIL = set(_RULES["magnitude_tail"])
 _SIGNS = set("+-")
+_CJK_UNIT_TAIL = set("年月日季度个项条份页章节次人元万亿千百倍")
 _NUMERIC_LAYOUT_RE = re.compile(
     rf"(?<=[$¥￥€£])[ \t]+(?=[0-9+-])"
     rf"|(?<=[0-9$¥￥€£])[ \t]+(?=[{_NUMERIC_UNITS}])"
@@ -62,7 +63,12 @@ _VERDICT_RANK = {
 
 def _clip(text: str, limit: int = _MAX_SENTENCE) -> str:
     text = " ".join(str(text).split())
-    return text[:limit]
+    if len(text) <= limit: return text
+    cut = limit
+    # 不要把数字串截成半截（「1995」被切成「199」会被误判 unsupported）
+    while cut > 0 and text[cut - 1].isdigit() and cut < len(text) and text[cut].isdigit():
+        cut -= 1
+    return text[:cut]
 
 def _source_text(source: dict[str, Any]) -> str:
     """ledger source 的可核验文本：claim + excerpt；缺 excerpt 时仅 claim。"""
@@ -164,7 +170,9 @@ def _contains_number(body: str, token: str) -> bool:
             return False
         before = body[index - 1] if index else ""; after_at = index + len(probe); after = body[after_at] if after_at < len(body) else ""
         longer_before = before.isdigit() or (before in {".", ","} and index >= 2 and body[index - 2].isdigit())
-        longer_after = after.isdigit() or (
+        # 中文日期/量词结尾的 token（如「2026年」）后面紧跟数字（「2026年12月」）不算更长的数字
+        unit_tail = probe[-1] in _CJK_UNIT_TAIL
+        longer_after = (after.isdigit() and not unit_tail) or (
             after in {".", ","} and after_at + 1 < len(body) and body[after_at + 1].isdigit()
         )
         range_hyphen = before == "-" and index >= 2 and body[index - 2].isdigit(); minus_before = before == "-" and not range_hyphen; magnitude_extension = _magnitude_extension(body, probe, after, after_at)

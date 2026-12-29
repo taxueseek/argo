@@ -20,6 +20,9 @@ description: 多轨并行深度研究与取证编排，含行业研究、赛道�
 2. **选对管道**：DSH 调 `wide_research`（`agent` 或零延迟 `fast`）；其余宿主用 `argo wide-research run` / MCP `argo_research(mode=wide)` 一步并行取证，或 `wide_research.py stage/merge`，禁套娃。
 3. **一手核验与预算折返**：每轨优先一手来源，SERP 跳转链（`baidu/s`、`sogou/link`）须解析正文再入账，仅 `http(s)` URL 进账本。单轨逼近步数或时间预算时立即交回已核验部分结果与 `gaps`，禁止空转重试。
 4. **门禁封顶与未决显式化**：收齐轨道后由门禁自动封顶结论强度（无来源或全轨失败 → `low`；存在警告、单源孤证、同稿转载或未解矛盾 → `medium`；不同独立出处交叉印证且无警告 → `high`）。`merge` 默认做来源独立性审计（明细落 `source-independence.json`）；定稿前用 `wide_research.py merge --cite-bind` 做确定性引用与数字/引号锚点核验（规则与 DSH 共用 `cite-rules.json`，详见 `references/research-protocol.md`）。所有冲突与缺失数据必须写入 `## Unresolved`，禁止强行弥合。
+   - 相关性门禁：来源按问题算 BM25F 分 + 实体锚点（`ARGO_WIDE_RELEVANCE_MIN` 默认 0.35）；离题标 `off_topic`，半数离题 → `low_relevance_sources` 警告，全离题 → `no_relevant_sources` 失败。
+   - 同质化：轨道来源平均 Jaccard ≥ `ARGO_WIDE_HOMOGENEITY_MAX`（默认 0.60）→ 短查询（主实体+轨道关键词）差异化重跑取并集，`track_homogenization` 记前后值。
+   - 离题补漏：整轨离题写 `gaps`，`plan_followup` 短查询补一轮（`followupTracks`）。
 5. **指针式交付**：顶部 `Executive summary` 限 2 句总纲加 `conclusion_cap`。报告落盘后优先指针回传（`wide_research.py merge --write-report --pointer-only` 或 DSH 默认 `delivery_mode=pointer`），主对话只输出文件路径、总纲与关键未决项，避免长报告挤占上下文。
 
 ## Worker 返回结构（逐轨收齐）

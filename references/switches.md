@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 202 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 204 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（58）
+### 能力开关（60）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -40,6 +40,8 @@
 | `ARGO_ACADEMIC_PROFILE` | 学术画像层（venue 分级／引用速度／paper_type／难度／版本合并／dossier 专题包与缺口；见 `scripts/academic_profile.py`） | 默认开；=0 关闭并回退原行为 |
 | `ARGO_RAW_BUDGET_S` | 正文直达（`--raw-content`／学术标题类默认）全局墙钟预算（秒） | 默认 8：到点未回的条目标 `fetch_failed`；单条另有 2.5s 墙钟硬顶 |
 | `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（industry/academic 预设自动开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto；=0 关闭，=1 强制开启 |
+| `ARGO_WIDE_RELEVANCE_MIN` | 广泛研究来源相关性阈值（BM25F 归一化分，低于即标 off_topic） | 默认 0.35 |
+| `ARGO_WIDE_HOMOGENEITY_MAX` | 广泛研究轨道同质化阈值（轨道间来源平均 Jaccard，达到即差异化重跑） | 默认 0.60 |
 | `ARGO_RESEARCH_AUTO_HOP` | 深度研究自动桥接跳（常规档、无工作包且首轮稀疏/有失败子查询时执行 1 轮） | 默认开；=0 关闭；fast/budget 档不启用 |
 | `ARGO_RESEARCH_CORPUS` | 深度研究离线语料目录（设置后检索走 corpus_search，不调 super_search；评测/离线复现用） | 默认空（走真实检索）；指向含 task.json 的语料目录时启用 |
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |
