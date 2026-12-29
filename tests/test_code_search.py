@@ -324,5 +324,33 @@ class TestPlumbingAndInterfaces(unittest.TestCase):
         self.assertEqual(err["code"], -32602)
 
 
+class TestCodeRelaxedFallback(unittest.TestCase):
+    """W2：限定（repo/library）查不到时放宽为关键词，而不是静默 empty（2026-12-29 实测）。"""
+
+    def test_scoped_empty_relaxes_to_keyword(self):
+        def fake(q, eng, n, timeout, **kw):
+            params = kw.get("sub_domain_params") or {}
+            if params.get("library") or params.get("repo"):
+                return []
+            return [{"title": "Verovo",
+                     "url": "https://github.com/roy-tong/Verovo/blob/main/README.md",
+                     "snippet": "docs"}]
+        with patch.object(code_search, "_call_engine", fake), \
+             patch.object(code_search, "_github_has_token", lambda: False):
+            payload = code_search.search_code("doc", "Verovo review rules", library="roy-tong/Verovo")
+        self.assertTrue(payload["relaxed"])
+        self.assertEqual(payload["outcome"], "ok")
+        self.assertEqual(payload["count"], 1)
+        self.assertIn("放宽", payload["relaxed_note"])
+        self.assertNotIn("library", payload["filters"])
+
+    def test_unscoped_empty_stays_empty(self):
+        with patch.object(code_search, "_call_engine", lambda *a, **k: []), \
+             patch.object(code_search, "_github_has_token", lambda: False):
+            payload = code_search.search_code("doc", "nothing")
+        self.assertEqual(payload["outcome"], "empty")
+        self.assertFalse(payload["relaxed"])
+
+
 if __name__ == "__main__":
     unittest.main()

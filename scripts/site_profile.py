@@ -114,6 +114,18 @@ def _norm_origin(url: str) -> str:
     return _origin(url).rstrip("/")
 
 
+def _target_path(url: str) -> str | None:
+    """输入 URL 的非根路径（作为「目标页面」）；根路径或空路径返回 None。
+
+    站点身份仍是 origin（robots/sitemap/llms 按 RFC 属域名级），但审计必须
+    覆盖用户真正给的那一页——否则 `site audit <仓库URL>` 只会审到域名根，
+    与用户意图脱节（GitHub 仓库页实测：审的是 github.com 而非 /owner/repo）。
+    """
+    u = urlparse(url if "://" in url else "https://" + url)
+    p = (u.path or "").rstrip("/")
+    return p if p and p != "/" else None
+
+
 # ---------- 单端点探测与判定 ----------
 
 def _probe(fetch, url: str) -> dict:
@@ -184,10 +196,14 @@ def audit_site(url: str, fetch=None, ttl_days: int = TTL_DAYS) -> dict:
     """全量审计一个站点并写入档案。返回完整档案。"""
     fetch = fetch or _default_fetch()
     origin = _norm_origin(url)
+    target = _target_path(url)
     now = _now()
     checks: list[dict] = []
     probes: dict[str, dict] = {}
-    for path, purpose in ALWAYS_CHECKS:
+    spec = list(ALWAYS_CHECKS)
+    if target:
+        spec = [(target, "目标页面可达性")] + spec
+    for path, purpose in spec:
         ep_url = origin + path
         probe = _probe(fetch, ep_url)
         verdict, reason = _verdict_for(path, probe, origin)
@@ -221,8 +237,9 @@ def _is_expired(profile: dict, now: datetime) -> bool:
     return exp is None or now >= exp
 
 
-def _probe_now(origin: str, fetch) -> dict[str, dict]:
-    return {p: _probe(fetch, origin + p) for p in PROBE_PATHS}
+def _probe_now(origin: str, fetch, extra_paths: tuple[str, ...] = ()) -> dict[str, dict]:
+    paths = list(PROBE_PATHS) + [p for p in extra_paths if p not in PROBE_PATHS]
+    return {p: _probe(fetch, origin + p) for p in paths}
 
 
 def revisit_site(url: str, fetch=None) -> dict:
@@ -247,10 +264,12 @@ def revisit_site(url: str, fetch=None) -> dict:
                 "rechecked": [], "reused": [c["endpoint"] for c in profile["checks"]],
                 "requests": 0}
 
-    probes_now = _probe_now(origin, fetch)
+    target = _target_path(url)
+    probe_paths = list(PROBE_PATHS) + ([target] if target and target not in PROBE_PATHS else [])
+    probes_now = _probe_now(origin, fetch, tuple(probe_paths))
     changed_paths: list[str] = []
     failed_probes: list[str] = []
-    for path in PROBE_PATHS:
+    for path in probe_paths:
         old = (profile.get("probes") or {}).get(path) or {}
         new = probes_now[path]
         if not new.get("ok"):
@@ -274,7 +293,7 @@ def revisit_site(url: str, fetch=None) -> dict:
         _save(data)
         out = {"profile": profile, "freshness": freshness, "source": "profile",
                "rechecked": [], "reused": [c["endpoint"] for c in profile["checks"]],
-               "requests": len(PROBE_PATHS)}
+               "requests": len(probe_paths)}
         if failed_probes:
             out["failed_probes"] = failed_probes
         return out
@@ -311,7 +330,7 @@ def revisit_site(url: str, fetch=None) -> dict:
     _save(data)
     out = {"profile": profile, "freshness": profile["freshness"], "source": "profile",
            "rechecked": rechecked, "reused": reused,
-           "requests": len(PROBE_PATHS) + max(0, len(rechecked) - len(changed_paths))}
+           "requests": len(probe_paths) + max(0, len(rechecked) - len(changed_paths))}
     if failed_probes:
         out["failed_probes"] = failed_probes
     return out

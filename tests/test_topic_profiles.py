@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from topic_research_profiles import (
+    TOPIC_PROFILES,
     get_profile,
     list_profiles,
     detect_topic_from_query,
@@ -165,6 +166,23 @@ def test_list_triggers_shape():
     print(f"  ✅ list_triggers main={t['main_slash']} topics={sorted(keys)}")
 
 
+# ── 学术模板门控（2026-12-29 实测：产品/实体查询被字面拆进 arxiv/crossref）──────
+
+def test_academic_template_gating():
+    # 产品/实体查询：学术模板换成一手来源模板，条数不变
+    subs = build_profile_sub_queries("Verovo AI bill verification Proof Bundle", TOPIC_PROFILES["ai"], 4)
+    assert len(subs) == 4
+    assert not any("arxiv" in s["query"] or "paper" in s["query"] for s in subs)
+    assert any("official documentation" in s["query"] for s in subs)
+    # 查询本身带学术意图：保留学术模板
+    subs2 = build_profile_sub_queries("CRISPR off-target 论文", TOPIC_PROFILES["ai"], 4)
+    assert any("arxiv" in s["query"] for s in subs2)
+    # 学术域 profile：始终保留
+    subs3 = build_profile_sub_queries("CRISPR off-target", get_profile("academic"), 3)
+    assert len(subs3) == 3 and any("arxiv" in s["query"] for s in subs3)
+    print(f"  ✅ 学术模板门控: {[s['query'][:36] for s in subs]}")
+
+
 if __name__ == "__main__":
     tests = [
         ("Profile 完整性", test_all_profiles_have_required_keys),
@@ -179,6 +197,7 @@ if __name__ == "__main__":
         ("触发词表与斜杠命令形状", test_trigger_tables_shape),
         ("自动选题", test_detect_topic_from_query),
         ("模板子查询", test_build_profile_sub_queries),
+        ("学术模板门控", test_academic_template_gating),
         ("list_triggers", test_list_triggers_shape),
     ]
 

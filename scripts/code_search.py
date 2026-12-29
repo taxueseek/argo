@@ -238,19 +238,19 @@ def _expand_context(mode: str, rows: list[dict[str, Any]], timeout: float) -> No
                 row["full_content"] = content; row["context_source"] = "github_raw"
 
 
-def search_code(mode: str, query: str, *, repo: str | None = None, lang: str | None = None,
-                path: str | None = None, library: str | None = None, regex: bool = False,
-                full: bool = False, n: int = 5, timeout: float | None = None) -> dict[str, Any]:
-    """代码搜索统一入口：三模式、规范过滤、主源+补位、可选二跳读取。"""
-    mode = (mode or "").strip().lower()
-    if mode not in CODE_MODES: raise ValueError(f"mode 必须是 {'/'.join(CODE_MODES)} 之一，收到 {mode!r}")
-    query = (query or "").strip()
-    if not query: raise ValueError("query 不能为空")
-    try: n = max(1, min(int(n), 10))
-    except (TypeError, ValueError): raise ValueError("max_results 必须是 1-10 的整数") from None
-    if timeout is not None and (isinstance(timeout, bool) or float(timeout) <= 0): raise ValueError("timeout 必须为正数")
-    filters = _normalize_filters(mode, repo=repo, lang=lang, path=path, library=library, regex=regex)
-    plan = _source_plan(mode, query, filters, full=full)
+def _dedupe(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按 URL（无 URL 时按 title|source）去重，保持首次出现顺序。"""
+    seen: set[str] = set(); out: list[dict[str, Any]] = []
+    for row in rows:
+        key = row.get("url") or f"{row.get('title')}|{row.get('source')}"
+        if key in seen: continue
+        seen.add(key); out.append(row)
+    return out
+
+
+def _run_plan(plan: list[tuple[str, str, dict[str, Any]]], n: int, timeout: float | None,
+              filters: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """并发执行检索计划：返回 (按约束守恒过滤后的合并结果, 错误, 引擎状态)。"""
     def _run(item: tuple[str, str, dict[str, Any]]) -> tuple[str, Any, Exception | None]:
         eng, q, kw = item
         to = float(timeout) if timeout else _ENGINE_TIMEOUTS.get(eng, 8.0)
@@ -280,13 +280,47 @@ def search_code(mode: str, query: str, *, repo: str | None = None, lang: str | N
         for row in rows:
             norm = _normalize_row(eng, row)
             if norm and _matches_filters(norm, filters): merged.append(norm)
-    seen: set[str] = set(); deduped: list[dict[str, Any]] = []
-    for row in merged:
-        key = row.get("url") or f"{row.get('title')}|{row.get('source')}"
-        if key in seen: continue
-        seen.add(key); deduped.append(row)
+    return merged, errors, engine_outcomes
+
+
+def search_code(mode: str, query: str, *, repo: str | None = None, lang: str | None = None,
+                path: str | None = None, library: str | None = None, regex: bool = False,
+                full: bool = False, n: int = 5, timeout: float | None = None) -> dict[str, Any]:
+    """代码搜索统一入口：三模式、规范过滤、主源+补位、可选二跳读取。"""
+    mode = (mode or "").strip().lower()
+    if mode not in CODE_MODES: raise ValueError(f"mode 必须是 {'/'.join(CODE_MODES)} 之一，收到 {mode!r}")
+    query = (query or "").strip()
+    if not query: raise ValueError("query 不能为空")
+    try: n = max(1, min(int(n), 10))
+    except (TypeError, ValueError): raise ValueError("max_results 必须是 1-10 的整数") from None
+    if timeout is not None and (isinstance(timeout, bool) or float(timeout) <= 0): raise ValueError("timeout 必须为正数")
+    filters = _normalize_filters(mode, repo=repo, lang=lang, path=path, library=library, regex=regex)
+    plan = _source_plan(mode, query, filters, full=full)
+    merged, errors, engine_outcomes = _run_plan(plan, n, timeout, filters)
+    deduped = _dedupe(merged)
     truncated = len(deduped) > n
     final = deduped[:n]
+    used_plan = plan
+    # 长尾仓库兜底：限定（repo/library）在托管源里查不到时，把限定降级为关键词
+    # 再查一次。不放宽就只能是 empty——而「查不到」不等于「不存在」，静默空结果
+    # 会让用户以为该仓库没有文档（GitHub 长尾仓库实测：code doc 返回 0 条）。
+    relaxed = False
+    relaxed_note = ""
+    scope = filters.get("repo") or filters.get("library")
+    if not final and scope:
+        relaxed_filters = {k: v for k, v in filters.items() if k not in ("repo", "library")}
+        relaxed_plan = _source_plan(mode, f"{scope} {query}", relaxed_filters, full=full)
+        rmerged, rerrors, rengines = _run_plan(relaxed_plan, n, timeout, relaxed_filters)
+        rdeduped = _dedupe(rmerged)
+        if rdeduped:
+            final = rdeduped[:n]
+            truncated = len(rdeduped) > n
+            relaxed = True
+            relaxed_note = f"限定 {scope} 无命中，已放宽为关键词检索（结果未按该限定过滤）"
+            filters = relaxed_filters
+            used_plan = relaxed_plan
+            errors = errors + rerrors
+            engine_outcomes = engine_outcomes + rengines
     if full and final:
         try: _expand_context(mode, final, float(timeout) if timeout else 8.0)
         except Exception as e: errors.append({"engine": "context", "error": f"{type(e).__name__}: {e}"[:200]})
@@ -294,13 +328,16 @@ def search_code(mode: str, query: str, *, repo: str | None = None, lang: str | N
     elif final: outcome = "ok"
     elif errors: outcome = "error"
     else: outcome = "empty"
-    return {
+    payload = {
         "query": query, "mode": mode, "filters": filters,
         "count": len(final), "results": final,
-        "engines_used": [e for e, _q, _kw in plan],
+        "engines_used": [e for e, _q, _kw in used_plan],
         "engine_outcomes": engine_outcomes,
         "outcome": outcome, "truncated": truncated, "errors": errors,
+        "relaxed": relaxed,
     }
+    if relaxed_note: payload["relaxed_note"] = relaxed_note
+    return payload
 
 
 if __name__ == "__main__":

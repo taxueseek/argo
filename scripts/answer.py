@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """answer.py — 直答端点（Answer 形态）：带引用的合成答案。"""
 from __future__ import annotations
-import argparse, json, os, sys, time
+import argparse, json, os, re, sys, time
 from urllib.parse import urlparse
 from cli_io import dumps
 from engine_env import get_env
@@ -16,6 +16,43 @@ def _unique_domains(citations: list) -> int:
             u = str(c or "")
         if u: hosts.add(urlparse(u).hostname or "")
     return len(hosts - {""})
+
+
+# 「无信息」式答非所问：答案引擎没覆盖查询，却仍返回一串无关引用。
+# Verovo 实测：news/companies/wikipedia 三档语料都答「没有关于 Verovo 的信息」，
+# 却附上日本电影 / 领英公司引用——这类答案必须回退检索，不能当结论。
+_NO_INFO_RE = re.compile(
+    r"没有(?:关于|提到|找到|检索到|相关)|无法(?:确认|判断|确定|回答|核实)|未(?:找到|提及|检索到)"
+    r"|no information|not mentioned|could not find|cannot confirm|no results", re.I)
+
+
+def _grounding(answer: str, citations: list) -> dict:
+    """答案是否真的覆盖了查询：识别「无信息」式答非所问。"""
+    a = (answer or "").strip()
+    m = _NO_INFO_RE.search(a)
+    return {"grounded": bool(a) and not m,
+            "no_info_marker": m.group(0) if m else None,
+            "answer_len": len(a), "citations": len(citations or [])}
+
+
+def _search_fallback(query: str, n: int = 5) -> tuple[list[dict], str]:
+    """答案引擎无覆盖时回退到统一检索；返回 (结果, 错误串)。"""
+    try:
+        from search import super_search
+        res = super_search(query, n=n, mode="fast", depth="fast")
+    except Exception as e:
+        return [], f"{type(e).__name__}: {e}"[:200]
+    return [r for r in (res.get("results") or []) if isinstance(r, dict)], ""
+
+
+def _fallback_answer(original: str, results: list[dict]) -> str:
+    head = "答案引擎未覆盖该查询（疑似答非所问），已回退检索："
+    if not results:
+        return head + "检索也无结果。"
+    lines = [head]
+    for i, r in enumerate(results[:5], 1):
+        lines.append(f"{i}. {str(r.get('title') or '').strip()} — {str(r.get('url') or '').strip()}")
+    return "\n".join(lines)
 def seltz_answer(query: str, timeout: float = 40.0, *, scope: str | None = None, model: str | None = None) -> tuple[dict | None, str]:
     """调 Seltz Answer；返回 (响应 dict, 错误串)。响应含 answer/citations。"""
     scope = (scope or "").strip().lower(); model = (model or "").strip().lower()
@@ -45,12 +82,41 @@ def main() -> None:
     ap.add_argument("--model", choices=list(_SELTZ_MODELS), default=None, help="seltz-base（默认，一次检索）或 seltz-pro（模型自己发起检索）"); ap.add_argument("--timeout", type=float, default=40.0)
     args = ap.parse_args(); t0 = time.monotonic(); data, err = seltz_answer(args.query, timeout=args.timeout, scope=args.scope, model=args.model); elapsed_ms = int((time.monotonic() - t0) * 1000)
     if err:
-        envelope = {"status": "error", "query": args.query, "error": err, "elapsed_ms": elapsed_ms}
-        print(dumps(envelope)); sys.exit(1)
+        # 答案引擎不可用同样回退检索：答非所问与引擎不可用都不该让 answer 终止。
+        results, fb_err = _search_fallback(args.query)
+        if not results:
+            envelope = {"status": "error", "query": args.query, "error": err, "elapsed_ms": elapsed_ms}
+            if fb_err: envelope["fallback_error"] = fb_err
+            print(dumps(envelope)); sys.exit(1)
+        envelope = {"status": "completed", "query": args.query, "scope": args.scope or "news",
+                    "model": args.model or "seltz-base", "answer": _fallback_answer("", results),
+                    "citations": [], "confidence": {"citations": 0, "unique_domains": 0},
+                    "engine": "seltz", "outcome": "search_fallback",
+                    "grounding": {"grounded": False, "reason": "seltz_error"},
+                    "fallback_reason": err, "results": results, "elapsed_ms": elapsed_ms}
+        if fb_err: envelope["fallback_error"] = fb_err
+        if args.json: print(dumps(envelope)); return
+        print(envelope["answer"])
+        print(f"\n语料: {envelope['scope']} · 模型: {envelope['model']} · 答案引擎不可用，已回退检索")
+        return
     citations = data.get("citations") or []
+    answer_text = str(data.get("answer") or "")
     confidence = {"citations": len(citations), "unique_domains": _unique_domains(citations)}
     if isinstance(data.get("confidence"), (int, float)): confidence["upstream"] = data["confidence"]
-    envelope = {"status": "completed", "query": args.query, "scope": args.scope or "news", "model": args.model or "seltz-base", "answer": str(data.get("answer") or ""), "citations": citations, "confidence": confidence, "engine": "seltz", "elapsed_ms": elapsed_ms}
+    scope = args.scope or "news"; model = args.model or "seltz-base"
+    grounding = _grounding(answer_text, citations)
+    if not grounding["grounded"]:
+        results, fb_err = _search_fallback(args.query)
+        envelope = {"status": "completed", "query": args.query, "scope": scope, "model": model,
+                    "answer": _fallback_answer(answer_text, results), "citations": citations,
+                    "confidence": confidence, "engine": "seltz", "outcome": "search_fallback",
+                    "grounding": grounding, "results": results, "elapsed_ms": elapsed_ms}
+        if fb_err: envelope["fallback_error"] = fb_err
+        if args.json: print(dumps(envelope)); return
+        print(envelope["answer"])
+        print(f"\n语料: {scope} · 模型: {model} · 答案引擎未覆盖，已回退检索")
+        return
+    envelope = {"status": "completed", "query": args.query, "scope": scope, "model": model, "answer": answer_text, "citations": citations, "confidence": confidence, "engine": "seltz", "outcome": "answered", "grounding": grounding, "elapsed_ms": elapsed_ms}
     if args.json: print(dumps(envelope)); return
     print(envelope["answer"])
     if citations:
@@ -59,6 +125,6 @@ def main() -> None:
             if isinstance(c, dict): print(f"  [{i}] {str(c.get('url') or '')}")
             else:
                 print(f"  [{i}] {c}")
-    print(f"\n语料: {envelope['scope']} · 模型: {envelope['model']}")
-    print(f"置信口径: {dumps(envelope['confidence'])}")
+    print(f"\n语料: {scope} · 模型: {model}")
+    print(f"置信口径: {dumps(confidence)}")
 if __name__ == "__main__": main()

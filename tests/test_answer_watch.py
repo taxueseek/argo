@@ -9,11 +9,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -129,6 +131,46 @@ class TestWatch(unittest.TestCase):
             watch_mod.cmd_add("https://e.com", note="")
         self.assertTrue(watch_mod.cmd_remove("https://e.com"))
         self.assertFalse(watch_mod.cmd_remove("https://e.com"))
+
+
+class TestAnswerGroundingFallback(unittest.TestCase):
+    """W1：答案引擎无覆盖时不得返回「答非所问 + 无关引用」（2026-12-29 实测）。"""
+
+    def test_no_info_answer_is_ungrounded(self):
+        g = answer_mod._grounding(
+            "提供的搜索结果里没有关于 **Verovo** 的信息，因此无法判断它是做什么的。",
+            [{"url": "https://eiga.com/movie/60377/"}])
+        self.assertFalse(g["grounded"])
+        self.assertTrue(g["no_info_marker"])
+
+    def test_substantive_answer_is_grounded(self):
+        g = answer_mod._grounding(
+            "Verovo 是面向买方的 AI 费用与交付核验工具。",
+            [{"url": "https://github.com/roy-tong/Verovo"}])
+        self.assertTrue(g["grounded"])
+
+    def test_ungrounded_falls_back_to_search(self):
+        payload = {"answer": "没有关于 Verovo 的信息", "citations": [{"url": "https://x.com"}]}
+        with patch.object(answer_mod, "seltz_answer", return_value=(payload, "")), \
+             patch.object(answer_mod, "_search_fallback",
+                          return_value=([{"title": "Verovo", "url": "https://github.com/roy-tong/Verovo"}], "")), \
+             patch.object(sys, "argv", ["answer.py", "Verovo 是做什么的", "--json"]), \
+             redirect_stdout(io.StringIO()) as buf:
+            answer_mod.main()
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["outcome"], "search_fallback")
+        self.assertEqual(out["results"][0]["url"], "https://github.com/roy-tong/Verovo")
+
+    def test_engine_error_also_falls_back(self):
+        with patch.object(answer_mod, "seltz_answer", return_value=(None, "seltz answer HTTP 0")), \
+             patch.object(answer_mod, "_search_fallback", return_value=([{"title": "t", "url": "u"}], "")), \
+             patch.object(sys, "argv", ["answer.py", "q", "--json"]), \
+             redirect_stdout(io.StringIO()) as buf:
+            answer_mod.main()
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["status"], "completed")
+        self.assertEqual(out["outcome"], "search_fallback")
+        self.assertEqual(out["fallback_reason"], "seltz answer HTTP 0")
 
 
 if __name__ == "__main__":

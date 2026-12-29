@@ -173,5 +173,43 @@ class TestSiteProfile(unittest.TestCase):
         self.assertEqual(r2["profile"]["kind"], "static-content")
 
 
+class TestSiteTargetPage(unittest.TestCase):
+    """W4：审计必须覆盖用户给的那一页，而不是只审域名根（2026-12-29 实测）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._patcher = patch.dict(os.environ, {"ARGO_STATE_DIR": self.tmp.name})
+        self._patcher.start()
+
+    def tearDown(self):
+        self._patcher.stop()
+        self.tmp.cleanup()
+
+    def test_audit_covers_target_page(self):
+        table = {
+            "/owner/repo": _ok("repo page body", "https://ex.com/owner/repo"),
+            "/": _ok("home", "https://ex.com/"),
+            "/robots.txt": _ok("User-agent: *\nAllow: /", "https://ex.com/robots.txt"),
+            "/sitemap.xml": _ok("<urlset/>", "https://ex.com/sitemap.xml"),
+            "/llms.txt": _ok("# llms", "https://ex.com/llms.txt"),
+        }
+        profile = sp.audit_site("https://ex.com/owner/repo", fetch=FakeFetch(table))
+        eps = [c["endpoint"] for c in profile["checks"]]
+        self.assertEqual(eps[0], "/owner/repo")
+        self.assertIn("/owner/repo", eps)
+        self.assertEqual(profile["site"], "https://ex.com")
+
+    def test_root_url_has_no_target_check(self):
+        table = {
+            "/": _ok("home", "https://ex.com/"),
+            "/robots.txt": _ok("User-agent: *", "https://ex.com/robots.txt"),
+            "/sitemap.xml": _ok("<urlset/>", "https://ex.com/sitemap.xml"),
+            "/llms.txt": _ok("# llms", "https://ex.com/llms.txt"),
+        }
+        profile = sp.audit_site("https://ex.com", fetch=FakeFetch(table))
+        self.assertEqual([c["endpoint"] for c in profile["checks"]],
+                         [p for p, _ in sp.ALWAYS_CHECKS])
+
+
 if __name__ == "__main__":
     unittest.main()
