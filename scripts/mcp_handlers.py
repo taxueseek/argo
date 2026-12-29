@@ -146,6 +146,25 @@ def _unknown_params(name: str, arguments: dict[str, Any]) -> list[str]:
     allowed |= set(_EXTRA_ACCEPTED.get(name, frozenset()))
     allowed |= set(_EXTRA_ACCEPTED.get(canonical, frozenset()))
     return sorted(k for k in arguments if k not in allowed)
+def _mcp_job_search(arguments: dict[str, Any], *, pretty: bool, intent_res: dict[str, Any] | None = None) -> dict[str, Any]:
+    """MCP 招聘入口：复用 job_bridge（统一 outcome/truncated 契约 + SearchCache），limit=None 保持全量返回。"""
+    bridge = _lazy_cached("job_bridge")
+    try:
+        out = bridge.search(
+            arguments["query"], city=arguments.get("city", ""),
+            n=_clamp_int(arguments.get("max_results", arguments.get("num", 5)), 5, 1, 20), limit=None,
+            platforms=arguments.get("platforms", ""), loose=bool(arguments.get("loose", False)),
+            fetch_n=_clamp_int(arguments.get("fetch_detail", 0), 0, 0, 10),
+            skip_cache=_env_bool("ARGO_MCP_SKIP_CACHE", no_cache_enabled()), cache=_get_cache(),
+            intent_reason=(intent_res or {}).get("reason", ""),
+        )
+    except ValueError as e:
+        return {"content": [{"type": "text", "text": _dumps({"error": str(e)})}], "isError": True}
+    if intent_res is not None:
+        out["intent_resolution"] = {"intent": intent_res["intent"], "engine": intent_res["engine"], "domain": intent_res.get("domain"), "depth": intent_res["depth"], "degraded": intent_res.get("degraded"), "reason": intent_res.get("reason")}
+    return _ok(out, pretty=pretty)
+
+
 def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """执行 MCP 工具，按需导入模块。"""
     pretty = _env_bool("ARGO_MCP_PRETTY", bool(arguments.get("pretty", False)))
@@ -204,12 +223,7 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 if errors: output["errors"] = errors
                 return _ok(output, pretty=pretty)
             elif domain == "job":
-                job_mod = _lazy_cached("job")
-                try:
-                    out = job_mod.search(arguments["query"], city=arguments.get("city", ""), num=_clamp_int(arguments.get("max_results", arguments.get("num", 5)), 5, 1, 20), platforms=arguments.get("platforms", ""), loose=bool(arguments.get("loose", False)), fetch_n=_clamp_int(arguments.get("fetch_detail", 0), 0, 0, 10))
-                except ValueError as e:
-                    return {"content": [{"type": "text", "text": _dumps({"error": str(e)})}], "isError": True}
-                return _ok(out, pretty=pretty)
+                return _mcp_job_search(arguments, pretty=pretty)
             elif domain == "local": return handle_local_search(arguments, pretty=pretty, ok_fn=_ok, clamp_int_fn=_clamp_int, lazy_cached_fn=_lazy_cached)
             depth = arguments.get("depth", "fast")
             mode = arguments.get("mode", "auto")
@@ -222,6 +236,10 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     return _err_is(str(e))
                 engine = intent_res.get("engine") or engine
                 depth = intent_res.get("depth") or depth
+                if intent_res.get("intent") == "job" and engine == "job":
+                    out = _mcp_job_search(arguments, pretty=pretty, intent_res=intent_res)
+                    if out.get("isError"): return out
+                    return out
             search_mod = _lazy_cached("search")
             result = search_mod.super_search(
                 query=arguments["query"],

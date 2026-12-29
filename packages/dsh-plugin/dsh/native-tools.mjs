@@ -73,9 +73,10 @@ export const NATIVE_TOOLS = {
             "academic",
             "social",
             "image-reverse",
-            "calc"
+            "calc",
+            "job"
           ],
-          "description": "意图路由：news、academic(depth=deep)、social、image-reverse、calc"
+          "description": "意图路由：news、academic(depth=deep)、social、image-reverse、calc、job(招聘，走 argo job 管线)"
         },
         "since": {
           "type": "string",

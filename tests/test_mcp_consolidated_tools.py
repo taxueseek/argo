@@ -104,7 +104,7 @@ def test_mcp_news_paid_off(monkeypatch):
 def test_argo_search_intent_routing_and_research_hint():
     """原生 argo_search 补齐 --intent 路由；deep 检索附带研究升级提示。"""
     search_tool = next(t for t in TOOLS if t["name"] == "argo_search")
-    assert search_tool["inputSchema"]["properties"]["intent"]["enum"] == ["news", "academic", "social", "image-reverse", "calc"]
+    assert search_tool["inputSchema"]["properties"]["intent"]["enum"] == ["news", "academic", "social", "image-reverse", "calc", "job"]
     with patch("mcp_handlers._lazy_cached") as mock_lazy:
         mock_search = MagicMock()
         mock_search.super_search.return_value = {"query": "self-evidence", "results": [{"title": "Paper"}], "count": 1}

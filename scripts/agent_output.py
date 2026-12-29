@@ -150,11 +150,16 @@ def build_search_schema() -> dict[str, Any]:
     return {
         "command": "argo search <query>",
         "output_modes": {"--yaml": "Agent 推荐：紧凑 YAML + 无损去重（比 --agent 省约 60% Token）", "--agent": "等价于 --json --fields agent（向后兼容 JSON 管道）", "--json --envelope": "全量溯源视图（含 candidates/sources/coverage）"},
-        "key_flags": {"-n": "结果数（建议 <=10）", "--mode": ["fast", "auto", "deep", "budget"], "--intent": ["news", "academic", "social", "image-reverse", "calc"], "--verify [N]": "抓取 top-N 正文并回填证据分", "--numverify [N]": "比对摘要数字与原文一致性", "--since / --until": "时间窗过滤（如 7d / 2026-08-01）", "--as-of": "时间点检索（如 2026-03-01T00:00:00Z；仅显式 --engine epochal_time_portal）", "--no-cache": "跳过缓存强制实时查询"},
+        "key_flags": {"-n": "结果数（建议 <=10）", "--mode": ["fast", "auto", "deep", "budget"], "--intent": ["news", "academic", "social", "image-reverse", "calc", "job"], "--verify [N]": "抓取 top-N 正文并回填证据分", "--numverify [N]": "比对摘要数字与原文一致性", "--since / --until": "时间窗过滤（如 7d / 2026-08-01）", "--as-of": "时间点检索（如 2026-03-01T00:00:00Z；仅显式 --engine epochal_time_portal）", "--no-cache": "跳过缓存强制实时查询"},
         "mutex_rules": ["--yaml 与 --json / --envelope / --fields full 互斥", "--agent 与 --envelope / --fields full 互斥"],
         "honest_contract": {
             "outcome": ["ok", "empty", "partial", "error"],
             "truncated": "bool (true when results were capped by -n or early_stopped; omitted in --yaml when false)",
         },
         "result_fields": ["title", "url", "snippet", "source", "score", "published_at", "fetch_suggested", "upstream"],
+        "job_pipeline": {
+            "route": "--intent job 或自动识别招聘查询（engine=job / domain=job；不在 327 引擎注册表内）",
+            "result_fields": ["title", "url", "snippet", "source", "published_at", "location", "fields", "hit_level", "official_confirmed", "sources", "source_count", "stale"],
+            "extra_top_fields": ["total", "job_query", "city", "strict", "dropped", "skipped", "backend_stats", "route_reason"],
+        },
     }

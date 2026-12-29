@@ -123,7 +123,7 @@ TOOLS = [
                 "max_results": {"type": "integer", "description": "返回结果条数（1-20，默认 5）"},
                 "depth": {"type": "string", "enum": ["fast", "balanced", "deep"], "description": "搜索深度：fast 快、deep 全（慢），默认 fast"},
                 "mode": {"type": "string", "enum": ["fast", "auto", "deep", "budget", "sentiment"], "description": "预算模式：fast 免费优先、deep 质量优先、budget 配额控制，默认 auto；仅 domain=social 可用 sentiment。"},
-                "intent": {"type": "string", "enum": ["news", "academic", "social", "image-reverse", "calc"], "description": "意图路由：news、academic(depth=deep)、social、image-reverse、calc"},
+                "intent": {"type": "string", "enum": ["news", "academic", "social", "image-reverse", "calc", "job"], "description": "意图路由：news、academic(depth=deep)、social、image-reverse、calc、job(招聘，走 argo job 管线)"},
                 "since": {"type": "string", "description": "发布时间下限，如 7d / 2026-08-01"},
                 "until": {"type": "string", "description": "发布时间上限，如 7d / 2026-08-01"},
                 "as_of": {"type": "string", "description": "时间点检索（Time Portal）：以过去时刻（如 2026-03-01T00:00:00Z）的世界状态检索；仅 engine=epochal_time_portal 可用"},

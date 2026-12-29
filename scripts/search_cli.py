@@ -72,6 +72,13 @@ def _parse_engine_params(values: list[str] | None) -> dict[str, str]:
         if key in out: raise ValueError(f"--engine-param 重复 KEY: {key}")
         out[key] = val
     return out
+def _job_auto_eligible(args: Any) -> bool:
+    """自动招聘路由前置条件：调用方未显式限定任何搜索面（显式限定一律尊重原行为）。"""
+    return (not args.intent and args.engine == "auto" and not args.domain and not args.sub_domain
+            and not args.video and not args.local_first and not args.plan_only and not args.as_of
+            and not args.academic_deep and not args.include_domains and not args.exclude_domains)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """构造 CLI 参数解析器。"""
     parser = argparse.ArgumentParser(
@@ -114,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--yaml", action="store_true", dest="yaml_output", help="Agent 紧凑 YAML 输出：在 agent 档基础上无损去重与 YAML-Compact 序列化，" "比 --agent 显著节省上下文 Token；与 --json / --envelope / --fields full 互斥")
     parser.add_argument("--format", choices=("json", "yaml"), default=None, dest="output_format", help="显式指定结构化输出格式（json 或 yaml）；不传时保持原有 --json/文本行为")
     parser.add_argument("--schema", action="store_true", help="离线自描述契约：零网络开销返回参数、互斥规则与结果字段说明（支持 --yaml）")
-    parser.add_argument("--intent", choices=("news", "academic", "social", "image-reverse", "calc"), default=None, help="高层意图路由（免记 explicit_only 引擎名）：news=时事（付费策略允许且密钥、预算可用时选用 deepseek_search，否则降级）、academic=学术多源、social=社交、image-reverse=反搜图、calc=精确计算（wolframalpha）")
+    parser.add_argument("--intent", choices=("news", "academic", "social", "image-reverse", "calc", "job"), default=None, help="高层意图路由（免记 explicit_only 引擎名）：news=时事（付费策略允许且密钥、预算可用时选用 deepseek_search，否则降级）、academic=学术多源、social=社交、image-reverse=反搜图、calc=精确计算（wolframalpha）、job=招聘（走 argo job 管线，自动识别招聘查询时无需显式指定）")
     parser.add_argument("--archive", action="store_true", help="将本次搜索 envelope 落盘到工作区归档（不抓正文/不下载）"); parser.add_argument("--archive-dir", type=str, default=None, help="归档根目录（默认 ARGO_ARCHIVE_ROOT 或 工作区/数据/argo-search-archive）")
     parser.add_argument("--archive-tag", default=None, help="归档标签，便于 list 过滤"); parser.add_argument("--archive-note", default=None, help="归档备注")
     parser.add_argument("--verify", nargs="?", const=3, type=int, default=None, metavar="TOP_K", help="证据核验：对 top-k 未核验结果 fetch 正文、回填证据分、输出 evidence_revision 分布（默认 3）")
@@ -249,45 +256,71 @@ def _main():
     _cap_err = _validate_capability_request(resolved_engine, args.as_of, local_first=args.local_first, video_only=args.video)
     if _cap_err:
         parser.error(_cap_err)
+    # 招聘意图走 argo job 独立管线（不进 327 引擎注册表）：--intent job 显式指定，或未显式限定搜索面时自动识别。
+    # 显式 --engine 覆盖 --intent job（resolve_intent 已记录告警），不抢路由。
+    _job_route = False
+    _job_reason = ""
+    if args.intent == "job":
+        if args.engine == "auto":
+            if args.domain or args.sub_domain or args.video or args.academic_deep:
+                parser.error("--intent job 走招聘管线，不接受 --domain/--sub_domain/--video/--academic-deep")
+            _job_route = True
+            _job_reason = intent_res["reason"] if intent_res else ""
+    elif _job_auto_eligible(args):
+        from job_bridge import detect_job_intent
+        _job_hit, _job_why = detect_job_intent(args.query)
+        if _job_hit:
+            _job_route = True
+            _job_reason = _job_why
+            intent_res = {"intent": "job", "engine": "job", "domain": "job", "depth": depth, "degraded": False,
+                          "reason": _job_why, "engines_boost": None, "overridden_by_engine": False,
+                          "warnings": [], "auto_routed": True}
     _deepseek_targeted = bool(
         resolved_engine
         and any(e.strip() in ("deepseek_search", "deepseek_image", "deepseek_visual") for e in str(resolved_engine).split(","))
     )
     if args.raw_content and _deepseek_targeted and "need_content" not in engine_params:
         engine_params["need_content"] = True
-    results = super_search(
-        query=args.query,
-        engine=resolved_engine,
-        n=args.max_results,
-        explain=args.explain,
-        skip_cache=args.no_cache,
-        timeout=args.timeout,
-        depth=depth,
-        mode=args.mode,
-        local_first=args.local_first,
-        input_kind=args.input_kind,
-        plan_only=args.plan_only,
-        force_search=args.force_search,
-        envelope=use_envelope,
-        engines_boost=intent_boost,
-        since=args.since,
-        until=args.until,
-        as_of=args.as_of,
-        sort=args.sort,
-        video_only=args.video,
-        min_duration=args.min_duration,
-        max_duration=args.max_duration,
-        include_domains=[d for d in args.include_domains.split(",") if d.strip()] or None,
-        exclude_domains=[d for d in args.exclude_domains.split(",") if d.strip()] or None,
-        engine_domain=engine_domain,
-        engine_sub_domain=args.sub_domain or None,
-        engine_params=engine_params or None,
-        timing=_timing,
-        include_local=(True if args.include_local else (False if args.no_local else None)),
-        academic_pipe=_academic_pipe,
-        declared_intent=args.intent,
-        quiet=args.json_output,
-    )
+    if _job_route:
+        from cache import get_shared_cache
+        from job_bridge import search as _job_search
+        results = _job_search(args.query, n=args.max_results, limit=args.max_results, mode=args.mode,
+                              depth=depth, skip_cache=args.no_cache, cache=get_shared_cache(),
+                              intent_reason=_job_reason)
+    else:
+        results = super_search(
+            query=args.query,
+            engine=resolved_engine,
+            n=args.max_results,
+            explain=args.explain,
+            skip_cache=args.no_cache,
+            timeout=args.timeout,
+            depth=depth,
+            mode=args.mode,
+            local_first=args.local_first,
+            input_kind=args.input_kind,
+            plan_only=args.plan_only,
+            force_search=args.force_search,
+            envelope=use_envelope,
+            engines_boost=intent_boost,
+            since=args.since,
+            until=args.until,
+            as_of=args.as_of,
+            sort=args.sort,
+            video_only=args.video,
+            min_duration=args.min_duration,
+            max_duration=args.max_duration,
+            include_domains=[d for d in args.include_domains.split(",") if d.strip()] or None,
+            exclude_domains=[d for d in args.exclude_domains.split(",") if d.strip()] or None,
+            engine_domain=engine_domain,
+            engine_sub_domain=args.sub_domain or None,
+            engine_params=engine_params or None,
+            timing=_timing,
+            include_local=(True if args.include_local else (False if args.no_local else None)),
+            academic_pipe=_academic_pipe,
+            declared_intent=args.intent,
+            quiet=args.json_output,
+        )
     if _timing is not None and "timing" in results:
         _mod_t0, _imports_done = _resolve_module_timing(); _now_ms = (time.perf_counter() - _mod_t0) * 1000.0; _stages = results["timing"].get("stages_ms") or 0
         results["timing"]["import_ms"] = round((_imports_done - _mod_t0) * 1000.0, 1); results["timing"]["overhead_ms"] = round(max(0.0, _now_ms - _stages), 1); results["timing"]["process_ms"] = round(_now_ms, 1)
@@ -409,8 +442,9 @@ def _main():
         if args.verify_with is not None: _vw_ms = (time.perf_counter() - _t_verifywith0) * 1000.0; _merge_verify_timing(results["timing"], _vw_ms, stage="verify_with")
     if intent_res is not None:
         ir_out: dict[str, Any] = {"intent": intent_res["intent"], "engine": intent_res["engine"], "domain": intent_res["domain"], "depth": intent_res["depth"], "degraded": intent_res["degraded"], "reason": intent_res["reason"]}
+        if intent_res.get("auto_routed"): ir_out["auto_routed"] = True
         if intent_res.get("engines_boost"): ir_out["engines_boost"] = intent_res["engines_boost"]
-        if intent_res.get("domain"): ir_out["domain_scope"] = "cache_key_only"
+        if intent_res.get("domain") and intent_res["intent"] != "job": ir_out["domain_scope"] = "cache_key_only"
         results["intent_resolution"] = ir_out
         if intent_res.get("warnings"):
             existing_w = results.setdefault("warnings", [])

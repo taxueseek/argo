@@ -139,7 +139,12 @@ python3 scripts/redskill/redskill_engine.py rank use -n 10      # use|new|today|
 - 有定位的引用附生成摘要，不是原文。仅访问过的链接标为检索线索；没有实际搜索记录时报错。
 - 每次请求可能执行多次工具调用。实际费用取决于模型和检索用量，返回的 `grok_usage` 只列服务端提供的计数。可分别配置月度请求上限；对这两个源设置金额预算会阻止调用，因为无法按固定单价预扣。
 
-## 七、招聘聚合（`argo job`，独立于搜索）
+## 七、招聘聚合（`argo job`，独立于搜索；`argo search` 招聘意图自动复用）
+
+`argo search` 识别到招聘查询（或显式 `--intent job`）时自动走 `job_bridge` → 本管线：
+输出与普通搜索同一份契约（`engine=job`、`domain=job`、`outcome`/`truncated`、`funnel`、`limitations`，`intent_resolution` 标 `auto_routed`），
+结果附 `source`/`published_at`/`fields`/`hit_level`/`official_confirmed`，并复用 SearchCache（30 分钟）；
+`argo search` 的 `-n` 截断总条数，`argo job` 与 MCP `domain=job` 仍返回全量。显式 `--engine`/`--domain`/`--video` 等不自动抢路由。
 
 免 key 后端：`remotive` / `himalayas` / `jobicy` / `arbeitnow` / `greenhouse` / `ashby`；
 免 key 通用搜索后端（按平台白名单逐个 site: 下推 + 后置过滤）：`keenable_free` / `firecrawl`；

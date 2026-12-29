@@ -2,7 +2,7 @@
 """intent_router.py — 高层意图路由（--intent）。"""
 from __future__ import annotations
 from typing import Any, Callable
-SUPPORTED_INTENTS: tuple[str, ...] = ("news", "academic", "social", "image-reverse", "calc")
+SUPPORTED_INTENTS: tuple[str, ...] = ("news", "academic", "social", "image-reverse", "calc", "job")
 _REVERSE_IMAGE_CANDIDATES: tuple[str, ...] = ("deepseek_visual", "animetrace", "tracemoe", "saucenao", "google_lens", "byted_global_visual")
 _PAID_REVERSE_IMAGE_ENGINES: frozenset[str] = frozenset({"deepseek_visual"})
 _INTENT_BOOST: dict[str, list[str]] = {"academic": ["arxiv", "openalex", "semantic_scholar", "local_pubmed"], "social": ["anysearch", "reddit", "zhihu", "hackernews"], "news_fallback": ["anysearch", "google_news", "em_global_news", "cn_ai_news"]}
@@ -38,6 +38,12 @@ def resolve_intent(intent: str, *, engine: str = "auto", domain: str | None = No
         boost = None if explicit_engine else list(_INTENT_BOOST["social"]); reason = ("社交意图（引擎前置 anysearch/reddit/zhihu/hackernews；" "domain 不参与选源，仅隔离缓存键）")
         if explicit_engine: warnings.append(f"--engine {engine} 覆盖了 --intent {intent} 的默认多源路由")
         return _pack(intent, resolved_engine, resolved_domain, resolved_depth, degraded, reason, explicit_engine, warnings, engines_boost=boost)
+    if intent == "job":
+        if explicit_engine:
+            warnings.append(f"--engine {engine} 覆盖了 --intent {intent} 的招聘管线路由")
+            return _pack(intent, resolved_engine, resolved_domain, resolved_depth, False, f"已由显式 --engine {engine} 覆盖", True, warnings)
+        reason = "招聘意图：走 argo job 独立管线（官方直连 + 平台白名单聚合，不在 327 引擎注册表内）"
+        return _pack(intent, "job", "job", resolved_depth, False, reason, False, warnings)
     if explicit_engine:
         warnings.append(f"--engine {engine} 覆盖了 --intent {intent} 的默认引擎选择")
         if intent == "news" and not resolved_domain: resolved_domain = "news"
