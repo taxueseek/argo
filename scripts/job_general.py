@@ -218,10 +218,17 @@ _UK_CITIES = (
     (("伯明翰", "birmingham"), "Birmingham", "伯明翰 Birmingham"),
     (("爱丁堡", "edinburgh"), "Edinburgh", "爱丁堡 Edinburgh"),
     (("格拉斯哥", "glasgow"), "Glasgow", "格拉斯哥 Glasgow"),
+    (("布里斯托", "bristol"), "Bristol", "布里斯托 Bristol"),
+    (("利兹", "leeds"), "Leeds", "利兹 Leeds"),
+    (("利物浦", "liverpool"), "Liverpool", "利物浦 Liverpool"),
+    (("牛津", "oxford"), "Oxford", "牛津 Oxford"),
+    (("剑桥", "cambridge"), "Cambridge", "剑桥 Cambridge"),
 )
 _SE_CITIES = (
     (("斯德哥尔摩", "stockholm"), "Stockholm", "斯德哥尔摩 Stockholm"),
     (("哥德堡", "gothenburg"), "Gothenburg", "哥德堡 Gothenburg"),
+    (("马尔默", "malmo", "malmö"), "Malmo", "马尔默 Malmo"),
+    (("乌普萨拉", "uppsala"), "Uppsala", "乌普萨拉 Uppsala"),
 )
 _EURES_COUNTRIES = (
     (("德国", "柏林", "慕尼黑", "法兰克福", "汉堡", "斯图加特", "科隆", "berlin", "munich", "frankfurt", "hamburg", "stuttgart", "cologne", "germany"), "DE", "德国 Germany"),
@@ -279,7 +286,7 @@ def place_applies(backend: str, text: str) -> bool:
 
 
 def _role_keyword(q: str) -> str:
-    """去掉地名后的职位词。中文职位换成上游能检索的英文词。"""
+    """去掉地名后的职位词。中文职位换成上游能检索的英文词，并保留中英混合中的拉丁核心词（如 AI工程师 → AI engineer）。"""
     text = q or ""
     for phrase in sorted(_PLACE_TOKENS, key=len, reverse=True):
         if phrase.isascii():
@@ -289,10 +296,11 @@ def _role_keyword(q: str) -> str:
     raw = " ".join(text.split())
     if not raw:
         return ""
+    latin = re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", raw)
     for zh, en in sorted(_ROLE_EN, key=lambda item: len(item[0]), reverse=True):
         if zh in raw:
-            return en
-    latin = re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", raw)
+            prefix = [w for w in latin[:2] if w.lower() != en.lower()]
+            return " ".join((*prefix, en)) if prefix else en
     if latin:
         return " ".join(latin[:3])
     return raw[:40]

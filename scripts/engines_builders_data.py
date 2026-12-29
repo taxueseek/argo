@@ -167,39 +167,50 @@ def _build_pypi_engine(spec: dict[str, Any]) -> Any:
     _PYPI_STOPWORDS = {"latest", "version", "versions", "new", "release", "releases", "update",
                        "current", "the", "for", "and", "of", "in", "on", "to", "a", "an", "is",
                        "what", "which", "how", "package", "pypi", "pip", "install", "python", "py"}
-    def _candidates(query: str) -> list[str]:
+    def _candidates(query: str) -> tuple[list[str], list[str]]:
         q = query.strip()
         q2 = re.sub(r"(?i)\b(pypi|python\s+package|python\s+lib(?:rary)?|pip\s+install|package|库|包|模块|依赖)\b", " ", q)
         q2 = re.sub(r"\s+", " ", q2).strip()
-        cands: list[str] = []
         tokens = [t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,80}", q2) if t.lower() not in _PYPI_STOPWORDS]
-        # 单词查询直接试整词；多词查询先试去停用词后的真实包名候选，避免先打两个 404 垃圾名。
-        primary = [q2] if q2 and " " not in q2 else []
-        for raw in (*primary, *tokens, q2, q):
-            name = raw.strip().strip("\"'").lower().replace(" ", "-"); name = re.sub(r"[^a-z0-9._-]", "", name)
-            if len(name) >= 2 and name not in cands: cands.append(name)
-        return cands[:8]
+        hyphenated = ["-".join(tokens)] if 2 <= len(tokens) <= 4 else []
+        primary_raw = ([q2] if q2 and " " not in q2 else []) + hyphenated + tokens
+        fallback_raw = [q2, q]
+        def _clean(items: list[str], seen: set[str]) -> list[str]:
+            out: list[str] = []
+            for raw in items:
+                name = raw.strip().strip("\"'").lower().replace(" ", "-")
+                name = re.sub(r"[^a-z0-9._-]", "", name)
+                if len(name) >= 2 and name not in seen:
+                    seen.add(name); out.append(name)
+            return out
+        seen_names: set[str] = set()
+        return _clean(primary_raw, seen_names)[:6], _clean(fallback_raw, seen_names)[:2]
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         to = _timeout or timeout
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
         headers = {"User-Agent": UA, "Accept": "application/json"}
-        for _rk4, name in enumerate(_candidates(query)):
-            if len(results) >= n: break
-            url = f"https://pypi.org/pypi/{name}/json"
-            try:
-                with http_open(urllib.request.Request(url, headers=headers), timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8", "replace"))
-            except Exception:
-                continue
-            info = data.get("info") if isinstance(data, dict) else None
-            if not isinstance(info, dict): continue
-            pkg = (info.get("name") or name).strip(); key = pkg.lower()
-            if key in seen: continue
-            seen.add(key); summary = info.get("summary") or ""; ver = info.get("version") or ""
-            home = info.get("package_url") or info.get("project_url") or f"https://pypi.org/project/{pkg}/"
-            snippet = f"{summary} · v{ver}".strip(" ·") if ver else summary
-            results.append({"title": pkg, "url": home, "snippet": snippet[:300], "source": "pypi", "score": rank_score(0.9, _rk4)})
+        primary_cands, fallback_cands = _candidates(query)
+        def _probe(cands: list[str]) -> None:
+            for name in cands:
+                if len(results) >= n: break
+                url = f"https://pypi.org/pypi/{name}/json"
+                try:
+                    with http_open(urllib.request.Request(url, headers=headers), timeout=to, engine=spec.get("_name", "")) as resp: data = json.loads(resp.read().decode("utf-8", "replace"))
+                except Exception:
+                    continue
+                info = data.get("info") if isinstance(data, dict) else None
+                if not isinstance(info, dict): continue
+                pkg = (info.get("name") or name).strip(); key = pkg.lower()
+                if key in seen: continue
+                seen.add(key); summary = info.get("summary") or ""; ver = info.get("version") or ""
+                home = info.get("package_url") or info.get("project_url") or f"https://pypi.org/project/{pkg}/"
+                snippet = f"{summary} · v{ver}".strip(" ·") if ver else summary
+                results.append({"title": pkg, "url": home, "snippet": snippet[:300], "source": "pypi", "score": rank_score(0.9, len(results))})
+        _probe(primary_cands)
+        if not results:
+            _probe(fallback_cands)
         return results[:n]
     return _engine
 def _build_juejin_engine(spec: dict[str, Any]) -> Any:

@@ -308,10 +308,12 @@ def search_code(mode: str, query: str, *, repo: str | None = None, lang: str | N
     relaxed_note = ""
     scope = filters.get("repo") or filters.get("library")
     if not final and scope:
-        relaxed_filters = {k: v for k, v in filters.items() if k not in ("repo", "library")}
+        relaxed_filters = {k: v for k, v in filters.items() if k not in ("repo", "library", "regex")}
         relaxed_plan = _source_plan(mode, f"{scope} {query}", relaxed_filters, full=full)
         rmerged, rerrors, rengines = _run_plan(relaxed_plan, n, timeout, relaxed_filters)
         rdeduped = _dedupe(rmerged)
+        errors = errors + rerrors
+        engine_outcomes = engine_outcomes + rengines
         if rdeduped:
             final = rdeduped[:n]
             truncated = len(rdeduped) > n
@@ -319,8 +321,6 @@ def search_code(mode: str, query: str, *, repo: str | None = None, lang: str | N
             relaxed_note = f"限定 {scope} 无命中，已放宽为关键词检索（结果未按该限定过滤）"
             filters = relaxed_filters
             used_plan = relaxed_plan
-            errors = errors + rerrors
-            engine_outcomes = engine_outcomes + rengines
     if full and final:
         try: _expand_context(mode, final, float(timeout) if timeout else 8.0)
         except Exception as e: errors.append({"engine": "context", "error": f"{type(e).__name__}: {e}"[:200]})

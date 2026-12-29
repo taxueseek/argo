@@ -154,11 +154,18 @@ _ROBOTS_DIRECTIVE_RE = re.compile(r"(?im)^\s*(?:user-agent|disallow|allow|sitema
 _SITEMAP_MARKER_RE = re.compile(r"(?i)<(?:urlset|sitemapindex)\b|^https?://", re.M)
 
 
+def _is_not_found(probe: dict) -> bool:
+    """仅 HTTP 404 / 明确 Not Found 判为 missing；DNS 'no such host' 等网络错误属于 unknown。"""
+    if str(probe.get("status") or "").strip() == "404":
+        return True
+    err = (probe.get("error") or "").lower()
+    return "404" in err or "not found" in err
+
+
 def _verdict_for(path: str, probe: dict, origin: str) -> tuple[str, str]:
     """由探测结果给出判定与理由。测不到 → unknown；实测不存在 → missing；声明无效 → wrong。"""
     if not probe.get("ok"):
-        err = (probe.get("error") or "").lower()
-        if any(k in err for k in ("404", "not found", "no such")):
+        if _is_not_found(probe):
             return VERDICT_MISSING, "端点返回 404，实测不存在"
         return VERDICT_UNKNOWN, f"探测失败（{probe.get('error') or '无响应'}），现况未知"
     sample = str(probe.get("sample") or "")
@@ -267,7 +274,8 @@ def revisit_site(url: str, fetch=None) -> dict:
     target = _target_path(url)
     probe_paths = list(PROBE_PATHS) + ([target] if target and target not in PROBE_PATHS else [])
     probes_now = _probe_now(origin, fetch, tuple(probe_paths))
-    existing_eps = {c["endpoint"] for c in profile["checks"]}
+    existing_verdicts = {c["endpoint"]: c.get("verdict") for c in profile["checks"]}
+    existing_eps = set(existing_verdicts)
     changed_paths: list[str] = []
     failed_probes: list[str] = []
     for path in probe_paths:
@@ -275,10 +283,9 @@ def revisit_site(url: str, fetch=None) -> dict:
         new = probes_now[path]
         is_new_target = bool(target and path == target and path not in existing_eps)
         if not new.get("ok"):
-            err = (new.get("error") or "").lower()
-            if any(k in err for k in ("404", "not found", "no such")):
-                # 实测 404：旧档案曾存在正文（移除）或新目标路径（首次记录 missing）都算变化
-                if old.get("hash") or is_new_target:
+            if _is_not_found(new):
+                # 实测 404：旧档案曾存在正文、旧结论为 unknown，或新目标路径（首次记录 missing）都算变化
+                if old.get("hash") or is_new_target or existing_verdicts.get(path) == VERDICT_UNKNOWN:
                     changed_paths.append(path)
                 continue
             # 探测失败不等于变化：标 unknown 并保留旧结论，不误判 changed、不续期。
@@ -355,7 +362,7 @@ def revisit_site(url: str, fetch=None) -> dict:
     _save(data)
     out = {"profile": profile, "freshness": profile["freshness"], "source": "profile",
            "rechecked": rechecked, "reused": reused,
-           "requests": len(probe_paths) + max(0, len(rechecked) - len(changed_paths))}
+           "requests": len(probe_paths)}
     if failed_probes:
         out["failed_probes"] = failed_probes
     return out

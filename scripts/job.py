@@ -24,6 +24,9 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file_
 STALE_DAYS = 365  # 距今超过该天数的岗位标记过期
 _INDEX = None
 _COUNTRIES = None
+_CITY_ALIASES_KEYS: frozenset[str] | None = None
+_OVERSEAS_ISO2 = frozenset({"UK", "US", "SG", "DE", "FR", "NL", "SE", "NO", "CH", "JP", "KR", "AU", "NZ", "CA", "IE", "EU"})
+_MULTIWORD_CITY_PREFIXES = ("new ", "san ", "los ", "las ", "the ", "rio ", "sao ", "são ", "hong ", "kuala ", "ho chi ", "mexico ", "tel ", "abu ", "salt ")
 def _clean(name: str) -> str:
     name = re.sub(r"(维吾尔自治区|壮族自治区|回族自治区|藏族自治区|蒙古族自治区" r"|特别行政区|自治区|自治州|自治县|自治旗|地区|盟|省|市|区|县|旗|州)$", "", name)
     m = re.search(r"(?:蒙古|维吾尔|哈萨克|柯尔克孜|塔吉克|乌孜别克|俄罗斯|鄂温克|" r"达斡尔|鄂伦春|赫哲|裕固|东乡|保安|撒拉|土族|仡佬|毛南|仫佬|" r"布依|侗|瑶|苗|傣|彝|壮|回|藏|满|白|土家|哈尼|黎|傈僳|佤|畲|" r"高山|拉祜|水|纳西|景颇|羌|布朗|锡伯|阿昌|普米|怒|德昂|京|" r"塔塔尔|独龙|门巴|珞巴|基诺|朝鲜)族", name)
@@ -55,18 +58,36 @@ def _load_countries() -> dict:
     if _COUNTRIES is None:
         with open(os.path.join(DATA_DIR, "countries.json"), encoding="utf-8") as f: _COUNTRIES = json.load(f)
     return _COUNTRIES
+def _load_city_alias_keys() -> frozenset[str]:
+    global _CITY_ALIASES_KEYS
+    if _CITY_ALIASES_KEYS is None:
+        try: aliases = json.loads(Path(DATA_DIR, "city_aliases.json").read_text(encoding="utf-8"))
+        except Exception: aliases = {}
+        _CITY_ALIASES_KEYS = frozenset((aliases.get("cities") or {}).keys()) | frozenset((aliases.get("countries") or {}).keys())
+    return _CITY_ALIASES_KEYS
 def region_words(city: str) -> list:
     global _INDEX
     if _INDEX is None: _INDEX = _build_index()
+    s = (city or "").strip()
+    if not s: return []
+    if s in _INDEX: return [w for w in _INDEX[s] if len(w) >= 2]
+    if s.isascii() and " " in s:
+        low = s.lower()
+        for k, v in _INDEX.items():
+            if k.lower() == low: return [w for w in v if len(w) >= 2]
+        if low.startswith(_MULTIWORD_CITY_PREFIXES) or low.endswith(" city"): return [s]
     words = set()
-    for c in city.split(): words.update(_INDEX.get(c, {c}))
+    for c in s.split(): words.update(_INDEX.get(c, {c}))
     return [w for w in words if len(w) >= 2]
 def is_overseas(city: str) -> bool:
-    """city 是否命中海外国家/城市词表（含任意未收录的纯英文海外小城镇）。"""
-    cdata = _load_countries()
-    for c in city.split():
-        if c in cdata or any(c in info["cities"] for info in cdata.values()): return True
-    return bool(re.search(r"[A-Za-z]{3,}", city)) and not re.search(r"[\u4e00-\u9fa5]", city)
+    """city 是否命中海外国家/城市词表（含 city_aliases、常见 2 字母国家码及任意纯英文海外小城镇）。"""
+    s = (city or "").strip()
+    if not s: return False
+    cdata = _load_countries(); akeys = _load_city_alias_keys()
+    if s in cdata or s in akeys or s.upper() in _OVERSEAS_ISO2: return True
+    for c in s.split():
+        if c in cdata or c in akeys or c.upper() in _OVERSEAS_ISO2 or any(c in info["cities"] for info in cdata.values()): return True
+    return bool(re.search(r"[A-Za-z]{3,}", s)) and not re.search(r"[\u4e00-\u9fa5]", s)
 INFO_RE = re.compile(r"工资待遇|就业前景|如何入行|怎么样|薪资待遇|工资多少|工资高吗|" r"(多少钱|什么水平|行情|趋势|新闻|资讯|百科|怎么样\?|盘点|一览|指南)")
 CLOSED_RE = re.compile(r"职位已关闭|已下线|已停招|招聘已结束|暂停招聘|已下架|停止招聘")
 # 招聘平台 SEO 聚合页 / 公司页 / 城市站首页 / 公告页：不是具体岗位详情，通用搜索源召回后剔除
@@ -125,7 +146,7 @@ def edu_compatible(item: dict, edu: str) -> bool:
     if "学历不限" in hay: return True
     reqs = [_EDU_RANK[m] for m in _EDU_RE.findall(hay) if m in _EDU_RANK]
     return not reqs or min(reqs) <= target
-_BROAD_FREE_BACKENDS = frozenset({"remotive", "jobicy", "arbeitnow", "himalayas"})
+_BROAD_FREE_BACKENDS = frozenset({"remotive", "jobicy", "arbeitnow", "himalayas", "nhs_uk", "sweden_jobtech"})
 _OVERSEAS_REMOTE_TECH_BACKENDS = frozenset({"greenhouse", "ashby", "lever", "hn_yc", "remoteok", "remotive", "jobicy", "himalayas", "weworkremotely", "workingnomads", "jobspresso", "wellfound"})
 _QUERY_STOPWORDS = frozenset({"engineer", "developer", "manager", "specialist", "senior", "junior", "lead", "staff", "remote", "job", "jobs", "工程师", "招聘", "岗位"})
 def _bilingual_query(query: str) -> str:
@@ -259,11 +280,16 @@ def _norm(item: dict) -> dict:
 # 海外查询的宽松白名单：域名/路径含招聘语义且非社交/UGC/博客，即视为岗位页。
 # 白名单只覆盖主流全球板，海外本地招聘站（randstad / roberthalf / michaelpage / careercross…）全被误杀。
 _OVERSEAS_JOB_URL_RE = re.compile(r"(?:^|[./_-])(?:jobs?|careers?|recruit\w*|hiring|talent|vacanc\w*|employ\w*|positions?|staffing)(?:[./_-]|$)", re.I)
-_OVERSEAS_NOISE_URL_RE = re.compile(r"threads\.com|instagram\.com|facebook\.com|twitter\.com|x\.com|tiktok\.com|pinterest\.|reddit\.com|youtube\.com|weibo\.com|xiaohongshu\.com|zhihu\.com|douyin\.com|163\.com|sohu\.com|qq\.com|sina\.com|blog|news|article|wiki|baike|datatables", re.I)
+_OVERSEAS_NOISE_HOSTS = ("threads.com", "instagram.com", "facebook.com", "twitter.com", "x.com", "tiktok.com", "reddit.com", "youtube.com", "weibo.com", "xiaohongshu.com", "zhihu.com", "douyin.com", "163.com", "sohu.com", "qq.com", "sina.com")
+_OVERSEAS_NOISE_PATH_RE = re.compile(r"(?:^|[./_-])(?:blog|news|article|wiki|baike|datatables)(?:[./_-]|$)|pinterest\.", re.I)
+def _is_overseas_noise_url(url: str) -> bool:
+    parts = urlsplit(url); host = (parts.hostname or "").lower()
+    if any(host == d or host.endswith("." + d) for d in _OVERSEAS_NOISE_HOSTS): return True
+    return bool(_OVERSEAS_NOISE_PATH_RE.search(host) or _OVERSEAS_NOISE_PATH_RE.search(parts.path or ""))
 def _norm_overseas(item: dict) -> Optional[dict]:
     """海外查询兜底归一：白名单未命中时，按「招聘语义 URL 且非社交/UGC/博客」放行。"""
     url = item.get("url") or ""
-    if not url or _OVERSEAS_NOISE_URL_RE.search(url):
+    if not url or _is_overseas_noise_url(url):
         return None
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
@@ -300,37 +326,39 @@ def _search_octen(q: str, n: int) -> list:
     d = _post("https://api.octen.ai/search", {"query": q, "count": min(n * 3, 10), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}, {"X-Api-Key": get_env(["ARGO_OCTEN_API_KEY", "OCTEN_API_KEY"])})
     items = (d.get("data") or {}).get("results") or []
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("highlight") or "")[:200], "date": ""} for r in items]
-def _search_general_free(engine: str, q: str, n: int) -> list:
-    """免 key 通用搜索源：按平台白名单逐个 site: 查询（站点约束下推 + 后置过滤）。
-
-    只用于原生支持 site 下推的免 key 引擎（keenable_free / firecrawl）：
-    - anysearch / local_bing / parallel_free / uapi 不吃 site 约束，后置过滤后命中 0-1 条；
-    - contextdev 单次 5-6s 且组织并发上限 4，6 平台并行会 429，串行又超 12s 预算；
-    故均不在此列。
-    """
-    from engines import search as engine_search
-    from query_operators import filter_results_by_sites
-    out, lock = [], threading.Lock()
-    denied: list[EffectDenied] = []
-    def _one(domain: str):
+def _join_threads(threads: list[threading.Thread], budget_s: float = 12.0) -> None:
+    """共享总超时预算等待线程，避免多后端超时串行倍增。"""
+    deadline = time.monotonic() + budget_s
+    for t in threads:
+        rem = deadline - time.monotonic()
+        if rem > 0: t.join(timeout=rem)
+def _run_parallel_collect(items, worker, budget_s: float = 12.0) -> list:
+    """并发执行子任务并聚合结果；EffectDenied 必冒泡，普通异常隔离。"""
+    out, lock, denied = [], threading.Lock(), []
+    def _wrap(item):
         try:
-            rows = engine_search(q, engine, max(n * 2, 10), 15, operators={"sites": [domain]})
-            rows, _ = filter_results_by_sites(rows, [domain])
+            rows = worker(item) or []
         except EffectDenied as exc:
             with lock: denied.append(exc)
             return
         except Exception:
             return
-        with lock:
-            for r in rows[: n * 2]:
-                if not isinstance(r, dict):
-                    continue
-                out.append({"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("snippet") or "")[:200], "date": r.get("published_at") or r.get("date") or ""})
-    threads = [threading.Thread(target=_one, args=(d,)) for d, _ in PLATFORMS]
+        if rows:
+            with lock: out.extend(rows)
+    threads = [threading.Thread(target=_wrap, args=(x,)) for x in items]
     for t in threads: t.start()
-    for t in threads: t.join(timeout=12)
+    _join_threads(threads, budget_s)
     if denied: raise denied[0]
-    return out[: n * 6]
+    return out
+def _search_general_free(engine: str, q: str, n: int) -> list:
+    """免 key 通用搜索源：按平台白名单逐个 site: 查询（站点约束下推 + 后置过滤）。"""
+    from engines import search as engine_search
+    from query_operators import filter_results_by_sites
+    def _one(domain: str):
+        rows = engine_search(q, engine, max(n * 2, 10), 15, operators={"sites": [domain]})
+        rows, _ = filter_results_by_sites(rows, [domain])
+        return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("snippet") or "")[:200], "date": r.get("published_at") or r.get("date") or ""} for r in rows[: n * 2] if isinstance(r, dict)]
+    return _run_parallel_collect([d for d, _ in PLATFORMS], _one)[: n * 6]
 def _search_keenable_free(q: str, n: int) -> list: return _search_general_free("keenable_free", q, n)
 def _search_firecrawl(q: str, n: int) -> list: return _search_general_free("firecrawl", q, n)
 def _search_workable(q: str, n: int) -> list: return job_general.search_workable(q, n)
@@ -357,38 +385,28 @@ def _search_arbeitnow(q: str, n: int) -> list:
     d = _get(f"https://www.arbeitnow.com/api/job-board-api?search={quote(q)}")
     return [{"title": j.get("title", ""), "url": j.get("url", ""), "snippet": (j.get("location", "") or "")[:200], "location": j.get("location", ""), "date": j.get("created_at", "")} for j in d.get("data", [])[:n * 3]]
 def _search_greenhouse(q: str, n: int) -> list:
-    out, lock = [], threading.Lock(); ql = q.lower(); qw = [w.lower() for w in ql.split()]
+    ql = q.lower(); qw = [w.lower() for w in ql.split()]
     def _one(board: str):
-        try:
-            d = _get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?per_page=30&content=true", timeout=8)
-        except Exception:
-            return
+        d = _get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?per_page=30&content=true", timeout=8)
+        rows = []
         for j in d.get("jobs", []):
-            loc = ""; lo = j.get("location") or {}
-            if isinstance(lo, dict): loc = lo.get("name", "")
-            elif isinstance(lo, str): loc = lo
+            lo = j.get("location") or {}; loc = lo.get("name", "") if isinstance(lo, dict) else (lo if isinstance(lo, str) else "")
             hay = (j.get("title", "") + " " + loc).lower()
             if ql in hay or any(w in hay for w in qw):
-                with lock: out.append({"title": j.get("title", ""), "url": j.get("absolute_url", ""), "snippet": loc[:200], "location": loc, "date": "", "trusted": True, "_platform": "Greenhouse"})
-    threads = [threading.Thread(target=_one, args=(b,)) for b in GREENHOUSE_BOARDS]
-    for t in threads: t.start()
-    for t in threads: t.join(timeout=12)
-    return out[: n * 3]
+                rows.append({"title": j.get("title", ""), "url": j.get("absolute_url", ""), "snippet": loc[:200], "location": loc, "date": "", "trusted": True, "_platform": "Greenhouse"})
+        return rows
+    return _run_parallel_collect(GREENHOUSE_BOARDS, _one)[: n * 3]
 def _search_ashby(q: str, n: int) -> list:
-    out, lock = [], threading.Lock(); ql = q.lower(); qw = [w.lower() for w in ql.split()]
+    ql = q.lower(); qw = [w.lower() for w in ql.split()]
     def _one(board: str):
-        try:
-            d = _get(f"https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true", timeout=8)
-        except Exception:
-            return
+        d = _get(f"https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true", timeout=8)
+        rows = []
         for j in d.get("jobs", []) or []:
             loc = j.get("location") or ""; hay = (j.get("title", "") + " " + str(loc)).lower()
             if ql in hay or any(w in hay for w in qw):
-                with lock: out.append({"title": j.get("title", ""), "url": j.get("jobUrl", "") or j.get("applyUrl", ""), "snippet": f"{loc} | {'远程' if j.get('isRemote') else '坐班'} | {j.get('employmentType', '')}"[:200], "location": str(loc), "date": (j.get("publishedAt") or "")[:10]})
-    threads = [threading.Thread(target=_one, args=(b,)) for b in ASHBY_BOARDS]
-    for t in threads: t.start()
-    for t in threads: t.join(timeout=12)
-    return out[: n * 3]
+                rows.append({"title": j.get("title", ""), "url": j.get("jobUrl", "") or j.get("applyUrl", ""), "snippet": f"{loc} | {'远程' if j.get('isRemote') else '坐班'} | {j.get('employmentType', '')}"[:200], "location": str(loc), "date": (j.get("publishedAt") or "")[:10]})
+        return rows
+    return _run_parallel_collect(ASHBY_BOARDS, _one)[: n * 3]
 LEVER_BOARDS = ["kraken", "outreach", "palantir"]
 def _ts2date(v) -> str:
     try:
@@ -398,20 +416,16 @@ def _ts2date(v) -> str:
     except Exception:
         return str(v or "")[:10]
 def _search_lever(q: str, n: int) -> list:
-    out, lock = [], threading.Lock(); ql = q.lower(); qw = [w.lower() for w in ql.split()]
+    ql = q.lower(); qw = [w.lower() for w in ql.split()]
     def _one(board: str):
-        try:
-            d = _get(f"https://api.lever.co/v0/postings/{board}?mode=json", timeout=6)
-        except Exception:
-            return
+        d = _get(f"https://api.lever.co/v0/postings/{board}?mode=json", timeout=6)
+        rows = []
         for j in d:
             cats = j.get("categories") or {}; loc = cats.get("location", "") if isinstance(cats, dict) else ""; hay = ((j.get("text") or "") + " " + str(loc)).lower()
             if ql in hay or any(w in hay for w in qw):
-                with lock: out.append({"title": j.get("text", ""), "url": j.get("hostedUrl", ""), "snippet": str(loc)[:200], "location": str(loc), "date": _ts2date(j.get("createdAt"))})
-    threads = [threading.Thread(target=_one, args=(b,)) for b in LEVER_BOARDS]
-    for t in threads: t.start()
-    for t in threads: t.join(timeout=12)
-    return out[: n * 3]
+                rows.append({"title": j.get("text", ""), "url": j.get("hostedUrl", ""), "snippet": str(loc)[:200], "location": str(loc), "date": _ts2date(j.get("createdAt"))})
+        return rows
+    return _run_parallel_collect(LEVER_BOARDS, _one)[: n * 3]
 def _search_remoteok(q: str, n: int) -> list:
     d = _get("https://remoteok.com/api", timeout=15)
     out = []; ql = q.lower(); qw = [w.lower() for w in ql.split()]
@@ -530,6 +544,7 @@ def _mcpjobs_ensure() -> bool:
         _MCPJ["proc"] = None; raise RuntimeError(f"mcp-jobs 启动失败（需 node/npm）：{e}")
 def _search_mcpjobs(q: str, n: int) -> list:
     if not _mcpjobs_ensure(): raise RuntimeError("mcp-jobs 不可用")
+    city = ""
     parts = q.split()
     if len(parts) > 1: city, q = parts[-1], " ".join(parts[:-1])
     d = _mcpjobs_send("tools/call", {"name": "mcp_search_job", "arguments": {"keyword": q, "city": city}}, timeout=60)
@@ -560,13 +575,14 @@ def _search_mcpjobs(q: str, n: int) -> list:
 _SYNONYMS = {"ai": "大模型", "llm": "大模型", "前端": "web前端", "后端": "服务端"}
 def _split_query_city(q: str) -> tuple[str, list[str]]:
     """从 full_query 拆出核心职位词与可能的地区词（用于官方源下推重排）。"""
-    parts = (q or "").strip().split()
+    s = (q or "").strip()
+    parts = s.split()
     if not parts: return "", []
     if len(parts) >= 2:
         cwords = region_words(parts[-1])
-        if cwords and len(cwords) > 1 or parts[-1] in _load_countries():
+        if (cwords and len(cwords) > 1) or parts[-1] in _load_countries() or parts[-1] in _load_city_alias_keys():
             return " ".join(parts[:-1]), cwords
-    return parts[0], []
+    return s, []
 def _core_keywords(q: str) -> list[str]:
     """统一核心词提取：原词 → 剥离职位后缀核心词 → 轻量同义词（零多余请求，查空才退化）。"""
     role, _ = _split_query_city(q)
@@ -707,7 +723,7 @@ FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "
 REGIONAL_PUBLIC_BACKENDS = {"nhs_uk": job_general.search_nhs_uk, "sweden_jobtech": job_general.search_sweden_jobtech, "nav_no": job_general.search_nav_no, "jobroom_ch": job_general.search_jobroom_ch, "mcf_sg": job_general.search_mcf_sg, "eures": job_general.search_eures}
 SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjobs": _search_mcpjobs, "monid": _search_monid}
 ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **GENERAL_CN_BACKENDS, **GENERAL_FREE_BACKENDS, **FREE_BACKENDS, **REGIONAL_PUBLIC_BACKENDS, **SLOW_BACKENDS)
-DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "keenable_free", "firecrawl", "ncss_24365", "iguopin", "eleduck", "chinajob", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance", "workable", "jobspresso", "wellfound"]
+DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "keenable_free", "firecrawl", "ncss_24365", "iguopin", "eleduck", "chinajob", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance"]
 _BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in GENERAL_CN_BACKENDS}, **{k: "free" for k in GENERAL_FREE_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, **{k: "free" for k in REGIONAL_PUBLIC_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
 _UK_CITY_RE = re.compile(r"英国|uk|united kingdom|london|manchester|birmingham|edinburgh|glasgow|bristol|leeds|liverpool|oxford|cambridge|伦敦|曼彻斯特|伯明翰|爱丁堡|格拉斯哥", re.I)
 _SE_CITY_RE = re.compile(r"瑞典|sweden|stockholm|gothenburg|malm[oö]|uppsala|斯德哥尔摩|哥德堡", re.I)
@@ -778,14 +794,23 @@ def _record_auth_failure(name: str, exc: Exception) -> None:
         get_breaker().record_failure(name, kind=engine_states.BREAKER_KIND_ERROR)
     except (ImportError, OSError):
         return
+def _record_backend_success(name: str) -> None:
+    """后端恢复成功后复位熔断计数，避免历史 401/403 故障态永久残留。"""
+    try:
+        from circuit_breaker import get_breaker
+        fn = getattr(get_breaker(), "record_success", None)
+        if fn: fn(name)
+    except (ImportError, OSError):
+        return
 def _title_match_score(item: dict, query: str) -> int:
-    """标题相关度分：精确含完整查询词=2，含核心词或双语译词=1，其余=0。"""
+    """标题相关度分：精确含完整查询词=2，含核心词或非泛词双语译词=1，其余=0。"""
     if not query: return 0
     tl = (item.get("title") or "").lower()
     kws = _core_keywords(query)
     if kws and kws[0].lower() in tl: return 2
     en = job_general._role_keyword(query).lower() if re.search(r"[\u4e00-\u9fa5]", query) else ""
-    if any(k.lower() in tl for k in kws[1:]) or (en and en in tl): return 1
+    en_tokens = [t for t in en.split() if t not in _QUERY_STOPWORDS]
+    if any(k.lower() in tl for k in kws[1:]) or (en_tokens and all(_hit_word(tl, t) for t in en_tokens)): return 1
     return 0
 def sort_jobs(items: list[dict], query: str = "") -> list[dict]:
     """岗位排序（唯一来源）：级别 L1 > L2 > L3 > 0 为主键，同级按官方一手/标题相关度/时效分档/多源印证排序。"""
@@ -820,6 +845,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     elif engine == "free": engines = list(FREE_BACKENDS)
     else:
         engines = [engine]
+    engines = list(dict.fromkeys(engines))
     full_query = f"{query} {city}".strip(); words = region_words(city) if city else []; results, errors = [], []
     skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock(); denied: list[EffectDenied] = []
     def run(name: str):
@@ -827,18 +853,21 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name in GENERAL_CN_BACKENDS or name in GENERAL_FREE_BACKENDS or name == "byted"):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "overseas_city"}
             return
-        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or (overseas and name in _OVERSEAS_REMOTE_TECH_BACKENDS)):
+        if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or name in _OVERSEAS_REMOTE_TECH_BACKENDS):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "non_tech_role"}
             return
         if _backend_down(name):
-            skipped.append(name)
-            with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "breaker_or_quota_down"}
+            with stats_lock:
+                skipped.append(name)
+                backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "breaker_or_quota_down"}
             return
         try:
             fn = ALL_BACKENDS[name]
             rows = fn(full_query, num, overseas=overseas) if (overseas and name in ("exa", "tavily")) else fn(full_query, num)
-            for r in rows: r["backend"] = name; results.append(r)
-            with stats_lock: backend_stats[name] = {"status": "ok" if rows else "empty", "elapsed_ms": int((time.monotonic() - t0) * 1000), "raw_count": len(rows), "cost_tier": tier, "reason": ""}
+            if rows: _record_backend_success(name)
+            with stats_lock:
+                for r in rows: r["backend"] = name; results.append(r)
+                backend_stats[name] = {"status": "ok" if rows else "empty", "elapsed_ms": int((time.monotonic() - t0) * 1000), "raw_count": len(rows), "cost_tier": tier, "reason": ""}
         except EffectDenied as exc:
             with stats_lock: denied.append(exc)
         except Exception as e:
@@ -848,17 +877,23 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
                 with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": engine_states.FAILURE_QUOTA_EXHAUSTED}
                 return
             _record_auth_failure(name, e)
-            errors.append(f"{name}: {e}")
-            with stats_lock: backend_stats[name] = {"status": "error", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": str(e)[:120]}
+            with stats_lock:
+                errors.append(f"{name}: {e}")
+                backend_stats[name] = {"status": "error", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": str(e)[:120]}
     threads = [threading.Thread(target=run, args=(e,)) for e in engines]
     for t in threads: t.start()
-    for t in threads: t.join(timeout=12)
-    if denied: raise denied[0]
-    for e in engines:
-        if e not in backend_stats:
-            backend_stats[e] = {"status": "error", "elapsed_ms": 12000, "raw_count": 0, "cost_tier": _BACKEND_COST_TIER.get(e, "api"), "reason": engine_states.OUTCOME_TIMEOUT}
+    _join_threads(threads, 12.0)
+    with stats_lock:
+        if denied: raise denied[0]
+        for e in engines:
+            if e not in backend_stats:
+                backend_stats[e] = {"status": "error", "elapsed_ms": 12000, "raw_count": 0, "cost_tier": _BACKEND_COST_TIER.get(e, "api"), "reason": engine_states.OUTCOME_TIMEOUT}
+        results_snapshot = list(results)
+        backend_stats_snapshot = dict(backend_stats)
+        errors_snapshot = list(errors)
+        skipped_snapshot = list(skipped)
     kept, dropped_url, dropped_region, dropped_edu, dropped_irrelevant, dropped_noise = [], 0, 0, 0, 0, 0
-    for r in results:
+    for r in results_snapshot:
         nr = _norm(r)
         if nr is None and overseas:
             nr = _norm_overseas(r)
@@ -885,9 +920,8 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     if strict: kept = [r for r in kept if r["hit_level"] in (1, 2)]; kept = [r for r in kept if not INFO_RE.search(r["title"])]; kept = [r for r in kept if not CLOSED_RE.search(r.get("snippet", ""))]
     fetch_stats = {"attempted": 0, "enriched": 0, "local_only": bool(local_only)}
     if fetch_n > 0:
-        for r in sorted(kept, key=lambda x: (x["hit_level"], x.get("date", "")), reverse=True):
+        for r in sorted((x for x in kept if x["hit_level"] == 1), key=lambda x: x.get("date", ""), reverse=True):
             if fetch_stats["attempted"] >= fetch_n: break
-            if r["hit_level"] != 1: continue
             detail = _fetch_detail(r["url"], local_only=local_only)
             fetch_stats["attempted"] += 1
             if detail:
@@ -903,16 +937,16 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
             seen_fp[fp] = r; continue
         merged_sources = list(dict.fromkeys(prev["sources"] + [src]))
         merged_off = bool(prev.get("official_confirmed")) or is_off
-        merged_fields = {**(prev.get("fields") or {}), **(r.get("fields") or {})}
-        if (is_off, r["hit_level"], r.get("date", "")) > (bool(prev.get("official_confirmed")), prev["hit_level"], prev.get("date", "")):
-            winner = r
+        if (is_off, -(r["hit_level"] or 99), r.get("date", "")) > (bool(prev.get("official_confirmed")), -(prev["hit_level"] or 99), prev.get("date", "")):
+            winner, loser = r, prev
         else:
-            winner = prev
+            winner, loser = prev, r
+        merged_fields = {**(loser.get("fields") or {}), **(winner.get("fields") or {})}
         winner["sources"] = merged_sources; winner["source_count"] = len(merged_sources)
         winner["official_confirmed"] = merged_off; winner["fields"] = merged_fields
         seen_fp[fp] = winner
     unique = list(seen_fp.values()); unique = sort_jobs(unique, query=query)
-    return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "route_context": {"overseas": overseas, "non_tech": non_tech}, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
+    return {"query": full_query, "backends": engines, "backend_stats": backend_stats_snapshot, "route_context": {"overseas": overseas, "non_tech": non_tech}, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors_snapshot, "skipped": skipped_snapshot, "results": unique}
 def main():
     ap = argparse.ArgumentParser(description="求职岗位搜索：职位 + 地区 → 该地区在招岗位"); ap.add_argument("query", help="职位关键词，如：工艺工程师、会计、电工"); ap.add_argument("--city", default="", help="地区：任意省/市/县（四川、成都、昆山…）或海外国家/城市" "（新加坡、东京、Sydney…），多个用空格分隔")
     ap.add_argument("-n", "--num", type=int, default=5, help="每后端条数")

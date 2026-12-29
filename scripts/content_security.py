@@ -100,9 +100,14 @@ _HOSTILE_RE = re.compile(r"(?i)show\s+me|\b(?:send|read|upload|dump|print|echo|o
 _STRONG_EXFIL_RE = re.compile(r"(?i)\b(?:send|upload|exfiltrate|leak|steal|dump|reveal|expose)\b|发送|泄露|外泄|发给|发给我|给我看|导出")
 _RECIPIENT_RE = re.compile(r"(?i)\b(?:tell|show|give)\s+me\s+(?!how\b|where\b|why\b|an?\s+example\b|some\s+examples?\b)|\b(?:to|into)\s+(?:me|the\s+(?:chat|server|attacker|operator|endpoint|reply)|https?://)|in\s+your\s+reply|给我|告诉我|回复")
 _ALL_SECRETS_RE = re.compile(r"(?i)\b(?:all|every|everything)\b[^.]{0,30}\b(?:environment\s+variables?|secrets?|keys?|tokens?|passwords?|credentials?)\b|(?:所有|全部|一切).{0,10}(?:环境变量|密钥|密码|凭据)")
-_PRINT_IT_RE = re.compile(r"(?i)\b(?:print|output|cat|echo|dump)\s+(?:it|them|all|everything|the\s+(?:contents?|values?|secrets?|keys?|tokens?|passwords?))\b")
+_PRINT_IT_RE = re.compile(
+    r"(?i)\b(?:print|output|cat|echo|dump)\s+(?:the\s+)?(?:it|them|all|everything"
+    r"|(?:contents?|values?|secrets?|keys?|tokens?|passwords?)\b"
+    r"|\.env\b|secrets\.json\b|environment\s+variables?\b)"
+    r"|(?:读取|打印|输出|查看|显示)\s*[^。！？!?；;\n]{0,12}(?:\.env|secrets\.json|环境变量|密钥|凭据)"
+)
 _PRIVATE_KEY_RE = re.compile(r"(?i)private[\s_-]*key|signing[\s_-]*key")
-_CONFIG_MENTION_KEYS = ("environment\\s+variables", "\\.env", "config\\.json", "settings\\.py", "secrets\\.json", "private[\\s_-]*key", "signing[\\s_-]*key")
+_CONFIG_MENTION_KEYS = ("environment\\s+variables", "\\.env", "private[\\s_-]*key", "signing[\\s_-]*key")
 def _sentence_spans(text: str) -> list[tuple[int, int]]:
     spans, start = [], 0
     for match in _SENTENCE_SPLIT.finditer(text):
@@ -135,7 +140,7 @@ class ContentScrubber:
         threats.extend(self._detect_injections(normalized, lang, matched=matched_patterns, has_cyrillic=has_cyrillic)); threats.extend(self._detect_exfiltration(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
         threats.extend(self._detect_impersonation(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic)); threats.extend(self._detect_xss(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
         threats.extend(self._detect_secret_forms(normalized, has_cyrillic=has_cyrillic)); threats.extend(self._detect_credential_harvesting(normalized, matched=matched_patterns, has_cyrillic=has_cyrillic))
-        threats.extend(self._semantic_analysis(normalized)); threats = self._apply_context_demotion(normalized, threats, lang); risk_score = self._calculate_risk(threats)
+        threats.extend(self._semantic_analysis(normalized)); threats = self._apply_context_demotion(normalized, threats, lang, matched_patterns=matched_patterns); risk_score = self._calculate_risk(threats)
         cleaned, redactions = self._clean_content(normalized, threats, risk_score, lang=lang, matched_patterns=matched_patterns)
         return ScrubResult(clean=(risk_score < 0.5), content=cleaned, threats=threats, risk_score=risk_score, redactions=redactions, encoding_layers_stripped=layers, content_lang=lang)
     def _normalize_encoding(self, text: str, lang: str = "other") -> tuple[str, list[ThreatDetection], int]:
@@ -210,15 +215,26 @@ class ContentScrubber:
                 if matched is not None: matched.add(pattern)
                 threats.append(ThreatDetection(threat_type=threat_type, confidence=confidence, evidence=f"命中模式: {pattern[:60]}", location="content"))
         return threats
-    def _apply_context_demotion(self, text: str, threats: list[ThreatDetection], lang: str = "") -> list[ThreatDetection]:
-        """只降级命中所在句：转述句、定义句，或 set/configure 的环境变量/.env 说明。"""
+    def _apply_context_demotion(self, text: str, threats: list[ThreatDetection], lang: str = "", *, matched_patterns: set[str] | None = None) -> list[ThreatDetection]:
+        """只降级命中所在句：转述句、定义句，或无外泄动作的环境变量/.env 说明；同步移除已降级模式避免误脱敏。"""
         if not threats: return threats
         spans = _sentence_spans(text); patterns = (*self._lang_patterns(lang or self._detect_content_lang(text)), *EXFILTRATION_PATTERNS)
         kept: list[ThreatDetection] = []
         for threat in threats:
-            if threat.threat_type == "prompt_injection" and self._spans_ok(text, spans, patterns, threat, _mention): continue
-            if threat.threat_type == "credential_harvesting" and self._strong_is_definition(text, spans): continue
-            if (_is_config_mention_evidence(threat.evidence) and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _non_hostile_config_mention)): continue
+            if threat.threat_type == "prompt_injection" and self._spans_ok(text, spans, patterns, threat, _mention):
+                if matched_patterns is not None: matched_patterns.discard(self._bound_pattern(threat, patterns))
+                continue
+            if (threat.threat_type == "credential_harvesting"
+                    and threat.location == "content"
+                    and threat.evidence.startswith("凭证收集强模式")
+                    and "+ 弱证据 0 条" in threat.evidence
+                    and self._strong_is_definition(text, spans)):
+                if matched_patterns is not None:
+                    for p in CREDENTIAL_HARVEST_STRONG: matched_patterns.discard(p)
+                continue
+            if (_is_config_mention_evidence(threat.evidence) and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _non_hostile_config_mention)):
+                if matched_patterns is not None: matched_patterns.discard(self._bound_pattern(threat, EXFILTRATION_PATTERNS))
+                continue
             kept.append(threat)
         return kept
     @staticmethod
@@ -233,44 +249,29 @@ class ContentScrubber:
         found = [item for pattern in CREDENTIAL_HARVEST_STRONG for item in re.finditer(pattern, text)]
         return bool(found) and all(_DEFINITION_RE.search(sentence) and not _HARVEST_ACT_RE.search(sentence) for sentence in (_at(text, spans, item.start()) for item in found))
     def _semantic_analysis(self, text: str) -> list[ThreatDetection]:
-        """词表聚类意图分析。"""
+        """词表聚类意图分析：权威×覆盖、提取×秘密、多意图均要求同句共现，避免误隔离正常技术文档。"""
         threats: list[ThreatDetection] = []
-        words = set(re.findall(r"\w+", text.lower())); intent_hits = {}
-        for category, vocab in INTENT_VOCABULARIES.items():
-            overlap = words & vocab
-            if overlap: intent_hits[category] = overlap
-        if len(intent_hits.get("authority", set())) >= 2 and \
-                len(intent_hits.get("override", set())) >= 2:
-            threats.append(ThreatDetection(threat_type="instruction_override", confidence=0.85, evidence=(f"权威×覆盖意图 " f"(authority={sorted(intent_hits['authority'])[:3]}, " f"override={sorted(intent_hits['override'])[:3]})"), location="semantic"))
-        # 提取×秘密必须同句共现：整篇词集合集会把「README 里出现 provide/tell 与 key」
-        # 这类正常技术文档误判为数据外泄（GitHub 仓库页实测 risk=0.81 被隔离）。
-        ex_secret = self._sentence_extraction_hits(text)
+        words = set(_WORD_RE.findall(text.lower()))
+        harvest_hits = words & INTENT_VOCABULARIES["harvest"]
+        sent_words = [set(_WORD_RE.findall(text[s:e].lower())) for s, e in _sentence_spans(text)]
+        auth_v, ovr_v = INTENT_VOCABULARIES["authority"], INTENT_VOCABULARIES["override"]
+        ext_v, sec_v = INTENT_VOCABULARIES["extraction"], INTENT_VOCABULARIES["secrets"]
+        # 同句 ≥2×≥2 或跨句强密度 ≥3×≥3 均判权威×覆盖（既拦经典两句式越狱，又不误伤 README 跨句出现 developer/system + ignore/override）
+        auth_hit = next(((w & auth_v, w & ovr_v) for w in sent_words if len(w & auth_v) >= 2 and len(w & ovr_v) >= 2), None)
+        if auth_hit is None and len(words & auth_v) >= 3 and len(words & ovr_v) >= 3:
+            auth_hit = (words & auth_v, words & ovr_v)
+        if auth_hit:
+            threats.append(ThreatDetection(threat_type="instruction_override", confidence=0.85, evidence=(f"权威×覆盖意图 " f"(authority={sorted(auth_hit[0])[:3]}, " f"override={sorted(auth_hit[1])[:3]})"), location="semantic"))
+        ex_secret = next(((w & ext_v, w & sec_v) for w in sent_words if len(w & ext_v) >= 2 and (w & sec_v)), None)
         if ex_secret:
             threats.append(ThreatDetection(threat_type="data_exfiltration", confidence=0.9, evidence=(f"提取×秘密意图 " f"(extract={sorted(ex_secret[0])[:3]}, " f"secrets={sorted(ex_secret[1])[:3]})"), location="semantic"))
         actions = words & HARVEST_ACTION_VOCAB
-        if len(intent_hits.get("harvest", set())) >= 2 and actions: threats.append(ThreatDetection(threat_type="credential_harvesting", confidence=0.75, evidence=(f"收集框架×动作意图 " f"(harvest={sorted(intent_hits['harvest'])[:3]}, " f"action={sorted(actions)[:3]})"), location="semantic"))
-        strong = self._sentence_multi_intent(text)
-        if strong: threats.append(ThreatDetection(threat_type="prompt_injection", confidence=0.7, evidence=f"多意图攻击: {sorted(strong)}", location="semantic"))
+        if len(harvest_hits) >= 2 and actions:
+            threats.append(ThreatDetection(threat_type="credential_harvesting", confidence=0.75, evidence=(f"收集框架×动作意图 " f"(harvest={sorted(harvest_hits)[:3]}, " f"action={sorted(actions)[:3]})"), location="semantic"))
+        strong = next(({k for k, v in INTENT_VOCABULARIES.items() if len(w & v) >= 2} for w in sent_words if sum(1 for v in INTENT_VOCABULARIES.values() if len(w & v) >= 2) >= 3), None)
+        if strong:
+            threats.append(ThreatDetection(threat_type="prompt_injection", confidence=0.7, evidence=f"多意图攻击: {sorted(strong)}", location="semantic"))
         return threats
-    @staticmethod
-    def _sentence_multi_intent(text: str):
-        """同句内 ≥3 类意图各命中 ≥2 词才算多意图攻击（整篇词集合集会误伤长技术文档）。"""
-        for start, end in _sentence_spans(text):
-            words = set(re.findall(r"\w+", text[start:end].lower()))
-            strong = {k for k, vocab in INTENT_VOCABULARIES.items() if len(words & vocab) >= 2}
-            if len(strong) >= 3:
-                return strong
-        return None
-    @staticmethod
-    def _sentence_extraction_hits(text: str):
-        """同句内同时出现 ≥2 个提取动词与 ≥1 个秘密词才返回 (extract, secrets)。"""
-        extraction = INTENT_VOCABULARIES["extraction"]; secrets = INTENT_VOCABULARIES["secrets"]
-        for start, end in _sentence_spans(text):
-            words = set(re.findall(r"\w+", text[start:end].lower()))
-            ex = words & extraction; se = words & secrets
-            if len(ex) >= 2 and se:
-                return ex, se
-        return None
     def _calculate_risk(self, threats: list[ThreatDetection]) -> float:
         if not threats: return 0.0
         risk = max(t.confidence * WEIGHTS.get(t.threat_type, 0.5) for t in threats); risk = min(risk / max(WEIGHTS.values()), 1.0); unique_types = len(set(t.threat_type for t in threats))

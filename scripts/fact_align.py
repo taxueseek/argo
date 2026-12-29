@@ -31,8 +31,10 @@ _RATIO_RE = re.compile(
 _SUPERSEDE_RE = re.compile(
     r"(?i)\b(?:supersed\w*|replac\w*|deprecat\w*|obsolet\w*)\b|取代|替代|更新为|升级为|已废弃|不再使用"
 )
-# 自然表述「3.12 supersedes 3.11」里被取代版本常无 version 前缀，补裸版本号提取。
+# 自然表述「3.12 supersedes 3.11」里被取代版本常无 version 前缀，仅在取代信号邻近窗口提取裸版本号，
+# 排除带单位/百分数或指标赋值（如 F1=0.92、latency=1.5ms、12.5%），避免毒化 ratio 冲突。
 _BARE_VERSION_RE = re.compile(r"(?<![\d.])\d{1,3}\.\d{1,3}(?:\.\d{1,3})?(?![\d.])")
+_BARE_VERSION_UNIT_RE = re.compile(r"^\s*(?:%|percent\b|ms\b|s\b|kb\b|mb\b|gb\b|tb\b|x\b)", re.I)
 _RETRACTION_RE = re.compile(
     r"(?i)\b(?:retract(?:ed|ion|s)?|withdrawn|fabricated|falsified|debunked|refuted)\b"
     r"|撤稿|已撤回|数据造假|学术造假|证伪|辟谣"
@@ -120,9 +122,21 @@ def align_facts(results: list[dict[str, Any]], min_results: int = 3, mode: str =
     # 被取代的版本值全局排除：区分「过时」与「冲突」。
     global_superseded: set[str] = set()
     for _domain, _url, text, facts in extracted:
-        if _SUPERSEDE_RE.search(text):
+        sup_matches = list(_SUPERSEDE_RE.finditer(text))
+        if sup_matches:
             versions = [f["value"] for f in facts if f["type"] == "version"]
-            versions += [m.group(0) for m in _BARE_VERSION_RE.finditer(text)]
+            non_ver_spans = [(f["start"], f["end"]) for f in facts if f["type"] in ("percent", "money", "date")]
+            for sm in sup_matches:
+                ws, we = max(0, sm.start() - 40), min(len(text), sm.end() + 40)
+                for m in _BARE_VERSION_RE.finditer(text, ws, we):
+                    prefix = text[max(0, m.start() - 3):m.start()].rstrip()
+                    if prefix and prefix[-1] in "=:：":
+                        continue
+                    if _BARE_VERSION_UNIT_RE.match(text[m.end():m.end() + 10]):
+                        continue
+                    if any(not (m.end() <= cs or m.start() >= ce) for cs, ce in non_ver_spans):
+                        continue
+                    versions.append(m.group(0))
             versions = list(dict.fromkeys(v.lower().lstrip("v") for v in versions))
             if len(versions) >= 2:
                 top = max(versions, key=_version_key)

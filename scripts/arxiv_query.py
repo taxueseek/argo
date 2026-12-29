@@ -48,6 +48,12 @@ def extract_arxiv_ids(query: str) -> list[str]:
     return out
 
 
+_ARXIV_QUESTION_LEADS = frozenset({
+    "what", "how", "why", "when", "where", "which", "who", "compare",
+    "difference", "differences", "explain", "is", "are", "does", "do", "can",
+})
+
+
 def format_arxiv_query(query: str) -> str:
     """将自然语言查询编译为 arXiv Atom API 语法，避免裸多词退化为 OR 噪声。"""
     q = (query or "").strip()
@@ -66,9 +72,10 @@ def format_arxiv_query(query: str) -> str:
     if len(tokens) == 1:
         return f"all:{tokens[0]}"
     stop_count = sum(1 for t in tokens if t.casefold() in _ARXIV_STOPWORDS)
-    if len(tokens) >= 3 and stop_count >= 2:
+    is_question = q.endswith("?") or tokens[0].casefold() in _ARXIV_QUESTION_LEADS
+    if not is_question and 3 <= len(tokens) <= 7 and stop_count >= 2:
         return f'all:"{" ".join(tokens)}"'
-    content = [t for t in tokens if t.casefold() not in _ARXIV_STOPWORDS][:8]
+    content = [t for t in tokens if t.casefold() not in _ARXIV_STOPWORDS and t.casefold() not in _ARXIV_QUESTION_LEADS][:8]
     if not content:
         return f'all:"{" ".join(tokens)}"'
     return " AND ".join(f"all:{t}" for t in content)

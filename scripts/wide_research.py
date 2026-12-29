@@ -182,10 +182,22 @@ def score_source_relevance(question: str, sources: list[dict[str, Any]]) -> list
         hit = sum(1 for t in q_terms if t in text)
         out.append(round(hit / max(1, len(q_terms)), 3))
     return out
+_ANCHOR_STOPWORDS = frozenset({
+    "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+    "about", "with", "from", "that", "this", "these", "those", "have", "does",
+    "their", "there", "between", "versus", "compare", "comparison", "difference",
+    "differences", "benchmark", "benchmarks", "performance", "analysis", "review",
+    "report", "market", "industry", "research", "overview", "guide", "tutorial",
+    "architecture", "system", "design", "model", "models", "data", "best",
+    "latest", "trend", "trends", "status", "update", "updates", "study",
+})
 def question_anchor(question: str) -> str:
-    """主实体中最长的拉丁/数字词（>=4 字符）作为实体锚点；无则返回空串（不做锚点约束）。"""
-    head = question_entity(question)
-    toks = [t for t in re.findall(r"[A-Za-z0-9]+", head) if len(t) >= 4]
+    """主实体中最长的有效拉丁词（>=4 字符、排除纯数字年份与英文通用词）作为实体锚点；无则返回空串。"""
+    head = re.split(r"[（(？?：:，,。；;]|是否", (question or "").strip(), maxsplit=1)[0].strip() or (question or "").strip()
+    toks = [
+        t for t in re.findall(r"[A-Za-z0-9]+", head)
+        if len(t) >= 4 and not t.isdigit() and t.lower() not in _ANCHOR_STOPWORDS
+    ]
     return max(toks, key=len).lower() if toks else ""
 def _source_text(source: dict[str, Any]) -> str:
     return f"{source.get('title') or ''} {source.get('claim') or ''} {source.get('excerpt') or ''} {source.get('url') or ''}".lower()
@@ -246,27 +258,37 @@ def differentiate_tracks(tracks: list[dict[str, Any]], question: str) -> list[di
         out.append({**t, "question": f"{entity} {kw}"[:200]})
     return out
 def _union_track_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
-    """同 track_id 的原结果与差异化重跑结果取并集（URL 去重，findings/finding_urls 成对保留）。"""
-    sources = list(base.get("sources") or [])
-    seen = {canonical_url(s["url"]) for s in sources if s.get("url")}
-    findings = list(base.get("findings") or [])
-    furls = list(base.get("finding_urls") or [])
+    """同 track_id 的原结果与差异化重跑结果取并集：优先保留重跑新源，避免满额截断吞掉差异化结果。"""
+    base_sources = list(base.get("sources") or [])
+    base_urls = {canonical_url(s["url"]) for s in base_sources if s.get("url")}
     extra_findings = list(extra.get("findings") or [])
     extra_furls = list(extra.get("finding_urls") or [])
+    new_sources: list[dict[str, Any]] = []
+    new_findings: list[str] = []
+    new_furls: list[str] = []
+    seen_new: set[str] = set()
     for i, s in enumerate(extra.get("sources") or []):
         url = s.get("url")
         if not url: continue
         key = canonical_url(url)
-        if key in seen: continue
-        seen.add(key); sources.append(s)
+        if key in base_urls or key in seen_new: continue
+        seen_new.add(key); new_sources.append(s)
         if i < len(extra_findings):
-            findings.append(extra_findings[i])
-            furls.append(extra_furls[i] if i < len(extra_furls) else key)
-    out = {**base, "sources": sources[:MAX_SOURCES_PER_TRACK], "findings": findings[:MAX_FINDINGS_PER_TRACK],
-           "finding_urls": furls[:MAX_FINDINGS_PER_TRACK]}
-    out["summary"] = _clip(f"{base.get('summary') or ''} ｜ 差异化重跑补充 {len(sources) - len(base.get('sources') or [])} 条来源。", CLIP["summary"])
+            new_findings.append(extra_findings[i])
+            new_furls.append(extra_furls[i] if i < len(extra_furls) else key)
+    # 新源前置确保满额截断后仍保留差异化新增，旧源按原序补齐余量
+    sources = (new_sources + base_sources)[:MAX_SOURCES_PER_TRACK]
+    findings = (new_findings + list(base.get("findings") or []))[:MAX_FINDINGS_PER_TRACK]
+    furls = (new_furls + list(base.get("finding_urls") or []))[:MAX_FINDINGS_PER_TRACK]
+    kept_new = min(len(new_sources), MAX_SOURCES_PER_TRACK)
+    out = {**base, "sources": sources, "findings": findings, "finding_urls": furls}
+    if not extra.get("error") and (extra.get("sources") or []):
+        out["error"] = ""
+        out["status"] = extra.get("status") or "ok"
+        out["gaps"] = list(extra.get("gaps") or [])
+    out["summary"] = _clip(f"{base.get('summary') or ''} ｜ 差异化重跑补充 {kept_new} 条来源。", CLIP["summary"])
     return out
-def _merge_redispatch(original: list[dict[str, Any]], rediff: list[dict[str, Any]], question: str) -> list[dict[str, Any]]:
+def _merge_redispatch(original: list[dict[str, Any]], rediff: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """同质化重跑合并：同 track_id 取并集（原结果 + 差异化重跑），保持原轨道顺序。"""
     by_id = {r["track_id"]: r for r in rediff}
     merged: list[dict[str, Any]] = []
@@ -353,10 +375,15 @@ def evaluate_gates(sources: list[dict[str, Any]], ledger: list[dict[str, Any]], 
         elif off * 2 >= total:
             warnings.append({"id": "low_relevance_sources", "detail": (f"{total} 条来源中 {off} 条{rule}（仅 {rel} 条直接相关）；" "结论仅基于相关来源，离题来源已在账本标注 off_topic。")})
     if homogenization and (homogenization.get("homogenized") or homogenization.get("detected")):
-        detail = (f"轨道来源平均重合度 {float(homogenization.get('mean_jaccard') or 0.0):.2f}（阈值 {float(homogenization.get('threshold') or 0.0):.2f}），多轨退化为单次检索")
+        mean_j = float(homogenization.get("mean_jaccard") or 0.0)
+        thr_j = float(homogenization.get("threshold") or 0.0)
+        before_j = float(homogenization.get("before_mean_jaccard") or mean_j)
         if homogenization.get("redifferentiated_tracks"):
-            detail += (f"；已用短查询（主实体+轨道关键词）差异化重跑 {len(homogenization['redifferentiated_tracks'])} 条轨道，"
-                       f"重合度 {float(homogenization.get('before_mean_jaccard') or 0.0):.2f} → {float(homogenization.get('mean_jaccard') or 0.0):.2f}")
+            detail = (f"初检轨道来源平均重合度 {before_j:.2f}（阈值 {thr_j:.2f}），多轨退化为单次检索；"
+                      f"已用短查询（主实体+轨道关键词）差异化重跑 {len(homogenization['redifferentiated_tracks'])} 条轨道，"
+                      f"重合度 {before_j:.2f} → {mean_j:.2f}")
+        else:
+            detail = f"轨道来源平均重合度 {mean_j:.2f}（阈值 {thr_j:.2f}），多轨退化为单次检索"
         warnings.append({"id": "track_homogenization", "detail": detail + "。"})
     if extra_warnings: warnings.extend(extra_warnings)
     cap = (engine_states.CONCLUSION_CAP_LOW if failures else (engine_states.CONCLUSION_CAP_MEDIUM if warnings else engine_states.CONCLUSION_CAP_HIGH))
@@ -694,7 +721,7 @@ def run_wide_research(
     in_pytest = use_cache is None and bool(os.environ.get("PYTEST_CURRENT_TEST"))
     ckey = None
     if not no_cache and not in_pytest and not run_dir and not write_report and not write_html and not pointer_only:
-        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind)], ensure_ascii=False).encode("utf-8")).hexdigest()
+        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind), relevance_threshold(), homogeneity_threshold()], ensure_ascii=False).encode("utf-8")).hexdigest()
     inflight_ev: threading.Event | None = None
     if ckey is not None:
         while True:
@@ -755,7 +782,7 @@ def run_wide_research(
             diff_tracks = differentiate_tracks(planned, q)
             if diff_tracks:
                 before = homogenization["mean_jaccard"]
-                all_results = _merge_redispatch(all_results, _dispatch(diff_tracks), q)
+                all_results = _merge_redispatch(all_results, _dispatch(diff_tracks))
                 homogenization = detect_track_homogenization(all_results)
                 homogenization["before_mean_jaccard"] = before
                 homogenization["redifferentiated_tracks"] = [t["id"] for t in diff_tracks]
@@ -868,7 +895,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def cmd_followup(args: argparse.Namespace) -> int:
     tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)
-    sources, ledger = build_ledger(results); gates = evaluate_gates(sources, ledger, [], []); follow_ups = plan_followup(ledger, tracks, args.max_tracks)
+    sources, ledger = build_ledger(results); gates = evaluate_gates(sources, ledger, [], []); follow_ups = plan_followup(ledger, tracks, args.max_tracks, research_question=getattr(args, "question", "") or "")
     print(dumps({"follow_up_tracks": follow_ups, "triggered": bool(follow_ups), "conclusion_cap": gates["conclusion_cap"], "warnings": [w["id"] for w in gates["warnings"]]}))
     return 0
 def main(argv: list[str] | None = None) -> int:
@@ -883,7 +910,7 @@ def main(argv: list[str] | None = None) -> int:
     p_merge.add_argument("--unanswered", default="", help="JSON 数组或每行一条（无 --synthesis 时生效）"); p_merge.add_argument("--write-report", action="store_true", help="报告落盘 <run-dir>/<ts>-<slug>.md")
     p_merge.add_argument("--write-html", action="store_true", help="同时生成离线单文件 HTML 研报（自动开启 --write-report）"); p_merge.add_argument("--pointer-only", action="store_true", help="落盘报告并仅向 stdout 返回极简指针（省主会话上下文）")
     p_merge.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON"); p_merge.set_defaults(func=cmd_merge); p_fu = sub.add_parser("followup", help="基于已落盘轨道产出与门禁，生成最多 1 轮靶向补漏轨道")
-    p_fu.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）"); p_fu.add_argument("--tracks", default="", help="原轨道 JSON，用于恢复标题与问题"); p_fu.add_argument("--max-tracks", type=int, default=2, help="最多补漏轨道数（默认 2）")
+    p_fu.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）"); p_fu.add_argument("--tracks", default="", help="原轨道 JSON，用于恢复标题与问题"); p_fu.add_argument("--question", default="", help="原研究问题（用于离题短查询补漏）"); p_fu.add_argument("--max-tracks", type=int, default=2, help="最多补漏轨道数（默认 2）")
     p_fu.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON"); p_fu.set_defaults(func=cmd_followup)
     p_run = sub.add_parser("run", help="端到端并行多轨广泛研究（零 LLM 延迟，含法定人数剪枝/自动补漏/门禁/HTML）")
     p_run.add_argument("--question", required=True, help="研究主题或核心问题")

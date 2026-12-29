@@ -43,8 +43,7 @@ _ZH_Q = r"(?:是否|为什么|为何|如何|怎么|怎样|谁|哪|哪个|哪些|
 _CLAUSE_SPLIT_RE = re.compile(
     r"[?？;；]"
     r"|[,，]\s*(?=" + _EN_Q + r"\b|" + _ZH_Q + r")"
-    r"|\s+and\s+(?=" + _EN_Q + r"\b)"
-    r"|，\s*(?=" + _ZH_Q + r")",
+    r"|\s+and\s+(?=" + _EN_Q + r"\b)",
     re.I,
 )
 _LEAD_EN_RE = re.compile(
@@ -56,8 +55,8 @@ _LEAD_ZH_RE = re.compile(r"^(?:是否|为什么|为何|如何|怎么|怎样|谁|
 _PRONOUN_ONLY = {"it", "this", "that", "they", "them", "he", "she", "we", "you"}
 # 学术意图判据唯一真源（topic_research_profiles 共享此正则，避免双实现口径漂移）
 ACADEMIC_INTENT_RE = re.compile(
-    r"(?i)论文|paper|arxiv|学术|综述|survey|meta-analysis|文献|doi|preprint|临床试验|荟萃分析"
-    r"|(?:systematic|literature|scoping|peer)\s+review"
+    r"(?i)论文|\b(?:paper|arxiv|survey|meta-analysis|doi|preprint)\b|学术|综述|文献|临床试验|荟萃分析"
+    r"|\b(?:systematic|literature|scoping|peer)\s+review\b"
 )
 
 
@@ -68,8 +67,10 @@ def _question_clauses(query: str) -> list[str]:
 
 
 def _question_topic(clauses: list[str]) -> str:
-    """首个疑问子句之前的主题短语（如 'X project: what is it' → 'X project'）。"""
+    """首个疑问子句之前的主题短语（如 'X project: what is it' → 'X project'；疑问词开头不误判为主题）。"""
     first = clauses[0]
+    if _LEAD_EN_RE.match(first) or _LEAD_ZH_RE.match(first):
+        return ""
     m = re.search(r"(?:[:：]|\s)(?=" + _EN_Q + r"\b|" + _ZH_Q + r")", first, re.I)
     return first[:m.start()].strip(" ,，:：") if m else ""
 
@@ -109,11 +110,14 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
     if clauses:
         topic = _question_topic(clauses)
         for clause in clauses:
-            body = _strip_question_lead(clause)
+            stripped_clause = clause
+            if topic and stripped_clause.lower().startswith(topic.lower()):
+                rest = stripped_clause[len(topic):].lstrip(" ,，:：")
+                if rest and (_LEAD_EN_RE.match(rest) or _LEAD_ZH_RE.match(rest)):
+                    stripped_clause = rest
+            body = _strip_question_lead(stripped_clause)
             if not body or body.lower() in _PRONOUN_ONLY:
                 sq = topic or clause
-            elif topic and body.lower().startswith(topic.lower()):
-                sq = topic
             elif topic and topic.lower() not in body.lower():
                 sq = f"{topic} {body}".strip()
             else:
@@ -121,9 +125,9 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
             if sq and sq != query:
                 sub_queries.append({"query": sq, "intent": f"子问题：{body[:20]}", "strategy": "question_clause"})
     if len(sub_queries) < num_sub and all(sq["query"] != query for sq in sub_queries): sub_queries.append({"query": query, "intent": "综合搜索", "strategy": "general"})
-    return _deduplicate_sub_queries(sub_queries[:num_sub])
+    return _deduplicate_sub_queries(sub_queries)[:num_sub]
 def _deduplicate_sub_queries(sub_queries: list[dict[str, str]]) -> list[dict[str, str]]:
-    def _tokens(q: str) -> set[str]: chars = re.findall(r"[\u4e00-\u9fff]", q.lower()); words = re.findall(r"[a-zA-Z]+", q.lower()); return set(words) | {chars[i] + chars[i + 1] for i in range(len(chars) - 1)}
+    def _tokens(q: str) -> set[str]: chars = re.findall(r"[\u4e00-\u9fff]", q.lower()); words = re.findall(r"[a-zA-Z0-9]+", q.lower()); return set(words) | {chars[i] + chars[i + 1] for i in range(len(chars) - 1)}
     def _novelty(tokens: set[str], covered: set[str]) -> float:
         if not tokens: return 1.0
         return len(tokens - covered) / len(tokens)

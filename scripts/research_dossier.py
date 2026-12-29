@@ -301,8 +301,9 @@ def build_dossier(query: str, collection: dict[str, Any], gaps: list[str], sourc
     for sr in sub_results: all_results.extend(sr["results"])
     cross_refs = detect_cross_references(all_results); coverage_map = []
     for sr in sub_results:
-        results = sr.get("results") or []; engines = {r.get("source") for r in results if r.get("source")}
+        results = sr.get("results") or []
         if not isinstance(results, list): results = []
+        engines = {r.get("source") for r in results if isinstance(r, dict) and r.get("source")}
         clusters = _primary_cluster_count(results, source_grades)
         if clusters >= _COVERAGE_OK_MIN:
             cm_status, cm_reason = engine_states.COVERAGE_COVERED, engine_states.COVERAGE_REASON_TWO_PLUS_PRIMARY

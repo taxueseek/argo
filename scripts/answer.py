@@ -29,11 +29,17 @@ _NO_INFO_RE = re.compile(
 
 
 def _grounding(answer: str, citations: list) -> dict:
-    """答案是否真的覆盖了查询：识别「无信息」式答非所问。"""
+    """答案是否真的覆盖了查询：识别整段「无信息」拒答，但不误杀已完整作答、仅末尾保留局部细节的回答。"""
     a = (answer or "").strip()
     m = _NO_INFO_RE.search(a)
-    return {"grounded": bool(a) and not m,
-            "no_info_marker": m.group(0) if m else None,
+    no_info = False
+    if m:
+        sents = [s.strip() for s in re.split(r"[。！？!?\n]+|(?<=[.])\s+", a) if s.strip()]
+        no_info_sents = sum(1 for s in sents if _NO_INFO_RE.search(s))
+        lead_refusal = bool(sents and _NO_INFO_RE.search(sents[0]))
+        no_info = len(a) < 180 or lead_refusal or (no_info_sents * 2 > len(sents))
+    return {"grounded": bool(a) and not no_info,
+            "no_info_marker": m.group(0) if no_info else None,
             "answer_len": len(a), "citations": len(citations or [])}
 
 
@@ -57,8 +63,7 @@ def _fallback_citations(results: list[dict]) -> list[dict]:
     return cits
 
 
-def _fallback_answer(results: list[dict]) -> str:
-    head = "答案引擎未覆盖该查询（疑似答非所问），已回退检索："
+def _fallback_answer(results: list[dict], *, head: str = "答案引擎未覆盖该查询（疑似答非所问），已回退检索：") -> str:
     if not results:
         return head + "检索也无结果。"
     lines = [head]
@@ -104,7 +109,7 @@ def main() -> None:
         fb_cits = _fallback_citations(results)
         fb_conf = {"citations": len(fb_cits), "unique_domains": _unique_domains(fb_cits)}
         envelope = {"status": "completed", "query": args.query, "scope": args.scope or "news",
-                    "model": args.model or "seltz-base", "answer": _fallback_answer(results),
+                    "model": args.model or "seltz-base", "answer": _fallback_answer(results, head="答案引擎不可用，已回退检索："),
                     "citations": fb_cits, "confidence": fb_conf,
                     "engine": "seltz", "outcome": "search_fallback",
                     "grounding": {"grounded": False, "reason": "seltz_error"},
