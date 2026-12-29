@@ -106,9 +106,10 @@ domains:
     dshopen: {relevance: 0.9, authority: 0.9, freshness: 0.85}
     deepseek1024: {relevance: 0.9, authority: 0.9, freshness: 0.85}
     dsh_hub: {relevance: 0.85, authority: 0.85, freshness: 0.8}
-- desc: 微信公众号文章搜索
+- desc: 微信公众号文章搜索（搜狗微信 + 公众号文章直连 + 通用兜底）
   engines_combo:
   - wechat_sogou
+  - wechat_mp
   - sogou_weixin_browser
   - anysearch
   fallback: anysearch
@@ -116,10 +117,13 @@ domains:
   priority: 960
   intents: [news]
   zh_lang_gated: true
-  parallel: false
+  parallel: true
+  no_early_stop: true
+  score_floors:
+    wechat_mp: {relevance: 0.92, authority: 0.9}
   patterns:
-  - (?i)(公众号|微信文章|微信公众号|wechat.*article|mp\.weixin)
-  - (?i)(搜狗微信|微信搜索|搜公众号)
+  - '(?i)(公众号|微信文章|微信公众号|wechat.*article|mp\.weixin)'
+  - '(?i)(搜狗微信|微信搜索|搜公众号)'
   primary: wechat_sogou
 - desc: 极客与技术讨论搜索（Hacker News + Lobste.rs）
   engines_combo:

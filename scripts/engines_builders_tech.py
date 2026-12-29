@@ -578,3 +578,178 @@ def _build_bing_rss_engine(spec: dict[str, Any]) -> Any:
             r["score"] = rank_score(0.7, i)
         return out
     return _engine
+
+_WECHAT_MP_HOST = "mp.weixin.qq.com"
+_WECHAT_QUERY_NOISE_RE = re.compile(r"(?i)(微信公众号|公众号文章|公众号|微信文章|微信搜索|搜公众号|搜狗微信|微信|wechat|mp\.weixin\.qq\.com)")
+_WECHAT_ARTICLE_RE = re.compile(r"^/s(?:/|\?|$)")
+_WECHAT_DROP_PARAMS = frozenset({"isappinstalled", "scene", "srcid", "sharer_sharetime", "sharer_shareid", "from", "clicktime", "enterid", "ascene", "devicetype", "version", "nettype", "lang", "exportkey", "pass_ticket", "wx_header", "sessionid"})
+_WECHAT_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+_WECHAT_READ_BYTES = 32768
+
+
+def _wechat_clean_query(query: str) -> str:
+    q = _WECHAT_QUERY_NOISE_RE.sub(" ", str(query or ""))
+    return re.sub(r"\s+", " ", q).strip()
+
+
+def _wechat_article_key(url: str) -> str:
+    """公众号文章归一化键：短链按 token，长链按 (__biz, mid, idx)。"""
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    host = (p.hostname or "").lower()
+    if host != _WECHAT_MP_HOST: return ""
+    path = p.path or ""
+    if not _WECHAT_ARTICLE_RE.match(path): return ""
+    if path.startswith("/s/"):
+        token = path.split("/s/", 1)[1].strip("/").split("?")[0]
+        return f"s:{token}" if token else ""
+    qs = urllib.parse.parse_qs(p.query)
+    biz = (qs.get("__biz") or [""])[0]
+    mid = (qs.get("mid") or [""])[0]
+    idx = (qs.get("idx") or [""])[0]
+    if biz and mid: return f"b:{biz}:{mid}:{idx}"
+    return ""
+
+
+_WECHAT_JUNK_META_RE = re.compile(r"(?i)(No information is available|Parameter error|Weixin Official Accounts Platform|环境异常|访问过于频繁|视频 小程序 赞)")
+def _wechat_fetch_meta(url: str, timeout: float) -> dict[str, str] | None:
+    """只读文章页首 64KB 抽 og 元数据（标题/摘要/公众号名）。
+
+    返回 None = 网络失败（保留原条目）；返回 {} = 抓到了但不是有效文章页（删稿/参数错误/验证页，应丢弃）。
+    """
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": _WECHAT_UA, "Accept": "text/html,application/xhtml+xml"})
+        with http_open(req, timeout=max(1.5, min(timeout, 5.0)), engine="wechat_mp") as resp:
+            raw = resp.read(_WECHAT_READ_BYTES).decode("utf-8", errors="replace")
+    except Exception:
+        return None
+    def _g(pat: str) -> str:
+        m = re.search(pat, raw, re.S | re.I)
+        return re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    title = _g(r'<meta\s+property="og:title"\s+content="([^"]*)"') or _g(r'<meta\s+name="twitter:title"\s+content="([^"]*)"')
+    snippet = _g(r'<meta\s+property="og:description"\s+content="([^"]*)"') or _g(r'<meta\s+name="description"\s+content="([^"]*)"')
+    account = _g(r'<meta\s+property="og:article:author"\s+content="([^"]*)"') or _g(r'<meta\s+name="author"\s+content="([^"]*)"')
+    if not title or _WECHAT_JUNK_META_RE.search(title) or _WECHAT_JUNK_META_RE.search(snippet):
+        return {}
+    out = {"title": title, "snippet": snippet, "account": account}
+    return {k: v for k, v in out.items() if v}
+
+
+def _wechat_token_hit(q: str, blob: str) -> bool:
+    """查询整词（CJK 连续串 / 拉丁词）至少一个原样出现在标题或摘要里。
+
+    噪声门按整词判相关度：只命中「电池」这类子串的结果对「固态电池」是 0 分，
+    整组会被判低相关丢弃。故这里用整词门，而不是 bigram 覆盖率。
+    """
+    toks = [t for t in re.findall(r"[a-z0-9]{2,}|[一-鿿]{2,}", (q or "").lower()) if t]
+    if not toks: return True
+    b = (blob or "").lower()
+    return any(t in b for t in toks)
+
+
+def _wechat_relevance(query: str, title: str, snippet: str) -> float:
+    q = (query or "").lower(); blob = f"{title or ''} {snippet or ''}".lower()
+    if not q or not blob: return 0.0
+    units: list[str] = re.findall(r"[a-z0-9]{2,}", q)
+    cjk = re.findall(r"[\u4e00-\u9fff]+", q)
+    for seg in cjk:
+        units.extend(seg[i:i + 2] for i in range(max(0, len(seg) - 1)))
+        if len(seg) == 1: units.append(seg)
+    if not units: return 0.0
+    hit = sum(1 for u in set(units) if u in blob)
+    return hit / len(set(units))
+
+
+_WECHAT_MP_BACKENDS: tuple[tuple[str, bool], ...] = (
+    ("exa", True),              # 站点下推 + 相关性最好（实测 6/6 命中）
+    ("deepseek_search", True),  # 原生 site: 操作符，备选
+    ("tavily", True),           # include_domains 下推，标题常为 URL（靠富化补）
+    ("keenable_free", False),   # 免密钥兜底（相关性弱，但零成本）
+)
+
+
+def _wechat_backend_rows(q: str, backend: str, want: int, to: float, mode: str) -> list[dict[str, Any]]:
+    """向支持 site 下推的后端要 mp.weixin.qq.com 结果（复用统一引擎入口，策略/预算口径一致）。"""
+    from engines import search as _engine_search
+    try:
+        rows = _engine_search(q, backend, n=max(want * 2, 10), timeout=max(2.0, min(to, 8.0)), depth="fast", mode=mode, operators={"sites": [_WECHAT_MP_HOST]})
+    except Exception as e:
+        logger.warning(f"wechat_mp 后端 {backend} 失败: {e}")
+        return []
+    out: list[dict[str, Any]] = []
+    for it in rows or []:
+        if not isinstance(it, dict) or "error" in it: continue
+        url = str(it.get("url") or "").strip()
+        key = _wechat_article_key(url)
+        if not key: continue
+        out.append({"title": str(it.get("title") or "").strip(), "url": url, "snippet": " ".join(str(it.get("snippet") or "").split()), "account": str(it.get("account") or "").strip(), "_key": key})
+    return out
+
+
+def _wechat_backend_ready(backend: str, is_paid: bool, mode: str, paid_ok: bool) -> bool:
+    if is_paid and (not paid_ok or mode == "budget"): return False
+    try:
+        from engine_state_view import check_engine_gate
+        ok, _why = check_engine_gate(backend, mode=mode, paid_candidates=frozenset({backend}) if is_paid else frozenset(), paid_enabled=paid_ok)
+        return bool(ok)
+    except Exception:
+        return True
+
+
+def _build_wechat_mp_engine(spec: dict[str, Any]) -> Any:
+    """微信公众号文章直连：对支持 site 下推的后端逐级检索 + 只留 /s 文章链 + 首 64KB 元数据富化。"""
+    timeout = spec.get("timeout", 12)
+    source_name = spec.get("_name") or "wechat_mp"
+
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        to = _timeout or timeout
+        want = max(1, min(int(n or 5), 10))
+        q = _wechat_clean_query(kwargs.get("ori_question") or query)
+        if not q: return []
+        mode = str(kwargs.get("mode") or "auto")
+        try:
+            from paid_policy import paid_search_enabled
+            paid_ok = paid_search_enabled()
+        except ImportError:
+            paid_ok = True
+        from concurrent.futures import ThreadPoolExecutor
+        for backend, is_paid in _WECHAT_MP_BACKENDS:
+            if not _wechat_backend_ready(backend, is_paid, mode, paid_ok): continue
+            rows = _wechat_backend_rows(q, backend, want, to, mode)
+            if not rows: continue
+            seen: set[str] = set(); uniq: list[dict[str, Any]] = []
+            for r in rows:
+                if r["_key"] in seen: continue
+                seen.add(r["_key"]); uniq.append(r)
+            head, tail = uniq[:want], uniq[want:]
+            with ThreadPoolExecutor(max_workers=min(6, len(head))) as ex:
+                metas = list(ex.map(lambda r: _wechat_fetch_meta(r["url"], to), head))
+            out: list[dict[str, Any]] = []
+            for r, meta in zip(head, metas):
+                if meta == {}: continue  # 抓到了但不是有效文章页（删稿/参数错误/验证页）
+                meta = meta or {}
+                title = meta.get("title") or r["title"]
+                snippet = meta.get("snippet") or r["snippet"]
+                account = meta.get("account") or r["account"]
+                if not title or title.lower() in (_WECHAT_MP_HOST, _WECHAT_MP_HOST + "/s"): title = snippet[:40] or r["url"]
+                rel = _wechat_relevance(q, title, snippet)
+                if not _wechat_token_hit(q, f"{title} {snippet}"): continue  # 主题整词零命中：不进结果（防噪声门整组判低相关）
+                row: dict[str, Any] = {"title": title[:200], "url": r["url"], "snippet": snippet[:300], "source": source_name, "score": rank_score(min(0.99, 0.9 + 0.09 * rel), len(out))}
+                if account: row["account"] = account[:80]
+                out.append(row)
+            for r in tail:
+                title = r["title"] if r["title"] and r["title"].lower() not in (_WECHAT_MP_HOST, _WECHAT_MP_HOST + "/s") else (r["snippet"][:40] or r["url"])
+                rel = _wechat_relevance(q, title, r["snippet"])
+                if not _wechat_token_hit(q, f"{title} {r['snippet']}"): continue
+                row = {"title": title[:200], "url": r["url"], "snippet": r["snippet"][:300], "source": source_name, "score": rank_score(min(0.9, 0.8 + 0.1 * rel), len(out))}
+                if r.get("account"): row["account"] = r["account"][:80]
+                out.append(row)
+            if out:
+                out.sort(key=lambda x: (-float(x.get("score") or 0),))
+                return out[:want]
+        return []
+
+    return _engine

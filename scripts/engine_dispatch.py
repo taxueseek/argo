@@ -148,7 +148,9 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if (decision or {}).get("video_only") or (decision or {}).get("domain") == "video": out["video_only"] = True
         if any(request_operators.get(k) for k in PUSHED_OPERATOR_KEYS) or (eng == "deepseek_search" and request_operators.get("exclude_terms")):
             out["operators"] = request_operators
-        if eng in ("deepseek_search", "deepseek_image", "deepseek_visual"):
+        if eng in ("deepseek_search", "deepseek_image", "deepseek_visual", "wechat_mp"):
+            # wechat_mp：查询改写会追加「微信/小程序/支付/腾讯」等扩展词，站点限定检索必须用原问句，
+            # 否则 固态电池 被扩成杂词、整组被判低相关。
             ori_q = str((decision or {}).get("ori_question") or query or "").strip()
             if ori_q and ori_q != (retrieval_query or "").strip():
                 out["ori_question"] = ori_q

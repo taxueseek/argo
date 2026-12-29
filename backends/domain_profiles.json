@@ -3209,5 +3209,19 @@
       "汽车": 1.8
     },
     "boost_combos": {}
+  },
+  "wechat_mp": {
+    "label": "公众号文章直连",
+    "documents": [
+      "微信公众号文章 公众号 搜一搜 文章 阅读 摘要 作者",
+      "wechat official account article 公众号文章搜索"
+    ],
+    "boost_keywords": {
+      "公众号": 2.0,
+      "微信文章": 2.0,
+      "微信公众号": 2.0,
+      "搜公众号": 2.0
+    },
+    "boost_combos": {}
   }
 }

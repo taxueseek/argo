@@ -3705,6 +3705,20 @@ engines:
   recommended: true
   explicit_only: false
   desc: 中国天气网城市实况（城市联想取 cityid → sk JSON，免认证，两步）
+- name: wechat_mp
+  tier: T1
+  type: wechat_mp
+  coverage:
+  - chinese
+  - wechat
+  - article
+  - media
+  latency_ms: 2500
+  cost: free
+  status: ok
+  recommended: false
+  explicit_only: false
+  desc: 微信公众号文章直连（免密钥 site 下推 + 文章页首元数据富化：标题/摘要/公众号名）
 - name: wechat_sogou
   tier: T1
   type: wechat_sogou

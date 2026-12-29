@@ -1,0 +1,26 @@
+# 微信公众号文章直连（免密钥）
+# 现有搜狗微信 HTTP 车道在反爬墙下常返回 0 字节、ego-browser 兜底在无登录态时也拿不到结果，
+# 域内只剩 anysearch 兜底返回泛网页（youtube/知乎/腾讯云），公众号文章占比 0。
+# 本源用 Keenable 公共搜索的 site 下推（mp.weixin.qq.com），只保留 /s 文章链，
+# 并发读文章页首 64KB 抽 og:title / og:description / og:article:author（标题/摘要/公众号名），
+# 并剔除参数错误页与验证页。免密钥、无登录态依赖。
+# 验证:
+#   python3 scripts/engine_validate.py --engine wechat_mp --stage all --admit
+
+engine_id: wechat_mp
+type: wechat_mp
+enabled: true
+cost_tier: free
+family: media_book
+timeout: 12
+canary_query: "公众号 大模型"
+canary_expect:
+  min_results: 1
+  host_any: ["mp.weixin.qq.com"]
+desc: "微信公众号文章直连（免密钥 site 下推 + 文章页首元数据富化：标题/摘要/公众号名）"
+coverage: [chinese, wechat, article, media]
+recommended: false
+latency_ms: 2500
+quality_queries:
+  - query: "公众号 大模型"
+  - query: "微信文章 人工智能 教育"

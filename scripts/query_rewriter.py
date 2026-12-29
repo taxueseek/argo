@@ -59,6 +59,11 @@ def rewrite_query(query: str, min_confidence: float = 0.7) -> dict[str, Any]:
     """改写查询，追加领域关键词以提升搜索质量。"""
     from clarify import AMBIGUOUS_TERMS, BRAND_COLLISIONS
     if len(query) > 60: return {"original": query, "rewritten": None, "confidence": 0.0, "reason": "长查询跳过改写（自带完整上下文）", "type": "direct"}
+    if re.search(r"(公众号|微信文章|微信搜索|搜公众号|搜狗微信|mp\.weixin)", query or ""):
+        # 平台限定的内容检索：「微信」在这里是来源约束而不是待消歧的品牌词。
+        # 扩写成「微信 WeChat 小程序 公众号 支付 腾讯」会把主题词稀释成 1/8，
+        # 公众号文章组被噪声门判低相关整组丢弃。
+        return {"original": query, "rewritten": None, "confidence": 0.0, "reason": "公众号内容检索：平台已限定来源，不做品牌消歧扩写", "type": "direct"}
     try:
         from lang_detect import detect_language as _detect_lang
         _lang = _detect_lang(query); _is_zh = _lang in ("zh", "mixed") or (_lang not in ("ja", "ko") and re.search(r"[\u4e00-\u9fff]", query)); _skip_zh_expand = not _is_zh

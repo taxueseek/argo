@@ -100,6 +100,7 @@ _BUILDER_SPECS: dict[str, tuple[str, str]] = {
     'tencent_quote': ('engines_builders_cn', '_build_tencent_quote_engine'),
     'em_flow': ('engines_builders_cn', '_build_em_flow_engine'),
     'wechat_sogou': ('engines_builders_tech', '_build_wechat_sogou_engine'),
+    'wechat_mp': ('engines_builders_tech', '_build_wechat_mp_engine'),
     'stackoverflow': ('engines_builders_tech', '_build_stackoverflow_engine'),
     'std_samr': ('engines_builders_cn', '_build_std_samr_engine'),
     'openstd': ('engines_builders_cn', '_build_openstd_engine'),

@@ -204,6 +204,7 @@ tests/test_vertical_direct_sources_20261229.py
 tests/test_video_capability.py
 tests/test_weather_foreign_lead_gate.py
 tests/test_weather_semantic_split.py
+tests/test_wechat_mp_20261229.py
 tests/test_x_guest_gql.py
 tests/test_x_nitter.py
 tests/test_xpost_firecrawl_absorb.py

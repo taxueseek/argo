@@ -61,6 +61,7 @@ _ENGINE_FUSION_WEIGHTS: dict[str, float] = {
     "twitter": 0.7, "reddit": 0.7, "xiaohongshu": 0.7, "bilibili": 0.7,
     "weibo": 0.7, "v2ex": 0.8, "zhihu": 0.8, "zhihu_global": 0.9, "hackernews": 0.8, "zhihu_hot": 0.8,
     "baidu_hot": 0.8, "toutiao_hot": 0.8, "bilibili_hot": 0.8,
+    "wechat_mp": 1.5,  # 公众号域专用直连（只在该域出现）：公众号文章优先于泛网页
 }
 _REL_FACTOR_TTL = 30.0
 _MAX_CACHE_SIZE = 256

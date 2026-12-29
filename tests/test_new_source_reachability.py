@@ -233,6 +233,8 @@ class TestProbeActuallyRoutesToNewSource:
         "anime_encyclopedia": ("进击的巨人 动漫", "鬼灭之刃 动漫"),
         "chem_search": ("aspirin 分子式", "阿司匹林 分子式"),
         "vehicle_data": ("Toyota Camry 2024 召回", "丰田凯美瑞 2024 召回"),
+        # 2026-12-29：wechat_search 接入公众号文章直连（site 下推 + 元数据富化）
+        "wechat_search": ("公众号 大模型", "微信公众号 固态电池"),
     }
 
     @pytest.fixture(autouse=True)
