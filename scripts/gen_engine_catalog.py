@@ -120,7 +120,7 @@ def render() -> str:
     L.append("| 抽取型取证 | `argo search \"<推文URL或ID>\" --engine twitter_syndication` | " "按 URL 取单条推文，免登录、零密钥；关键词查询会诚实返回空（该通道没有搜索端点） |")
     L.append("| 学术与数据集 | 问「XX 论文」走学术域（arXiv/OpenAlex/Crossref/EuropePMC/DBLP/" "Semantic Scholar）；问「数据集/开放数据」走数据集域（DataCite/Zenodo） | " "论文与数据集分开走，互不串味 |")
     L.append("| 美股申报原文 | 问「苹果 10-K」「SEC filing」「招股书」 | " "SEC EDGAR 官方全文检索（免密钥），直出申报文件 |"); L.append("| 深度研究 | `argo research \"问题\"` | 问题分解 → 多源采集 → 综合报告；" "注意它不套娃，worker 里不会再用研究工具 |")
-    L.append("| 证据核验 | `argo evidence \"query\"`（或管道喂搜索结果） | " "对结果打分、标注事实/推断/未知 |"); L.append("| 公众号全文 | `argo article \"<链接>\"` | 标题 / 正文 / 图片全量抽取 |"); L.append("| 招聘聚合 | `argo job \"岗位\"` | BOSS / 猎聘 / 智联 / 前程无忧 / 597 / 今日招聘 |")
+    L.append("| 证据核验 | `argo evidence \"query\"`（或管道喂搜索结果） | " "对结果打分、标注事实/推断/未知 |"); L.append("| 公众号全文 | `argo article \"<链接>\"` | 标题 / 正文 / 图片全量抽取 |"); L.append("| 招聘聚合 | `argo job \"岗位\"` | BOSS / 猎聘 / 智联 / 前程无忧 / 597 / 今日招聘；免 key 通用搜索 keenable_free / firecrawl 按平台 site: 下推，直连 workable / jobspresso / wellfound / chinajob |")
     L.append("| 抓取与爬站 | `argo fetch \"<url>\"` / `argo crawl \"<url>\"` / `argo extract \"<url>\"` | " "四级降级抓取（md 变体 → HTTP → TLS 指纹 → 浏览器）；crawl 走 sitemap/BFS；extract 取表格/Meta/JSON-LD |")
     L.append("| 批量预检 | `argo preflight \"url1\" \"url2\" …` | 开工前判定哪些能拿、哪些要登录、哪些已死，" "三档结论 go / go_with_skips / stop |"); L.append("| 本地文件搜索 | `argo search \"词\" --include-local` | " "并入本机文件/笔记命中（source=local_files，不参与融合评分） |")
     L.append("| 可复算 | MCP `argo_recompute` / `--allow-recompute` | " "数值重算，默认关闭，需要显式授权 |"); L.append("| 网页截图 / PDF | `argo screenshot` / `argo pdf` 或 MCP `argo_screenshot` / `argo_fetch(mode=pdf)` | 长尾取证能力，按需在 DSH 设置页开启原生工具或挂载 MCP |"); L.append("")

@@ -61,6 +61,13 @@ def is_overseas(city: str) -> bool:
     return bool(re.search(r"[A-Za-z]{3,}", city)) and not re.search(r"[\u4e00-\u9fa5]", city)
 INFO_RE = re.compile(r"工资待遇|就业前景|如何入行|怎么样|薪资待遇|工资多少|工资高吗|" r"(多少钱|什么水平|行情|趋势|新闻|资讯|百科|怎么样\?|盘点|一览|指南)")
 CLOSED_RE = re.compile(r"职位已关闭|已下线|已停招|招聘已结束|暂停招聘|已下架|停止招聘")
+# 招聘平台 SEO 聚合页 / 公司页 / 城市站首页 / 公告页：不是具体岗位详情，通用搜索源召回后剔除
+_JOB_NOISE_URL_RE = re.compile(
+    r"wenku\.51job\.com|kaifa\.51job\.com|campus\.51job\.com"
+    r"|liepin\.com/city-|liepin\.com/career/|liepin\.com/zp"
+    r"|m\.zhaopin\.com/position/|m\.zhipin\.com/(?:zhaopin|companys)/"
+    r"|jrzp\.com/?$|jrzp\.com/(?:gaoxiaozhaopin|nView_)",
+    re.I)
 def judge(item: dict, words: list) -> tuple:
     """返回 (level, reason)。words 为空时全部 L1（无地区约束）。"""
     if not words: return 1, "无地区约束"
@@ -258,6 +265,38 @@ def _search_octen(q: str, n: int) -> list:
     d = _post("https://api.octen.ai/search", {"query": q, "count": min(n * 3, 10), "topic": "general", "safesearch": "off", "highlight": {"enable": True, "max_tokens": 512}, "full_content": {"enable": False}, "include_images": False}, {"X-Api-Key": get_env(["ARGO_OCTEN_API_KEY", "OCTEN_API_KEY"])})
     items = (d.get("data") or {}).get("results") or []
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("highlight") or "")[:200], "date": ""} for r in items]
+def _search_general_free(engine: str, q: str, n: int) -> list:
+    """免 key 通用搜索源：按平台白名单逐个 site: 查询（站点约束下推 + 后置过滤）。
+
+    只用于原生支持 site 下推的免 key 引擎（keenable_free / firecrawl）：
+    - anysearch / local_bing / parallel_free / uapi 不吃 site 约束，后置过滤后命中 0-1 条；
+    - contextdev 单次 5-6s 且组织并发上限 4，6 平台并行会 429，串行又超 12s 预算；
+    故均不在此列。
+    """
+    from engines import search as engine_search
+    from query_operators import filter_results_by_sites
+    out, lock = [], threading.Lock()
+    def _one(domain: str):
+        try:
+            rows = engine_search(q, engine, max(n * 2, 10), 15, operators={"sites": [domain]})
+            rows, _ = filter_results_by_sites(rows, [domain])
+        except BaseException:
+            return
+        with lock:
+            for r in rows[: n * 2]:
+                if not isinstance(r, dict):
+                    continue
+                out.append({"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("snippet") or "")[:200], "date": r.get("published_at") or r.get("date") or ""})
+    threads = [threading.Thread(target=_one, args=(d,)) for d, _ in PLATFORMS]
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=12)
+    return out[: n * 6]
+def _search_keenable_free(q: str, n: int) -> list: return _search_general_free("keenable_free", q, n)
+def _search_firecrawl(q: str, n: int) -> list: return _search_general_free("firecrawl", q, n)
+def _search_workable(q: str, n: int) -> list: return job_general.search_workable(q, n)
+def _search_jobspresso(q: str, n: int) -> list: return job_general.search_jobspresso(q, n)
+def _search_wellfound(q: str, n: int) -> list: return job_general.search_wellfound(q, n)
+def _search_chinajob(q: str, n: int) -> list: return job_general.search_chinajob(q, n)
 GREENHOUSE_BOARDS = ["asana", "stripe", "airbnb", "reddit", "shopify", "duolingo", "figma", "cloudflare", "datadog", "mongodb", "notion", "instacart", "pinterest", "doordash", "pagerduty", "box", "adobe", "godaddy", "docusign", "dropbox", "anthropic", "databricks", "scaleai", "discord"]
 ASHBY_BOARDS = ["notion", "openai", "figma", "linear", "vercel", "airtable", "plaid", "ramp", "rippling", "paddle", "perplexity", "midjourney", "cohere", "elevenlabs"]
 def _search_remotive(q: str, n: int) -> list:
@@ -617,13 +656,14 @@ def _search_eleduck(q: str, n: int) -> list:
     return job_general.search_eleduck(q, n, split_city=_split_query_city)
 BACKENDS = {"exa": _search_exa, "tavily": _search_tavily, "byted": _search_byted, "bocha": _search_bocha, "octen": _search_octen}
 OFFICIAL_BACKENDS = {"tencent": _search_tencent, "tencent_social": _search_tencent_social, "netease": _search_netease, "xiaohongshu": _search_xiaohongshu, "meituan": _search_meituan, "bytedance": _search_bytedance}
-GENERAL_CN_BACKENDS = {"ncss_24365": _search_ncss_24365, "iguopin": _search_iguopin, "eleduck": _search_eleduck}
-FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "jobicy": _search_jobicy, "arbeitnow": _search_arbeitnow, "greenhouse": _search_greenhouse, "ashby": _search_ashby, "lever": _search_lever, "remoteok": _search_remoteok, "hn_yc": job_general.search_hn_yc, "workingnomads": job_general.search_workingnomads, "weworkremotely": job_general.search_weworkremotely}
-REGIONAL_PUBLIC_BACKENDS = {"nhs_uk": job_general.search_nhs_uk, "sweden_jobtech": job_general.search_sweden_jobtech}
+GENERAL_CN_BACKENDS = {"ncss_24365": _search_ncss_24365, "iguopin": _search_iguopin, "eleduck": _search_eleduck, "chinajob": _search_chinajob}
+GENERAL_FREE_BACKENDS = {"keenable_free": _search_keenable_free, "firecrawl": _search_firecrawl}
+FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "jobicy": _search_jobicy, "arbeitnow": _search_arbeitnow, "greenhouse": _search_greenhouse, "ashby": _search_ashby, "lever": _search_lever, "remoteok": _search_remoteok, "hn_yc": job_general.search_hn_yc, "workingnomads": job_general.search_workingnomads, "weworkremotely": job_general.search_weworkremotely, "workable": _search_workable, "jobspresso": _search_jobspresso, "wellfound": _search_wellfound}
+REGIONAL_PUBLIC_BACKENDS = {"nhs_uk": job_general.search_nhs_uk, "sweden_jobtech": job_general.search_sweden_jobtech, "nav_no": job_general.search_nav_no, "jobroom_ch": job_general.search_jobroom_ch, "mcf_sg": job_general.search_mcf_sg, "eures": job_general.search_eures}
 SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjobs": _search_mcpjobs, "monid": _search_monid}
-ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **GENERAL_CN_BACKENDS, **FREE_BACKENDS, **REGIONAL_PUBLIC_BACKENDS, **SLOW_BACKENDS)
-DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "ncss_24365", "iguopin", "eleduck", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance"]
-_BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in GENERAL_CN_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, **{k: "free" for k in REGIONAL_PUBLIC_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
+ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **GENERAL_CN_BACKENDS, **GENERAL_FREE_BACKENDS, **FREE_BACKENDS, **REGIONAL_PUBLIC_BACKENDS, **SLOW_BACKENDS)
+DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "keenable_free", "firecrawl", "ncss_24365", "iguopin", "eleduck", "chinajob", "tencent", "tencent_social", "netease", "xiaohongshu", "meituan", "bytedance", "workable", "jobspresso", "wellfound"]
+_BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in GENERAL_CN_BACKENDS}, **{k: "free" for k in GENERAL_FREE_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, **{k: "free" for k in REGIONAL_PUBLIC_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
 _UK_CITY_RE = re.compile(r"英国|uk|united kingdom|london|manchester|birmingham|edinburgh|glasgow|bristol|leeds|liverpool|oxford|cambridge", re.I)
 _SE_CITY_RE = re.compile(r"瑞典|sweden|stockholm|gothenburg|malm[oö]|uppsala", re.I)
 def _backend_down(name: str) -> bool:
@@ -713,6 +753,14 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
             engines.append("nhs_uk")
         if city and _SE_CITY_RE.search(city):
             engines.append("sweden_jobtech")
+        if city and job_general.place_applies("nav_no", city):
+            engines.append("nav_no")
+        if city and job_general.place_applies("jobroom_ch", city):
+            engines.append("jobroom_ch")
+        if city and job_general.place_applies("mcf_sg", city):
+            engines.append("mcf_sg")
+        if city and job_general.place_applies("eures", city):
+            engines.append("eures")
     elif engine == "free": engines = list(FREE_BACKENDS)
     else:
         engines = [engine]
@@ -720,7 +768,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock()
     def run(name: str):
         tier = _BACKEND_COST_TIER.get(name, "api"); t0 = time.monotonic()
-        if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name in GENERAL_CN_BACKENDS or name == "byted"):
+        if engine == "all" and overseas and (name in OFFICIAL_BACKENDS or name in GENERAL_CN_BACKENDS or name in GENERAL_FREE_BACKENDS or name == "byted"):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "overseas_city"}
             return
         if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or (overseas and name in ("greenhouse", "ashby", "lever", "hn_yc"))):
@@ -749,12 +797,15 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     for e in engines:
         if e not in backend_stats:
             backend_stats[e] = {"status": "error", "elapsed_ms": 12000, "raw_count": 0, "cost_tier": _BACKEND_COST_TIER.get(e, "api"), "reason": engine_states.OUTCOME_TIMEOUT}
-    kept, dropped_url, dropped_region, dropped_edu, dropped_irrelevant = [], 0, 0, 0, 0
+    kept, dropped_url, dropped_region, dropped_edu, dropped_irrelevant, dropped_noise = [], 0, 0, 0, 0, 0
     for r in results:
         nr = _norm(r)
         if nr is not None and platforms and nr.get("platform") not in {l for _, l in plat_list}: nr = None  # 指定平台时只留所选平台
         if nr is None:
             dropped_url += 1  # 非白名单 URL 剔除（修复 byted site: 混入）
+            continue
+        if _JOB_NOISE_URL_RE.search(nr.get("url") or ""):
+            dropped_noise += 1
             continue
         if nr.get("backend") in _BROAD_FREE_BACKENDS and not _query_relevant(nr, query):
             dropped_irrelevant += 1
@@ -799,7 +850,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         winner["official_confirmed"] = merged_off; winner["fields"] = merged_fields
         seen_fp[fp] = winner
     unique = list(seen_fp.values()); unique = sort_jobs(unique, query=query)
-    return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
+    return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
 def main():
     ap = argparse.ArgumentParser(description="求职岗位搜索：职位 + 地区 → 该地区在招岗位"); ap.add_argument("query", help="职位关键词，如：工艺工程师、会计、电工"); ap.add_argument("--city", default="", help="地区：任意省/市/县（四川、成都、昆山…）或海外国家/城市" "（新加坡、东京、Sydney…），多个用空格分隔")
     ap.add_argument("-n", "--num", type=int, default=5, help="每后端条数")

@@ -715,6 +715,166 @@ class TestPlanBUpgrades:
         assert se["_platform"] == "JobTech SE(官方)" and se["location"] == "Stockholm" and se["_preset_fields"]["valid_through"] == "2027-01-09"
 
 
+class TestNewDirectAndGeneralFreeSources:
+    """P0/P1 新增源：Workable / Jobspresso / Wellfound / 中国公共招聘网 + 免 key 通用搜索后端 + SEO 噪音过滤。"""
+
+    def test_direct_sources_parse(self, monkeypatch):
+        import html
+        import json
+        import job_general
+
+        def fake_get(url, headers=None, timeout=10):
+            if "jobs.workable.com" in url:
+                return json.dumps({"jobs": [{"title": "Backend Python Developer", "url": "https://jobs.workable.com/view/x", "company": {"title": "Acme"}, "locations": ["Berlin, Germany"], "created": "2026-12-28T06:09:49.824Z", "socialSharingDescription": "Build APIs"}]})
+            if "jobspresso.co" in url:
+                return '<rss><channel><item><title>Senior Python Engineer</title><link>https://jobspresso.co/job/1/</link><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/"><![CDATA[Acme<br>⚲&nbsp;Remote]]></dc:creator><pubDate>Mon, 28 Dec 2026 20:16:09 +0000</pubDate><description><![CDATA[<p>Build things</p>]]></description></item></channel></rss>'
+            if "wellfound.com" in url:
+                state = {"props": {"pageProps": {"apolloState": {
+                    "JobListing:1": {"__typename": "JobListing", "id": "1", "slug": "founding-engineer", "title": "Founding Engineer", "locationNames": ["Remote"], "remote": True, "compensation": "$150k", "startup": {"__ref": "Startup:9"}},
+                    "Startup:9": {"__typename": "Startup", "id": "9", "name": "Acme", "slug": "acme"},
+                }}}}
+                return '<script id="__NEXT_DATA__" type="application/json">' + json.dumps(state) + "</script>"
+            if "job.mohrss.gov.cn" in url:
+                rows = [{"aca112": "软件开发工程师", "acb200": 71901944, "aab004": "扬州万方科技", "acb202": "江苏省扬州市", "acb22a": "负责后端开发 " * 40, "acb241": 14167, "acb242": 14167}]
+                return '<input type="hidden" value="' + html.escape(json.dumps(rows)) + '"/>'
+            return "{}"
+
+        monkeypatch.setattr(job_general, "_get_raw", fake_get)
+        wk = job_general.search_workable("python", 5)[0]
+        js = job_general.search_jobspresso("python", 5)[0]
+        wf = job_general.search_wellfound("engineer", 5)[0]
+        cj = job_general.search_chinajob("python", 5)[0]
+        assert wk["_platform"] == "Workable" and wk["_preset_fields"]["company"] == "Acme" and wk["date"] == "2026-12-28"
+        assert js["_platform"] == "Jobspresso" and js["_preset_fields"]["company"] == "Acme" and js["date"] == "2026-12-28"
+        assert wf["_platform"] == "Wellfound" and wf["url"] == "https://wellfound.com/jobs/1-founding-engineer" and wf["_preset_fields"]["company"] == "Acme"
+        assert cj["_platform"] == "中国公共招聘网(官方)" and cj["official"] is True and cj["_preset_fields"]["salary"] == "14167元以上/月"
+
+    def test_general_free_backend_site_scoped(self, monkeypatch):
+        """免 key 通用搜索后端：每个平台一次 site 下推查询，站外结果被后置过滤剔除。"""
+        import engines
+
+        calls = []
+
+        def fake_search(query, engine, n=5, timeout=8, depth="fast", mode="fast", **kwargs):
+            calls.append((engine, kwargs.get("operators")))
+            site = (kwargs.get("operators") or {}).get("sites", [""])[0]
+            return [
+                {"title": "命中岗位", "url": f"https://www.{site}/job/1.html", "snippet": "上海"},
+                {"title": "站外噪音", "url": "https://example.com/x", "snippet": ""},
+            ]
+
+        monkeypatch.setattr(engines, "search", fake_search)
+        rows = job._search_general_free("keenable_free", "python 上海", 5)
+        assert len(rows) == len(job.PLATFORMS)
+        assert all(r["url"].startswith("https://www.") for r in rows)
+        assert all(op and op.get("sites") for _, op in calls)
+        assert {op["sites"][0] for _, op in calls} == {d for d, _ in job.PLATFORMS}
+
+    def test_seo_noise_urls_filtered(self, monkeypatch):
+        """SEO 聚合页 / 公司页 / 城市站首页不是岗位详情，必须剔除并计入 dropped_noise。"""
+        _patch_states(monkeypatch)
+
+        def fake(q, n):
+            return [
+                {"title": "成都Python招聘-职场文库", "url": "https://wenku.51job.com/chengdu_jobs/202612/Python/", "snippet": "成都"},
+                {"title": "成都Python开发工程师", "url": "https://jobs.51job.com/chengdu/174565603.html", "snippet": "成都 15-20K"},
+                {"title": "BOSS公司页", "url": "https://m.zhipin.com/companys/abc.html", "snippet": "成都"},
+                {"title": "BOSS岗位", "url": "https://www.zhipin.com/job_detail/abc.html", "snippet": "成都 Python 15-20K"},
+            ]
+
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["fake"])
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"fake": fake})
+        r = job.search("python", city="成都", engine="all", loose=True)
+        assert r["dropped_noise"] == 2
+        assert {x["url"] for x in r["results"]} == {"https://jobs.51job.com/chengdu/174565603.html", "https://www.zhipin.com/job_detail/abc.html"}
+
+
+class TestNationalDirectSources:
+    """EURES / 挪威 NAV / 瑞士 job-room / 新加坡 MyCareersFuture：解析、过滤、按城市启用。"""
+
+    def test_parse_translate_and_drop_unfiltered(self, monkeypatch):
+        import json
+        import job_general
+
+        seen = {}
+
+        def fake_get(url, headers=None, timeout=10):
+            seen["get"] = url
+            return json.dumps({"hits": {"hits": [
+                {"_source": {"title": "Nurse OSLO", "uuid": "u1", "published": "2026-12-08T00:00:00+01:00", "employer": {"name": "Oslo Hospital"}, "locationList": [{"city": "OSLO", "municipal": "OSLO"}], "properties": {"applicationdue": "2027-01-15"}}},
+                {"_source": {"title": "Nurse Bergen", "uuid": "u2", "published": "2026-12-01", "employer": {"name": "Bergen Hospital"}, "locationList": [{"city": "BERGEN", "municipal": "BERGEN"}]}},
+            ]}})
+
+        def fake_post(url, body, headers=None, timeout=10):
+            seen.setdefault("post", []).append((url, body))
+            if "eures" in url:
+                return {"jvs": [
+                    {"id": "abc 42", "title": "<b>Nurse</b>", "description": "<p>Ward</p>", "creationDate": 1767225600000, "locationMap": {"NL": ["NL326"]}, "positionScheduleCodes": ["fulltime"], "employer": {"name": "Amsterdam Care"}},
+                    {"id": "de1", "title": "Nurse Berlin", "locationMap": {"DE": ["DE300"]}, "creationDate": 1767225600000},
+                ]}
+            if "job-room" in url:
+                return [{"jobAdvertisement": {"id": "ch1", "publication": {"startDate": "2026-12-08", "endDate": "2027-02-05"}, "jobContent": {"externalUrl": "https://example.ch/jobs/1", "company": {"name": "Hirslanden AG"}, "location": {"city": "Glattpark", "cantonCode": "ZH"}, "jobDescriptions": [{"title": "Study <em>Nurse</em>"}]}}}, {"jobAdvertisement": {"id": "ch2", "jobContent": {"location": {"city": "Bern", "cantonCode": "BE"}, "jobDescriptions": [{"title": "Nurse Bern"}], "company": {"name": "Other"}}}}]
+            if "mycareersfuture" in url:
+                return {"results": [
+                    {"title": "Staff Nurse", "metadata": {"jobDetailsUrl": "https://www.mycareersfuture.gov.sg/job/1", "newPostingDate": "2026-12-25", "isHideSalary": False}, "postedCompany": {"name": "Orange Valley"}, "salary": {"minimum": 2800, "maximum": 5000, "type": {"salaryType": "Monthly"}}, "address": {"district": "D01"}},
+                    {"title": "Hidden Pay Nurse", "metadata": {"jobDetailsUrl": "https://www.mycareersfuture.gov.sg/job/2", "newPostingDate": "2026-12-20", "isHideSalary": True}, "postedCompany": {"name": "Quiet Co"}, "salary": {"minimum": 1, "maximum": 2, "type": "Monthly"}},
+                    {"title": "Accountant", "metadata": {"jobDetailsUrl": "https://www.mycareersfuture.gov.sg/job/3", "newPostingDate": "2026-12-20"}, "postedCompany": {"name": "No"}},
+                ]}
+            return {}
+
+        monkeypatch.setattr(job_general, "_get_raw", fake_get)
+        monkeypatch.setattr(job_general, "_post_json", fake_post)
+
+        assert job_general.search_nav_no("Oslo", 3) == []
+        nav = job_general.search_nav_no("护士 奥斯陆", 3)
+        assert len(nav) == 1
+        assert nav[0]["_platform"] == "NAV NO(官方)" and nav[0]["official"] is True
+        assert nav[0]["_preset_fields"]["company"] == "Oslo Hospital"
+        assert nav[0]["_preset_fields"]["valid_through"] == "2027-01-15"
+        assert nav[0]["date"] == "2026-12-08" and "奥斯陆" in nav[0]["location"] and "OSLO" in nav[0]["location"]
+        assert nav[0]["url"] == "https://arbeidsplassen.nav.no/stillinger/stilling/u1"
+        assert "q=nurse" in seen["get"] and "municipal=OSLO" in seen["get"]
+
+        eu = job_general.search_eures("护士 阿姆斯特丹", 3)
+        assert len(eu) == 1
+        assert eu[0]["_platform"] == "EURES(官方)" and eu[0]["_preset_fields"]["company"] == "Amsterdam Care"
+        assert eu[0]["title"] == "Nurse" and eu[0]["date"] == "2026-01-01"
+        assert "荷兰" in eu[0]["location"] and "NL326" in eu[0]["location"]
+        assert eu[0]["url"] == "https://europa.eu/eures/portal/jv-se/jv-details/abc%2042"
+        ebody = [body for url, body in seen["post"] if "eures" in url][0]
+        assert ebody["keywords"] == [{"keyword": "nurse", "specificSearchCode": "EVERYWHERE"}]
+        assert ebody["locationCodes"] == ["NL"]
+
+        ch = job_general.search_jobroom_ch("nurse Zurich", 3)
+        assert len(ch) == 1
+        assert ch[0]["title"] == "Study Nurse" and ch[0]["_preset_fields"]["company"] == "Hirslanden AG"
+        assert ch[0]["_preset_fields"]["valid_through"] == "2027-02-05" and ch[0]["date"] == "2026-12-08"
+        assert ch[0]["url"] == "https://example.ch/jobs/1" and "苏黎世" in ch[0]["location"]
+        cbody = [body for url, body in seen["post"] if "job-room" in url][0]
+        assert cbody == {"keywords": ["nurse"], "cantonCodes": ["ZH"]}
+
+        sg = job_general.search_mcf_sg("护士 新加坡", 3)
+        assert [row["title"] for row in sg] == ["Staff Nurse", "Hidden Pay Nurse"]
+        assert sg[0]["_preset_fields"]["salary"] == "SGD 2800-5000 Monthly"
+        assert sg[0]["_preset_fields"]["company"] == "Orange Valley" and sg[0]["date"] == "2026-12-25"
+        assert "新加坡" in sg[0]["location"] and "salary" not in sg[1]["_preset_fields"]
+        sbody = [body for url, body in seen["post"] if "mycareersfuture" in url][0]
+        assert sbody == {"search": "nurse", "page": 0}
+
+    def test_city_gate_does_not_double_fire(self, monkeypatch):
+        names = ("nav_no", "jobroom_ch", "mcf_sg", "eures", "nhs_uk", "sweden_jobtech")
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", [])
+        monkeypatch.setattr(job, "FREE_BACKENDS", {})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {name: (lambda q, n: []) for name in names})
+        assert job.search("nurse", city="Oslo", num=1)["backends"] == ["nav_no"]
+        assert job.search("nurse", city="苏黎世", num=1)["backends"] == ["jobroom_ch"]
+        assert job.search("nurse", city="新加坡", num=1)["backends"] == ["mcf_sg"]
+        assert job.search("nurse", city="Amsterdam", num=1)["backends"] == ["eures"]
+        assert job.search("nurse", city="Stockholm", num=1)["backends"] == ["sweden_jobtech"]
+        assert job.search("nurse", city="London", num=1)["backends"] == ["nhs_uk"]
+        assert job.search("护士", city="上海", num=1)["backends"] == []
+
+
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 
 def _has_keys():
