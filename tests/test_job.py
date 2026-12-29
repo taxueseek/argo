@@ -438,6 +438,144 @@ class TestSearchSkippedSemantics:
         assert r["skipped"] == []
 
 
+class TestPlanBUpgrades:
+    """方案 B 三项融合能力回归：官方一手源 + 交叉验证 + 学历过滤 + 国际去噪 + 后端账本 + 隐私抓取。"""
+
+    def test_tencent_official_fallback_keyword_and_fields(self, monkeypatch):
+        """组合词查空时自动剥离职位后缀退化为核心词（如 AI工程师 → AI），并带官方预设字段。"""
+        calls = []
+
+        def fake_post(url, body, headers=None, timeout=10):
+            calls.append(body["keyword"])
+            if body["keyword"] == "AI工程师":
+                return {"status": 0, "data": {"positionList": []}}
+            return {"status": 0, "data": {"positionList": [{
+                "postId": "1282707398326592512",
+                "positionTitle": "AI全栈工程师",
+                "workCities": "深圳 上海",
+                "bgs": "CSIG WXG",
+                "projectName": "应届毕业生",
+            }]}}
+
+        monkeypatch.setattr(job, "_post", fake_post)
+        rows = job._search_tencent("AI工程师 上海", 5)
+        assert calls == ["AI工程师", "AI"]
+        assert len(rows) == 1
+        assert rows[0]["official"] is True
+        assert rows[0]["trusted"] is True
+        assert rows[0]["_platform"] == "腾讯校招(官方)"
+        assert rows[0]["_preset_fields"] == {"company": "腾讯", "department": "CSIG WXG", "project": "应届毕业生"}
+
+    def test_cross_source_dedupe_and_official_priority(self, monkeypatch):
+        """同指纹跨多源命中时累加 source_count/sources，官方源优先胜出并保留结构化字段。"""
+        _patch_states(monkeypatch)
+
+        def s1(q, n):
+            return [{"title": "AI全栈工程师", "company": "腾讯", "url": "https://www.zhipin.com/job/1.html",
+                     "snippet": "上海 25-35K 本科"}]
+
+        def s2(q, n):
+            return [{"title": "AI全栈工程师", "url": "https://join.qq.com/post_detail.html?postid=1",
+                     "snippet": "上海 | 应届毕业生", "trusted": True, "official": True,
+                     "_platform": "腾讯校招(官方)", "_preset_fields": {"company": "腾讯"}}]
+
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["s1", "s2"])
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"s1": s1, "s2": s2})
+        r = job.search("AI全栈工程师", city="上海", engine="all", num=5)
+        assert r["total"] == 1
+        top = r["results"][0]
+        assert top["official_confirmed"] is True
+        assert top["source_count"] == 2
+        assert set(top["sources"]) == {"BOSS直聘", "腾讯校招(官方)"}
+        assert top["fields"].get("company") == "腾讯"
+        assert top["fields"].get("salary") == "25-35K"
+
+    def test_edu_hard_filter_and_counter(self, monkeypatch):
+        """--edu 大专 必须过滤明确要求本科/硕士的岗位，保留大专/学历不限/未提学历岗位。"""
+        _patch_states(monkeypatch)
+
+        def fake_src(q, n):
+            return [
+                {"title": "AI工程师A", "url": "https://www.zhipin.com/job/1.html", "snippet": "上海 本科及以上"},
+                {"title": "AI工程师B", "url": "https://www.zhipin.com/job/2.html", "snippet": "上海 硕士学历"},
+                {"title": "AI工程师C", "url": "https://www.zhipin.com/job/3.html", "snippet": "上海 大专及以上"},
+                {"title": "AI工程师D", "url": "https://www.zhipin.com/job/4.html", "snippet": "上海 学历不限 本科优先"},
+            ]
+
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["fake"])
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"fake": fake_src})
+        r = job.search("AI工程师", city="上海", engine="all", edu="大专", loose=True)
+        titles = [x["title"] for x in r["results"]]
+        assert r["dropped_edu"] == 2
+        assert set(titles) == {"AI工程师C", "AI工程师D"}
+
+    def test_broad_free_backend_irrelevant_filter_adversarial(self, monkeypatch):
+        """对抗反例：宽泛国际源搜 'AI Engineer' 时，含 'ai' 子串的 'Detail/Payments/Creative' 必须剔除。"""
+        _patch_states(monkeypatch)
+
+        def fake_jobicy(q, n):
+            return [
+                {"title": "Creative Operations Manager", "url": "https://jobicy.com/jobs/1", "snippet": "USA detail oriented"},
+                {"title": "Payments Specialist", "url": "https://jobicy.com/jobs/2", "snippet": "maintain daily ops"},
+                {"title": "Senior AI Engineer", "url": "https://jobicy.com/jobs/3", "snippet": "Remote LLM"},
+            ]
+
+        monkeypatch.setattr(job, "FREE_BACKENDS", {"jobicy": fake_jobicy})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"jobicy": fake_jobicy})
+        r = job.search("AI Engineer", engine="free", loose=True)
+        assert r["dropped_irrelevant"] == 2
+        assert [x["title"] for x in r["results"]] == ["Senior AI Engineer"]
+
+    def test_backend_stats_and_monid_not_in_default(self, monkeypatch):
+        """backend_stats 完整记录状态/耗时/条数/成本层级；monid 绝不进默认与免费引擎池。"""
+        assert "monid" not in job.DEFAULT_ENGINES
+        assert "monid" not in job.FREE_BACKENDS
+        assert "monid" in job.SLOW_BACKENDS
+        assert job._BACKEND_COST_TIER["monid"] == "paid"
+        assert job._BACKEND_COST_TIER["tencent"] == "free"
+
+        _patch_states(monkeypatch)
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["ok_src", "empty_src"])
+        monkeypatch.setattr(job, "ALL_BACKENDS", {
+            "ok_src": lambda q, n: [{"title": "测试岗", "url": "https://www.zhipin.com/job/9.html", "snippet": "上海"}],
+            "empty_src": lambda q, n: [],
+        })
+        r = job.search("测试", city="上海", engine="all", loose=True)
+        bs = r["backend_stats"]
+        assert bs["ok_src"]["status"] == "ok" and bs["ok_src"]["raw_count"] == 1
+        assert bs["empty_src"]["status"] == "empty" and bs["empty_src"]["raw_count"] == 0
+        assert isinstance(bs["ok_src"]["elapsed_ms"], int)
+
+    def test_fetch_v3_local_only_blocks_third_party_lanes(self, monkeypatch):
+        """fetch_v3(local_only=True) 在本地 HTTP 失败时硬阻断所有第三方云端代理，不向外发请求。"""
+        import fetch_v3 as fv3
+
+        called_third_party = []
+        monkeypatch.setattr(fv3, "_http_fetch", lambda *a, **kw: {
+            "url": a[0], "title": "", "content": "", "html": "", "length": 0,
+            "success": False, "error": "http fail", "fetch_method": "http",
+        })
+        monkeypatch.setattr(fv3, "_mobile_http_fetch", lambda *a, **kw: {
+            "url": a[0], "title": "", "content": "", "html": "", "length": 0,
+            "success": False, "error": "mobile fail", "fetch_method": "http_mobile",
+        })
+        monkeypatch.setattr(fv3, "_tls_spoof_fetch", lambda *a, **kw: {
+            "url": a[0], "title": "", "content": "", "html": "", "length": 0,
+            "success": False, "error": "tls fail", "fetch_method": "tls_spoof",
+        })
+        monkeypatch.setattr(fv3, "_wayback_fetch", lambda *a, **kw: (called_third_party.append("wayback"), {"success": False})[1])
+        monkeypatch.setattr(fv3, "_parallel_mcp_fetch", lambda *a, **kw: (called_third_party.append("parallel"), {"success": False})[1])
+        monkeypatch.setattr(fv3._fetch_jina, "fetch", lambda *a, **kw: (called_third_party.append("jina"), {"success": False})[1])
+        monkeypatch.setattr(fv3._fetch_firecrawl, "fetch", lambda *a, **kw: (called_third_party.append("firecrawl"), {"success": False})[1])
+        monkeypatch.setattr(fv3, "_md_variant_enabled", lambda: False)
+        monkeypatch.setattr(fv3, "try_early_fetch", lambda *a, **kw: None, raising=False)
+
+        r = fv3.fetch_v3("https://example.org/private-doc", use_browser_fallback=False, skip_cache=True, local_only=True)
+        assert called_third_party == []
+        assert r["local_only"] is True
+        assert "jina" in r["blocked_third_party_lanes"] and "wayback" in r["blocked_third_party_lanes"]
+
+
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 
 def _has_keys():

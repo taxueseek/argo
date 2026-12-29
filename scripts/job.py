@@ -89,9 +89,32 @@ _SALARY_RE = re.compile(
     r"|\d+(?:\.\d+)?\s*[kK万]"
     r"|\d{4,6}\s*元"
     r"|\d+\s*[-~至到]\s*\d+\s*元")
-_EDU_RE = re.compile(r"(硕士|博士|本科|大专|中专|高中|初中|学历不限)")
+_EDU_RE = re.compile(r"(硕士|博士|本科|大专|专科|中专|高中|初中|学历不限)")
+_EDU_RANK = {"初中": 1, "中专": 2, "高中": 2, "大专": 3, "专科": 3, "本科": 4, "硕士": 5, "博士": 6}
 _EXP_RE = re.compile(r"(经验不限|应届生|\d+\s*[-~至到]\s*\d+\s*年|\d+\s*年(?:以上|及)?经验|\d+\s*年经验)")
 _COMPANY_RE = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9（）()]+?(?:股份有限公司|有限责任公司|有限公司|集团|股份|科技|电子|" r"精密|机械|实业|咨询|事务所|工作室|医院|学校|大学|研究院|中心|厂|科技股份|半导体))")
+def edu_compatible(item: dict, edu: str) -> bool:
+    """学历硬门槛校验：若岗位最低要求高于求职者学历（且非学历不限）返回 False。"""
+    target = _EDU_RANK.get((edu or "").strip())
+    if not target: return True
+    hay = " ".join(str(x or "") for x in (item.get("title"), item.get("snippet"), (item.get("fields") or {}).get("education")))
+    if "学历不限" in hay: return True
+    reqs = [_EDU_RANK[m] for m in _EDU_RE.findall(hay) if m in _EDU_RANK]
+    return not reqs or min(reqs) <= target
+_BROAD_FREE_BACKENDS = frozenset({"remotive", "jobicy", "arbeitnow", "himalayas"})
+_QUERY_STOPWORDS = frozenset({"engineer", "developer", "manager", "specialist", "senior", "junior", "lead", "staff", "remote", "job", "jobs", "工程师", "招聘", "岗位"})
+def _query_relevant(item: dict, query: str) -> bool:
+    """过滤宽泛国际免费源返回的高噪音无关岗位（短英文词强制词边界匹配）。"""
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*|[\u4e00-\u9fa5]{2,}", query or "")]
+    core = [t for t in tokens if t not in _QUERY_STOPWORDS] or tokens
+    if not core: return True
+    hay = f"{item.get('title') or ''} {item.get('snippet') or ''}".lower()
+    for t in core:
+        if t.isascii() and len(t) <= 3:
+            if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", hay): return True
+        elif t in hay:
+            return True
+    return False
 def parse_fields(item: dict) -> dict:
     """从 title + snippet 提取结构化字段（详情页不可达时的零成本方案）。"""
     hay = (item.get("title") or "") + " " + (item.get("snippet") or "")[:300]
@@ -387,11 +410,50 @@ def _search_mcpjobs(q: str, n: int) -> list:
             out.append({"title": title, "url": url, "snippet": f"{loc} {sal}".strip()[:200], "location": str(loc), "date": "", "trusted": True, "_platform": "mcp-jobs"})
     if not out: raise RuntimeError("mcp-jobs 无结果（爬虫源可能被反爬拦截）")
     return out
+def _search_tencent(q: str, n: int) -> list:
+    """腾讯校招官网免鉴权一手官方 API（join.qq.com/api/v1，纯标准库零密钥）。"""
+    raw_kw = (q or "").strip().split()[0][:30] if (q or "").strip() else ""
+    fallback_kw = re.sub(r"(?:高级|资深|初级|实习)?(?:工程师|开发|研发|专员|经理|实习生|岗位?)$", "", raw_kw).strip()
+    kws = [k for k in dict.fromkeys((raw_kw, fallback_kw)) if k] or [""]
+    rows = []
+    for kw in kws:
+        ts = int(time.time() * 1000)
+        body = {"projectIdList": [1, 2, 3, 4, 5, 14], "projectMappingIdList": [], "keyword": kw, "bgList": [], "workCountryType": 0, "workCityList": [], "recruitCityList": [], "positionFidList": [], "pageIndex": 1, "pageSize": max(1, min(n * 3, 50))}
+        d = _post(f"https://join.qq.com/api/v1/position/searchPosition?timestamp={ts}", body, {"Referer": "https://join.qq.com/post.html", "User-Agent": "Mozilla/5.0"}, timeout=10)
+        if d.get("status") != 0: raise RuntimeError(d.get("message") or "腾讯招聘接口返回异常")
+        rows = ((d.get("data") or {}).get("positionList") or [])[: n * 3]
+        if rows: break
+    out = []
+    for x in rows:
+        pid = str(x.get("postId") or "")
+        if not pid: continue
+        cities = (x.get("workCities") or "").strip(); bgs = (x.get("bgs") or "").strip(); proj = (x.get("projectName") or "").strip()
+        out.append({"title": x.get("positionTitle") or "", "url": f"https://join.qq.com/post_detail.html?postid={quote(pid)}", "snippet": f"{cities} | {proj} | {bgs}".strip(" |")[:200], "location": cities, "date": "", "trusted": True, "official": True, "_platform": "腾讯校招(官方)", "_preset_fields": {"company": "腾讯", **({"department": bgs} if bgs else {}), **({"project": proj} if proj else {})}})
+    return out
+def _search_monid(q: str, n: int) -> list:
+    """Monid 显式按需付费补位（serpapi /google/jobs，仅 --engine monid 触发，默认零扣费）。"""
+    payload = json.dumps({"q": q, "num": max(1, min(n * 2, 20))}, ensure_ascii=False)
+    try:
+        r = subprocess.run(["monid", "run", "serpapi", "/google/jobs", "--wait", "-j", "-i", payload], capture_output=True, text=True, timeout=45, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        raise RuntimeError("monid CLI 未安装（需 npm install -g @monid-ai/cli）")
+    if r.returncode != 0: raise RuntimeError(f"monid 调用失败：{(r.stderr or r.stdout).strip()[:160]}")
+    data = json.loads(r.stdout)
+    jobs = data.get("jobs_results") or (data.get("data") or {}).get("jobs_results") or (data.get("result") or {}).get("jobs_results") or []
+    out = []
+    for j in jobs[: n * 2]:
+        if not isinstance(j, dict): continue
+        url = j.get("share_link") or ((j.get("apply_options") or [{}])[0].get("link") if isinstance(j.get("apply_options"), list) and j.get("apply_options") else "") or ""
+        comp = j.get("company_name") or ""; loc = j.get("location") or ""
+        out.append({"title": f"{j.get('title') or ''} @ {comp}".strip(" @")[:120], "url": url, "snippet": f"{loc} | {(j.get('description') or '')[:150]}"[:200], "location": str(loc), "date": "", "trusted": True, "_platform": "Monid-GoogleJobs", "_preset_fields": {**({"company": comp} if comp else {})}})
+    return out
 BACKENDS = {"exa": _search_exa, "tavily": _search_tavily, "byted": _search_byted, "bocha": _search_bocha, "octen": _search_octen}
+OFFICIAL_BACKENDS = {"tencent": _search_tencent}
 FREE_BACKENDS = {"remotive": _search_remotive, "himalayas": _search_himalayas, "jobicy": _search_jobicy, "arbeitnow": _search_arbeitnow, "greenhouse": _search_greenhouse, "ashby": _search_ashby, "lever": _search_lever, "remoteok": _search_remoteok}
-SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjobs": _search_mcpjobs}
-ALL_BACKENDS = dict(BACKENDS, **FREE_BACKENDS, **SLOW_BACKENDS)
-DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen"]
+SLOW_BACKENDS = {"simplify": _search_simplify, "jobspy": _search_jobspy, "mcpjobs": _search_mcpjobs, "monid": _search_monid}
+ALL_BACKENDS = dict(BACKENDS, **OFFICIAL_BACKENDS, **FREE_BACKENDS, **SLOW_BACKENDS)
+DEFAULT_ENGINES = ["exa", "tavily", "byted", "bocha", "octen", "tencent"]
+_BACKEND_COST_TIER = {**{k: "api" for k in BACKENDS}, **{k: "free" for k in OFFICIAL_BACKENDS}, **{k: "free" for k in FREE_BACKENDS}, "simplify": "free", "jobspy": "free", "mcpjobs": "free", "monid": "paid"}
 def _backend_down(name: str) -> bool:
     try:
         from quota import get_quota_manager
@@ -418,10 +480,10 @@ def _mark_source_down(name: str, detail: str) -> None:
         get_quota_manager().mark_remote_exhausted(name, reason=detail[:160], category="quota_exhausted")
     except Exception:
         pass
-def _fetch_detail(url: str, timeout: int = 10) -> Optional[dict]:
+def _fetch_detail(url: str, timeout: int = 10, local_only: bool = False) -> Optional[dict]:
     try:
         from fetch_v3 import fetch_v3
-        r = fetch_v3(url, max_chars=3000, timeout=timeout, use_browser_fallback=False)
+        r = fetch_v3(url, max_chars=3000, timeout=timeout, use_browser_fallback=False, local_only=local_only)
         if not r or not r.get("success"): return None
         content = (r.get("content") or "")[:3000]
         fields = {}; m = _SALARY_RE.search(content)
@@ -436,12 +498,12 @@ def _fetch_detail(url: str, timeout: int = 10) -> Optional[dict]:
     except Exception:
         return None
 def sort_jobs(items: list[dict]) -> list[dict]:
-    """岗位排序（唯一来源）：级别 L1 > L2 > L3 > 0 为主键（稳定排序先按"""
+    """岗位排序（唯一来源）：级别 L1 > L2 > L3 > 0 为主键，同级优先官方一手源与多源交叉印证。"""
     out = list(items)
-    out.sort(key=lambda r: r.get("date", ""), reverse=True)
+    out.sort(key=lambda r: (bool(r.get("official_confirmed")), int(r.get("source_count", 1)), r.get("date", "")), reverse=True)
     out.sort(key=lambda r: (r.get("hit_level", 0), r.get("stale", False)))
     return out
-def search(query: str, city: str = "", num: int = 5, engine: str = "all", platforms: str = "", loose: bool = False, fetch_n: int = 0) -> dict:
+def search(query: str, city: str = "", num: int = 5, engine: str = "all", platforms: str = "", loose: bool = False, fetch_n: int = 0, edu: str = "", local_only: bool = False) -> dict:
     """聚合搜索主链（CLI 与 MCP 共用）。"""
     plat_list = PLATFORMS
     if platforms: wanted = {p.strip() for p in platforms.split(",")}; plat_list = [(d, l) for d, l in PLATFORMS if d.split(".")[0] in wanted]
@@ -455,56 +517,94 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     else:
         engines = [engine]
     full_query = f"{query} {city}".strip(); words = region_words(city) if city else []; results, errors = [], []
-    skipped: list[str] = []
+    skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock()
     def run(name: str):
-        if _backend_down(name): skipped.append(name); return
+        tier = _BACKEND_COST_TIER.get(name, "api"); t0 = time.monotonic()
+        if _backend_down(name):
+            skipped.append(name)
+            with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "breaker_or_quota_down"}
+            return
         try:
-            fn = ALL_BACKENDS[name]
-            for r in fn(full_query, num): r["backend"] = name; results.append(r)
+            fn = ALL_BACKENDS[name]; rows = fn(full_query, num)
+            for r in rows: r["backend"] = name; results.append(r)
+            with stats_lock: backend_stats[name] = {"status": "ok" if rows else "empty", "elapsed_ms": int((time.monotonic() - t0) * 1000), "raw_count": len(rows), "cost_tier": tier, "reason": ""}
         except Exception as e:
-            if _is_quota_exhausted(e): _mark_source_down(name, str(e)); return
+            ms = int((time.monotonic() - t0) * 1000)
+            if _is_quota_exhausted(e):
+                _mark_source_down(name, str(e))
+                with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": engine_states.FAILURE_QUOTA_EXHAUSTED}
+                return
             errors.append(f"{name}: {e}")
+            with stats_lock: backend_stats[name] = {"status": "error", "elapsed_ms": ms, "raw_count": 0, "cost_tier": tier, "reason": str(e)[:120]}
     threads = [threading.Thread(target=run, args=(e,)) for e in engines]
     for t in threads: t.start()
     for t in threads: t.join(timeout=12)
-    kept, dropped_url, dropped_region = [], 0, 0
+    for e in engines:
+        if e not in backend_stats:
+            backend_stats[e] = {"status": "error", "elapsed_ms": 12000, "raw_count": 0, "cost_tier": _BACKEND_COST_TIER.get(e, "api"), "reason": engine_states.OUTCOME_TIMEOUT}
+    kept, dropped_url, dropped_region, dropped_edu, dropped_irrelevant = [], 0, 0, 0, 0
     for r in results:
         nr = _norm(r)
         if nr is not None and platforms and nr.get("platform") not in {l for _, l in plat_list}: nr = None  # 指定平台时只留所选平台
         if nr is None:
             dropped_url += 1  # 非白名单 URL 剔除（修复 byted site: 混入）
             continue
+        if nr.get("backend") in _BROAD_FREE_BACKENDS and not _query_relevant(nr, query):
+            dropped_irrelevant += 1
+            continue
         level, reason = judge(nr, words); nr["hit_level"] = level; nr["hit_reason"] = reason; nr["stale"] = is_stale(nr["date"])
-        nr["fields"] = parse_fields(nr)  # snippet 级结构化（零成本）
+        preset = nr.pop("_preset_fields", None) or {}
+        nr["fields"] = {**parse_fields(nr), **preset}  # 预设官方字段优先覆盖正则抽取
         nr["fingerprint"] = fingerprint(nr)
+        if edu and not edu_compatible(nr, edu):
+            dropped_edu += 1
+            continue
         if level == 0: dropped_region += 1
         kept.append(nr)
     strict = bool(words) and not loose
     if strict: kept = [r for r in kept if r["hit_level"] in (1, 2)]; kept = [r for r in kept if not INFO_RE.search(r["title"])]; kept = [r for r in kept if not CLOSED_RE.search(r.get("snippet", ""))]
+    fetch_stats = {"attempted": 0, "enriched": 0, "local_only": bool(local_only)}
     if fetch_n > 0:
-        fetched = 0
         for r in sorted(kept, key=lambda x: (x["hit_level"], x.get("date", "")), reverse=True):
-            if fetched >= fetch_n: break
+            if fetch_stats["attempted"] >= fetch_n: break
             if r["hit_level"] != 1: continue
-            detail = _fetch_detail(r["url"])
-            if detail: r["fields"].update(detail)
-            fetched += 1
+            detail = _fetch_detail(r["url"], local_only=local_only)
+            fetch_stats["attempted"] += 1
+            if detail:
+                r["fields"].update(detail)
+                fetch_stats["enriched"] += 1
     seen_fp = {}
     for r in kept:
-        fp = r.get("fingerprint") or r["url"]; prev = seen_fp.get(fp)
-        if prev is None: seen_fp[fp] = r; continue
-        if (r["hit_level"], r.get("date", "")) > (prev["hit_level"], prev.get("date", "")): seen_fp[fp] = r
+        fp = r.get("fingerprint") or r["url"]; src = r.get("platform") or r.get("backend") or "unknown"
+        is_off = bool(r.get("official"))
+        prev = seen_fp.get(fp)
+        if prev is None:
+            r["sources"] = [src]; r["source_count"] = 1; r["official_confirmed"] = is_off
+            seen_fp[fp] = r; continue
+        merged_sources = list(dict.fromkeys(prev["sources"] + [src]))
+        merged_off = bool(prev.get("official_confirmed")) or is_off
+        merged_fields = {**(prev.get("fields") or {}), **(r.get("fields") or {})}
+        if (is_off, r["hit_level"], r.get("date", "")) > (bool(prev.get("official_confirmed")), prev["hit_level"], prev.get("date", "")):
+            winner = r
+        else:
+            winner = prev
+        winner["sources"] = merged_sources; winner["source_count"] = len(merged_sources)
+        winner["official_confirmed"] = merged_off; winner["fields"] = merged_fields
+        seen_fp[fp] = winner
     unique = list(seen_fp.values()); unique = sort_jobs(unique)
-    return {"query": full_query, "backends": engines, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "strict": strict, "errors": errors, "skipped": skipped, "results": unique}
+    return {"query": full_query, "backends": engines, "backend_stats": backend_stats, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "strict": strict, "fetch_stats": fetch_stats, "errors": errors, "skipped": skipped, "results": unique}
 def main():
     ap = argparse.ArgumentParser(description="求职岗位搜索：职位 + 地区 → 该地区在招岗位"); ap.add_argument("query", help="职位关键词，如：工艺工程师、会计、电工"); ap.add_argument("--city", default="", help="地区：任意省/市/县（四川、成都、昆山…）或海外国家/城市" "（新加坡、东京、Sydney…），多个用空格分隔")
     ap.add_argument("-n", "--num", type=int, default=5, help="每后端条数")
-    ap.add_argument("--engine", default="all", choices=["all", "free"] + sorted(ALL_BACKENDS), help="搜索后端：all = exa+tavily+byted+bocha+octen" "（海外城市自动加 free 免 key 源）；free = 仅免 key 国际源")
+    ap.add_argument("--engine", default="all", choices=["all", "free"] + sorted(ALL_BACKENDS), help="搜索后端：all = exa+tavily+byted+bocha+octen+tencent" "（海外城市自动加 free 免 key 源）；free = 仅免 key 国际源；monid = 显式付费补位")
     ap.add_argument("--platforms", default="", help="逗号分隔平台: zhipin,liepin,zhaopin,51job,597,jrzp")
+    ap.add_argument("--edu", default="", help="学历硬门槛过滤：初中/中专/高中/大专/专科/本科/硕士/博士（剔除明确高于该学历的岗位）")
     ap.add_argument("--loose", action="store_true", help="宽松：异地岗位也保留（命中置顶）；默认严格过滤"); ap.add_argument("--json", action="store_true", help="输出 JSON")
-    ap.add_argument("--fetch", type=int, default=0, metavar="N", help="对前 N 条 L1 结果抓详情页补全结构化字段（默认 0 不抓，" "仅用 snippet 提取）"); ap.add_argument("--watch", action="store_true", help="增量监控：存快照至 data/jobs/，二次运行对比输出新上线/已下架"); args = ap.parse_args()
+    ap.add_argument("--fetch", type=int, default=0, metavar="N", help="对前 N 条 L1 结果抓详情页补全结构化字段（默认 0 不抓，" "仅用 snippet 提取）")
+    ap.add_argument("--local-only", "--no-proxy", dest="local_only", action="store_true", help="配合 --fetch 启用隐私本地直连模式，阻断第三方云端代理")
+    ap.add_argument("--watch", action="store_true", help="增量监控：存快照至 data/jobs/，二次运行对比输出新上线/已下架"); args = ap.parse_args()
     try:
-        out = search(args.query, city=args.city, num=args.num, engine=args.engine, platforms=args.platforms, loose=args.loose, fetch_n=args.fetch)
+        out = search(args.query, city=args.city, num=args.num, engine=args.engine, platforms=args.platforms, loose=args.loose, fetch_n=args.fetch, edu=args.edu, local_only=args.local_only)
     except ValueError as e:
         sys.exit(str(e))
     query = out["query"]; engines = out["backends"]; unique = out["results"]; strict = out["strict"]; new_jobs, gone_jobs = [], []
@@ -526,10 +626,13 @@ def main():
         print(dumps(out))
     else:
         mode = "严格" if strict else "宽松" if args.loose else "全部"
-        print(f"查询: {query} | 后端: {','.join(engines)} | {mode} | {len(unique)} 条")
+        b_sum = " ".join(f"{k}:{v['status']}({v['raw_count']},{v['elapsed_ms']}ms,{v['cost_tier']})" for k, v in (out.get("backend_stats") or {}).items())
+        print(f"查询: {query} | {mode} | {len(unique)} 条 | 过滤(url={out['dropped_url']},region={out['dropped_region']},edu={out['dropped_edu']},irrelevant={out['dropped_irrelevant']})")
+        if b_sum: print(f"后端账本: {b_sum}")
         marks = {1: "●", 2: "◐", 3: "○"}
         for r in unique:
-            stale = " [过期]" if r.get("stale") else ""; mark = marks.get(r.get("hit_level", 0), "○"); f = r.get("fields", {}); extra = " | ".join(x for x in (f.get("salary"), f.get("education"), f.get("experience")) if x)
-            print(f"{mark}[{r['platform']}]{stale} {r['title'][:48]}" + (f" {extra}" if extra else ""))
+            stale = " [过期]" if r.get("stale") else ""; off = " [官方]" if r.get("official_confirmed") else ""; sc = f" [×{r['source_count']}]" if r.get("source_count", 1) > 1 else ""
+            mark = marks.get(r.get("hit_level", 0), "○"); f = r.get("fields", {}); extra = " | ".join(x for x in (f.get("company"), f.get("salary"), f.get("education"), f.get("experience")) if x)
+            print(f"{mark}[{r['platform']}]{off}{sc}{stale} {r['title'][:48]}" + (f" {extra}" if extra else ""))
             print(f"  {r['url'][:88]}")
 if __name__ == "__main__": main()

@@ -703,13 +703,10 @@ def _strip_html_unless_needed(result: dict, need_html: bool) -> dict:
     return result
 
 def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
-             use_browser_fallback: bool = True,
-             actions: list[dict] | None = None,
-             force_browser: bool = False,
-             skip_cache: bool = False,
-             need_html: bool = False,
-             deadline_s: float | None = None,
-             answer_offset: int | None = None) -> dict:
+             use_browser_fallback: bool = True, actions: list[dict] | None = None,
+             force_browser: bool = False, skip_cache: bool = False,
+             need_html: bool = False, deadline_s: float | None = None,
+             answer_offset: int | None = None, local_only: bool = False) -> dict:
     """多级抓取降级链主函数（逐级升级，受全局 deadline 约束）。"""
     try:
         from url_safety import check_url
@@ -775,6 +772,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 except SHAPE_BENIGN:
                     pass
                 out["cached"] = True; out["cache_level"] = hit.get("_cache_level", engine_states.CACHE_LEVEL_UNKNOWN); out["url"] = url
+                if local_only: out["local_only"] = True; out["blocked_third_party_lanes"] = ["jina", "firecrawl", "contextdev", "keenable", "tinyfish", "crawl4ai", "parallel", "wayback"]
                 _lane_planner.emit_fetch_usage(url, out, int((clock() - _t_fetch0) * 1000), True)
                 return _strip_html_unless_needed(out, need_html)
         except Exception:
@@ -810,7 +808,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         host = (urlparse(url).hostname or "").lower(); gated = (_mobile_branch_enabled() and (_mobile_first_host(url) or _identity_is_mobile(host)))
         result = None; _is_clean_win = lambda r: bool(r.get("success")) and not r.get("stop_signal") and not _needs_browser(r); _is_cloud_win = lambda r: bool(r.get("success")) and len((r.get("content") or "").strip()) >= 100
         # 声明式车道：层级/成本/预算见 fetch_lane_planner._LANE_DECLS，此处只给可用性与执行函数。
-        _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _is_public_host(host), "firecrawl": not gated and not need_html and _fetch_firecrawl.enabled() and _is_public_host(host), "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _is_public_host(host), "keenable": not gated and not need_html and _fetch_keenable.enabled() and _is_public_host(host), "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled() and _is_public_host(host), "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _is_public_host(host), "browser": use_browser_fallback}
+        _allow_cloud = not local_only and _is_public_host(host)
+        _lane_eligible = {"mobile": _mobile_branch_enabled() and not gated, "tls_spoof": not gated and _impersonate_enabled(), "jina": not gated and not need_html and _fetch_jina.enabled() and _allow_cloud, "firecrawl": not gated and not need_html and _fetch_firecrawl.enabled() and _allow_cloud, "contextdev": not gated and not need_html and _fetch_contextdev.enabled() and _allow_cloud, "keenable": not gated and not need_html and _fetch_keenable.enabled() and _allow_cloud, "tinyfish": use_browser_fallback and not need_html and _tinyfish_enabled() and _allow_cloud, "crawl4ai": use_browser_fallback and not need_html and _crawl4ai_enabled() and _allow_cloud, "browser": use_browser_fallback}
         _lane_fns = {"mobile": lambda: _mobile_http_fetch(url, max_chars, _level_timeout(timeout)), "tls_spoof": lambda: _tls_spoof_fetch(url, max_chars, _level_timeout(timeout)), "jina": lambda: _fetch_jina.fetch(url, max_chars, timeout=_level_timeout(timeout)), "firecrawl": lambda: _fetch_firecrawl.fetch(url, max_chars, timeout=_level_timeout(timeout)), "contextdev": lambda: _fetch_contextdev.fetch(url, max_chars, timeout=_level_timeout(timeout)), "keenable": lambda: _fetch_keenable.fetch(url, max_chars, timeout=_level_timeout(timeout)), "tinyfish": lambda: _tinyfish_fetch(url, max_chars, _level_timeout(timeout)), "crawl4ai": lambda: _crawl4ai_fetch(url, max_chars, _level_timeout(timeout)), "browser": lambda: _browser_fetch(url, max_chars, timeout=_level_timeout(15.0), **_ego_budget_kw(deadline_s, clock() - _t_fetch0))}
         _lane_specs = _lane_planner.build_lane_specs(_lane_eligible, _lane_fns, _is_clean_win, {"tinyfish": _is_cloud_win, "crawl4ai": _is_cloud_win, "browser": lambda r: bool(r.get("success"))})
         _tried_mem_lane = None
@@ -845,8 +844,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                         _lane_planner.remember_lane(host, win_lane)
                     result = win_res
             if not result.get("stop_signal") and _budget_left() > 0:
-                _p_fn = (lambda: _parallel_mcp_fetch(url, max_chars, timeout=min(_level_timeout(timeout), 25.0))) if (not gated and not need_html and _parallel_mcp_enabled() and _is_public_host(host) and (not result.get("success") or _needs_browser(result))) else None
-                _w_fn = (lambda: _wayback_fetch(url, max_chars, timeout=_level_timeout(min(timeout * 1.5, 12.0)))) if not result.get("success") else None
+                _p_fn = (lambda: _parallel_mcp_fetch(url, max_chars, timeout=min(_level_timeout(timeout), 25.0))) if (not gated and not need_html and _parallel_mcp_enabled() and _allow_cloud and (not result.get("success") or _needs_browser(result))) else None
+                _w_fn = (lambda: _wayback_fetch(url, max_chars, timeout=_level_timeout(min(timeout * 1.5, 12.0)))) if (not result.get("success") and not local_only) else None
                 _pw = _lane_planner.run_parallel_wayback_race(_p_fn, _w_fn, is_parallel_winner=lambda r: bool(r.get("success")) and not _needs_browser(r))
                 if _pw is not None: result = _pw
                 if use_browser_fallback and _needs_browser(result) and _budget_left() > 0:
@@ -904,6 +903,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         except Exception:
             pass
     result["cached"] = False
+    if local_only: result["local_only"] = True; result["blocked_third_party_lanes"] = ["jina", "firecrawl", "contextdev", "keenable", "tinyfish", "crawl4ai", "parallel", "wayback"]
     if result.get("success") and result.get("url"):
         _lane_planner.emit_fetch_usage(result["url"], result, int((clock() - _t_fetch0) * 1000), False)
     return _strip_html_unless_needed(result, need_html)
@@ -1048,6 +1048,7 @@ def build_parser():
                         "Usage 一直把 --json 列为 Common flags，此前却报"
                         " unrecognized arguments）")
     p.add_argument("--verify", action="store_true", help="对抓到的正文做证据核验（与 search --verify 同语义）：命中证据分缓存直接回填，未命中以本次正文评分；SKILL.md 与 references 的 fetch_required 纪律可直接用本旗标兑现")
+    p.add_argument("--local-only", "--no-proxy", dest="local_only", action="store_true", help="隐私模式：仅本地直连，硬阻断所有第三方云端代理车道（jina/firecrawl/contextdev/keenable/tinyfish/crawl4ai/parallel/wayback）")
     return p
 if __name__ == "__main__":
     parser = build_parser(); args = parser.parse_args()
@@ -1061,12 +1062,10 @@ if __name__ == "__main__":
     if args.full or args.offset or args.limit:
         r = _full_view(args.url, args)
     else:
-        r = fetch_v3(args.url,
-                     max_chars=_focus_fetch_chars(args.max_chars, args.focus),
-                     timeout=args.timeout,
-                     force_browser=args.browser,
-                     use_browser_fallback=not args.no_fallback,
-                     actions=actions, answer_offset=args.answer_offset)
+        r = fetch_v3(args.url, max_chars=_focus_fetch_chars(args.max_chars, args.focus),
+                     timeout=args.timeout, force_browser=args.browser,
+                     use_browser_fallback=not args.no_fallback, actions=actions,
+                     answer_offset=args.answer_offset, local_only=args.local_only)
     focus_requested = bool(args.focus); pre_focus_len = r.get("length", 0)
     r = _apply_focus_to_result(r, args.focus, top_k=args.focus_top,
                                max_chars=args.max_chars)
