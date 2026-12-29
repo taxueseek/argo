@@ -27,6 +27,19 @@ engines:
   recommended: false
   explicit_only: false
   desc: 半岛电视台阿语（半岛阿语版，阿拉伯世界一手视角，免 key）
+- name: anilist
+  tier: T1
+  type: anilist
+  coverage:
+  - anime
+  - acg
+  - media
+  latency_ms: 1200
+  cost: free
+  status: ok
+  recommended: false
+  explicit_only: false
+  desc: AniList 动漫条目直连（免密钥 GraphQL：集数/评分/年份/简介/封面）
 - name: animetrace
   tier: T1
   type: animetrace
@@ -332,6 +345,20 @@ engines:
   recommended: false
   explicit_only: false
   desc: 中国外汇交易中心人民币中间价（25 个币种，官方授权口径，免 key）
+- name: chembl
+  tier: T1
+  type: http
+  coverage:
+  - chemistry
+  - drug
+  - pharmacology
+  - biomedical
+  latency_ms: 2000
+  cost: free
+  status: ok
+  recommended: true
+  explicit_only: false
+  desc: ChEMBL 药物分子库（EMBL-EBI 官方，免密钥：药物类型/最大临床阶段/首次批准）
 - name: cisa_alerts
   tier: T1
   type: rss_feed
@@ -2465,6 +2492,19 @@ engines:
   recommended: false
   explicit_only: false
   desc: NHK 新闻（日本放送协会主要新闻，公共广播一手源，免 key）
+- name: nhtsa_recalls
+  tier: T1
+  type: nhtsa_recalls
+  coverage:
+  - vehicle
+  - official
+  - recall
+  latency_ms: 1500
+  cost: free
+  status: ok
+  recommended: false
+  explicit_only: false
+  desc: NHTSA 官方车辆召回直连（免密钥：按车型/年款查召回公告/缺陷/补救措施）
 - name: nhtsa_vpic
   tier: T1
   type: nhtsa_vpic

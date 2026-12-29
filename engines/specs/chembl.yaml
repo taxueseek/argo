@@ -1,0 +1,42 @@
+# ChEMBL 药物分子库（EMBL-EBI 官方，免密钥）
+# 化学域现有 pubchem 只给化合物结构/分子式，缺药物属性（临床阶段/ATC 分类/首次批准）；
+# ChEMBL 官方 REST JSON 免密钥，补药物分子结构化字段。
+# 验证:
+#   python3 scripts/engine_validate.py --engine chembl --stage all --admit
+
+engine_id: chembl
+type: http
+enabled: true
+label: ChEMBL
+cost_tier: free
+family: science_chem
+qps: 2
+priority: 46
+period: second
+cost_per_call: 0.0
+cost_unit: free
+coverage: [chemistry, drug, pharmacology, biomedical]
+desc: "ChEMBL 药物分子库（EMBL-EBI 官方，免密钥：药物类型/最大临床阶段/首次批准）"
+format: json
+method: GET
+query_param: q
+extra_params:
+  limit: '{n}'
+output_map:
+  items: molecules
+  item_title: pref_name
+  item_url: molecule_chembl_id
+  url_template: https://www.ebi.ac.uk/chembl/compound_report_card/{molecule_chembl_id}/
+  item_summary_template: "{molecule_type} · 最大临床阶段 {max_phase} · 首次批准 {first_approval}"
+timeout: 10
+url: https://www.ebi.ac.uk/chembl/api/data/molecule/search.json
+headers:
+  User-Agent: argo-search
+  Accept: application/json
+canary_query: "aspirin"
+canary_expect:
+  min_results: 1
+quality_queries:
+  - query: "aspirin"
+  - query: "ibuprofen"
+  - query: "metformin"

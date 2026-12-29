@@ -6,9 +6,9 @@
 
 ## 一、总量与口径
 
-- **收录 324 个源**（`engines/specs/*.yaml` 声明总数）
-- **配置就绪 267 个**：不需要你配任何密钥或装额外工具（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）
-- **最近 24 小时实测通过 187 个**（快照 2026-12-17：共测 237 个，通过 187、失败 36、跳过 14；其余 87 个未测）：配置就绪只说明不需要配密钥或装工具，不等于此刻真能出结果。实测是对每个带探针的源真发一次请求，按 `canary_expect` 验收（最少条数、结果域名命中）。换台机器或密钥失效结果会不同，重跑 `python3 scripts/source_canary.py --all --write-report` 刷新快照
+- **收录 327 个源**（`engines/specs/*.yaml` 声明总数）
+- **配置就绪 270 个**：不需要你配任何密钥或装额外工具（其中显式专用源默认按 `--engine` 调用，命中确定性模式时可自动带入，见下方「显式专用」清单）
+- **最近 24 小时实测通过 187 个**（快照 2026-12-17：共测 237 个，通过 187、失败 36、跳过 14；其余 90 个未测）：配置就绪只说明不需要配密钥或装工具，不等于此刻真能出结果。实测是对每个带探针的源真发一次请求，按 `canary_expect` 验收（最少条数、结果域名命中）。换台机器或密钥失效结果会不同，重跑 `python3 scripts/source_canary.py --all --write-report` 刷新快照
 - **需自备密钥 48 个**：`bocha`、`bocha_ai`、`brave`、`byted`、`byted_global`、`byted_global_image`、`byted_global_visual`、`deepseek_image`、`deepseek_search`、`deepseek_visual`、`em_miaoxiang`、`epochal`、`felo`、`fourget`、`google_lens`、`grok_web`、`grok_x`、`helve`、`keenable`、`metaso`、`metaso_doc`、`metaso_image`、`metaso_podcast`、`metaso_scholar`、`metaso_video`、`octen`、`opencorporates`、`parallel`、`qweather`、`saucenao`、`sciverse`、`searxng`、`seltz`、`tavily`、`tinyfish`、`tinyfish_news`、`tinyfish_paper`、`unpaywall`、`weread`、`wolframalpha`、`you`、`yuanbao`、`zhihu`、`zhihu_global`、`zhihu_hot`、`zhihu_kb`、`zhihu_questions`、`zhihu_user`（没配也不影响搜索，路由会跳过）
 - **需装后端工具 6 个**：`digup`、`reddit`、`twitter`、`twitter_cli`、`xiaohongshu`、`youtube`（装好并登录后即可用）
 - **已停用 3 个**：`epochal_free`、`epochal_time_portal`、`realtime_index`
@@ -30,7 +30,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 
 ## 二、费用与密钥：哪些白用、哪些要钱
 
-- **免费档 292 个**（含已停用）：无需密钥，或只需免费注册的密钥；其中 18 个要自备密钥（免费额度）：em_miaoxiang、fourget、keenable、opencorporates、qweather、saucenao、searxng、tinyfish、tinyfish_news、tinyfish_paper、unpaywall、weread、wolframalpha、zhihu、zhihu_hot、zhihu_kb、zhihu_questions、zhihu_user
+- **免费档 295 个**（含已停用）：无需密钥，或只需免费注册的密钥；其中 18 个要自备密钥（免费额度）：em_miaoxiang、fourget、keenable、opencorporates、qweather、saucenao、searxng、tinyfish、tinyfish_news、tinyfish_paper、unpaywall、weread、wolframalpha、zhihu、zhihu_hot、zhihu_kb、zhihu_questions、zhihu_user
 - **计费档 32 个**（下表逐个列出，档位取自各源自己的 `cost_tier` 声明）
 
 | 引擎 | 档位 | 是否进自动路由 | 需自备密钥 |
@@ -292,10 +292,11 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `local_npm` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | NPM本地 |
 | `local_seek` | 显式专用 | 免费 | 不限 | — | 显式调用；命中确定性模式可自动带入 | 本机技能与文件检索（seek.py，rg/fd/Spotlight，毫秒级免网络） |
 
-### 媒体 / 图书（21）
+### 媒体 / 图书（22）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
+| `anilist` | 可直接用 | 免费 | 不限 | — | 域 anime_encyclopedia、语义画像命中 | AniList 动漫条目直连（免密钥 GraphQL：集数/评分/年份/简介/封面） |
 | `artic` | 可直接用 | 免费 | 不限 | — | 域 art_museum | 芝加哥艺术博物馆馆藏（免认证，含 IIIF 图像） |
 | `bangumi` | 可直接用 | 免费 | 不限 | — | 域 anime_encyclopedia | Bangumi 番剧仓库（动画/漫画/游戏条目元数据，官方开放 API，免认证） |
 | `cleveland` | 可直接用 | 免费 | 不限 | — | 域 art_museum | 克利夫兰艺术博物馆（CC0 开放图像，免认证） |
@@ -403,7 +404,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `seltz` | 需自备密钥 | 按调用计费 | 20000/月 | SELTZ_API_KEY | 域 world_news、语义画像命中 | Seltz 搜索（英文主力，news 语料；结果带发布日期与正文摘录；中文无召回价值已用 langs 排除） |
 | `tinyfish_news` | 需自备密钥 + 显式专用 | 免费 | 不限 | ARGO_TINYFISH_API_KEY | 显式调用（--engine） | TinyFish 实时新闻搜索（免费，含 publisher 与发布日期） |
 
-### 法律判例（11）
+### 法律判例（12）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
 |---|---|---|---|---|---|---|
@@ -414,6 +415,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `gov_policy` | 可直接用 | 免费 | 不限 | — | 域 law_text、语义画像命中 | 中国政府网政策文件库（国务院文件，带发布日期） |
 | `gov_regulations` | 可直接用 | 免费 | 不限 | — | 域 law_text、域 legal | 中国政府网规章库（部门规章/地方政府规章，免认证） |
 | `kor_law` | 可直接用 | 免费 | 不限 | — | 域 kor_law、语义画像命中 | 韩国国家法令信息中心判例全文检索（官方公开 demo 账号，韩文 XML） |
+| `nhtsa_recalls` | 可直接用 | 免费 | 不限 | — | 域 vehicle_data、语义画像命中 | NHTSA 官方车辆召回直连（免密钥：按车型/年款查召回公告/缺陷/补救措施） |
 | `nhtsa_vpic` | 可直接用 | 免费 | 不限 | — | 域 vehicle_data | 车辆厂商/车型本体（NHTSA vPIC，免认证） |
 | `openstd` | 可直接用 | 免费 | 不限 | — | 域 standards | 国家标准全文公开系统（GB 全文预览入口，HTML 解析，免认证） |
 | `std_samr` | 可直接用 | 免费 | 不限 | — | 域 standards | 全国标准信息公共服务平台（国标检索，标准号/状态/日期，免认证） |
@@ -492,6 +494,15 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `openligadb` | 可直接用 | 免费 | 不限 | — | 域 sports_search | 德甲/欧洲联赛赛程比分（OpenLigaDB，免认证） |
 | `thesportsdb` | 可直接用 | 免费 | 不限 | — | 域 sports_search、语义画像命中 | TheSportsDB 球员/球队/赛事（公开 test key，免认证） |
 
+### 化学 / 药学（4）
+
+| 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
+|---|---|---|---|---|---|---|
+| `chembl` | 可直接用 | 免费 | 不限 | — | 域 chem_search、语义画像命中 | ChEMBL 药物分子库（EMBL-EBI 官方，免密钥：药物类型/最大临床阶段/首次批准） |
+| `clinicaltrials` | 可直接用 | 免费 | 不限 | — | 域 medical | ClinicalTrials.gov v2 临床试验（免认证） |
+| `openfda` | 可直接用 | 免费 | 不限 | — | 域 medical | openFDA 药品标签（免认证） |
+| `pubchem` | 可直接用 | 免费 | 不限 | — | 域 chem_search、语义画像命中 | 化学/药学化合物检索（分子式/分子量/IUPAC/SMILES，pubchem.ncbi.nlm.nih.gov 免认证） |
+
 ### security（3）
 
 | 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
@@ -507,14 +518,6 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `digup` | 需装后端工具 + 显式专用 | 免费 | 不限 | — | 显式调用（--engine） | DigUp（EmbeddingGemma 2 本地多模态嵌入，全程离线）——照片/截图/PDF/文档/音视频按内容检索 |
 | `zhihu_kb` | 需自备密钥 + 显式专用 | 免费 | 500/天 | ARGO_ZHIHU_ACCESS_SECRET | 显式调用；命中确定性模式可自动带入 | 知乎知识库只读 RAG 检索与列库（knowledge/search 与 knowledge/bases；支持 scope/kb 过滤与 bases 列库）；显式按需调用（需 ZHIHU_ACCESS_SECRET） |
 | `zhihu_user` | 需自备密钥 | 免费 | 10000/天 | ARGO_ZHIHU_ACCESS_SECRET | 域 zhihu_user_data | 知乎个人数据（本人创作内容/收藏/关注；Access Secret 直查本人无需 OAuth，user_data 池 10000/天） |
-
-### 化学 / 药学（3）
-
-| 引擎 | 状态 | 费用 | 频率上限 | 需自备密钥 | 什么时候用到 | 说明 |
-|---|---|---|---|---|---|---|
-| `clinicaltrials` | 可直接用 | 免费 | 不限 | — | 域 medical | ClinicalTrials.gov v2 临床试验（免认证） |
-| `openfda` | 可直接用 | 免费 | 不限 | — | 域 medical | openFDA 药品标签（免认证） |
-| `pubchem` | 可直接用 | 免费 | 不限 | — | 域 chem_search、语义画像命中 | 化学/药学化合物检索（分子式/分子量/IUPAC/SMILES，pubchem.ncbi.nlm.nih.gov 免认证） |
 
 ### dataset（2）
 
@@ -569,7 +572,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `stock_query` | `sina_quote` | `sina_quote`、`eastmoney`、`em_flow`、`tencent_quote`、`anysearch` |
 | `fx_query` | `fx_rate` | `fx_rate`、`cfets`、`eastmoney`、`frankfurter`、`anysearch` |
 | `macro_data` | `fred` | `fred`、`worldbank`、`nbs_stats`、`eurostat`、`fx_rate`、`frankfurter`、`anysearch` |
-| `chem_search` | `pubchem` | `pubchem`、`openalex` |
+| `chem_search` | `pubchem` | `pubchem`、`openalex`、`chembl` |
 | `species_search` | `gbif` | `gbif`、`iplant`、`wikipedia`、`obis`、`worms` |
 | `rfc_search` | `rfc_editor` | `rfc_editor`、`anysearch` |
 | `protein_search` | `uniprot` | `uniprot`、`rcsb_pdb` |
@@ -582,7 +585,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `astro_space` | `noaa_swpc` | `noaa_swpc`、`satnogs`、`tle_mirror`、`nasa_images`、`wikipedia` |
 | `energy_grid` | `energy_charts` | `energy_charts`、`carbon_intensity`、`anysearch`、`electricity_maps` |
 | `transport_rt` | `gbfs_nyc` | `gbfs_nyc`、`train`、`anysearch`、`opensky` |
-| `vehicle_data` | `nhtsa_vpic` | `nhtsa_vpic`、`anysearch` |
+| `vehicle_data` | `nhtsa_vpic` | `nhtsa_vpic`、`anysearch`、`nhtsa_recalls` |
 | `japan_law` | `egov_law` | `egov_law`、`anysearch` |
 | `kor_law` | `kor_law` | `kor_law`、`anysearch` |
 | `soil_agri` | `usda` | `usda`、`openfoodfacts`、`anysearch` |
@@ -614,7 +617,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 | `web_archive` | `archive_org` | `archive_org`、`wayback_cdx`、`wikipedia` |
 | `cn_encyclopedia` | `baidu_baike` | `baidu_baike`、`zh_wikipedia`、`wikidata` |
 | `dictionary_search` | `free_dictionary` | `free_dictionary`、`wikipedia`、`zdic`、`tatoeba` |
-| `anime_encyclopedia` | `moegirl` | `moegirl`、`bangumi`、`zh_wikipedia` |
+| `anime_encyclopedia` | `moegirl` | `moegirl`、`bangumi`、`zh_wikipedia`、`anilist` |
 | `book_search` | `weread` | `weread`、`douban_book`、`open_library`、`gutenberg`、`anysearch`、`k10plus`、`dnb`、`ndl` |
 | `film_search` | `imdb` | `imdb`、`douban_movie`、`itunes`、`wikipedia`、`wikidata`、`tvmaze`、`local_imdb` |
 | `sports_search` | `thesportsdb` | `thesportsdb`、`jolpica`、`anysearch`、`openf1`、`openligadb`、`wikipedia`、`wikidata`、`zh_wikipedia` |
@@ -654,7 +657,7 @@ argo search --list-engines --detail                 # 逐源状态/密钥/依赖
 ## 七、怎么自己查当前状态
 
 ```bash
-argo search --list-engines --detail | python3 -m json.tool | less   # 全部 324 个源的详情
+argo search --list-engines --detail | python3 -m json.tool | less   # 全部 327 个源的详情
 argo search --list-engines --detail --routable-only              # 只看现在能用的
 python3 scripts/matrix_search_eval.py --offline                   # 可达性门：有没有死源
 python3 scripts/engine_validate.py --engine <名> --stage all       # 单个源的健康+质量双阶段体检

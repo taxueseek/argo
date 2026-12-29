@@ -356,3 +356,52 @@ def _build_thesportsdb_engine(spec: dict[str, Any]) -> Any:
         for r in bucket[:n]: r.pop("_kind", None); r.pop("_rel", None); out.append(r)
         return out
     return _engine
+
+_ANILIST_URL = "https://graphql.anilist.co"
+_ANILIST_QUERY = (
+    "query ($s: String, $n: Int) { Page(perPage: $n) { media(search: $s, type: ANIME) { "
+    "id title { romaji english native } synonyms siteUrl episodes averageScore "
+    "description(asHtml: false) startDate { year } coverImage { medium } format status } } }"
+)
+_ANIME_NOISE_RE = re.compile(r"(?i)(动漫|动画|番剧|新番|漫画|二次元|acg|anime|推荐|排行榜|好看|有哪些|什么|哪部|求|一下|作品|的)")
+def _build_anilist_engine(spec: dict[str, Any]) -> Any:
+    """AniList 免密钥 GraphQL 直连：动漫条目结构化元数据（集数/评分/年份/简介/封面）。"""
+    timeout = spec.get("timeout", 12); source_name = spec.get("_name", "anilist")
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        q = (query or "").strip()
+        if not q: return []
+        cleaned = re.sub(r"\s+", " ", _ANIME_NOISE_RE.sub(" ", q)).strip() or q
+        want = max(1, min(int(n or 5), 10))
+        payload = {"query": _ANILIST_QUERY, "variables": {"s": cleaned[:80], "n": want}}
+        req = urllib.request.Request(_ANILIST_URL, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA}, method="POST")
+        try:
+            with http_open(req, timeout=_timeout or timeout, engine=source_name) as resp: data = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception as e:
+            logger.warning(f"AniList 失败: {e}")
+            return []
+        media = (((data or {}).get("data") or {}).get("Page") or {}).get("media") or []
+        out = []
+        for it in media[:want]:
+            if not isinstance(it, dict): continue
+            t = it.get("title") if isinstance(it.get("title"), dict) else {}
+            title = str(t.get("english") or t.get("romaji") or t.get("native") or "").strip()
+            if not title: continue
+            syns = [str(x).strip() for x in (it.get("synonyms") or []) if isinstance(x, str) and x.strip()]
+            cjk_syn = next((x for x in syns if re.search(r"[一-鿿]", x) and (x in q or any(tok in x for tok in re.findall(r"[一-鿿]{2,}", q)))), "")
+            if cjk_syn and cjk_syn not in title: title = f"{title}（{cjk_syn}）"
+            bits = [str(it.get(k)) for k in ("format",) if it.get(k)]
+            if it.get("episodes"): bits.append(f"{it.get('episodes')} 集")
+            if it.get("averageScore"): bits.append(f"评分 {it.get('averageScore')}%")
+            year = (it.get("startDate") or {}).get("year") if isinstance(it.get("startDate"), dict) else None
+            if year: bits.append(str(year))
+            if it.get("status"): bits.append(str(it.get("status")))
+            desc = re.sub(r"\s+", " ", str(it.get("description") or "")).strip()
+            if syns: bits.append("别名 " + " / ".join(syns[:6]))
+            head = " · ".join(b for b in bits if b)
+            row = {"title": title[:200], "url": str(it.get("siteUrl") or ""), "snippet": (f"{head} — {desc}" if head and desc else (head or desc))[:300], "source": source_name, "score": rank_score(0.85, len(out))}
+            cover = (it.get("coverImage") or {}).get("medium") if isinstance(it.get("coverImage"), dict) else ""
+            if cover: row["image_url"] = str(cover)
+            out.append(row)
+        return out
+    return _engine

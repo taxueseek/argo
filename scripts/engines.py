@@ -240,6 +240,8 @@ _BUILDER_SPECS: dict[str, tuple[str, str]] = {
     'satnogs': ('engines_builders_batch9', '_build_satnogs_engine'),
     'tle_mirror': ('engines_builders_batch9', '_build_tle_mirror_engine'),
     'nhtsa_vpic': ('engines_builders_batch9', '_build_nhtsa_vpic_engine'),
+    'anilist': ('engines_builders_media', '_build_anilist_engine'),
+    'nhtsa_recalls': ('engines_builders_batch9', '_build_nhtsa_recalls_engine'),
 }
 _FUNC_TO_MOD: dict[str, tuple[str, str]] = {fn: (mod, fn) for mod, fn in _BUILDER_SPECS.values() if mod != "__self__"}
 def __getattr__(name: str):

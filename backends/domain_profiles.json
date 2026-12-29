@@ -3165,5 +3165,49 @@
     ],
     "boost_keywords": {},
     "boost_combos": {}
+  },
+  "anilist": {
+    "label": "AniList",
+    "documents": [
+      "AniList 动漫 番剧 动画 条目 评分 集数 简介 封面",
+      "anime 日本动画 新番 剧场版 声优 制作公司 条目"
+    ],
+    "boost_keywords": {
+      "动漫": 2.0,
+      "番剧": 2.0,
+      "动画": 1.8,
+      "anime": 2.0,
+      "新番": 2.0
+    },
+    "boost_combos": {}
+  },
+  "chembl": {
+    "label": "ChEMBL",
+    "documents": [
+      "ChEMBL 药物分子 化合物 临床阶段 ATC 分类 首次批准 药物名称",
+      "drug molecule compound pharmacology SMILES 药物 分子式"
+    ],
+    "boost_keywords": {
+      "分子式": 2.0,
+      "化合物": 2.0,
+      "药物": 1.8,
+      "CAS": 2.0,
+      "分子量": 1.8
+    },
+    "boost_combos": {}
+  },
+  "nhtsa_recalls": {
+    "label": "NHTSA 召回",
+    "documents": [
+      "NHTSA 车辆召回 汽车召回 缺陷 召回公告 补救措施 年款 车型",
+      "vehicle recall campaign component remedy"
+    ],
+    "boost_keywords": {
+      "召回": 2.2,
+      "recall": 2.2,
+      "车辆": 1.8,
+      "汽车": 1.8
+    },
+    "boost_combos": {}
   }
 }

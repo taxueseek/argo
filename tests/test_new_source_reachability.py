@@ -229,6 +229,10 @@ class TestProbeActuallyRoutesToNewSource:
         # 探针用本域 pattern 主词「社区讨论」，稳定落域；平台原生信号会先选
         # fxtwitter，这里只验证加槽把 x_nitter 带进组合。
         "social": ("社区讨论 口碑",),
+        # 2026-12-29：三域免密钥官方直连源补位
+        "anime_encyclopedia": ("进击的巨人 动漫", "鬼灭之刃 动漫"),
+        "chem_search": ("aspirin 分子式", "阿司匹林 分子式"),
+        "vehicle_data": ("Toyota Camry 2024 召回", "丰田凯美瑞 2024 召回"),
     }
 
     @pytest.fixture(autouse=True)

@@ -569,3 +569,92 @@ def _build_core_engine(spec: dict[str, Any]) -> Any:
             results.append({"title": title[:200], "url": url_out, "snippet": snippet[:300], "source": eng, "score": rank_score(0.85, _rk), "published_at": year})
         return results
     return _engine
+
+_VEHICLE_MAKE_ZH = {
+    "丰田": "toyota", "本田": "honda", "日产": "nissan", "大众": "volkswagen", "宝马": "bmw",
+    "奔驰": "mercedes-benz", "奥迪": "audi", "福特": "ford", "特斯拉": "tesla", "现代": "hyundai",
+    "起亚": "kia", "比亚迪": "byd", "吉利": "geely", "长安": "changan", "奇瑞": "chery",
+    "蔚来": "nio", "理想": "li auto", "小鹏": "xpeng", "沃尔沃": "volvo", "马自达": "mazda",
+    "斯巴鲁": "subaru", "雷克萨斯": "lexus", "保时捷": "porsche", "别克": "buick", "雪佛兰": "chevrolet",
+    "凯迪拉克": "cadillac", "林肯": "lincoln", "路虎": "land rover", "捷豹": "jaguar", "三菱": "mitsubishi",
+    "铃木": "suzuki", "标致": "peugeot", "雪铁龙": "citroen", "菲亚特": "fiat", "哈弗": "haval",
+}
+_VEHICLE_MODEL_ZH = {
+    "凯美瑞": "camry", "雅阁": "accord", "思域": "civic", "卡罗拉": "corolla", "汉兰达": "highlander",
+    "普拉多": "prado", "帕萨特": "passat", "迈腾": "magotan", "途观": "tiguan", "朗逸": "lavida",
+    "速腾": "sagitar", "宝来": "bora", "高尔夫": "golf", "天籁": "altima", "轩逸": "sentra",
+    "奇骏": "rogue", "逍客": "qashqai", "蒙迪欧": "mondeo", "福克斯": "focus", "锐界": "edge",
+    "探险者": "explorer", "翼虎": "escape", "君威": "regal", "君越": "lacrosse", "英朗": "excelle",
+    "科鲁兹": "cruze", "迈锐宝": "malibu", "昂科威": "envision", "兰德酷路泽": "land cruiser",
+}
+_VEHICLE_NOISE_RE = re.compile(r"(?i)(召回|recall|recalls|汽车|车辆|车型|车款|年款|车主|投诉|油耗|安全评级|碰撞测试|safety\s*rating|fuel\s*economy|\bmpg\b|crash\s*test|查询|有哪些|什么|哪些|问题|情况|的)")
+_VPIC_MAKES_CACHE: dict[str, Any] = {"ts": 0.0, "names": []}
+def _vpic_make_names(timeout: float, engine: str) -> list[str]:
+    now = time.time()
+    if _VPIC_MAKES_CACHE["names"] and now - _VPIC_MAKES_CACHE["ts"] < 86400: return list(_VPIC_MAKES_CACHE["names"])
+    try:
+        data = _json("https://vpic.nhtsa.dot.gov/api/vehicles/getallmakes?format=json", timeout, engine)
+        names = [str(m.get("Make_Name") or "").strip() for m in (data.get("Results") or []) if isinstance(m, dict) and m.get("Make_Name")]
+        if names: _VPIC_MAKES_CACHE["names"] = names; _VPIC_MAKES_CACHE["ts"] = now
+        return names
+    except Exception as e:
+        logger.warning(f"NHTSA vPIC makes 失败: {e}")
+        return []
+def _parse_vehicle_query(query: str, timeout: float, engine: str) -> tuple[str, str, str]:
+    """从自然语言查询抽取 (year, make, model)；缺任一返回空串（不猜测）。"""
+    q = (query or "").strip()
+    if not q: return "", "", ""
+    ym = re.search(r"\b(19[89]\d|20[0-3]\d)\b", q)
+    year = ym.group(1) if ym else ""
+    norm = q
+    for zh, en in _VEHICLE_MAKE_ZH.items():
+        if zh in norm: norm = norm.replace(zh, f" {en} "); break
+    for zh, en in _VEHICLE_MODEL_ZH.items():
+        if zh in norm: norm = norm.replace(zh, f" {en} "); break
+    norm = _VEHICLE_NOISE_RE.sub(" ", norm)
+    if year: norm = norm.replace(year, " ")
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9\-\.]*", norm)
+    if not tokens: return "", "", ""
+    low = " " + " ".join(t.lower() for t in tokens) + " "
+    make = ""
+    for mk in _vpic_make_names(timeout, engine):
+        ml = mk.lower()
+        if (" " + ml + " ") in low or (len(ml) >= 4 and ml in low):
+            if len(mk) > len(make): make = mk
+    if make:
+        mkset = set(re.split(r"[^a-z0-9]+", make.lower()))
+        rest = [t for t in tokens if t.lower() not in mkset and t.lower() != "hybrid"]
+    else:
+        rest = tokens
+    model = " ".join(rest[:2]).strip()
+    return year, make, model
+def _build_nhtsa_recalls_engine(spec: dict[str, Any]) -> Any:
+    """NHTSA 官方车辆召回直连（免密钥）：自然语言车型查询 → 官方召回记录。"""
+    timeout = spec.get("timeout", 15); source_name = spec.get("_name", "nhtsa_recalls")
+    @safe_search
+    def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
+        to = _timeout or timeout
+        year, make, model = _parse_vehicle_query(query, to, source_name)
+        if not (year and make and model): return []
+        url = f"https://api.nhtsa.gov/recalls/recallsByVehicle?make={urllib.parse.quote(make)}&model={urllib.parse.quote(model)}&modelYear={year}"
+        try:
+            data = _json(url, to, source_name)
+        except Exception as e:
+            logger.warning(f"NHTSA 召回失败: {e}")
+            return []
+        rows = data.get("results") if isinstance(data, dict) else []
+        if not isinstance(rows, list): return []
+        out: list[dict[str, Any]] = []
+        for it in rows[:max(int(n or 5), 1)]:
+            if not isinstance(it, dict): continue
+            camp = str(it.get("NHTSACampaignNumber") or "").strip()
+            comp = str(it.get("Component") or "").strip()
+            bits = [str(it.get(k) or "").strip() for k in ("Summary", "Consequence", "Remedy") if it.get(k)]
+            title = f"{year} {make.title()} {model.title()} 召回 {camp}" + (f" · {comp}" if comp else "")
+            row: dict[str, Any] = {"title": title[:200], "url": f"https://www.nhtsa.gov/recalls?nhtsaId={camp}" if camp else url, "snippet": " ".join(bits)[:300], "source": source_name, "score": rank_score(0.9, len(out))}
+            date_raw = str(it.get("ReportReceivedDate") or "").strip()
+            dm = re.match(r"(\d{2})/(\d{2})/(\d{4})$", date_raw)
+            if dm: row["published_at"] = f"{dm.group(3)}-{dm.group(2)}-{dm.group(1)}"
+            out.append(row)
+        return out
+    return _engine

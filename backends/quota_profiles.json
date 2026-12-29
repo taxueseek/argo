@@ -20,6 +20,16 @@
     "cost_tier": "free",
     "priority": 42
   },
+  "anilist": {
+    "label": "anilist",
+    "qps": 2,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 50
+  },
   "animetrace": {
     "label": "AnimeTrace 角色识别",
     "qps": 2,
@@ -259,6 +269,16 @@
     "cost_unit": "free",
     "cost_tier": "free",
     "priority": 51
+  },
+  "chembl": {
+    "label": "ChEMBL",
+    "qps": 2,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 46
   },
   "cisa_alerts": {
     "label": "CISA 官方安全预警",
@@ -1939,6 +1959,16 @@
     "cost_unit": "free",
     "cost_tier": "free",
     "priority": 47
+  },
+  "nhtsa_recalls": {
+    "label": "nhtsa_recalls",
+    "qps": 2,
+    "limit": null,
+    "period": "second",
+    "cost_per_call": 0.0,
+    "cost_unit": "free",
+    "cost_tier": "free",
+    "priority": 50
   },
   "nhtsa_vpic": {
     "label": "nhtsa_vpic",

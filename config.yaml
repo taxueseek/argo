@@ -435,21 +435,22 @@ domains:
   score_floors:
     fx_rate: {relevance: 0.9, authority: 0.85, freshness: 0.85}
     worldbank: {relevance: 0.85, authority: 0.85}
-- desc: 化学/药学化合物检索
+- desc: 化学/药学化合物检索（PubChem + ChEMBL 药物分子）
   engines_combo:
   - pubchem
   - openalex
+  - chembl
   fallback: openalex
   name: chem_search
   priority: 790
-  parallel: false
+  parallel: true
   patterns:
   - match: '(化学式|分子式|摩尔质量|分子量|IUPAC|CAS号|化合物|药物分子|结构式|CAS\s*[- ]?\d)'
     unless: '@commercial_market'
   - match: '(?i)(chemical\s+formula|molecular\s+weight|iupac|cas\s+number|compound|\bdrug\b|molecule|smiles)'
     unless: '@commercial_market'
   primary: pubchem
-  early_stop_min_results: 1
+  early_stop_min_results: 3
 - desc: 生物物种检索
   engines_combo:
   - gbif
@@ -669,18 +670,23 @@ domains:
   # 检索域的 2.6 倍。通用交通信息查询交给通用检索域。
   - '(?i)(纽约|NYC|new york|citi ?bike)[^，。;；]{0,16}(共享单车|单车|bike ?share|bikeshare|滑板车|scooter|GBFS|站点|station)'
   - '(?i)(共享单车|单车|bike ?share|bikeshare|滑板车|scooter|GBFS|站点|station)[^，。;；]{0,16}(纽约|NYC|new york|citi ?bike)'
-- desc: 车辆厂商/车型本体（NHTSA vPIC 权威命名映射）
+- desc: 车辆数据（NHTSA 官方召回 + vPIC 车型本体）
   engines_combo:
   - nhtsa_vpic
   - anysearch
+  - nhtsa_recalls
   fallback: anysearch
   name: vehicle_data
   priority: 660
   primary: nhtsa_vpic
-  parallel: false
+  parallel: true
+  no_early_stop: true
   patterns:
   - '(?i)(车型|厂商|vehicle make|make and model|汽车厂商|\bVIN\b)'
   - '(?i)(哪款车|什么车|车型库)'
+  # 车辆召回：要求「车辆语境（品牌/车型/车主/车辆）+ 召回词」同现，避免食品/产品召回误入
+  - match: '(?i)((汽车|车辆|车型|车款|年款|车主|toyota|honda|ford|bmw|audi|tesla|nissan|hyundai|kia|volkswagen|mercedes|benz|lexus|mazda|subaru|volvo|byd|chevrolet|buick|cadillac|丰田|本田|大众|宝马|奔驰|奥迪|福特|特斯拉|日产|现代|起亚|比亚迪|沃尔沃|马自达).{0,16}(召回|recall))'
+  - match: '(?i)((召回|recall).{0,16}(汽车|车辆|车型|车款|年款|车主|toyota|honda|ford|bmw|audi|tesla|nissan|hyundai|kia|volkswagen|mercedes|benz|lexus|mazda|subaru|volvo|byd|chevrolet|buick|cadillac|丰田|本田|大众|宝马|奔驰|奥迪|福特|特斯拉|日产|现代|起亚|比亚迪|沃尔沃|马自达))'
 - desc: 日本法令检索（e-Gov 官方全文；与 flk_law/kor_law 构成东亚法条三源）
   # 触发词必须带日本语境。此前第二条 pattern 写成
   # `(日本法|e-Gov|法令検索|憲法|民法|刑法)`，其中裸的「民法」「刑法」
@@ -1308,11 +1314,12 @@ domains:
   - (?i)(词典|字典|英英|英汉词典|英文单词|单词.*意思|英文.*意思|怎么读|咋读|读音|查词|define|definition|dictionary|meaning of|the word)
   - (?i)\b[a-z]{3,}\b\s*什么意思|什么意思\s*\b[a-z]{3,}\b|[a-zA-Z]{3,}.*(意思是什么|的意思)
   primary: free_dictionary
-- desc: 动漫/二次元（Bangumi 条目元数据 + 萌娘百科）
+- desc: 动漫/二次元（AniList 结构化条目 + Bangumi + 萌娘百科）
   engines_combo:
   - moegirl
   - bangumi
   - zh_wikipedia
+  - anilist
   fallback: moegirl
   name: anime_encyclopedia
   priority: 350

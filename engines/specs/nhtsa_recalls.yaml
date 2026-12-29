@@ -1,0 +1,24 @@
+# NHTSA 官方车辆召回直连（免密钥）
+# 车辆域现有 nhtsa_vpic 只做厂商/车型命名映射，召回类查询此前落 chinese_general，
+# 结果被 SEO 召回聚合站占满。NHTSA 官方 recallsByVehicle 免密钥、结构化字段齐全
+# （召回编号/部件/摘要/后果/补救措施/日期）。
+# 验证:
+#   python3 scripts/engine_validate.py --engine nhtsa_recalls --stage all --admit
+
+engine_id: nhtsa_recalls
+type: nhtsa_recalls
+enabled: true
+cost_tier: free
+family: legal
+timeout: 15
+canary_query: "Toyota Camry 2024 召回"
+canary_expect:
+  min_results: 1
+  host_any: ["nhtsa.gov"]
+desc: "NHTSA 官方车辆召回直连（免密钥：按车型/年款查召回公告/缺陷/补救措施）"
+coverage: [vehicle, official, recall]
+recommended: false
+latency_ms: 1500
+quality_queries:
+  - query: "Toyota Camry 2024 召回"
+  - query: "Honda Accord 2023 recall"

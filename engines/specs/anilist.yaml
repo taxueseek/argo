@@ -1,0 +1,23 @@
+# AniList 动漫条目直连（免密钥 GraphQL）
+# 动漫域现有源里 moegirl 常被 Cloudflare 403、bangumi 只给条目元数据；
+# AniList 官方 GraphQL 免密钥，返回集数/评分/年份/状态/简介/封面等结构化字段。
+# 验证:
+#   python3 scripts/engine_validate.py --engine anilist --stage all --admit
+
+engine_id: anilist
+type: anilist
+enabled: true
+cost_tier: free
+family: media_book
+timeout: 12
+canary_query: "进击的巨人"
+canary_expect:
+  min_results: 1
+  host_any: ["anilist.co"]
+desc: "AniList 动漫条目直连（免密钥 GraphQL：集数/评分/年份/简介/封面）"
+coverage: [anime, acg, media]
+recommended: false
+latency_ms: 1200
+quality_queries:
+  - query: "进击的巨人"
+  - query: "鬼灭之刃"
