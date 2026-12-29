@@ -110,6 +110,7 @@ domains:
   engines_combo:
   - wechat_sogou
   - wechat_mp
+  - yuanbao
   - sogou_weixin_browser
   - anysearch
   fallback: anysearch

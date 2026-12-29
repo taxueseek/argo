@@ -92,3 +92,16 @@ def test_rewriter_skips_wechat_platform_queries():
     # 对照：普通「微信」查询仍走原扩写路径（不误伤）
     r = query_rewriter.rewrite_query("微信 小程序 开发")
     assert r.get("rewritten") or r.get("reason") == "无需改写"
+
+
+def test_yuanbao_registered_as_wechat_topic_fallback():
+    """元宝索引不含 mp.weixin（Site 过滤实测 0 条），只能做公众号域的主题兜底源。"""
+    import yaml
+    root = Path(__file__).resolve().parent.parent
+    cfg = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+    dom = next(d for d in cfg["domains"] if d["name"] == "wechat_search")
+    combo = dom["engines_combo"]
+    assert "wechat_mp" in combo and "yuanbao" in combo
+    assert combo.index("yuanbao") == combo.index("wechat_mp") + 1  # 紧随文章直连源之后
+    import route_policy
+    assert "yuanbao" in route_policy._VERTICAL_NEW_SOURCE["wechat_search"]

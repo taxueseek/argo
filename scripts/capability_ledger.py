@@ -56,6 +56,7 @@ DORMANT_ALLOWLIST: dict[str, str] = {
     "vnpress": "world_news 位次 11：语言绑定源，按查询语言选入预算窗口",
     "ynet": "world_news 位次 14：语言绑定源，按查询语言选入预算窗口",
     "cleveland": "art_museum 同质重复备份（与 artic 同能力，故意不加槽）",
+    "sogou_weixin_browser": "wechat_search 位次 4：ego-browser 兜底通道（本机取不到结果页）；budget=3 窗外，deep/research 与恢复链可达",
     "tencent_quote": "stock_query 位次 4：港股/美股行情备份（与 sina_quote 同族）；fast/auto 预算被行情+资讯占满，sina 限流/失败时经 deep 与零结果恢复链接管",
     "frankfurter": "fx_query 位次 4：2026-10-21 接入 cfets 后顺延；ECB 参考价与 cfets 口径重叠，deep/恢复链可达",
     "eurostat": "macro_data 位次 4（nbs_stats 恢复后顺延）：fast/auto 预算 3 窗外，deep/research 可达",
