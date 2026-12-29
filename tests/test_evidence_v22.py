@@ -90,6 +90,21 @@ class TestEvidenceDensity(unittest.TestCase):
         self.assertIn("absorption_score", q)
         self.assertTrue(q["content_ok"] or q["word_count"] > 0)
 
+    def test_count_version_date_count_as_numbers(self):
+        """计数/版本/日期也是可核对的数字证据（实测 GitHub/PyPI 快照全被判无数字）。"""
+        for text in (
+            "26 external projects had merged 27 contributions (466 stars).",
+            "verovo v2.2.0 released Dec 28, 2026.",
+            "released 2026-12-28 with 17 forks",
+        ):
+            d = score_evidence_density(text, "Verovo")
+            self.assertTrue(d["has_numbers"], f"漏判数字证据: {text!r}")
+
+    def test_plain_prose_still_has_no_numbers(self):
+        """对照面：无数字的普通叙述不得被误判为有数字证据。"""
+        d = score_evidence_density("随便聊聊这个项目的感受", "基金怎么样？")
+        self.assertFalse(d["has_numbers"])
+
 
 class TestFreshness(unittest.TestCase):
     def test_ignore_historical_since_year(self):

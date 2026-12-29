@@ -250,6 +250,13 @@ _UNLESS_MACROS: dict[str, str] = {
     "@compare_or_award": (
         r"(?i)(区别|比较|对比|怎么选|哪个好|优劣|利弊|差异|权衡|\bvs\b|得主|获奖)"
     ),
+    # 多词拉丁专名（项目名/英文短语）：中文问句里夹着「Verovo roy-tong」「Proof Bundle」
+    # 这类英文专名时，问的是项目/产品而非百科词条。cn_encyclopedia 的「是什么」尾巴
+    # 会把整句吃进百度百科（实测「Verovo roy-tong ... 是什么项目，可信度如何」返回
+    # UTMB 跑者与讣告）。单个拉丁词（「BERT 是什么」）仍保留百科点查。
+    "@latin_multiword": (
+        r"(?i)[a-z]{2,}[\s\-]+[a-z]{2,}"
+    ),
     "@social_context": (
         r"(?i)(?:推特|twitter|小红书|reddit|微博|知乎|\bX\s+上\b|\bX\s+平台\b|网友|热议|"
         r"评价|测评|讨论|评论|帖子|点评|口碑)"

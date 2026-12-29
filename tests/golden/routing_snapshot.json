@@ -48,6 +48,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "BERT 是什么",
+   "domain": "cn_encyclopedia",
+   "kind": "regex",
+   "expect": "cn_encyclopedia",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "BRCA1 基因检测 医保报销 价格",
    "domain": "chinese_general",
    "kind": "regex",
@@ -222,6 +230,14 @@
    "expect": "macro_data",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "Verovo roy-tong AI bill verification Proof Bundle 是什么项目，可信度如何",
+   "domain": "code_search",
+   "kind": "regex",
+   "expect": "code_search",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
   },
   {
    "query": "Which infraorder in the animal kingdom does the superfamily Psalidopodoidea belong to?",

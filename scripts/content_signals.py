@@ -134,7 +134,18 @@ def detect_page_type(html: str, url: str = "", content: str = "") -> dict:
         if n_links >= 20 and (text_len_approx < 1500 or text_len_approx / n_links < 200): return {"page_type": "list", "confidence": 0.75}
     if _ARTICLE_TAG_RE.search(low): return {"page_type": "article", "confidence": 0.8}
     return {"page_type": "unknown", "confidence": 0.4}
-_NUM_RE = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|亿|万|万亿|pct|bp|元|美元|吨|倍)" r"|(?:环比|同比|较上[季年]度?)[^\n]{0,12}[+\-＋－]?\d" r"|Q[1-4]\b|20\d{2}\s*年", re.I)
+_NUM_RE = re.compile(
+    r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|亿|万|万亿|pct|bp|元|美元|吨|倍)"
+    r"|(?:环比|同比|较上[季年]度?)[^\n]{0,12}[+\-＋－]?\d"
+    r"|Q[1-4]\b|20\d{2}\s*年"
+    # 计数/版本/日期也是可核对的数字证据（实测 GitHub/PyPI 快照的
+    # 「466 stars」「27 contributions」「v2.2.0」「Dec 28, 2026」全被判无数字）
+    r"|\b\d+(?:\.\d+)?\s*(?:stars?|forks?|contributions?|projects?|commits?|issues?|pull\s*requests?|prs?|users?|downloads?|releases?|versions?|followers?|watchers?|tests?|checks?|files?|lines?|repos?|repositories)\b"
+    r"|\bv?\d+\.\d+(?:\.\d+)?\b"
+    r"|\b(?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}\b"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b",
+    re.I,
+)
 _DEF_RE = re.compile(r"(?:是指|定义为|所谓|即指|指的是|是一种|可定义为" r"|definition of|is defined as|refers to)", re.I)
 _CMP_RE = re.compile(r"(?:对比|比较|相较|相比|环比|同比|分别|vs\.?|versus|versus|" r"增持|减持|上升|下降|提升|回落|高于|低于|超过|不及)", re.I)
 _HOWTO_RE = re.compile(r"(?:步骤|如何|怎么做|操作建议|方法如下|第[一二三四五六七八九十1-9][步、.]" r"|step\s*\d|how to|tutorial)", re.I)

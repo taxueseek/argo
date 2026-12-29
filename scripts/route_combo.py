@@ -187,7 +187,9 @@ def _maybe_add_geo_engine(engine_list: list[str], features: dict | None, enabled
     if "local_openstreetmap" in engine_list: return engine_list
     return engine_list + ["local_openstreetmap"]
 _INTENT_PARALLELISM: dict[str, tuple[int, bool]] = {"definition": (1, False), "fact": (1, False), "news": (2, True), "compare": (3, True), "social": (3, True)}
-_NARROW_ENGINES = frozenset({"mdn", "models_dev", "huggingface", "devto", "wikipedia", "baidu_baike", "openalex", "europepmc"})
+# 窄源：只覆盖单一垂直面，definition/fact 意图下若排首位需保留第二个通用源
+# （github 只搜仓库/issue，中文项目问句「X 是什么项目」不能只剩它一个）。
+_NARROW_ENGINES = frozenset({"mdn", "models_dev", "huggingface", "devto", "wikipedia", "baidu_baike", "openalex", "europepmc", "github"})
 def _apply_intent_parallelism(engine_list: list[str], features: dict | None, domain: dict | None, mode: str, default_parallel: bool) -> tuple[list[str], bool]:
     if not engine_list: return engine_list, default_parallel
     intents = (features or {}).get("intents") or []; is_research = bool((features or {}).get("has_depth_word"))

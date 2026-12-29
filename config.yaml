@@ -1287,7 +1287,12 @@ domains:
   # 点查（「蝴蝶效应是什么」）仍需它；因此用同宽度的 unless 逐例否决，
   # 显式点名百科的查询仍由上一条触发词接住。
   - match: '(?i)(是什么(?!梗)|什么是|简介|定义一下).{0,8}$'
-    unless: '@compare_or_award'
+    unless:
+    - '@compare_or_award'
+    # 多词拉丁专名（项目名/英文短语）不是百科词条：中文问句里夹着
+    # 「Verovo roy-tong」「Proof Bundle」时让位通用/代码域（实测被锁进
+    # 百度百科后返回 UTMB 跑者与讣告）。单个拉丁词（「BERT 是什么」）仍保留。
+    - '@latin_multiword'
   primary: baidu_baike
 - desc: 词典查询（英文 dictionaryapi + 中文汉典 + wikipedia）
   engines_combo:
@@ -1856,6 +1861,11 @@ domains:
     unless:
     - '(?i)(用法用量|说明书|不良反应|禁忌|症状|服用|剂量|药品|药物)'
     - '@local_channel'
+  # 项目名 + 中文问句（「X 是什么项目」「X 项目介绍」）：问的是代码仓库/开源项目，
+  # 不是百科词条。要求查询里有多词拉丁专名（项目名），纯中文「政府项目是什么」
+  # 不命中；GitHub + anysearch 组合能同时给仓库与通用资料。
+  - match: '(?i)(?=.*[a-z]{3,})(?=.*(?:是什么项目|什么项目|项目是什么|项目介绍))'
+    unless: '@local_channel'
   # 「统一社会信用代码」是工商登记字段，不是代码搜索。拆出「代码」单条，
   # 让 company_search（更靠后）能接到这类查询。
   - match: '(?i)(代码)'

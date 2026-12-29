@@ -223,6 +223,10 @@ def test_every_rule_compiles_and_survives_compilation():
         # 两域共用 @compare_or_award 宏（route_domains._UNLESS_MACROS）。
         ("cn_encyclopedia", "PostgreSQL 和 MySQL 在高并发写入场景下该怎么选？各自优劣是什么？"),
         ("cn_encyclopedia", "2026年诺贝尔物理学奖得主是谁？获奖理由是什么？"),
+        # 多词拉丁专名（项目名/英文短语）不是百科词条：中文问句里夹着
+        # 「Verovo roy-tong」「Proof Bundle」时让位 code_search（GitHub + 通用源）。
+        # 实测被锁进百度百科后返回 UTMB 跑者与讣告。
+        ("cn_encyclopedia", "Verovo roy-tong AI bill verification Proof Bundle 是什么项目，可信度如何"),
         ("fact_check", "公务员考试和国企校园招聘的主要区别是什么？"),
         ("fact_check", "2026年诺贝尔物理学奖得主是谁？获奖理由是什么？"),
         # sports_search / org_entity unless（2026-10-31 评测第二轮）：泛职位词

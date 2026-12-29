@@ -47,3 +47,31 @@ def test_english_query_counts_only_the_relevant_row():
         _row("百年银幕之旅", "上海电影", "https://people.example/a"),
     ], "dsh plugin market dshmarket latest version")
     assert report["agreement_count"] == 1
+
+
+def test_cross_lingual_latin_anchor_counts_relevant_rows():
+    """中文问句里的英文专名（项目名）命中即相关，不被中文二元组稀释。
+
+    坏例：查询「Verovo 项目星标数与版本号」对 GitHub/PyPI 结果判 0/2 相关——
+    中文二元组占满 unit，只命中 verovo 一个词，覆盖率 1/8 < 0.2。
+    """
+    report = cross_validate([
+        _row("Verovo README",
+             "As of December 22, 2026, 26 external projects had merged 27 "
+             "contributions. Verovo is an open-source tool (466 stars).",
+             "https://github.com/roy-tong/Verovo"),
+        _row("PyPI verovo", "verovo v2.2.0 released Dec 28, 2026.",
+             "https://pypi.org/project/verovo/"),
+    ], "Verovo 项目星标数与版本号")
+    assert report["agreement_count"] == 2
+    assert report["detail"].startswith("2/2 与查询相关")
+
+
+def test_cross_lingual_anchor_does_not_count_unrelated_rows():
+    """拉丁锚点不得把无关结果一起算进来（对照面）。"""
+    report = cross_validate([
+        _row("Verovo README", "Verovo is an open-source tool",
+             "https://github.com/roy-tong/Verovo"),
+        _row("百年银幕之旅", "上海电影", "https://people.example/a"),
+    ], "Verovo 项目星标数与版本号")
+    assert report["agreement_count"] == 1

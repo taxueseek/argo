@@ -175,6 +175,34 @@ def _age_to_score(age_years: int, year: int, precise: bool) -> tuple[float, str]
     if age_years <= 5: return 0.45, f"{year}年（{age_years}年前）"
     return 0.25, f"{year}年（{age_years}年前，较旧）"
 _RELEVANCE_MIN_COVERAGE = 0.2
+# 跨语言相关性：中文问句里的英文专名（项目名/产品名）是最强锚点。只按全部
+# unit 的覆盖率算会被中文二元组稀释到阈值以下（实测「Verovo 项目星标数与版本号」
+# 对 GitHub/PyPI 结果判 0/2 相关）。拉丁专名命中即视为相关。
+_LATIN_ANCHOR_MIN_LEN = 4
+_LATIN_ANCHOR_STOPWORDS = frozenset({
+    "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+    "this", "that", "these", "those", "with", "from", "into", "about", "over",
+    "under", "between", "through", "during", "before", "after", "above", "below",
+    "have", "has", "had", "been", "being", "were", "will", "would", "could",
+    "should", "might", "must", "shall", "does", "did", "done", "than", "then",
+    "there", "their", "they", "them", "your", "yours", "ours", "also", "just",
+    "more", "most", "some", "such", "only", "very", "much", "many", "each",
+    "every", "both", "either", "neither", "other", "another", "same", "different",
+    "best", "good", "great", "latest", "news", "update", "updates", "review",
+    "guide", "tutorial", "compare", "comparison", "difference", "versus",
+})
+def _latin_anchors(units: set[str]) -> set[str]:
+    """查询里的拉丁专名锚点：长度 ≥4 的纯字母词，排除常见英文停用词。"""
+    return {u for u in units if u.isascii() and u.isalpha()
+            and len(u) >= _LATIN_ANCHOR_MIN_LEN and u not in _LATIN_ANCHOR_STOPWORDS}
+def _result_relevant(q_units: set[str], text_units: set[str]) -> bool:
+    """跨语言相关性：中文二元组与拉丁词分开计覆盖，拉丁专名命中即相关。"""
+    if not q_units:
+        return False
+    hit = q_units & text_units
+    if len(hit) / len(q_units) >= _RELEVANCE_MIN_COVERAGE:
+        return True
+    return bool(_latin_anchors(q_units) & text_units)
 def _relevance_units(text: str) -> set[str]:
     try:
         from rank_signals import relevance_units
@@ -194,8 +222,7 @@ def cross_validate(results: list[dict[str, Any]], query: str) -> dict[str, Any]:
     for r in results:
         text = f"{r.get('title', '')} {r.get('snippet', '')}"
         if not q_units: continue
-        hit = q_units & _relevance_units(text)
-        if len(hit) / len(q_units) >= _RELEVANCE_MIN_COVERAGE: content_matches += 1
+        if _result_relevant(q_units, _relevance_units(text)): content_matches += 1
     match_ratio = content_matches / max(len(results), 1); n_content = len(content_domains)
     if match_ratio >= 0.8 and n_content >= 3: level, score = "strong", 0.9
     elif match_ratio >= 0.6 and n_content >= 2: level, score = "moderate", 0.7

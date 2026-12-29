@@ -53,6 +53,9 @@ CACHE_TIERS = {
 }
 SAME_DAY_ELIGIBLE_TIERS = {"research", "evergreen"}
 REALTIME_TTL_CAP = 900
+# 近重复查询软命中的最大年龄：相似查询的结果复用比精确命中更冒险（实测
+# 语义缓存命中把旧仓库名/旧快照当新结果交出），10 分钟后强制重查。
+SEMANTIC_HIT_TTL = 600
 # 时效上限单一真源：三档硬顶共用本表，禁止再内联同形字典字面量（resolve_ttl 等）。
 TIER_TTL_CAPS = {"financial": CACHE_TIERS["financial"], "news": CACHE_TIERS["news"], "realtime": REALTIME_TTL_CAP}
 DOMAIN_TIER_MAP = {
@@ -462,7 +465,7 @@ class SQLiteCache:
         for key, cached_q, cached_engine, cached_dom, ttl, created_at in rows:
             if not cached_q or cached_q == nq:
                 continue
-            if self._is_expired(created_at, ttl):
+            if self._is_expired(created_at, min(ttl, SEMANTIC_HIT_TTL)):
                 continue
             if "+" in (cached_engine or "") or "," in (cached_engine or ""):
                 continue

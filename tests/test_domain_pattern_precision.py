@@ -222,6 +222,10 @@ LEGITIMATE_ROUTES = [
     # 2026-12-22 social 操作符收紧对照面：真实搜索操作符仍须命中 social
     ("from:elonmusk Starship", "social"),
     ("subreddit:python asyncio", "social"),
+    # 2026-12-29 多词拉丁专名让位对照面：项目名 + 中文问句走 code_search
+    # （GitHub + 通用源），单个拉丁词的百科点查仍归 cn_encyclopedia。
+    ("Verovo roy-tong AI bill verification Proof Bundle 是什么项目，可信度如何", "code_search"),
+    ("BERT 是什么", "cn_encyclopedia"),
 ]
 
 

@@ -438,3 +438,28 @@ class TestCacheKeyIsRequestIdentity:
         assert r2["engines_combo"] == ["octen", "anysearch"]
         assert r2["route_reason"] == "第一次路由", \
             f"命中却报了没执行的那次路由理由：{r2['route_reason']}"
+
+
+class TestSemanticHitTTL:
+    """近重复查询软命中的最大年龄：超过 SEMANTIC_HIT_TTL 的旧条目不得再被复用。
+
+    实测语义缓存命中把旧仓库名/旧快照当新结果交出；相似查询的结果复用比
+    精确命中更冒险，10 分钟后必须强制重查。
+    """
+
+    def test_old_entry_not_reused_as_semantic_hit(self, sc):
+        import time
+        sc.set("苹果 2025 营收", "eastmoney", 10,
+               _payload("东财", "https://e/1"), domain="general")
+        # 把条目年龄改到 SEMANTIC_HIT_TTL 之外（仍在条目自身 1h TTL 内）
+        with sc._l2._conn() as conn:
+            conn.execute("UPDATE search_cache SET created_at = ?",
+                         (time.time() - cache.SEMANTIC_HIT_TTL - 60,))
+        got = sc._l2.find_similar("苹果 2025 年营收", "eastmoney", "general", limit=50)
+        assert got == [], "超过 SEMANTIC_HIT_TTL 的旧条目仍被软命中复用"
+
+    def test_fresh_entry_still_reused(self, sc):
+        sc.set("苹果 2025 营收", "eastmoney", 10,
+               _payload("东财", "https://e/1"), domain="general")
+        got = sc._l2.find_similar("苹果 2025 年营收", "eastmoney", "general", limit=50)
+        assert got, "新鲜条目应仍可软命中"
