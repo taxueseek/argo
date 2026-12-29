@@ -24,10 +24,11 @@
 | 写跨平台测试 | [临时目录](tests/test_fulltext_store.py) · [配置隔离](tests/test_hot_state.py) · [真实子进程](tests/test_cli_stdin_and_positional.py) | 单跑再合跑，结果一致，现场还原 |
 | 写提交 | `docs/COMMIT_STANDARD.md` | `tools/lint/check_commit_report.py --last` |
 | 查看或维护系统台账/棘轮 | `docs/LEDGERS.md` + `scripts/badcase_ledger.py` + `scripts/capability_ledger.py` | `python3 scripts/badcase_ledger.py stats` / `propose`；`argo capabilities --json` |
-| 提交前自检 | — | `bash scripts/pre-commit`（189 个 pytest 文件 8 片并行 + L2 变更感知增量选测 `tools/lint/affected_tests.py`（12s 预算、按覆盖密度排序，与分片同窗并行） + `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，2026-12-19 go-faster 实测墙钟约 20s（8 片两轮 19.6/21.4s；改前 4 片 34~38s）；清单真源 `tests/gate_manifest.txt`，与 CI 同一份） |
+| 提交前自检 | — | `bash scripts/pre-commit`（快门禁清单由 `tests/gate_manifest.txt` + `tools/lint/gate_tests.py` 命名自动发现共同构成，8 片并行，运行时打印精确条数；外加 L2 变更感知增量选测 `tools/lint/affected_tests.py`（12s 预算、按覆盖密度排序，与分片同窗并行）+ `ego-search` 子技能测试 + `local-seek` 子技能测试（staged 改动触及时跑，与分片同窗并行）+ 全量 DSH 插件 Node 测试，实测墙钟约 20s，与 CI 同一份） |
 | 全量回归 | — | `bash scripts/test-full`（同一份 pytest-split 4 片并行，耗时表按平台选：macOS 用 `tests/.test_durations.darwin`，其他平台用 `tests/.test_durations`；2026-12-19 本机实测 130~153s，四片同跑真值下最慢片由旧表的 152s 降到 138s；串行约 443s，不放进 hook） |
-| 新增或改门禁测试 | `tests/gate_manifest.txt`（唯一真源）+ `tests/test_gate_manifest.py` | 新文件必须进清单（本地与 CI 同一份，禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
-| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——189 条 8 片并行实测约 20s（与上行同一口径）；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
+| 新增或改门禁测试 | `tools/lint/gate_tests.py` + `tests/gate_manifest.txt` + `tests/test_gate_manifest.py` | 命名含 `gate/consistency/drift/snapshot/registry/contract/sync/lint` 的测试由 `tools/lint/gate_tests.py` 自动纳入快门禁（免改清单防冲突）；其余快测试入 `tests/gate_manifest.txt`（禁 `# skip`）→ `bash scripts/pre-commit`；未登记总数受 `UNREGISTERED_TEST_BASELINE` 棘轮约束，只减不增 |
+| 判断「某道门该不该本地跑」 | `scripts/pre-commit` 分片并行节 | 慢不是豁免理由——全量快门禁 8 片并行实测约 20s；「本地绿全量红」的根因是拦截点外推，不是门太慢 |
+| 记录架构决策 / 并行合入策略 | `docs/adr/README.md` + `tools/lint/merge_queue_policy.py` | 长期决策按「一事一文件」写入 `docs/adr/*.md`（过程记录进 Issue/PR）；功能分支不改多语 `README*.md` 与 `docs/CHANGELOG.md`；合入前用 `tools/lint/merge_queue_policy.py` 判定 `batch` 或核心 `solo` |
 
 ## 不可回退的决定
 
@@ -59,8 +60,10 @@
   排序契约恒定确定性（`seek_fts` 仅供多跳复用常量与 helper）；Markdown 文档索引走独立的 `scripts/local_doc_index.py`（`ARGO_LOCAL_DOC_INDEX`，默认开）
 - `ARGO_SAUCENAO_API_KEY` / `ARGO_SERPAPI_API_KEY`：反搜图引擎，仅显式反搜时需要
 
-**已停用的引擎**：`docs/ENGINE_CATALOG.md` 的「已停用」清单（当前 3 个）。
+**已停用的引擎**：唯一真源见 `docs/ENGINE_CATALOG.md` 的「已停用」清单（本文件不重复手抄动态计数）。
 重新启用需走 `docs/ADDING_NEW_ENGINE.md` 的准入流程，不是把 `enabled` 改回 true。
+
+**新增非开关类架构决策**：按「一事一文件」写入 `docs/adr/*.md`（命名见 `docs/adr/README.md`），不往本文件末尾追加。
 
 **出口纪律**：SSRF 防护（`content_security` / `url_safety`）与 recompute
 执行器的默认值不得放宽。这两处是安全边界，放宽需要 owner 明确拍板。

@@ -1,0 +1,25 @@
+# Argo CODEOWNERS — 核心高耦合路径与安全边界（Merge Queue 强制 solo + 人工确认）
+#
+# 分层原则（见 docs/adr/20261229-concurrent-merge-hygiene.md）：
+#   - 普通路径（engines/specs/*.yaml、独立 tests/、docs/adr/、sub-skills/）：
+#     允许小批量进 Merge Queue（Batches <= 3）。
+#   - 下方核心路径与安全边界：高耦合或涉及不可逆/安全决策，要求 owner 审查并单走（solo）。
+
+# 核心检索与路由主干
+/scripts/search_pipeline.py @taxueseek
+/scripts/route_domains.py @taxueseek
+/scripts/engine_dispatch.py @taxueseek
+/scripts/engine_states.py @taxueseek
+/config.yaml @taxueseek
+
+# 安全边界（SSRF 与外部子进程执行）
+/scripts/content_security.py @taxueseek
+/scripts/url_safety.py @taxueseek
+/scripts/recompute.py @taxueseek
+
+# 依赖链、发版与 CI 门禁基础设施
+/pyproject.toml @taxueseek
+/uv.lock @taxueseek
+/package.json @taxueseek
+/.github/workflows/ @taxueseek
+/scripts/pre-commit @taxueseek

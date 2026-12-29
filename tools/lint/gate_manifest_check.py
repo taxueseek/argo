@@ -20,20 +20,23 @@ import re
 import sys
 from pathlib import Path
 
+from gate_tests import is_auto_discovered_gate_test, parse_manifest
+
 _TEST_FILE_RE = re.compile(r"^tests/test_[a-z0-9_]+\.py$")
 
 
 def check_new_test_files(staged_files: list[str], manifest_text: str) -> list[str]:
-    """返回违规清单：staged 新增 tests/test_*.py 未登记进 manifest（# skip 已取消，不再放行）。"""
-    known: set[str] = set()
-    for raw in manifest_text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        known.add(line)
+    """返回违规清单：staged 新增 tests/test_*.py 既未命中门禁命名自动发现、又未登记进 manifest。
+
+    # skip 已取消，不再放行；命中 GATE_NAME_RE 的文件由 tools/lint/gate_tests.py
+    自动纳入快门禁，无需手改 tests/gate_manifest.txt，避免多分支并发冲突。
+    """
+    known: set[str] = set(parse_manifest(manifest_text))
     return sorted(
         f for f in staged_files
-        if _TEST_FILE_RE.match(f) and f not in known
+        if _TEST_FILE_RE.match(f)
+        and f not in known
+        and not is_auto_discovered_gate_test(f)
     )
 
 

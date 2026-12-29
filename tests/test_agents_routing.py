@@ -146,14 +146,15 @@ def test_agents_md_points_to_commit_standard_not_inline_rules():
         )
 
 
-# ── pre-commit 文件数的机械对拍 ──────────────────────────────────────────────
+# ── AGENTS.md 禁止手写易漂移计数（去双真源 + 防并发撞车）────────────────────
 #
-# 数字是纯手写的，改了清单而忘了改路由表不会有任何信号。2026-11-14 清单
-# 单真源收口后，清单不再枚举在 pre-commit 里（那正是「漏一道加一道」的根），
-# 对拍真源改为 tests/gate_manifest.txt。
+# 2026-12-29 并发治理改造：此前 AGENTS.md 手写「N 个 pytest 文件」与「当前 N 个」
+# 已停用引擎数，任何并行分支新增门禁测试或停用引擎时都会撞在 AGENTS.md 同一行。
+# 现改为单真源原则：快门禁数由 pre-commit 运行时打印，已停用数由 ENGINE_CATALOG.md
+# 唯一声明；本门禁反向禁止易漂移计数回流到 AGENTS.md。
 
 _HOOK_PYTEST_FILE = re.compile(r"^(tests/test_[a-z_0-9]+\.py)$")
-_AGENTS_COUNT = re.compile(r"`bash scripts/pre-commit`（(\d+) 个 pytest 文件")
+_AGENTS_COUNT = re.compile(r"(?:`bash scripts/pre-commit`（(\d+) 个 pytest 文件|(\d+)\s*条\s*8 片并行)")
 
 
 def _listed_pytest_files(manifest_text: str) -> set[str]:
@@ -172,35 +173,25 @@ def _listed_pytest_files(manifest_text: str) -> set[str]:
     return entries
 
 
-def _declared_pytest_count(agents_text: str) -> int:
-    """AGENTS.md 路由表里声称的 pytest 文件数。"""
-    counts = [int(c) for c in _AGENTS_COUNT.findall(agents_text)]
-    assert counts, "AGENTS.md 未写 pre-commit 的 pytest 文件数"
-    assert len(set(counts)) == 1, f"AGENTS.md 里出现多个不同的文件数: {counts}"
-    return counts[0]
+def _hardcoded_pytest_counts(agents_text: str) -> list[int]:
+    """提取 AGENTS.md 中残留的手写快门禁条数。"""
+    return [int(g1 or g2) for g1, g2 in _AGENTS_COUNT.findall(agents_text)]
 
 
-def test_agents_md_precommit_file_count_matches():
-    """AGENTS.md 声称的 pytest 文件数必须等于 gate_manifest 的实际条目数。
-
-    为什么要有这道门：这个数字是**纯手写**的，改了 manifest 而忘了改路由表
-    时不会有任何信号——而它正是 agent 判断「提交前该跑什么、要多久」的依据，
-    数字虚高或虚低都会让 agent 对门禁的规模判断失真。
-
-    回退验证：把 AGENTS.md 的数字改错一位，本条挂。
-    """
+def test_agents_md_has_no_hardcoded_precommit_file_count():
+    """AGENTS.md 不得手写快门禁文件数，避免多分支新增门禁测试时必撞同一行。"""
     manifest = ROOT / "tests" / "gate_manifest.txt"
     assert manifest.is_file(), "缺 tests/gate_manifest.txt——快门禁清单无真源"
     listed = _listed_pytest_files(manifest.read_text(encoding="utf-8"))
     assert listed, "gate_manifest 条目解析为空——manifest 形态漂移了"
-    declared = _declared_pytest_count(AGENTS_MD.read_text(encoding="utf-8"))
-    assert declared == len(listed), (
-        f"AGENTS.md 写 {declared} 个 pytest 文件，tests/gate_manifest.txt 实际 "
-        f"{len(listed)} 个——改清单时同步这个数字，或把数字从文案里去掉")
+    hardcoded = _hardcoded_pytest_counts(AGENTS_MD.read_text(encoding="utf-8"))
+    assert not hardcoded, (
+        f"AGENTS.md 残留手写快门禁计数 {hardcoded} —— 请移除数字，由 scripts/pre-commit 运行时打印"
+    )
 
 
 def test_precommit_count_gate_has_teeth():
-    """自检：判据必须能区分「一致」与「不一致」，否则它恒真、等于没检查。"""
+    """自检：判据必须能抓出回流的手写计数，否则恒真等于没检查。"""
     sample = (
         "# gate_manifest.txt\n"
         "# skip tests/test_slow.py 性能基准，CI 兜底\n"
@@ -211,59 +202,42 @@ def test_precommit_count_gate_has_teeth():
     )
     assert _listed_pytest_files(sample) == {"tests/test_a.py", "tests/test_b.py"}, \
         "清单解析把重复项、注释行或豁免行算错了"
-    # 豁免行是注释形态，不算条目
     assert "tests/test_slow.py" not in _listed_pytest_files(sample)
 
-    assert _declared_pytest_count("`bash scripts/pre-commit`（2 个 pytest 文件）") == 2
-    # 数字不一致时必须不相等——这是上一条判据的全部意义
-    assert _declared_pytest_count("`bash scripts/pre-commit`（3 个 pytest 文件）") \
-        != len(_listed_pytest_files(sample))
+    assert _hardcoded_pytest_counts("`bash scripts/pre-commit`（2 个 pytest 文件）") == [2]
+    assert _hardcoded_pytest_counts("189 条 8 片并行") == [189]
+    assert _hardcoded_pytest_counts("`bash scripts/pre-commit`（动态打印条数）") == []
 
 
-# ── 已停用引擎数的机械对拍 ──────────────────────────────────────────────────
-#
-# 同一形态的第三处数字（前两处是 pre-commit 的 pytest 文件数、README 徽章的
-# 源数）。AGENTS.md 的「已停用 N 个」此前从 ac4504f 写入起就是错的：当时写
-# 15，而生成物与代码实测都是 12，错了三个文档周期没有任何信号。
+# ── 已停用引擎数防回流检查 ──────────────────────────────────────────────────
 
 _DISABLED_DECL = re.compile(r"已停用的引擎.*?当前\s*(\d+)\s*个")
 _CATALOG_DISABLED = re.compile(r"已停用\s*(\d+)\s*个")
 
 
-def _declared_disabled_count(agents_text: str) -> int:
-    counts = [int(c) for c in _DISABLED_DECL.findall(agents_text)]
-    assert counts, "AGENTS.md 未写已停用引擎数"
-    assert len(set(counts)) == 1, f"AGENTS.md 里出现多个不同的已停用数: {counts}"
-    return counts[0]
+def _hardcoded_disabled_counts(agents_text: str) -> list[int]:
+    return [int(c) for c in _DISABLED_DECL.findall(agents_text)]
 
 
 def _catalog_disabled_count() -> int:
-    """真源：docs/ENGINE_CATALOG.md 的「已停用 N 个」。
-
-    口径与生成器一致（`load_config` 后的 enabled 判定，含 realtime_index
-    这类按 CLI 存在与否运行时翻转的源），不是直接读 spec 文件——后者会漏掉
-    运行时翻转，实测 11 vs 12。
-    """
+    """真源：docs/ENGINE_CATALOG.md 的「已停用 N 个」。"""
     text = (ROOT / "docs" / "ENGINE_CATALOG.md").read_text(encoding="utf-8")
     m = _CATALOG_DISABLED.search(text)
     assert m, "docs/ENGINE_CATALOG.md 里找不到「已停用 N 个」"
     return int(m.group(1))
 
 
-def test_agents_md_disabled_engine_count_matches_catalog():
-    """AGENTS.md 的已停用数必须等于 docs/ENGINE_CATALOG.md 的声明。
-
-    回退验证：把 12 改回 15，本条挂（实测 15 != 12）。
-    """
-    declared = _declared_disabled_count(AGENTS_MD.read_text(encoding="utf-8"))
-    actual = _catalog_disabled_count()
-    assert declared == actual, (
-        f"AGENTS.md 写「已停用 {declared} 个」，docs/ENGINE_CATALOG.md 是 "
-        f"{actual} 个——改启用状态时同步这个数字")
+def test_agents_md_has_no_hardcoded_disabled_engine_count():
+    """AGENTS.md 只指向 docs/ENGINE_CATALOG.md，不再手抄「当前 N 个」。"""
+    assert _catalog_disabled_count() > 0, "catalog 解析出的已停用数为 0，形态可能漂移"
+    hardcoded = _hardcoded_disabled_counts(AGENTS_MD.read_text(encoding="utf-8"))
+    assert not hardcoded, (
+        f"AGENTS.md 残留手写已停用引擎数 {hardcoded} —— 真源在 docs/ENGINE_CATALOG.md，不要抄第二份"
+    )
 
 
 def test_disabled_count_gate_has_teeth():
-    """自检：判据能识别目标形态，否则恒真等于没检查。"""
-    assert _declared_disabled_count("已停用的引擎（当前 12 个）") == 12
-    assert _declared_disabled_count("已停用的引擎（当前 15 个）") != 12
+    """自检：判据能识别回流的「当前 N 个」，否则恒真等于没检查。"""
+    assert _hardcoded_disabled_counts("已停用的引擎（当前 12 个）") == [12]
+    assert _hardcoded_disabled_counts("已停用的引擎：唯一真源见 docs/ENGINE_CATALOG.md") == []
     assert _catalog_disabled_count() > 0, "catalog 解析出的已停用数为 0，形态可能漂移"

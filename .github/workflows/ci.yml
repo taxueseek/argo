@@ -15,14 +15,22 @@ name: ci
 on:
   push:
     branches: [main]
-  pull_request:
-  workflow_dispatch:
     paths-ignore:
       - "docs/**"
       - "docs-local/**"
       - "assets/**"
       - "README*.md"
       - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "docs-local/**"
+      - "assets/**"
+      - "README*.md"
+      - "LICENSE"
+  # GitHub Merge Queue 精确合并 SHA 门禁：禁止配置 paths-ignore，避免必需检查被跳过导致队列永久卡死
+  merge_group:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -96,7 +104,9 @@ jobs:
     # 实测：装九件约 5 分钟（已用 venv 缓存压掉），全量用例在 2 核 runner 上约 8 分钟。
     # 8 分钟进 PR 会把「2 分钟反馈」变成「8 分钟」，所以只在 push main 与手动触发时跑；
     # 与 unit 同样切 4 片，四片并行后关键路径回到 3 分钟内（Actions 计费按实际秒数，不额外翻倍）。
-    if: github.event_name != 'pull_request'
+    # PR 与 Merge Queue 走快路径（gates + unit + smoke + windows-fast）；
+    # 9 件可选依赖全量只在 push main 与手动触发时跑。
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:

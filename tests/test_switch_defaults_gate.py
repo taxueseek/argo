@@ -213,7 +213,7 @@ class TestPrecommitCountIsComputed(unittest.TestCase):
     """pre-commit 打印的条数必须现算，不允许手抄。"""
 
     def test_print_count_is_not_hardcoded(self) -> None:
-        """printf 里的条数位置必须是 %s（由变量填充），且变量来自 manifest。
+        """printf 里的条数位置必须是 %s（由变量填充），且变量由 gate_tests.py 现算。
 
         回退验证：把 GATE_COUNT 改回字面量 76，本条挂。
         """
@@ -225,8 +225,13 @@ class TestPrecommitCountIsComputed(unittest.TestCase):
         self.assertIn("%s 条 8 片并行", line, f"打印条数仍是手写数字：{line}")
         self.assertRegex(
             PRECOMMIT,
-            r"GATE_COUNT=\$\(grep[^\n]*\$MANIFEST",
-            "GATE_COUNT 不是从 manifest 现算的",
+            r'GATE_TESTS=\$\("\$PY"\s+tools/lint/gate_tests\.py\)',
+            "GATE_TESTS 不是从 tools/lint/gate_tests.py 现算的",
+        )
+        self.assertRegex(
+            PRECOMMIT,
+            r'GATE_COUNT=\$\(printf[^\n]*\$GATE_TESTS',
+            "GATE_COUNT 不是从 GATE_TESTS 现算的",
         )
 
 

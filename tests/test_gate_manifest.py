@@ -11,15 +11,20 @@ test_dsh_plugin_env_gate 三道长期不在册——双真源对账类反而漏�
 """
 
 import re
+import sys
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
 MANIFEST = TESTS_DIR / "gate_manifest.txt"
+TOOLS_LINT_DIR = TESTS_DIR.parent / "tools" / "lint"
+if str(TOOLS_LINT_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_LINT_DIR))
 
-# 门禁命名约定：文件 stem 命中任一片段即视为「门禁类」，须入册或登记豁免。
-# 新门禁起名遵循该约定即可被自动发现；命名不含这些片段的功能测试不在此列。
-GATE_NAME_RE = re.compile(
-    r"(gate|consistency|drift|snapshot|registry|contract|sync|lint)")
+import gate_tests  # noqa: E402
+
+# 门禁命名约定：文件 stem 命中任一片段即视为「门禁类」，由 tools/lint/gate_tests.py
+# 自动纳入快门禁，无需手改 tests/gate_manifest.txt（消除多分支并发冲突）。
+GATE_NAME_RE = gate_tests.GATE_NAME_RE
 
 _SKIP_RE = re.compile(r"^#\s*skip\s+(tests/test_[a-z0-9_]+\.py)\b")
 
@@ -49,18 +54,18 @@ def test_manifest_entries_exist_and_unique():
             f"manifest 条目文件不存在（路径写错或已删除）: {rel}"
 
 
-def test_agents_route_table_counts_match_manifest():
-    """AGENTS.md 路由表里写死的快门禁条数必须等于清单实际条数。
+def test_agents_md_has_no_hardcoded_gate_count():
+    """AGENTS.md 不得手写易漂移的快门禁条数（单真源在 gate_tests.py 运行时打印）。
 
-    2026-12-18 实测：同一个文件第 26 行写「142 个 pytest 文件 4 片并行」、第 29 行
-    仍写「138 条 4 片并行」，清单实际 142——两处各自手改，此前没有任何东西对账。
+    2026-12-29 并发治理改造：此前 AGENTS.md 写死「N 个 pytest 文件 / N 条 8 片并行」，
+    导致任意两个并行分支新增门禁测试时必撞 AGENTS.md 同一行。改为禁止手抄数字，
+    消除双真源与并发合并冲突。
     """
-    entries, _ = _load_manifest()
     text = (TESTS_DIR.parent / "AGENTS.md").read_text(encoding="utf-8")
-    claimed = {int(n) for n in re.findall(r"(\d+) (?:个 pytest 文件|条) ?8 片并行", text)}
-    assert claimed, "AGENTS.md 不再写明快门禁条数——口径有变时同步改本测试，不要直接删断言"
-    assert claimed == {len(entries)}, (
-        f"AGENTS.md 写的快门禁条数 {sorted(claimed)} 与清单实际 {len(entries)} 条不一致")
+    hardcoded = re.findall(r"(\d+)\s*(?:个 pytest 文件|条)\s*8 片并行", text)
+    assert not hardcoded, (
+        f"AGENTS.md 出现了手写快门禁计数 {hardcoded} —— 请移除数字，由 scripts/pre-commit 动态打印"
+    )
 
 
 def test_manifest_sorted():
@@ -78,16 +83,14 @@ def test_no_skip_exemptions_in_manifest():
     )
 
 
-def test_gate_named_tests_are_registered():
-    entries, _ = _load_manifest()
-    in_manifest = set(entries)
+def test_gate_named_tests_are_auto_included():
+    """门禁命名类测试必须全部进入 resolve_gate_tests() 生效集合，无需手改 manifest。"""
+    effective = set(gate_tests.resolve_gate_tests(TESTS_DIR.parent))
     for path in sorted(TESTS_DIR.glob("test_*.py")):
         rel = f"tests/{path.name}"
-        if rel == "tests/test_gate_manifest.py":
-            continue
         if GATE_NAME_RE.search(path.stem):
-            assert rel in in_manifest, (
-                f"门禁命名类测试未入册: {rel} —— 请直接登记进 tests/gate_manifest.txt"
+            assert rel in effective, (
+                f"门禁命名类测试未被 gate_tests.py 自动发现: {rel}"
             )
 
 
@@ -115,8 +118,7 @@ UNREGISTERED_TEST_BASELINE = 338
 
 
 def _registered() -> set[str]:
-    entries, _ = _load_manifest()
-    return set(entries)
+    return set(gate_tests.resolve_gate_tests(TESTS_DIR.parent))
 
 
 def _unregistered() -> list[str]:
@@ -141,12 +143,6 @@ def test_unregistered_test_count_does_not_grow():
 # <1s 文件漏册实证），拦截点前移到 commit 时刻：staged 新增 tests/test_*.py
 # 必须入册（# skip 已取消）。此处单测纯函数 check_new_test_files。
 
-import sys
-
-SCRIPTS_DIR_GATE = TESTS_DIR.parent / "scripts"
-if str(SCRIPTS_DIR_GATE) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR_GATE))
-
 import gate_manifest_check  # noqa: E402
 
 _MANIFEST_SAMPLE = """
@@ -159,6 +155,13 @@ tests/test_gate_named_thing.py
 def test_new_test_file_registered_passes():
     violations = gate_manifest_check.check_new_test_files(
         ["tests/test_registered_fast.py", "scripts/foo.py"], _MANIFEST_SAMPLE)
+    assert violations == []
+
+
+def test_new_gate_named_file_auto_passes_without_manifest_edit():
+    """命中 GATE_NAME_RE 的新测试由 gate_tests.py 自动发现，免改 manifest 防冲突。"""
+    violations = gate_manifest_check.check_new_test_files(
+        ["tests/test_alpha_gate.py", "tests/test_beta_contract.py"], _MANIFEST_SAMPLE)
     assert violations == []
 
 

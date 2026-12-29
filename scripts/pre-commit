@@ -117,22 +117,22 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
-# 测试清单单真源：tests/gate_manifest.txt（2026-11-14 收口）。
-# 清单曾在此手工枚举 42 个文件，每轮新门禁「漏一道加一道」（头注释史
-# 至少 6 轮），env/config 对账门三道长期漏册——现由 tests/test_gate_manifest.py
-# 反向断言兜住：门禁命名类（gate/consistency/drift/snapshot/registry/
-# contract/sync/lint）必须入册或在 manifest 登记 skip 豁免（带理由）。
-# 新门禁只改 manifest 一行，hook 本文件不再动。manifest 缺失 fail-closed，
-# 绝不静默放行（与解释器选择同纪律）。
+# 测试清单真源：tests/gate_manifest.txt + 门禁命名自动发现（tools/lint/gate_tests.py）。
+# 2026-11-14 收口到单真源；2026-12-29 升级为「显式清单 + 命名自动发现」：
+# 新增命名含 gate/consistency/drift/snapshot/registry/contract/sync/lint 的测试
+# 自动纳入快门禁，无需手改 gate_manifest.txt 或 AGENTS.md，避免多分支并发冲突。
+# manifest 缺失或解析失败 fail-closed，绝不静默放行。
 MANIFEST="tests/gate_manifest.txt"
 if [ ! -f "$MANIFEST" ]; then
     echo "[pre-commit] 缺 $MANIFEST，快门禁清单无真源，门禁视为失败" >&2
     exit 1
 fi
-# 条数从清单真源现算（2026-11-24）：这里是手抄数字的第三个副本，manifest 从
-# 74 涨到 76 时不会变红——AGENTS.md 有 test_agents_md_precommit_file_count_matches
-# 对拍，本行没有。打印值与实际跑的分片内容不一致会误导「跑了多少道门」的判断。
-GATE_COUNT=$(grep -Ev '(^[[:space:]]*#|^[[:space:]]*$)' "$MANIFEST" | wc -l | tr -d ' ')
+GATE_TESTS=$("$PY" tools/lint/gate_tests.py)
+GATE_COUNT=$(printf '%s\n' "$GATE_TESTS" | grep -c '^tests/')
+if [ "$GATE_COUNT" -eq 0 ]; then
+    echo "[pre-commit] gate_tests.py 解析为空，门禁视为失败" >&2
+    exit 1
+fi
 printf "[pre-commit] argo 快门禁（%s 条 8 片并行，实测 ~20s，解释器 %s；全量回归请手动跑 tests/）...\n" "$GATE_COUNT" "$PY"
 # 新增测试文件当场归类（2026-11-21 审计）：test_gate_manifest.py 的词根
 # 反向断言拦不住命名不带 gate/… 的 <1s 文件（两个漏册实证），本检查把
@@ -190,14 +190,14 @@ if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then
 fi
 if ! "$PY" -c "import pytest_split" >/dev/null 2>&1; then
     echo "[pre-commit] 警告：缺 pytest-split，快门禁回落串行（本地与 CI 清单仍一致，只是慢）" >&2
-    "$PY" -m pytest -q -p no:cacheprovider $(grep -Ev '(^[[:space:]]*#|^[[:space:]]*$)' "$MANIFEST")
+    "$PY" -m pytest -q -p no:cacheprovider $GATE_TESTS
 else
     pids=""; failed=0
     for g in $(seq 1 "$GATE_SPLITS"); do
         "$PY" -m pytest -q -p no:cacheprovider \
             --splits "$GATE_SPLITS" --group "$g" \
             --durations-path "$DURATIONS" \
-            $(grep -Ev '(^[[:space:]]*#|^[[:space:]]*$)' "$MANIFEST") &
+            $GATE_TESTS &
         pids="$pids $!"
     done
     for p in $pids; do
