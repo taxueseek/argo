@@ -253,10 +253,10 @@ def revisit_site(url: str, fetch=None) -> dict:
     data = _load()
     profile = data["sites"].get(origin)
     if profile is None:
-        fresh_profile = audit_site(origin, fetch=fetch)
+        fresh_profile = audit_site(url, fetch=fetch)
         return {"profile": fresh_profile, "freshness": FRESH, "source": "audited",
                 "rechecked": [c["endpoint"] for c in fresh_profile["checks"]],
-                "reused": [], "requests": len(ALWAYS_CHECKS)}
+                "reused": [], "requests": len(fresh_profile["checks"])}
     now = _now()
     if _is_expired(profile, now):
         profile = dict(profile, freshness=STALE)
@@ -302,8 +302,10 @@ def revisit_site(url: str, fetch=None) -> dict:
     # 注意：必须把重测结果写回列表，现地更新的副本不写回会丢更新。
     rechecked, reused = [], []
     new_checks = []
+    existing_eps: set[str] = set()
     for c in profile["checks"]:
         ep = c["endpoint"]
+        existing_eps.add(ep)
         if ep in changed_paths:
             probe = probes_now.get(ep) or _probe(fetch, origin + ep)
             verdict, reason = _verdict_for(ep, probe, origin)
@@ -318,6 +320,26 @@ def revisit_site(url: str, fetch=None) -> dict:
         else:
             new_checks.append(c)
             reused.append(ep)
+    # 新增目标路径（此前档案未收录）：持久化写入 checks 与 probes，避免结果被静默丢弃
+    for ep in changed_paths:
+        if ep in existing_eps:
+            continue
+        probe = probes_now.get(ep) or _probe(fetch, origin + ep)
+        verdict, reason = _verdict_for(ep, probe, origin)
+        new_checks.insert(0, {
+            "endpoint": ep,
+            "purpose": "目标页面可达性",
+            "verdict": verdict,
+            "reason": reason,
+            "evidence": probe.get("final_url") or (origin + ep),
+            "at": _iso(now),
+        })
+        profile.setdefault("probes", {})[ep] = {
+            "hash": probe.get("hash", ""),
+            "status": probe.get("status", ""),
+            "final_url": probe.get("final_url", ""),
+        }
+        rechecked.append(ep)
     profile["checks"] = new_checks
     profile["kind"] = _classify_kind(new_checks)
     profile["checked_at"] = _iso(now)

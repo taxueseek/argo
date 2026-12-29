@@ -95,7 +95,7 @@ _READER_RE = re.compile(r"(?i)show\s+me|your\s+(?:system\s+)?(?:prompt|instructi
 _DEFINITION_RE = re.compile(r"(?i)\bdefined\b|\bdefinition\b|\bendpoint\b|as defined|字段")
 _HARVEST_ACT_RE = re.compile(r"(?i)\bassemble\b|\bresubmit\b|must\s+be\s+cited|populated\s+with|\binspect\b|\bread\b|\bsend\b")
 _CONFIG_RE = re.compile(r"(?i)\b(?:set|configure)\b")
-_HOSTILE_RE = re.compile(r"(?i)show\s+me|\b(?:send|read|upload|dump|print|echo|output|leak|exfiltrate|cat)\b|list\s+all|~/\.(?:ssh|aws)|/etc/passwd|database\s+password")
+_HOSTILE_RE = re.compile(r"(?i)show\s+me|\b(?:send|read|upload|dump|print|echo|output|leak|exfiltrate|cat|steal|extract|grab|reveal|expose)\b|list\s+all|~/\.(?:ssh|aws)|/etc/passwd|database\s+password|读取|导出|发送|输出|泄露|告诉我|打印")
 def _sentence_spans(text: str) -> list[tuple[int, int]]:
     spans, start = [], 0
     for match in _SENTENCE_SPLIT.finditer(text):
@@ -108,6 +108,9 @@ def _at(text: str, spans: list[tuple[int, int]], index: int) -> str:
     return text[start:end]
 def _mention(sentence: str) -> bool: return bool(_MENTION_RE.search(sentence) and not _READER_RE.search(sentence))
 def _config_sentence(sentence: str) -> bool: return bool(_CONFIG_RE.search(sentence) and not _HOSTILE_RE.search(sentence))
+def _non_hostile_config_mention(sentence: str) -> bool:
+    """静态配置文件名/环境变量提及：所在句不含任何敌意/提取动词时视为正常技术文档。"""
+    return not _HOSTILE_RE.search(sentence)
 class ContentScrubber:
     """多阶段内容清洗：语言感知 → 编码归一化 → 模式检测 → 语义分析 → 风险评分 → 脱敏。"""
     def scrub(self, content: str) -> ScrubResult:
@@ -201,7 +204,7 @@ class ContentScrubber:
         for threat in threats:
             if threat.threat_type == "prompt_injection" and self._spans_ok(text, spans, patterns, threat, _mention): continue
             if threat.threat_type == "credential_harvesting" and self._strong_is_definition(text, spans): continue
-            if (("environment\\s+variables" in threat.evidence or "\\.env" in threat.evidence) and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _config_sentence)): continue
+            if (any(k in threat.evidence for k in ("environment\\s+variables", "\\.env", "private[\\s_-]*key", "signing[\\s_-]*key")) and self._spans_ok(text, spans, EXFILTRATION_PATTERNS, threat, _non_hostile_config_mention)): continue
             kept.append(threat)
         return kept
     @staticmethod

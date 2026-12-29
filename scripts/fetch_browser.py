@@ -263,11 +263,15 @@ def fail_result(url: str, error: str, method: str = engine_states.FETCH_BROWSER)
 def ok_result(url: str, text: str, html: str, title: str, max_chars: int, method: str,
               extra: dict | None = None, *, include_html: bool = True) -> dict:
     from fulltext_store import slice_text
-    delivered = slice_text(text or "", max_chars)
+    raw_text = text or ""
+    if html:
+        from github_meta import apply_meta_to_content
+        raw_text = apply_meta_to_content(raw_text, html, url)
+    delivered = slice_text(raw_text, max_chars)
     html_limit = (max_chars * 2) if (include_html and max_chars and max_chars > 0) else 0
     res = {"url": url, "content": delivered, "html": slice_text(html or "", html_limit) if html_limit else "",
-           "title": title or "", "length": len(delivered), "full_length": len(text) if text else 0,
-           "truncated": bool(text) and len(text) > len(delivered), "success": bool(delivered),
+           "title": title or "", "length": len(delivered), "full_length": len(raw_text),
+           "truncated": bool(raw_text) and len(raw_text) > len(delivered), "success": bool(delivered),
            "error": None if delivered else "empty content", "fetch_method": method}
     if extra:
         res.update(extra)

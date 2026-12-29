@@ -310,8 +310,7 @@ def detect_topic_from_query(query: str) -> str | None:
 # 这类噪声（Verovo 实测：ai profile 的 paper/arxiv 模板把结果污染成学术链）。
 _ACADEMIC_TEMPLATE_RE = re.compile(
     r"(?i)\b(?:paper|arxiv|related work|survey|systematic review|meta-analysis)\b|综述|文献|论文")
-_ACADEMIC_INTENT_RE = re.compile(
-    r"(?i)论文|paper|arxiv|学术|综述|survey|meta-analysis|文献|doi|preprint")
+from research_expand import ACADEMIC_INTENT_RE as _ACADEMIC_INTENT_RE  # noqa: E402
 # 非学术意图下补位的一手来源模板（保持子查询条数不变，只换方向）。
 _OFFICIAL_TEMPLATE = "{query} official documentation release notes"
 
@@ -320,12 +319,13 @@ def build_profile_sub_queries(query: str, profile: dict[str, Any], num_sub: int 
     """用 profile.query_templates 生成子查询列表。
 
     学术模板按意图门控：非学术域且查询无学术意图时，替换为一手来源模板。
-    与 research_expand.expand_query 的学术门控同口径（自明性：两处一个判据）。
+    与 research_expand.expand_query 共用 ACADEMIC_INTENT_RE 唯一真源。
     """
     if len(query.strip()) > 50: return [{"query": query, "intent": "原始查询", "strategy": "direct"}]
     templates = profile.get("query_templates") or []
     academic_ok = profile.get("discipline") == "academic" or bool(_ACADEMIC_INTENT_RE.search(query))
     out: list[dict[str, str]] = []
+    seen_q: set[str] = set()
     for i, tmpl in enumerate(templates):
         if len(out) >= num_sub: break
         if not academic_ok and _ACADEMIC_TEMPLATE_RE.search(tmpl):
@@ -334,6 +334,10 @@ def build_profile_sub_queries(query: str, profile: dict[str, Any], num_sub: int 
             q = tmpl.format(query=query)
         except Exception:
             q = f"{query} {tmpl}"
+        norm = " ".join(q.lower().split())
+        if norm in seen_q:
+            continue
+        seen_q.add(norm)
         out.append({"query": q, "intent": f"{profile.get('name', 'topic')} · 模板{i + 1}", "strategy": f"profile_{profile.get('discipline', 'general')}"})
     if not out: out.append({"query": query, "intent": "原始查询", "strategy": "direct"})
     return out[:num_sub]

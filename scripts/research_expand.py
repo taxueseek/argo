@@ -54,6 +54,10 @@ _LEAD_EN_RE = re.compile(
 )
 _LEAD_ZH_RE = re.compile(r"^(?:是否|为什么|为何|如何|怎么|怎样|谁|哪|哪个|哪些|多少|几)\s*")
 _PRONOUN_ONLY = {"it", "this", "that", "they", "them", "he", "she", "we", "you"}
+# 学术意图判据唯一真源（topic_research_profiles 共享此正则，避免双实现口径漂移）
+ACADEMIC_INTENT_RE = re.compile(
+    r"(?i)论文|paper|arxiv|学术|综述|survey|meta-analysis|文献|doi|preprint|临床试验|荟萃分析"
+)
 
 
 def _question_clauses(query: str) -> list[str]:
@@ -85,11 +89,13 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
         if eng_words: sub_queries.append({"query": eng_words, "intent": "英文核心概念搜索", "strategy": "english_focused"})
     for part in _split_compare_entities(query):
         sub_queries.append({"query": part, "intent": f"独立搜索：{part[:20]}", "strategy": "split_compare"})
+    clauses = _question_clauses(query)
     how_match = re.search(r"(?:如何|怎么|how|why|为什么|最佳实践|best practice)", query, re.I)
-    if how_match: sub_queries.append({"query": f"{query} tutorial guide best practices", "intent": "教程/最佳实践", "strategy": "tutorial"})
+    # 多问句查询按子句拆分即可，不再把整条多问句硬拼 tutorial 后缀挤占子查询配额
+    if how_match and not clauses: sub_queries.append({"query": f"{query} tutorial guide best practices", "intent": "教程/最佳实践", "strategy": "tutorial"})
     bug_match = re.search(r"(?:bug|error|问题|报错|故障|issue|panic|crash|exception)", query, re.I)
     if bug_match: sub_queries.append({"query": f"{query} solution fix workaround community", "intent": "社区解决方案", "strategy": "community_fix"})
-    academic_match = re.search(r"(?:论文|paper|arxiv|学术|综述|review|survey|临床试验|荟萃分析|meta-analysis)", query, re.I)
+    academic_match = ACADEMIC_INTENT_RE.search(query)
     if academic_match:
         yr = time.localtime().tm_year
         sub_queries.append({"query": f"{query} arxiv semantic scholar {yr - 1} {yr}", "intent": "学术文献补充", "strategy": "academic"})
@@ -99,7 +105,6 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
     if industry_match: sub_queries.append({"query": f"{query} 行业报告 市场份额 龙头企业", "intent": "行业与产业链数据补充", "strategy": "industry"})
     finance_match = re.search(r"(?:股价|财报|年报|中报|季报|业绩|营收|利润|基金|股票|行情|金融|美联储|降息|美债|股息|红利|ETF" r"|financial|earnings|stock|revenue)", query, re.I)
     if finance_match: sub_queries.append({"query": f"{query} 东方财富 雪球 研报", "intent": "金融数据补充", "strategy": "finance"})
-    clauses = _question_clauses(query)
     if clauses:
         topic = _question_topic(clauses)
         for clause in clauses:
@@ -124,11 +129,16 @@ def _deduplicate_sub_queries(sub_queries: list[dict[str, str]]) -> list[dict[str
     anchor = {"direct", "general", "question_clause"}
     unique: list[dict[str, str]] = []
     covered: set[str] = set()
+    seen_exact: set[str] = set()
     for sq in sub_queries:
+        norm = " ".join(sq["query"].lower().split())
+        if norm and norm in seen_exact:
+            continue
         toks = _tokens(sq["query"])
         if unique and sq.get("strategy") not in anchor \
                 and _novelty(toks, covered) < 0.25:
             continue
+        seen_exact.add(norm)
         unique.append(sq)
         covered |= toks
     return unique

@@ -23,7 +23,9 @@ def _unique_domains(citations: list) -> int:
 # 却附上日本电影 / 领英公司引用——这类答案必须回退检索，不能当结论。
 _NO_INFO_RE = re.compile(
     r"没有(?:关于|提到|找到|检索到|相关)|无法(?:确认|判断|确定|回答|核实)|未(?:找到|提及|检索到)"
-    r"|no information|not mentioned|could not find|cannot confirm|no results", re.I)
+    r"|no\s+(?:relevant\s+|available\s+)?information|not\s+mentioned|could\s+not\s+find|cannot\s+(?:confirm|find)"
+    r"|unable\s+to\s+find|no\s+results|do(?:es)?\s+not\s+have\s+(?:any\s+)?information|don't\s+have\s+(?:any\s+)?information"
+    r"|not\s+enough\s+information", re.I)
 
 
 def _grounding(answer: str, citations: list) -> dict:
@@ -43,6 +45,16 @@ def _search_fallback(query: str, n: int = 5) -> tuple[list[dict], str]:
     except Exception as e:
         return [], f"{type(e).__name__}: {e}"[:200]
     return [r for r in (res.get("results") or []) if isinstance(r, dict)], ""
+
+
+def _fallback_citations(results: list[dict]) -> list[dict]:
+    """从回退检索结果构造真实引用，避免把被拒答案的无关引用透传给下游。"""
+    cits: list[dict] = []
+    for r in (results or [])[:5]:
+        u = str(r.get("url") or "").strip()
+        if u:
+            cits.append({"title": str(r.get("title") or "").strip(), "url": u})
+    return cits
 
 
 def _fallback_answer(original: str, results: list[dict]) -> str:
@@ -84,13 +96,16 @@ def main() -> None:
     if err:
         # 答案引擎不可用同样回退检索：答非所问与引擎不可用都不该让 answer 终止。
         results, fb_err = _search_fallback(args.query)
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
         if not results:
             envelope = {"status": "error", "query": args.query, "error": err, "elapsed_ms": elapsed_ms}
             if fb_err: envelope["fallback_error"] = fb_err
             print(dumps(envelope)); sys.exit(1)
+        fb_cits = _fallback_citations(results)
+        fb_conf = {"citations": len(fb_cits), "unique_domains": _unique_domains(fb_cits)}
         envelope = {"status": "completed", "query": args.query, "scope": args.scope or "news",
                     "model": args.model or "seltz-base", "answer": _fallback_answer("", results),
-                    "citations": [], "confidence": {"citations": 0, "unique_domains": 0},
+                    "citations": fb_cits, "confidence": fb_conf,
                     "engine": "seltz", "outcome": "search_fallback",
                     "grounding": {"grounded": False, "reason": "seltz_error"},
                     "fallback_reason": err, "results": results, "elapsed_ms": elapsed_ms}
@@ -107,9 +122,13 @@ def main() -> None:
     grounding = _grounding(answer_text, citations)
     if not grounding["grounded"]:
         results, fb_err = _search_fallback(args.query)
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        fb_cits = _fallback_citations(results)
+        fb_conf = {"citations": len(fb_cits), "unique_domains": _unique_domains(fb_cits)}
         envelope = {"status": "completed", "query": args.query, "scope": scope, "model": model,
-                    "answer": _fallback_answer(answer_text, results), "citations": citations,
-                    "confidence": confidence, "engine": "seltz", "outcome": "search_fallback",
+                    "answer": _fallback_answer(answer_text, results), "citations": fb_cits,
+                    "confidence": fb_conf, "rejected_citations": citations,
+                    "engine": "seltz", "outcome": "search_fallback",
                     "grounding": grounding, "results": results, "elapsed_ms": elapsed_ms}
         if fb_err: envelope["fallback_error"] = fb_err
         if args.json: print(dumps(envelope)); return
