@@ -116,7 +116,7 @@ domains:
   fallback: anysearch
   name: wechat_search
   priority: 960
-  intents: [news]
+  intents: [news, wechat_article]
   zh_lang_gated: true
   parallel: true
   no_early_stop: true

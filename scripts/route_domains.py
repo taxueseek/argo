@@ -705,6 +705,12 @@ def match_domains(query: str, domains: list[dict[str, Any]] | None = None,
     catch_all: dict[str, Any] | None = None
     non_zh = bool(primary_lang and primary_lang not in ("zh", "mixed", "other")); candidates = _get_candidate_domain_indices(query); q_len = max(len(query), 1); q_lower = query.lower(); total = len(compiled)
     skip_narrow = _is_long_multi_condition_query(query)
+    # 早判（shift-left）：查询理解层已给出 wechat_article 意图时，直接进公众号域，
+    # 不再依赖域 patterns 的「公众号」字面词（推文/搜一搜/微信搜一搜 等说法同样覆盖）。
+    if intents and "wechat_article" in intents and not skip_narrow:
+        _wx = next((d for d in compiled if d.get("name") == "wechat_search"), None)
+        if _wx is not None and not (non_zh and _is_zh_lang_gated(_wx)):
+            return [_wx]
     for idx, domain in enumerate(compiled):
         if not domain.get("patterns", []):
             catch_all = domain; continue

@@ -161,3 +161,22 @@ def test_engine_prefers_yuanbao_rows_without_page_enrichment(monkeypatch):
     assert rows[0]["published_at"] == "2026-12-28"
     assert rows[0]["source"] == "wechat_mp"
     assert calls["enrich"] == 0
+
+
+def test_wechat_intent_detected_in_query_understanding():
+    from query_understanding import classify_intents
+    for q in ["固态电池 搜一搜", "微信搜一搜 固态电池", "微信推文 固态电池", "固态电池 微信文章"]:
+        assert "wechat_article" in classify_intents(q), q
+    # 不误伤：微信支付 / 普通主题词
+    assert "wechat_article" not in classify_intents("微信支付 怎么退款")
+    assert "wechat_article" not in classify_intents("固态电池")
+
+
+def test_wechat_intent_routes_to_wechat_search_early():
+    from route import route_query
+    for q in ["固态电池 搜一搜", "微信搜一搜 固态电池", "微信推文 固态电池"]:
+        d = route_query(q, mode="auto", depth="fast")
+        assert d.get("domain") == "wechat_search", (q, d.get("domain"))
+    # 不误伤：微信支付、纯主题词仍走通用域
+    assert route_query("微信支付 怎么退款", mode="auto", depth="fast").get("domain") != "wechat_search"
+    assert route_query("固态电池", mode="auto", depth="fast").get("domain") != "wechat_search"

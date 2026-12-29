@@ -138,6 +138,13 @@ def parse_geo(query: str) -> dict[str, Any] | None:
         return None
     return {"has_geo": True, "trigger": trigger_m.group(1)}
 _INTENT_PATTERNS: dict[str, re.Pattern] = {
+    # 公众号/微信文章意图：在查询理解层（最左）识别，供域路由直接消费——
+    # 不再只靠域 patterns 里的「公众号」字面词（推文/搜一搜/微信搜一搜 等说法也要进公众号域）。
+    "wechat_article": re.compile(
+        r"(公众号|微信文章|微信推文|公众号推文|搜公众号|搜狗微信|微信搜索|微信搜一搜|搜一搜"
+        r"|mp\.weixin\.qq\.com|weixin\.qq\.com|wechat\s*(?:article|official\s*account))",
+        re.I,
+    ),
     "compare": re.compile(
         r"\b(vs|versus|vergleich|unterschied|comparaison|différence|"
         r"comparación|diferencia|сравнение|разница)\b|"
@@ -179,7 +186,7 @@ _INTENT_PATTERNS: dict[str, re.Pattern] = {
 def classify_intents(query: str) -> list[str]:
     """多标签意图分类，按固定优先级返回命中的意图列表。"""
     intents: list[str] = []
-    for name in ("compare", "social", "news", "definition", "fact"):
+    for name in ("wechat_article", "compare", "social", "news", "definition", "fact"):
         if _INTENT_PATTERNS[name].search(query):
             intents.append(name)
     return intents
