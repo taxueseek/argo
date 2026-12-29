@@ -164,12 +164,16 @@ def _build_baidu_baike_engine(spec: dict[str, Any]) -> Any:
     return _engine
 def _build_pypi_engine(spec: dict[str, Any]) -> Any:
     timeout = spec.get("timeout", 10)
+    _PYPI_STOPWORDS = {"latest", "version", "versions", "new", "release", "releases", "update",
+                       "current", "the", "for", "and", "of", "in", "on", "to", "a", "an", "is",
+                       "what", "which", "how", "package", "pypi", "pip", "install", "python", "py"}
     def _candidates(query: str) -> list[str]:
         q = query.strip()
         q2 = re.sub(r"(?i)\b(pypi|python\s+package|python\s+lib(?:rary)?|pip\s+install|package|库|包|模块|依赖)\b", " ", q)
         q2 = re.sub(r"\s+", " ", q2).strip()
         cands: list[str] = []
-        for raw in (q2, q, *re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,80}", q2)):
+        tokens = [t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,80}", q2) if t.lower() not in _PYPI_STOPWORDS]
+        for raw in (q2, q, *tokens):
             name = raw.strip().strip("\"'").lower().replace(" ", "-"); name = re.sub(r"[^a-z0-9._-]", "", name)
             if len(name) >= 2 and name not in cands: cands.append(name)
         return cands[:8]

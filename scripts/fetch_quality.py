@@ -8,6 +8,11 @@ def assess(result: dict) -> dict:
     """公开入口：为抓取结果补充质量信号并返回同一 dict。"""
     return _assess_quality(result)
 def _assess_quality(result: dict) -> dict:
+    try:
+        from github_meta import apply_meta_to_result
+        apply_meta_to_result(result, result.get("url", ""))
+    except (ImportError, KeyError, TypeError, ValueError):
+        pass
     url = result.get("url", ""); content = result.get("content", ""); html = result.get("html", ""); source_type, is_official = _classify_domain(url)
     page_type = _detect_page_type(html, content, url); quality_content = content; quality_basis = "delivered"
     if result.get("truncated") and result.get("full_text_path"):

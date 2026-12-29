@@ -15,6 +15,7 @@ _fetch_crawl4ai, _fetch_contextdev, _fetch_keenable, _fetch_jina, _fetch_firecra
 )
 import engine_states
 from except_sets import IO_BENIGN, OPT_IMPORT, SHAPE_BENIGN  # 收窄词汇表（2026-11-13 裸吞收口）
+from github_meta import apply_meta_to_content as _gh_meta
 try:
     from charset_decode import decode_response_body as _decode_charset
 except ImportError:
@@ -492,10 +493,9 @@ def _make_result(url: str, html: str, max_chars: int,
                  method: str, ok: bool = True, error: str | None = None,
                  title: str = "") -> dict:
     """构建统一输出格式。"""
-    full_content, extracted_title = (
-        extract_content(html, 0) if ok and html else ("", ""))
-    if not title:
-        title = extracted_title
+    full_content, extracted_title = (extract_content(html, 0) if ok and html else ("", ""))
+    if ok and html: full_content = _gh_meta(full_content, html, url)
+    if not title: title = extracted_title
     content = _cut(full_content, max_chars)
     extra: dict = {}
     _archive_truncated(url, full_content, content, "text", extra, primary=True); full_html = html or ""; delivered_html = _cut(full_html, max_chars * 2)

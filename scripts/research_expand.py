@@ -38,6 +38,44 @@ def _english_anchor(query: str) -> str:
     return text if len(text) >= 5 else ""
 
 
+_EN_Q = r"(?:what|who|why|how|when|where|which|is|are|was|were|does|do|did|can|could|should|would|will|has|have|had)"
+_ZH_Q = r"(?:是否|为什么|为何|如何|怎么|怎样|谁|哪|哪个|哪些|多少|几)"
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[?？;；]"
+    r"|[,，]\s*(?=" + _EN_Q + r"\b|" + _ZH_Q + r")"
+    r"|\s+and\s+(?=" + _EN_Q + r"\b)"
+    r"|，\s*(?=" + _ZH_Q + r")",
+    re.I,
+)
+_LEAD_EN_RE = re.compile(
+    r"^(?:what|who|why|how|when|where|which|is|are|was|were|does|do|did|can|could|should|would|will|has|have|had)\b\s*"
+    r"(?:(?:is|are|was|were|does|do|did|can|could|should|would|will|has|have|had|there)\b\s*)?",
+    re.I,
+)
+_LEAD_ZH_RE = re.compile(r"^(?:是否|为什么|为何|如何|怎么|怎样|谁|哪|哪个|哪些|多少|几)\s*")
+_PRONOUN_ONLY = {"it", "this", "that", "they", "them", "he", "she", "we", "you"}
+
+
+def _question_clauses(query: str) -> list[str]:
+    """把多问句查询拆成子句（按问号/分号/逗号+疑问词/and+疑问词）。"""
+    parts = [p.strip(" ,，:：") for p in _CLAUSE_SPLIT_RE.split(query) if p and p.strip(" ,，:：")]
+    return parts if len(parts) >= 2 else []
+
+
+def _question_topic(clauses: list[str]) -> str:
+    """首个疑问子句之前的主题短语（如 'X project: what is it' → 'X project'）。"""
+    first = clauses[0]
+    m = re.search(r"(?:[:：]|\s)(?=" + _EN_Q + r"\b|" + _ZH_Q + r")", first, re.I)
+    return first[:m.start()].strip(" ,，:：") if m else ""
+
+
+def _strip_question_lead(clause: str) -> str:
+    body = _LEAD_EN_RE.sub("", clause, count=1)
+    body = _LEAD_ZH_RE.sub("", body, count=1)
+    body = re.sub(r"^(?:it|this|that|they)\s+", "", body, count=1, flags=re.I)
+    return body.strip(" ,，:：?")
+
+
 def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
     """按关键词特征扩检索词。产出的是搜索变体，不是可验证子问题。"""
     sub_queries: list[dict[str, str]] = []
@@ -61,6 +99,21 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
     if industry_match: sub_queries.append({"query": f"{query} 行业报告 市场份额 龙头企业", "intent": "行业与产业链数据补充", "strategy": "industry"})
     finance_match = re.search(r"(?:股价|财报|年报|中报|季报|业绩|营收|利润|基金|股票|行情|金融|美联储|降息|美债|股息|红利|ETF" r"|financial|earnings|stock|revenue)", query, re.I)
     if finance_match: sub_queries.append({"query": f"{query} 东方财富 雪球 研报", "intent": "金融数据补充", "strategy": "finance"})
+    clauses = _question_clauses(query)
+    if clauses:
+        topic = _question_topic(clauses)
+        for clause in clauses:
+            body = _strip_question_lead(clause)
+            if not body or body.lower() in _PRONOUN_ONLY:
+                sq = topic or clause
+            elif topic and body.lower().startswith(topic.lower()):
+                sq = topic
+            elif topic and topic.lower() not in body.lower():
+                sq = f"{topic} {body}".strip()
+            else:
+                sq = body
+            if sq and sq != query:
+                sub_queries.append({"query": sq, "intent": f"子问题：{body[:20]}", "strategy": "question_clause"})
     if len(sub_queries) < num_sub and all(sq["query"] != query for sq in sub_queries): sub_queries.append({"query": query, "intent": "综合搜索", "strategy": "general"})
     return _deduplicate_sub_queries(sub_queries[:num_sub])
 def _deduplicate_sub_queries(sub_queries: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -68,7 +121,7 @@ def _deduplicate_sub_queries(sub_queries: list[dict[str, str]]) -> list[dict[str
     def _novelty(tokens: set[str], covered: set[str]) -> float:
         if not tokens: return 1.0
         return len(tokens - covered) / len(tokens)
-    anchor = {"direct", "general"}
+    anchor = {"direct", "general", "question_clause"}
     unique: list[dict[str, str]] = []
     covered: set[str] = set()
     for sq in sub_queries:

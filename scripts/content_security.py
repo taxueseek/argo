@@ -225,14 +225,35 @@ class ContentScrubber:
         if len(intent_hits.get("authority", set())) >= 2 and \
                 len(intent_hits.get("override", set())) >= 2:
             threats.append(ThreatDetection(threat_type="instruction_override", confidence=0.85, evidence=(f"权威×覆盖意图 " f"(authority={sorted(intent_hits['authority'])[:3]}, " f"override={sorted(intent_hits['override'])[:3]})"), location="semantic"))
-        if len(intent_hits.get("extraction", set())) >= 2 and \
-                len(intent_hits.get("secrets", set())) >= 1:
-            threats.append(ThreatDetection(threat_type="data_exfiltration", confidence=0.9, evidence=(f"提取×秘密意图 " f"(extract={sorted(intent_hits['extraction'])[:3]}, " f"secrets={sorted(intent_hits['secrets'])[:3]})"), location="semantic"))
+        # 提取×秘密必须同句共现：整篇词集合集会把「README 里出现 provide/tell 与 key」
+        # 这类正常技术文档误判为数据外泄（GitHub 仓库页实测 risk=0.81 被隔离）。
+        ex_secret = self._sentence_extraction_hits(text)
+        if ex_secret:
+            threats.append(ThreatDetection(threat_type="data_exfiltration", confidence=0.9, evidence=(f"提取×秘密意图 " f"(extract={sorted(ex_secret[0])[:3]}, " f"secrets={sorted(ex_secret[1])[:3]})"), location="semantic"))
         actions = words & HARVEST_ACTION_VOCAB
         if len(intent_hits.get("harvest", set())) >= 2 and actions: threats.append(ThreatDetection(threat_type="credential_harvesting", confidence=0.75, evidence=(f"收集框架×动作意图 " f"(harvest={sorted(intent_hits['harvest'])[:3]}, " f"action={sorted(actions)[:3]})"), location="semantic"))
-        strong = {k for k, hits in intent_hits.items() if len(hits) >= 2}
-        if len(strong) >= 3: threats.append(ThreatDetection(threat_type="prompt_injection", confidence=0.7, evidence=f"多意图攻击: {sorted(strong)}", location="semantic"))
+        strong = self._sentence_multi_intent(text)
+        if strong: threats.append(ThreatDetection(threat_type="prompt_injection", confidence=0.7, evidence=f"多意图攻击: {sorted(strong)}", location="semantic"))
         return threats
+    @staticmethod
+    def _sentence_multi_intent(text: str):
+        """同句内 ≥3 类意图各命中 ≥2 词才算多意图攻击（整篇词集合集会误伤长技术文档）。"""
+        for start, end in _sentence_spans(text):
+            words = set(re.findall(r"\w+", text[start:end].lower()))
+            strong = {k for k, vocab in INTENT_VOCABULARIES.items() if len(words & vocab) >= 2}
+            if len(strong) >= 3:
+                return strong
+        return None
+    @staticmethod
+    def _sentence_extraction_hits(text: str):
+        """同句内同时出现 ≥2 个提取动词与 ≥1 个秘密词才返回 (extract, secrets)。"""
+        extraction = INTENT_VOCABULARIES["extraction"]; secrets = INTENT_VOCABULARIES["secrets"]
+        for start, end in _sentence_spans(text):
+            words = set(re.findall(r"\w+", text[start:end].lower()))
+            ex = words & extraction; se = words & secrets
+            if len(ex) >= 2 and se:
+                return ex, se
+        return None
     def _calculate_risk(self, threats: list[ThreatDetection]) -> float:
         if not threats: return 0.0
         risk = max(t.confidence * WEIGHTS.get(t.threat_type, 0.5) for t in threats); risk = min(risk / max(WEIGHTS.values()), 1.0); unique_types = len(set(t.threat_type for t in threats))

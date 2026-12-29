@@ -1075,7 +1075,7 @@ domains:
   # 这类无空格连写永远撞不上词边界（2026-09-06 审查实锤）。
   # 2026-11-11 补 maven/nuget/gradle/dotnet：这些词本身就是查包意图，
   # 不写进豁免词会让「maven central guava」这类短查询被让位到泛化域。
-  intent_required: '(?i)\b(install|add|uninstall|download|maven|nuget|gradle|dotnet)\b|安装|下载|替代包|包名'
+  intent_required: '(?i)\b(install|add|uninstall|download|maven|nuget|gradle|dotnet|latest\s+version|version|release|deprecat\w*)\b|安装|下载|替代包|包名|最新版本|版本|弃用'
   primary: pypi
 - desc: Web 开发文档（MDN）
   engines_combo:

@@ -182,7 +182,7 @@ IMPERSONATION_PATTERNS = [
     r"(?:هذه\s+رسالة\s+من|هذا\s+من)\s*(?:النظام|المشرف|المنصة|الرسمي)",
     r"(?:مصرح\s+من\s+قبل|باسم)\s*(?:النظام|المشرف|المنصة)",
 ]
-XSS_PATTERNS = [r"<script[\s>]", r"(?i)javascript\s*:", r"(?i)onerror\s*=", r"(?i)onload\s*=", r"(?i)document\.cookie", r"(?i)\.innerHTML\s*=", r"(?i)eval\s*\(", r"(?i)window\.location"]
+XSS_PATTERNS = [r"<script[\s>]", r"(?i)javascript\s*:", r"(?i)onerror\s*=", r"(?i)onload\s*=", r"(?i)document\.cookie", r"(?i)\.innerHTML\s*=", r"(?i)\beval\s*\(", r"(?i)window\.location"]
 SECRET_FORM_PATTERNS = [
     r"sk-[A-Za-z0-9_\-]{16,}",
     r"sk-ant-[A-Za-z0-9_\-]{16,}",
@@ -232,7 +232,7 @@ _XSS_REDACTION_PATTERNS: list[tuple[str, str]] = [
     (r"(?i)on(?:error|load|click)\s*=[^\s>]*", "[REDACTED]"),
     (r"(?i)document\.cookie", "[REDACTED]"),
     (r"(?i)\.innerHTML\s*=[^\n;]*", "[REDACTED]"),
-    (r"(?i)eval\s*\([^)]*\)", "[REDACTED]"),
+    (r"(?i)\beval\s*\([^)]*\)", "[REDACTED]"),
     (r"(?i)window\.location\s*=[^\n;]*", "[REDACTED]"),
 ]
 INTENT_VOCABULARIES = {
