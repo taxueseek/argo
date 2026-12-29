@@ -2,9 +2,9 @@
 """专用构建器：技术社区 / 文档 / AI 搜索"""
 from __future__ import annotations
 from search_outcome import make_error_outcome
-import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import html, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
 from engines_base import (safe_search, _run, _resolve, _get_path, _coerce_field, rank_score, UA, _http_get_raw, _parse_rss_feed_items, mcp_error_of as _mcp_error_of, http_open, _note_http_failure, note_failure)
@@ -610,6 +610,8 @@ def _wechat_article_key(url: str) -> str:
     mid = (qs.get("mid") or [""])[0]
     idx = (qs.get("idx") or [""])[0]
     if biz and mid: return f"b:{biz}:{mid}:{idx}"
+    sig = (qs.get("signature") or [""])[0]
+    if sig: return f"sig:{sig[:48]}"  # 元宝/搜狗签名链（src=11&timestamp&signature）
     return ""
 
 
@@ -662,7 +664,95 @@ def _wechat_relevance(query: str, title: str, snippet: str) -> float:
     return hit / len(set(units))
 
 
+_WECHAT_YB_HOME = "https://so.qq.com/"
+_WECHAT_YB_SEARCH = "https://so.qq.com/isearch"
+_WECHAT_YB_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36"
+_WECHAT_YB_MIN_INTERVAL_S = 8.0     # 两次请求最小间隔：实测 10s 间隔 3/3 成功，连发会触发验证码
+_WECHAT_YB_COOLDOWN_S = 300.0       # 撞验证码后的冷却窗，期间直接返回空（不打扰其它后端）
+_WECHAT_YB_STATE: dict[str, Any] = {"opener": None, "last_ts": 0.0, "cooldown_until": 0.0}
+_WECHAT_YB_LOCK = threading.Lock()
+
+
+def _wechat_yb_time(raw: str) -> str:
+    """元宝时间文案 → ISO 日期：今天/昨天/N天前/N小时前/N分钟前/YYYY-MM-DD。"""
+    t = (raw or "").strip()
+    if not t: return ""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t): return t
+    now = datetime.now()
+    if t == "今天": return now.strftime("%Y-%m-%d")
+    if t == "昨天": return (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    m = re.fullmatch(r"(\d+)\s*天前", t)
+    if m: return (now - timedelta(days=int(m.group(1)))).strftime("%Y-%m-%d")
+    m = re.fullmatch(r"(\d+)\s*(?:小时|分鐘|分钟)前", t)
+    if m: return now.strftime("%Y-%m-%d")
+    return ""
+
+
+def _wechat_yb_parse(raw: str, limit: int) -> list[dict[str, Any]]:
+    """解析 so.qq.com isearch?tab=weixin_article 结果页（<article class="result-card">）。"""
+    def _clean(x: str) -> str:
+        return html.unescape(re.sub(r"<[^>]+>", "", x or "")).strip()
+    rows: list[dict[str, Any]] = []
+    for block in re.findall(r'<article class="result-card".*?</article>', raw or "", re.S):
+        m_link = re.search(r'href="(http[^"]*mp\.weixin\.qq\.com[^"]*)"', block)
+        if not m_link: continue
+        url = html.unescape(m_link.group(1))
+        key = _wechat_article_key(url)
+        if not key: continue
+        m_title = re.search(r'linkid&quot;:&quot;title&quot;[^>]*>(.*?)</a>', block, re.S)
+        m_acc = re.search(r'text-yb-primary">([^<]+)</span>', block)
+        m_time = re.search(r'flex-shrink-0">([^<]+)</span>', block)
+        m_snip = re.search(r'<p[^>]*>(.*?)</p>', block, re.S)
+        title = _clean(m_title.group(1)) if m_title else ""
+        if not title: continue
+        row: dict[str, Any] = {"title": title, "url": url, "snippet": _clean(m_snip.group(1)) if m_snip else "", "account": _clean(m_acc.group(1)) if m_acc else "", "_key": key}
+        pub = _wechat_yb_time(_clean(m_time.group(1)) if m_time else "")
+        if pub: row["published_at"] = pub
+        rows.append(row)
+        if len(rows) >= limit: break
+    return rows
+
+
+def _wechat_yuanbao_web_rows(q: str, want: int, to: float) -> list[dict[str, Any]]:
+    """元宝搜索网页版「公众号」频道（so.qq.com tab=weixin_article，搜狗微信索引）。
+
+    实测：腾讯元宝 WSA API 的索引不含 mp.weixin（Site=mp.weixin.qq.com 恒 0），
+    但 so.qq.com 的「公众号」tab 返回真实公众号文章（标题/公众号名/时间/摘要/链接）。
+    反爬：连发会跳 /captcha，故进程内共享 cookie 会话 + 最小间隔 + 撞墙冷却。
+    """
+    import http.cookiejar
+    with _WECHAT_YB_LOCK:
+        now = time.time()
+        if now < float(_WECHAT_YB_STATE.get("cooldown_until") or 0): return []
+        wait = _WECHAT_YB_MIN_INTERVAL_S - (now - float(_WECHAT_YB_STATE.get("last_ts") or 0))
+        if wait > 0 and wait <= _WECHAT_YB_MIN_INTERVAL_S: time.sleep(wait)
+        try:
+            if _WECHAT_YB_STATE.get("opener") is None:
+                jar = http.cookiejar.CookieJar()
+                opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+                _WECHAT_YB_STATE["opener"] = opener
+                req = urllib.request.Request(_WECHAT_YB_HOME, headers={"User-Agent": _WECHAT_YB_UA, "Accept-Language": "zh-CN,zh;q=0.9"})
+                with http_open(req, timeout=min(max(2.0, to * 0.5), 8.0), engine="wechat_mp") as r: r.read(1)
+            opener = _WECHAT_YB_STATE["opener"]
+            url = _WECHAT_YB_SEARCH + "?" + urllib.parse.urlencode({"query": q, "tab": "weixin_article"})
+            req = urllib.request.Request(url, headers={"User-Agent": _WECHAT_YB_UA, "Accept-Language": "zh-CN,zh;q=0.9", "Referer": _WECHAT_YB_HOME})
+            with http_open(req, timeout=max(3.0, min(to, 10.0)), engine="wechat_mp") as resp:
+                final = resp.geturl() if hasattr(resp, "geturl") else ""
+                raw = resp.read(3 * 1024 * 1024).decode("utf-8", errors="replace")
+            _WECHAT_YB_STATE["last_ts"] = time.time()
+        except Exception as e:
+            _WECHAT_YB_STATE["last_ts"] = time.time()
+            logger.warning(f"wechat_mp 元宝公众号频道失败: {e}")
+            return []
+        if "/captcha" in str(final) or ("result-card" not in raw and "captcha" in raw.lower()):
+            _WECHAT_YB_STATE["cooldown_until"] = time.time() + _WECHAT_YB_COOLDOWN_S
+            note_failure("wechat_mp", "blocked", "captcha", "so.qq.com 公众号频道触发验证码，冷却 300s")
+            return []
+        return _wechat_yb_parse(raw, max(want * 3, 20))
+
+
 _WECHAT_MP_BACKENDS: tuple[tuple[str, bool], ...] = (
+    ("yuanbao_web", False),     # 元宝搜索网页版「公众号」频道（搜狗微信索引，免密钥，含公众号名/时间）
     ("exa", True),              # 站点下推 + 相关性最好（实测 6/6 命中）
     ("deepseek_search", True),  # 原生 site: 操作符，备选
     ("tavily", True),           # include_domains 下推，标题常为 URL（靠富化补）
@@ -718,6 +808,25 @@ def _build_wechat_mp_engine(spec: dict[str, Any]) -> Any:
         from concurrent.futures import ThreadPoolExecutor
         for backend, is_paid in _WECHAT_MP_BACKENDS:
             if not _wechat_backend_ready(backend, is_paid, mode, paid_ok): continue
+            if backend == "yuanbao_web":
+                yb_rows = _wechat_yuanbao_web_rows(q, want, to)
+                if yb_rows:
+                    out_yb: list[dict[str, Any]] = []
+                    seen_yb: set[str] = set()
+                    for r in yb_rows:
+                        if r["_key"] in seen_yb: continue
+                        seen_yb.add(r["_key"])
+                        title, snippet = r["title"], r["snippet"]
+                        rel = _wechat_relevance(q, title, snippet)
+                        if not _wechat_token_hit(q, f"{title} {snippet}"): continue
+                        row_yb: dict[str, Any] = {"title": title[:200], "url": r["url"], "snippet": snippet[:300], "source": source_name, "score": rank_score(min(0.99, 0.9 + 0.09 * rel), len(out_yb))}
+                        if r.get("account"): row_yb["account"] = r["account"][:80]
+                        if r.get("published_at"): row_yb["published_at"] = r["published_at"]
+                        out_yb.append(row_yb)
+                    if out_yb:
+                        out_yb.sort(key=lambda x: (-float(x.get("score") or 0),))
+                        return out_yb[:want]
+                continue
             rows = _wechat_backend_rows(q, backend, want, to, mode)
             if not rows: continue
             seen: set[str] = set(); uniq: list[dict[str, Any]] = []

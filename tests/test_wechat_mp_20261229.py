@@ -105,3 +105,59 @@ def test_yuanbao_registered_as_wechat_topic_fallback():
     assert combo.index("yuanbao") == combo.index("wechat_mp") + 1  # 紧随文章直连源之后
     import route_policy
     assert "yuanbao" in route_policy._VERTICAL_NEW_SOURCE["wechat_search"]
+
+
+_YB_CARD = (
+    '<article class="result-card" data-log="{&quot;$click&quot;:false}">'
+    '<a href="http://mp.weixin.qq.com/s?src=11&amp;timestamp=1798532741&amp;ver=7177&amp;signature=ABCdef123&amp;new=1" data-log="{&quot;linkid&quot;:&quot;source&quot;}">'
+    '<span class="truncate text-yb-summary leading-yb-caption text-yb-primary">题材公社</span>'
+    '<span class="flex-shrink-0">1天前</span></a>'
+    '<a href="http://mp.weixin.qq.com/s?src=11&amp;timestamp=1798532741&amp;ver=7177&amp;signature=ABCdef123&amp;new=1" data-log="{&quot;linkid&quot;:&quot;title&quot;}">固态电池,15家核心公司</a>'
+    '<a href="http://mp.weixin.qq.com/s?src=11&amp;timestamp=1798532741&amp;ver=7177&amp;signature=ABCdef123&amp;new=1" data-log="{&quot;linkid&quot;:&quot;summary&quot;}">'
+    '<p class="mt-2">近期,丰田表示其全<em>固态电池</em>研发正按既定时间表推进</p></a>'
+    '</article>'
+)
+
+
+def test_yuanbao_wechat_tab_parser():
+    rows = EBT._wechat_yb_parse(_YB_CARD, 10)
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["title"] == "固态电池,15家核心公司"
+    assert r["account"] == "题材公社"
+    assert r["snippet"] == "近期,丰田表示其全固态电池研发正按既定时间表推进"
+    assert r["url"].startswith("http://mp.weixin.qq.com/s?src=11")
+    assert r["_key"].startswith("sig:")
+    assert EBT._wechat_article_key(r["url"]).startswith("sig:")
+    assert r.get("published_at")  # 1天前 → ISO 日期
+
+
+def test_yuanbao_time_normalization():
+    import re
+    today = EBT._wechat_yb_time("今天")
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", today)
+    assert EBT._wechat_yb_time("2026-12-22") == "2026-12-22"
+    assert EBT._wechat_yb_time("5天前") < today
+    assert EBT._wechat_yb_time("昨天") < today
+
+
+def test_yuanbao_backend_respects_cooldown(monkeypatch):
+    monkeypatch.setitem(EBT._WECHAT_YB_STATE, "cooldown_until", 9e18)
+    assert EBT._wechat_yuanbao_web_rows("固态电池", 5, 5) == []
+
+
+def test_engine_prefers_yuanbao_rows_without_page_enrichment(monkeypatch):
+    calls = {"enrich": 0}
+    def fake_yb(q, want, to):
+        return [{"title": "固态电池,15家核心公司", "url": "http://mp.weixin.qq.com/s?src=11&timestamp=1&signature=S1", "snippet": "固态电池 研发进展", "account": "题材公社", "published_at": "2026-12-28", "_key": "sig:S1"}]
+    monkeypatch.setattr(EBT, "_wechat_yuanbao_web_rows", fake_yb)
+    monkeypatch.setattr(EBT, "_wechat_backend_rows", lambda *a, **k: [])
+    monkeypatch.setattr(EBT, "_wechat_fetch_meta", lambda *a, **k: calls.__setitem__("enrich", calls["enrich"] + 1) or None)
+    monkeypatch.setattr(EBT, "_wechat_backend_ready", lambda *a, **k: True)
+    eng = EBT._build_wechat_mp_engine({"_name": "wechat_mp", "timeout": 5})
+    rows = eng("微信公众号 固态电池", 5)
+    assert len(rows) == 1
+    assert rows[0]["account"] == "题材公社"
+    assert rows[0]["published_at"] == "2026-12-28"
+    assert rows[0]["source"] == "wechat_mp"
+    assert calls["enrich"] == 0
