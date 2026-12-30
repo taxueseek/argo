@@ -105,6 +105,10 @@ def test_robots_guard_rejects_html_and_caps_500kib(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ARGO_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("ARGO_RESPECT_ROBOTS", "1")
+    # 用例只测 robots.txt 的 HTML 拒绝与 500 KiB 截断，不该依赖 example.com 子域能否解析：
+    # 解析失败时 url_safety.host_is_private 走 fail-closed，check_url 不通过会把
+    # _fetch_robots_txt 变成 None 而放行（本机 TUN fake-ip 下恰好不触发，CI 必红）。
+    monkeypatch.setattr(robots_guard, "check_url", lambda *a, **k: (True, ""))
     robots_guard.clear_cache()
 
     fake_html = {
