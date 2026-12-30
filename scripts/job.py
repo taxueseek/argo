@@ -95,7 +95,8 @@ _JOB_NOISE_URL_RE = re.compile(
     r"wenku\.51job\.com|kaifa\.51job\.com|campus\.51job\.com"
     r"|liepin\.com/city-|liepin\.com/career/|liepin\.com/zp"
     r"|m\.zhaopin\.com/position/|m\.zhipin\.com/(?:zhaopin|companys)/"
-    r"|jrzp\.com/?$|jrzp\.com/(?:gaoxiaozhaopin|nView_)",
+    r"|jrzp\.com/?$|jrzp\.com/(?:gaoxiaozhaopin|nView_)"
+    r"|jobs\.workable\.com/search|jobs\.apple\.com/[^/]+/search|\.teamtailor\.com/jobs/?$",
     re.I)
 def _hit_word(hay: str, w: str) -> bool:
     """地区词命中：ASCII 词按词边界匹配（避免 usa 命中 usage），中文按子串。"""
@@ -113,6 +114,7 @@ def judge(item: dict, words: list) -> tuple:
     if sh: return 2, "摘要头部命中"
     if st and not is_gov: return 3, "摘要尾部命中"
     if is_gov: return 2, "政府源"
+    if item.get("region_scoped"): return 2, "上游地区约束"
     return 0, "未命中"
 _DATE_RE = re.compile(r"(20\d{2})[-年./](\d{1,2})[-月./](\d{1,2})")
 def extract_date(item: dict) -> str:
@@ -297,13 +299,12 @@ def _norm_overseas(item: dict) -> Optional[dict]:
         return None
     item["platform"] = host or "海外招聘站"; item["date"] = extract_date(item); return item
 def _search_exa(q: str, n: int, *, overseas: bool = False) -> list:
-    body = {"query": f"{q} jobs" if overseas else q, "numResults": n * 3, "type": "auto"}
-    if not overseas: body["includeDomains"] = DOMAINS
+    body = {"query": f"{q} jobs" if overseas else q, "numResults": n * 3, "type": "auto", "includeDomains": job_overseas.EMPLOYER_DOMAINS if overseas else DOMAINS}
+    if overseas: body["contents"] = {"text": {"maxCharacters": 400}}  # 不取正文则 snippet 为空，地点/薪资无从判断
     d = _post("https://api.exa.ai/search", body, {"x-api-key": get_env(["ARGO_EXA_API_KEY", "EXA_API_KEY"])})
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("text") or "")[:200], "date": r.get("publishedDate", "")} for r in d.get("results", [])]
 def _search_tavily(q: str, n: int, *, overseas: bool = False) -> list:
-    body = {"api_key": get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]), "query": f"{q} jobs" if overseas else q, "max_results": n * 3, "search_depth": "basic", "days": 90}
-    if not overseas: body["include_domains"] = DOMAINS
+    body = {"api_key": get_env(["ARGO_TAVILY_API_KEY", "TAVILY_API_KEY"]), "query": f"{q} jobs" if overseas else q, "max_results": n * 3, "search_depth": "basic", "days": 90, "include_domains": job_overseas.EMPLOYER_DOMAINS if overseas else DOMAINS}
     d = _post("https://api.tavily.com/search", body)
     return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("content") or "")[:200], "date": ""} for r in d.get("results", [])]
 def _search_byted(q: str, n: int) -> list:
@@ -361,7 +362,11 @@ def _search_general_free(engine: str, q: str, n: int) -> list:
     return _run_parallel_collect([d for d, _ in PLATFORMS], _one)[: n * 6]
 def _search_keenable_free(q: str, n: int) -> list: return _search_general_free("keenable_free", q, n)
 def _search_firecrawl(q: str, n: int) -> list: return _search_general_free("firecrawl", q, n)
-def _search_workable(q: str, n: int) -> list: return job_general.search_workable(q, n)
+def _search_workable(q: str, n: int) -> list:
+    """地区下推给 Workable：角色词与地名拆开，地名转英文别名送 location 参数。"""
+    role, cwords = _split_query_city(q)
+    place = job_overseas.english_place(q.strip()[len(role):].strip()) if cwords else ""
+    return job_general.search_workable(role if place else q, n, location=place)
 def _search_jobspresso(q: str, n: int) -> list: return job_general.search_jobspresso(q, n)
 def _search_wellfound(q: str, n: int) -> list: return job_general.search_wellfound(q, n)
 def _search_chinajob(q: str, n: int) -> list: return job_general.search_chinajob(q, n)
@@ -708,7 +713,7 @@ def _search_monid(q: str, n: int) -> list:
         comp = j.get("company_name") or ""; loc = j.get("location") or ""
         out.append({"title": f"{j.get('title') or ''} @ {comp}".strip(" @")[:120], "url": url, "snippet": f"{loc} | {(j.get('description') or '')[:150]}"[:200], "location": str(loc), "date": "", "trusted": True, "_platform": "Monid-GoogleJobs", "_preset_fields": {**({"company": comp} if comp else {})}})
     return out
-import job_general
+import job_general, job_overseas
 def _search_ncss_24365(q: str, n: int) -> list:
     return job_general.search_ncss_24365(q, n, core_kws=_core_keywords, split_city=_split_query_city, prioritize_city=_prioritize_city, ts2date=_ts2date)
 def _search_iguopin(q: str, n: int) -> list:
@@ -897,6 +902,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         nr = _norm(r)
         if nr is None and overseas:
             nr = _norm_overseas(r)
+        if nr is not None and overseas and r.get("backend") in ("exa", "tavily"): nr["region_scoped"] = True  # 城市已下推给上游，下游不再按地名二次判死
         if nr is not None and platforms and nr.get("platform") not in {l for _, l in plat_list}: nr = None  # 指定平台时只留所选平台
         if nr is None:
             dropped_url += 1  # 非白名单 URL 剔除（修复 byted site: 混入）

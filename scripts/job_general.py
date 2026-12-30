@@ -485,10 +485,14 @@ def search_mcf_sg(q: str, n: int) -> list:
     return out
 
 
-def search_workable(q: str, n: int) -> list:
-    """Workable 公开岗位搜索 API（免 key，唯一带 query 的全局岗位搜索接口）。"""
+def search_workable(q: str, n: int, *, location: str = "") -> list:
+    """Workable 公开岗位搜索 API（免 key，唯一带 query 的全局岗位搜索接口）。
+
+    location 非空时下推给上游按地区过滤（实测 query 带中文地名会召回全球岗位）。
+    """
     # 缺 Accept: application/json + Referer 会被上游按匿名流量限流（实测 429，带齐即 200）
-    d = json.loads(_get_raw(f"https://jobs.workable.com/api/v1/jobs?query={quote(q)}", {"Accept": "application/json", "Referer": "https://jobs.workable.com/"}, timeout=12))
+    url = f"https://jobs.workable.com/api/v1/jobs?query={quote(q)}" + (f"&location={quote(location)}" if location else "")
+    d = json.loads(_get_raw(url, {"Accept": "application/json", "Referer": "https://jobs.workable.com/"}, timeout=12))
     out = []
     for j in d.get("jobs") or []:
         title = (j.get("title") or "").strip()

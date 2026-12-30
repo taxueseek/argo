@@ -940,6 +940,81 @@ class TestOverseasRegionAliases:
         assert recorded == [("bocha", job.engine_states.BREAKER_KIND_ERROR)]
 
 
+class TestOverseasEmployerDomainPush:
+    """海外大厂与通用岗位：把约束下推给上游（雇主域 / location 参数 / 正文），而不是在下游筛聚合索引页。"""
+
+    def test_exa_and_tavily_overseas_constrain_to_employer_domains(self, monkeypatch):
+        import job_overseas
+        seen = []
+
+        def fake_post(url, body, headers=None, timeout=20):
+            seen.append((url, body))
+            return {"results": []}
+
+        monkeypatch.setattr(job, "_post", fake_post)
+        job._search_exa("software engineer 伦敦", 3, overseas=True)
+        job._search_tavily("software engineer 伦敦", 3, overseas=True)
+        job._search_exa("工艺工程师 成都", 3, overseas=False)
+        job._search_tavily("工艺工程师 成都", 3, overseas=False)
+        exa_o, tav_o, exa_d, tav_d = [b for _, b in seen]
+        assert exa_o["includeDomains"] == job_overseas.EMPLOYER_DOMAINS
+        assert tav_o["include_domains"] == job_overseas.EMPLOYER_DOMAINS
+        assert exa_d["includeDomains"] == job.DOMAINS and tav_d["include_domains"] == job.DOMAINS
+        assert exa_o["contents"] == {"text": {"maxCharacters": 400}}  # 无正文则地点证据为空
+        # 雇主直招域：ATS 与大厂官网，不含聚合索引站
+        assert "greenhouse.io" in job_overseas.EMPLOYER_DOMAINS
+        assert not any(h in job_overseas.EMPLOYER_DOMAINS for h in ("linkedin.com", "indeed.com", "reed.co.uk"))
+
+    def test_overseas_engine_results_trust_upstream_region(self, monkeypatch):
+        """城市已下推给 exa/tavily：标题无地名时按「上游地区约束」保留；国内查询不放宽。"""
+        _patch_states(monkeypatch)
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["exa"])
+        monkeypatch.setattr(job, "FREE_BACKENDS", {})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"exa": lambda q, n, overseas=False: [
+            {"title": "Warehouse Supervisor at Incora", "url": "https://incora.wd5.myworkdayjobs.com/en-US/Incora/job/Warehouse-Supervisor_JR107", "snippet": ""},
+        ]})
+        r = job.search("warehouse supervisor", city="多伦多", engine="all", num=3)
+        assert r["total"] == 1 and r["results"][0]["hit_level"] == 2
+        assert r["results"][0]["hit_reason"] == "上游地区约束" and r["results"][0]["region_scoped"] is True
+
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"exa": lambda q, n, overseas=False: [
+            {"title": "Warehouse Supervisor", "url": "https://www.zhipin.com/job_detail/abc.html", "snippet": ""},
+        ]})
+        assert job.search("仓库主管", city="成都", engine="all", num=3)["total"] == 0
+
+    def test_workable_location_pushed_upstream(self, monkeypatch):
+        import json
+        import job_general
+        import job_overseas
+        assert job_overseas.english_place("伦敦") == "London" and job_overseas.english_place("英国") == "United Kingdom"
+        assert job_overseas.english_place("成都") == ""
+        seen = {}
+
+        def fake_get(url, headers=None, timeout=10):
+            seen["url"] = url
+            return json.dumps({"jobs": []})
+
+        monkeypatch.setattr(job_general, "_get_raw", fake_get)
+        job._search_workable("software engineer 伦敦", 5)
+        assert "query=software%20engineer&" in seen["url"] and "location=London" in seen["url"]
+        job._search_workable("accountant", 5)
+        assert "location=" not in seen["url"]
+
+    def test_overseas_index_pages_filtered_as_noise(self, monkeypatch):
+        _patch_states(monkeypatch)
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["exa"])
+        monkeypatch.setattr(job, "FREE_BACKENDS", {})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"exa": lambda q, n, overseas=False: [
+            {"title": "Search Jobs - 英国 - Apple", "url": "https://jobs.apple.com/zh-cn/search?location=united-kingdom-GBR", "snippet": "London"},
+            {"title": "Design Jobs in Japan | Jobs by Workable", "url": "https://jobs.workable.com/search/japan/design-jobs", "snippet": "London"},
+            {"title": "Current job openings - The Balmoral", "url": "https://thebalmoral.teamtailor.com/jobs", "snippet": "Edinburgh"},
+            {"title": "Chef de Partie, Edinburgh", "url": "https://thebalmoral.teamtailor.com/jobs/123-chef", "snippet": "Edinburgh"},
+        ]})
+        r = job.search("chef", city="伦敦", engine="all", num=3)
+        assert r["dropped_noise"] == 3
+        assert [x["url"] for x in r["results"]] == ["https://thebalmoral.teamtailor.com/jobs/123-chef"]
+
+
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
 
 def _has_keys():

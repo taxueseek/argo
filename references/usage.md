@@ -881,6 +881,7 @@ Crossref+OpenAlex 免 key。MCP 工具 `argo_cite`（dois 数组 + style）。
 ### argo job / paths
 
 - `argo job "query" --city 成都`：BOSS/猎聘/智联/前程无忧/597/今日招聘并发聚合。
+- 海外城市：exa/tavily 把域名约束下推给上游，只召回雇主直招页（ATS 平台与大厂官网，名单见 `job._OVERSEAS_EMPLOYER_DOMAINS`），并取正文补地点证据；Workable 把城市转英文送 `location` 参数。
 - `argo search "AI工程师 上海 招聘"`：招聘意图自动路由到同一管线（`--intent job` 显式指定，`--json`/`--yaml` 输出同搜索契约；`-n` 截断总条数）。
 - `argo paths [--check] [--migrate]`：状态目录/密钥文件位置自省与本机自检。
 
