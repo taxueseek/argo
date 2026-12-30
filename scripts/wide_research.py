@@ -22,6 +22,7 @@ from source_independence import cluster_sources  # noqa: E402
 from url_canon import canonical_url  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
+from query_operators import attach_scope_to_items, query_scope_report, resolve_query_scope  # noqa: E402
 MAX_SOURCES_PER_TRACK = 8
 MAX_FINDINGS_PER_TRACK = 8
 MAX_DISAGREEMENTS = 6
@@ -703,6 +704,7 @@ def run_wide_research(
     """端到端确定性多轨并行广泛研究（零 LLM 往返延迟，支持法定人数剪枝与自动补漏）。"""
     q = (question or "").strip()
     if not q: raise ValueError("wide_research run requires a non-empty question")
+    _topic, _scope_suffix, _query_ops = resolve_query_scope(q)  # shift-left：入口解析一次，全部轨道（含补漏/差异化重跑）继承同一作用域
     preset_key = (preset or "").strip().lower()
     preset_auto_detected = False
     preset_info: dict[str, Any] | None = None
@@ -710,10 +712,10 @@ def run_wide_research(
         planned = normalize_tracks(tracks, max_tracks)
     else:
         if not preset_key:
-            preset_info = explain_preset_detection(q)
+            preset_info = explain_preset_detection(_topic)
             preset_key = preset_info["preset"]
             preset_auto_detected = True
-        planned = build_preset_tracks(preset_key, q, min(max_tracks, 4))
+        planned = build_preset_tracks(preset_key, _topic, min(max_tracks, 4))
     if len(planned) < 2: raise ValueError("wide_research run 至少需要 2 条有效轨道")
     effective_cite_bind = _cite_bind_enabled(cite_bind, preset_key)
     from cache_guard import no_cache_enabled
@@ -753,10 +755,11 @@ def run_wide_research(
         track_routes_by_id: dict[str, dict[str, Any]] = {}
         grace = max(0.0, float(straggler_grace_s or 0.0))
         def _dispatch(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            batch = attach_scope_to_items(batch, _scope_suffix, key="question")
             bound = float(timeout * 2 + 5)
             finished, unfinished = run_bounded(
                 batch,
-                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache, finding_urls_out=finding_urls_by_track, track_routes_out=track_routes_by_id, relevance_question=q),
+                lambda tr: _execute_track_search(tr, max_results=max_results, timeout=timeout, depth=depth, mode=mode, shared_cache=shared_cache, finding_urls_out=finding_urls_by_track, track_routes_out=track_routes_by_id, relevance_question=_topic),
                 bound,
                 max_workers=min(len(batch), max(1, int(max_workers))),
                 quorum_ratio=0.75 if grace > 0 else None,
@@ -779,7 +782,7 @@ def run_wide_research(
         homogenization = detect_track_homogenization(all_results)
         if homogenization["homogenized"]:
             # 多轨退化为单次检索：用短查询（主实体 + 轨道关键词）逐轨差异化重跑，同 id 覆盖
-            diff_tracks = differentiate_tracks(planned, q)
+            diff_tracks = differentiate_tracks(planned, _topic)
             if diff_tracks:
                 before = homogenization["mean_jaccard"]
                 all_results = _merge_redispatch(all_results, _dispatch(diff_tracks))
@@ -792,10 +795,10 @@ def run_wide_research(
         followup_tracks: list[dict[str, Any]] = []
         if followup:
             _, tmp_ledger = build_ledger(all_results)
-            followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2, research_question=q)
+            followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2, research_question=_topic)
             if followup_tracks: all_results.extend(_dispatch(followup_tracks))
         sources, ledger = build_ledger(all_results)
-        relevance = annotate_relevance(sources, q)
+        relevance = annotate_relevance(sources, _topic)
         url_to_key = {canonical_url(s["url"]): s["key"] for s in sources}
         independence = cluster_sources(sources); annotate_source_independence(ledger, independence)
         caveats = [d for row in ledger for d in row.get("disagreements") or []][:12]
@@ -809,7 +812,7 @@ def run_wide_research(
                     for s in sources[:6]
                     if (s.get("claim") or s.get("excerpt"))
                 ]
-                verdicts = _sem.assess_support(q, sem_items, allow_heuristic=False) if sem_items else None
+                verdicts = _sem.assess_support(_topic, sem_items, allow_heuristic=False) if sem_items else None
                 if isinstance(verdicts, dict):
                     for s in sources[:6]:
                         v = verdicts.get(s["url"])
@@ -821,7 +824,7 @@ def run_wide_research(
         except Exception:
             pass
         completed_cnt = sum(1 for r in ledger if not r["error"])
-        summary = f"围绕「{q}」完成 {completed_cnt}/{len(ledger)} 条并行轨道取证，归集 {len(sources)} 条信源（{independence['independent_cluster_count']} 个独立出处）。"
+        summary = f"围绕「{_topic}」完成 {completed_cnt}/{len(ledger)} 条并行轨道取证，归集 {len(sources)} 条信源（{independence['independent_cluster_count']} 个独立出处）。"
         answer_blocks: list[str] = []
         for row in ledger:
             if row["error"]: continue
@@ -841,9 +844,9 @@ def run_wide_research(
         extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset_key == "industry" else None
         gates = evaluate_gates(sources, ledger, caveats, unanswered, cb, independence, extra_warnings=extra_warnings, relevance=relevance, homogenization=homogenization)
         warnings = [*stage_warnings, *(w["detail"] for w in gates["warnings"])]
-        report_text = render_report(q, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence)
-        report_path = persist_report(target_dir, q, report_text) if (do_write and target_dir is not None) else None
-        html_report_path = persist_html_report(report_path, q, report_text) if (write_html and report_path) else None
+        report_text = render_report(_topic, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence)
+        report_path = persist_report(target_dir, _topic, report_text) if (do_write and target_dir is not None) else None
+        html_report_path = persist_html_report(report_path, _topic, report_text) if (write_html and report_path) else None
         stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "semanticContradictions": semantic_contradictions, "relevantSourceCount": relevance["relevant"], "offTopicSourceCount": relevance["off_topic"], "homogenizationMeanJaccard": homogenization["mean_jaccard"], "redifferentiatedTracks": len(homogenization.get("redifferentiated_tracks") or []), "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
         payload: dict[str, Any] = {
             "question": q, "preset": preset_key or "custom", "run_dir": str(target_dir) if target_dir is not None else "",
@@ -865,6 +868,7 @@ def run_wide_research(
             payload.update({"sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "source_independence": independence, "cite_bind": cb, "report": report_text})
         else:
             payload["unresolved_count"] = len(caveats) + len(unanswered)
+        if _scope_suffix: payload["query_scope"] = query_scope_report(_scope_suffix, _query_ops)
         if ckey is not None:
             with _WIDE_RUN_CACHE_LOCK:
                 if len(_WIDE_RUN_CACHE) >= _WIDE_RUN_CACHE_MAX: _WIDE_RUN_CACHE.pop(next(iter(_WIDE_RUN_CACHE)), None)

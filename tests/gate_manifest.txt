@@ -165,6 +165,7 @@ tests/test_relevance_bm25.py
 tests/test_request_dimension_cache.py
 tests/test_research_bench.py
 tests/test_research_notes.py
+tests/test_research_query_scope.py
 tests/test_route_accuracy_upgrade.py
 tests/test_routing_snapshot.py
 tests/test_runtime_selection_gate.py

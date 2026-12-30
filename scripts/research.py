@@ -35,6 +35,7 @@ from research_work_packages import (
     packages_to_sub_queries,
 )
 from research_gates import evaluate_dossier_gates
+from query_operators import attach_scope_to_items, query_scope_report, resolve_query_scope
 _RESEARCH_EN_BOOSTS: tuple[str, ...] = ("octen", "anysearch", "github", "exa")
 _RESEARCH_JA_KO_BOOSTS: tuple[str, ...] = ("anysearch", "local_bing")
 _RESEARCH_ACADEMIC_BOOSTS: tuple[str, ...] = (
@@ -462,7 +463,7 @@ def _collect_work_packages(
     route_strategy: str | None,
     straggler_grace_s: float = 5.0,
     deadline: float | None = None,
-    allow_recompute: bool = False,
+    allow_recompute: bool = False, scope_suffix: str = "",
 ) -> tuple[dict[str, Any], list[list[str]], list[str]]:
     """按阶段取证。budget 仍是包个数上限；search_budget 是包内检索步数。"""
     from research_control import (
@@ -512,7 +513,7 @@ def _collect_work_packages(
         logical_queries: list[dict[str, str]] = []
         plans: list[tuple[dict[str, Any], list[dict[str, str]], bool]] = []
         for pkg in take:
-            executed, truncated = package_search_plan(pkg); plans.append((pkg, executed, truncated)); logical_queries.extend(executed)
+            executed, truncated = package_search_plan(pkg); executed = attach_scope_to_items(executed, scope_suffix); plans.append((pkg, executed, truncated)); logical_queries.extend(executed)
         physical_queries, exec_key_buckets, stage_aliases, reused_sub_results, saved = plan_stage_cse(logical_queries, cse_cache)
         runtime_dedup_saved += saved
         stage_ids.append([pkg["id"] for pkg in take])
@@ -747,12 +748,13 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
     """deep_research 内部实现（由 L1 缓存与单飞去重包裹）。"""
     import time as _time
     _deadline = _time.time() + timeout * 3; original_query = query; engines_priority = list((profile or {}).get("engines_priority") or []); vertical_engines = list((profile or {}).get("vertical_engines") or [])
+    _topic, _scope_suffix, _query_ops = resolve_query_scope(original_query)  # shift-left：入口解析一次，扩词/桥接/跨语言/工作包统一继承
     plan_info: dict[str, Any] | None = None
     try:
         if _time.time() < _deadline:
             from plan import build_plan
             plan_info = build_plan(
-                query, mode=mode, depth=depth, max_results=max_results,
+                _topic, mode=mode, depth=depth, max_results=max_results,
                 context="research",
             )
     except Exception:
@@ -761,9 +763,9 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
     try:
         if _time.time() < _deadline:
             from query_rewriter import rewrite_query as do_rewrite
-            rewrite_result = do_rewrite(query)
+            rewrite_result = do_rewrite(_topic)
             if rewrite_result["rewritten"] and rewrite_result["confidence"] >= 0.7:
-                query = rewrite_result["rewritten"]
+                _topic = rewrite_result["rewritten"]
     except Exception:
         pass
     packages: list[dict[str, Any]] = []
@@ -778,6 +780,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             straggler_grace_s=straggler_grace_s,
             deadline=_deadline,
             allow_recompute=allow_recompute,
+            scope_suffix=_scope_suffix,
         )
         packages = collection.get("work_packages_effective") or packages
         sub_queries = [
@@ -791,9 +794,9 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
         if not sub_queries:
             sub_queries = packages_to_sub_queries(packages)
     else:
-        sub_queries = _expand_sub_queries(query, num_sub_queries, profile)
+        sub_queries = _expand_sub_queries(_topic, num_sub_queries, profile)
         collection = collect_sources(
-            sub_queries, max_results, timeout, depth, mode,
+            attach_scope_to_items(sub_queries, _scope_suffix), max_results, timeout, depth, mode,
             engines_priority=engines_priority or None,
             profile=profile,
             budget=budget,
@@ -807,7 +810,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
     if adaptive_hop and not packages and _time.time() < _deadline and collection.get("merged_results"):
         existing_qs = {sq["query"] for sq in sub_queries}
         bridge_subs, bridge_terms = build_bridge_sub_queries(
-            original_query,
+            _topic,
             collection["merged_results"],
             max_sub=2,
             existing_queries=existing_qs,
@@ -815,7 +818,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
         added_count = 0
         if bridge_subs:
             hop_collection = collect_sources(
-                bridge_subs, max_results, timeout, depth, mode,
+                attach_scope_to_items(bridge_subs, _scope_suffix), max_results, timeout, depth, mode,
                 engines_priority=engines_priority or None,
                 profile=profile,
                 budget=budget,
@@ -828,7 +831,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             _hop_dom = (profile or {}).get("key") or "general"
             if result_lists:
                 merged_full, _ = _merge_research_results(
-                    result_lists, query=original_query, domain=_hop_dom, fold_syndication=True,
+                    result_lists, query=_topic, domain=_hop_dom, fold_syndication=True,
                 )
                 total_before_cap = len(merged_full)
                 merged_hop = merged_full[:max_results * 3]
@@ -838,7 +841,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             if merged_hop and bridge_terms:
                 ctx_terms = [t["term"] for t in bridge_terms if t.get("term")]
                 merged_hop = local_five_dim_rerank(
-                    original_query, merged_hop,
+                    _topic, merged_hop,
                     domain=(profile or {}).get("key") or "general",
                     top_n=max_results * 3,
                     context_terms=ctx_terms,
@@ -850,7 +853,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             "auto": hop_auto,
             "triggered": bool(bridge_subs),
             "bridge_terms": bridge_terms,
-            "sub_queries_added": [sq["query"] for sq in bridge_subs],
+            "sub_queries_added": [sq["query"] for sq in attach_scope_to_items(bridge_subs, _scope_suffix)],
             "added_results": added_count,
         }
     trace_report: dict[str, Any] | None = None
@@ -861,7 +864,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             synthesize_cross_lingual_evidence,
         )
         assess = assess_cross_lingual_need(
-            original_query,
+            _topic,
             collection.get("merged_results", []),
             domain=(profile or {}).get("key") or "",
             force_trace=bool(cross_lingual_trace or broaden),
@@ -871,12 +874,12 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
             trace_subs = []
             _trace_domain = str((profile or {}).get("key") or "")
             for t_lang in assess.get("target_langs", ["en"])[:2]:
-                trace_subs.extend(build_cross_lingual_trace_queries(original_query, target_lang=t_lang, domain=_trace_domain))
+                trace_subs.extend(build_cross_lingual_trace_queries(_topic, target_lang=t_lang, domain=_trace_domain))
             existing_queries = {sq["query"] for sq in sub_queries}; trace_subs = [sq for sq in trace_subs if sq["query"] not in existing_queries]
             if trace_subs:
                 _left_s = max(1.0, _deadline - _time.time())
                 trace_collection = collect_sources(
-                    trace_subs, max_results, max(1, min(timeout, int(_left_s))), depth, mode,
+                    attach_scope_to_items(trace_subs, _scope_suffix), max_results, max(1, min(timeout, int(_left_s))), depth, mode,
                     engines_priority=engines_priority or None,
                     profile=profile, budget=budget, route_strategy=route_strategy,
                     bound_s=_left_s,
@@ -886,13 +889,13 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
                 trace_report = synthesize_cross_lingual_evidence(
                     collection.get("merged_results", []),
                     trace_collection.get("merged_results", []),
-                    original_query,
+                    _topic,
                 )
                 result_lists = [sr["results"] for sr in collection["sub_results"] if sr.get("results")]
                 if result_lists:
                     merged_full, _ = _merge_research_results(
                         result_lists,
-                        query=original_query,
+                        query=_topic,
                         domain=(profile or {}).get("key") or "general",
                         fold_syndication=True,
                     )
@@ -904,7 +907,7 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
     except Exception as _trace_err:
         import logging
         logging.getLogger("unified_search").warning("跨语言长程溯源跳过: %s", _trace_err)
-    gaps = identify_gaps(collection["sub_results"], original_query); source_grades = (profile or {}).get("source_grades") if profile else None
+    gaps = identify_gaps(collection["sub_results"], _topic); source_grades = (profile or {}).get("source_grades") if profile else None
     all_file_inputs: list[dict[str, Any]] = []
     recompute_results: list[dict[str, Any]] = []
     recompute_expected = False
@@ -947,8 +950,9 @@ def _deep_research_impl(query: str, num_sub_queries: int = 4, max_results: int =
     report["recompute_expected"] = recompute_expected; report["execution_tier"] = "deep_research"; report["requires_confirmation"] = False; report["query_original"] = original_query
     report["sub_queries"] = [
         {"query": sq["query"], "intent": sq["intent"], "strategy": sq["strategy"]}
-        for sq in sub_queries
+        for sq in attach_scope_to_items(sub_queries, _scope_suffix)
     ]
+    if _scope_suffix: report["query_scope"] = query_scope_report(_scope_suffix, _query_ops)
     if packages:
         report["work_packages"] = packages; report["work_package_stages"] = stage_ids
         if collection.get("work_package_plan"):

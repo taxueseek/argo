@@ -222,6 +222,68 @@ def operator_cache_suffix(operators: dict[str, Any] | None, *, include_exclude_t
     cc = str(ops.get("country") or "").strip().upper()
     if cc: parts.append(f"cc={cc}")
     return "".join(f"|{p}" for p in parts)
+def serialize_query_operators(ops: dict[str, Any] | None) -> str:
+    """把解析后的操作符还原成可再次解析的操作符串（parse_query_operators 的逆操作）。
+
+    深度研究 / 广泛研究在入口解析一次（shift-left），扩词、桥接、跨语言溯源与
+    工作包生成的子查询统一用本函数把作用域并回去；子查询再走 super_search 的
+    正常解析路径下推给引擎——传播层与检索层共用同一份操作符契约，不另造参数面。
+    """
+    if not isinstance(ops, dict): return ""
+    parts: list[str] = []
+    for raw in ops.get("sites") or []:
+        site = str(raw).strip()
+        if site: parts.append(f"site:{site}")
+    for raw in ops.get("exclude_sites") or []:
+        site = str(raw).strip()
+        if site: parts.append(f"-site:{site}")
+    for raw in ops.get("exclude_terms") or []:
+        term = str(raw).replace('"', "").strip()
+        if not term: continue
+        parts.append(f'-"{term}"' if (" " in term or "\t" in term) else f"-{term}")
+    langs = [str(x).strip() for x in (ops.get("langs") or []) if str(x).strip()]
+    if langs: parts.append(f"lang:{','.join(langs)}")
+    for key in ("after", "before"):
+        val = str(ops.get(key) or "").strip()
+        if val: parts.append(f"{key}:{val}")
+    country = str(ops.get("country") or "").strip()
+    if country: parts.append(f"country:{country}")
+    return " ".join(parts)
+def attach_scope_to_query(query: str, scope_suffix: str) -> str:
+    """把入口作用域后缀并到子查询文本尾部；空后缀或已含后缀时原样返回（幂等）。"""
+    q = str(query or "").strip(); suffix = str(scope_suffix or "").strip()
+    if not q or not suffix: return q
+    if suffix.lower() in q.lower(): return q
+    return f"{q} {suffix}".strip()
+def resolve_query_scope(query: str) -> tuple[str, str, dict[str, Any]]:
+    """研究入口一次解析：返回 (干净主题, 可再解析的作用域后缀, 操作符字典)。
+
+    shift-left：入口解析一次，扩词/桥接/跨语言溯源/工作包统一继承同一作用域，
+    不再各自从原文里碰运气捡操作符——english anchor 会把 site: 当成唯一检索词
+    发出空查询，对比拆分与问句拆分会把 site: 整条丢掉，子查询各自漂出域外。
+    """
+    clean, ops = parse_query_operators(query)
+    return (clean or str(query or "").strip()), serialize_query_operators(ops), ops
+def attach_scope_to_items(items: list[dict[str, Any]], scope_suffix: str, key: str = "query") -> list[dict[str, Any]]:
+    """把作用域后缀并到每个条目的 key 字段（子查询 query / 广泛研究轨道 question）。"""
+    if not scope_suffix: return items
+    out: list[dict[str, Any]] = []
+    for item in items:
+        raw = str(item.get(key) or "")
+        scoped = attach_scope_to_query(raw, scope_suffix)
+        out.append({**item, key: scoped} if scoped != raw else item)
+    return out
+def query_scope_report(scope_suffix: str, ops: dict[str, Any] | None) -> dict[str, Any]:
+    """研究输出里的 query_scope 自明块：入口解析一次、所有子查询继承的凭据。"""
+    o = ops or {}
+    return {
+        "applied": bool(scope_suffix), "suffix": scope_suffix,
+        "sites": list(o.get("sites") or []), "exclude_sites": list(o.get("exclude_sites") or []),
+        "exclude_terms": list(o.get("exclude_terms") or []), "langs": list(o.get("langs") or []),
+        "after": o.get("after"), "before": o.get("before"), "country": o.get("country"),
+        "dropped": list(o.get("dropped") or []),
+        "note": "入口解析一次；扩词、桥接、跨语言溯源与工作包生成的每个子查询都继承同一作用域",
+    }
 def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | None, exclude_sites: list[str] | None = None) -> tuple[list[dict[str, Any]], int]:
     """按 site:/-site: 后置过滤结果，返回 (保留项, 剔除数)。"""
     include = [s for s in (sites or []) if isinstance(s, str) and s.strip()]; exclude = [s for s in (exclude_sites or []) if isinstance(s, str) and s.strip()]
