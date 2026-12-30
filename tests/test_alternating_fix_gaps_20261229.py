@@ -76,14 +76,20 @@ def test_site_profile_legacy_profile_and_new_target_404():
             return {"success": False, "content": "", "error": "HTTP 404", "final_url": url, "status": 404}
         return {"success": True, "content": f"body {url}", "final_url": url, "status": 200}
 
+    # 过期时间按当前时间相对计算：写死日期会在当天之后变成 stale，把用例变成时间炸弹。
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    checked_at = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires_at = (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / "sites.json"
         legacy = {"_v": 1, "sites": {"https://example.com": {
             "site": "https://example.com", "kind": "static-content",
-            "checked_at": "2026-12-28T00:00:00Z", "expires_at": "2026-12-30T00:00:00Z",
+            "checked_at": checked_at, "expires_at": expires_at,
             "freshness": "fresh",
             "checks": [{"endpoint": "/", "purpose": "x", "verdict": "ok",
-                        "reason": "x", "evidence": "https://example.com/", "at": "2026-12-28T00:00:00Z"}],
+                        "reason": "x", "evidence": "https://example.com/", "at": checked_at}],
         }}}
         p.write_text(json.dumps(legacy), encoding="utf-8")
         with mock.patch.object(sp, "_store_path", return_value=p):

@@ -57,6 +57,7 @@ def test_builder_enriches_and_drops_invalid_and_irrelevant(monkeypatch):
         return None
     monkeypatch.setattr(EBT, "_wechat_backend_rows", fake_rows)
     monkeypatch.setattr(EBT, "_wechat_fetch_meta", fake_meta)
+    monkeypatch.setattr(EBT, "_wechat_yuanbao_web_rows", lambda *a, **k: [])
     monkeypatch.setattr(EBT, "_wechat_backend_ready", lambda *a, **k: True)
     eng = EBT._build_wechat_mp_engine({"_name": "wechat_mp", "timeout": 5})
     rows = eng("微信公众号 固态电池", 5)
@@ -78,6 +79,7 @@ def test_builder_falls_back_to_next_backend(monkeypatch):
         return [_row("大模型入门", "https://mp.weixin.qq.com/s/DDD", "大模型 科普")]
     monkeypatch.setattr(EBT, "_wechat_backend_rows", fake_rows)
     monkeypatch.setattr(EBT, "_wechat_fetch_meta", lambda u, t: None)
+    monkeypatch.setattr(EBT, "_wechat_yuanbao_web_rows", lambda *a, **k: [])
     monkeypatch.setattr(EBT, "_wechat_backend_ready", lambda *a, **k: True)
     eng = EBT._build_wechat_mp_engine({"_name": "wechat_mp", "timeout": 5})
     rows = eng("公众号 大模型", 5)
