@@ -591,7 +591,9 @@ def test_start_self_heals_stale_instance(tmp_path):
         _wait_sock(tmp_path, True)
         # 新实例 fingerprint 应与当前源码一致
         r = _uds(_sock(tmp_path), {"op": "ping"})
-        assert r.get("fp") == daemon_mod._code_fingerprint()
+        # force=True：_code_fingerprint 有 5s memo，本进程在 touch 之前算过一次时
+        # 非强制读会拿到旧值，机器快时整条用例落在窗口内就假红（CI 实证）。
+        assert r.get("fp") == daemon_mod._code_fingerprint(force=True)
     finally:
         os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
     _daemon(tmp_path, "stop")
