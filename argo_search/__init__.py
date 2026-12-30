@@ -1,2 +1,2 @@
 """Argo packaged launcher."""
-__version__ = "2.30.3"
+__version__ = "2.31.0"
