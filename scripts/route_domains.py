@@ -419,6 +419,70 @@ def site_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) ->
     candidates.sort()
     return [name for _priority, name in candidates]
 
+
+def filetype_scoped_engine(
+    filetypes: list[str] | None = None,
+    enabled: set[str] | list[str] | None = None,
+) -> str | None:
+    """`filetype:` / `ext:` 约束（无 site: 时）选定原生支持文件类型下推的主源。
+
+    避免 `filetype:pdf` 误落进不支持文件类型下推的源（实测学术/通用混跑耗 25s 且后置过滤归零）。
+    跳过 explicit_only 与熔断中的引擎。
+    """
+    if not filetypes or not [f for f in filetypes if str(f).strip()]:
+        return None
+    from query_operators import engine_operator_support
+    try:
+        from config import get_engines
+        specs = get_engines(routable_only=True) or {}
+    except Exception:
+        return None
+    enabled_set = set(enabled) if enabled is not None else None
+    breaker = None
+    try:
+        from circuit_breaker import get_breaker
+        breaker = get_breaker()
+    except (ImportError, OSError, RuntimeError):
+        breaker = None
+    def _dispatchable(eng_name: str) -> bool:
+        if breaker is None: return True
+        if hasattr(breaker, "is_dispatchable"): return bool(breaker.is_dispatchable(eng_name))
+        return bool(breaker.allow(eng_name)[0])
+    candidates = [
+        (int(spec.get("priority") or 999), name)
+        for name, spec in specs.items()
+        if isinstance(spec, dict)
+        and not spec.get("explicit_only")
+        and "filetype" in engine_operator_support(name)
+        and (enabled_set is None or name in enabled_set)
+        and _dispatchable(name)
+    ]
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][1]
+
+
+def filetype_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) -> list[str]:
+    """`filetype:` 主源失败时的原生文件类型备选。"""
+    enabled_set = set(enabled or ())
+    from query_operators import engine_operator_support
+    try:
+        from config import get_engines
+        specs = get_engines(routable_only=True) or {}
+    except Exception:
+        return []
+    candidates = [
+        (int(spec.get("priority") or 999), name)
+        for name, spec in specs.items()
+        if name != primary and name in enabled_set
+        and isinstance(spec, dict)
+        and not spec.get("explicit_only")
+        and "filetype" in engine_operator_support(name)
+    ]
+    candidates.sort()
+    return [name for _priority, name in candidates]
+
 def _expand_unless_macros(raw: str) -> str:
     """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。
 

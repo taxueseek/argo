@@ -10,7 +10,10 @@ def _make_cn_serp_engine(spec: dict[str, Any], *, source: str, url_prefix: str, 
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         import urllib.parse as up
-        req = urllib.request.Request(url_prefix + up.quote(query), headers=headers)
+        from query_operators import compile_provider_params
+        compiled = compile_provider_params(source, query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=kwargs.get("depth", "fast"))
+        effective_q = str(compiled.get("q") or query)
+        req = urllib.request.Request(url_prefix + up.quote(effective_q), headers=headers)
         try:
             with http_open(req, timeout=_timeout or timeout, engine=spec.get("_name", "")) as resp:
                 page = resp.read().decode("utf-8", "replace")

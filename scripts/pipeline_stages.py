@@ -16,6 +16,9 @@ class FilterReport:
     excluded_count: int = 0
     time_filtered: int = 0
     site_filtered: int = 0
+    filetype_filtered: int = 0
+    intitle_filtered: int = 0
+    inurl_filtered: int = 0
     funnel_deduped: int = 0
     funnel_filtered: int = 0
     image_dropped: dict[str, int] = field(default_factory=dict)
@@ -58,7 +61,7 @@ def apply_request_filters(
     供主流水线（run_filter_chain）、恢复链与早停后台补全（tail_completion）共享，
     避免三处各自维护导致过滤口径漂移或遗漏维度。
     """
-    counts = {"site_filtered": 0, "phrase_dropped": 0, "excluded_count": 0, "time_filtered": 0}
+    counts = {"site_filtered": 0, "filetype_filtered": 0, "intitle_filtered": 0, "inurl_filtered": 0, "phrase_dropped": 0, "excluded_count": 0, "time_filtered": 0}
     items = list(results or [])
     ops = operators if isinstance(operators, dict) else {}
     sites = list(ops.get("sites") or [])
@@ -66,6 +69,18 @@ def apply_request_filters(
     if items and (sites or exclude_sites):
         from query_operators import filter_results_by_sites
         items, counts["site_filtered"] = filter_results_by_sites(items, sites, exclude_sites)
+    filetypes = list(ops.get("filetypes") or [])
+    if items and filetypes:
+        from query_operators import filter_results_by_filetypes
+        items, counts["filetype_filtered"] = filter_results_by_filetypes(items, filetypes)
+    intitles = list(ops.get("intitles") or [])
+    if items and intitles:
+        from query_operators import filter_results_by_intitles
+        items, counts["intitle_filtered"] = filter_results_by_intitles(items, intitles)
+    inurls = list(ops.get("inurls") or [])
+    if items and inurls:
+        from query_operators import filter_results_by_inurls
+        items, counts["inurl_filtered"] = filter_results_by_inurls(items, inurls)
     if items and query:
         from phrase_filter import apply_phrase_filter, extract_phrases
         phrases = extract_phrases(query)
@@ -156,6 +171,9 @@ def run_filter_chain(
     rep.excluded_count = _fcounts["excluded_count"]
     rep.time_filtered = _fcounts["time_filtered"]
     rep.site_filtered = _fcounts["site_filtered"]
+    rep.filetype_filtered = _fcounts["filetype_filtered"]
+    rep.intitle_filtered = _fcounts["intitle_filtered"]
+    rep.inurl_filtered = _fcounts["inurl_filtered"]
     if rep.time_filtered: log_fn(f"时间窗后过滤剔除 {rep.time_filtered} 条（since={since_iso}, until={until_iso}）")
     rep.funnel_filtered = len(merged)
     from engine_capabilities import REVERSE_IMAGE_ENGINES

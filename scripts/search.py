@@ -700,9 +700,9 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     except ImportError:
         decision_operators = None
     if include_domains or exclude_domains:
-        from query_operators import site_parts
+        from query_operators import _empty_ops, site_parts
         if not isinstance(decision_operators, dict):
-            decision_operators = {"sites": [], "exclude_sites": [], "exclude_terms": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
+            decision_operators = _empty_ops()
         from query_operators import _append_unique_ci
         for d in (include_domains or []):
             _h, ds, _p = site_parts(d)
@@ -821,6 +821,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     from route import route_query_cached
     _op_langs = (decision_operators or {}).get("langs") or None
     _op_sites = (decision_operators or {}).get("sites") or None
+    _op_filetypes = (decision_operators or {}).get("filetypes") or None
     if video_only and not local_first and engine == "auto":
         from video_route import video_decision
         decision = video_decision(min_duration, max_duration)
@@ -828,7 +829,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override="local_search", mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs)
         _tock(timing, "route", _tk_route)
     else:
-        _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs, academic_pipe=academic_pipe and engine in (None, "auto"), sites=_op_sites); _tock(timing, "route", _tk_route)
+        _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs, academic_pipe=academic_pipe and engine in (None, "auto"), sites=_op_sites, filetypes=_op_filetypes); _tock(timing, "route", _tk_route)
     decision.update(video_only=video_only, min_duration=min_duration, max_duration=max_duration)
     if declared_intent: decision["declared_domain"] = declared_intent
     if decision_operators: decision["operators"] = decision_operators

@@ -221,11 +221,13 @@ def _build_http_engine(spec: dict[str, Any]) -> Any:
             if query_param:  # 空字符串表示该 API 不用查询参数名（仅 extra_params）
                 is_arxiv = eng in ("arxiv", "local_arxiv") and query_param == "search_query"
                 sd = compiled.pop("submittedDate", None) if is_arxiv else None
-                arxiv_ids = _extract_arxiv_ids(query) if (is_arxiv and not sd and not _ARXIV_SYNTAX_RE.search(query or "")) else []
+                compiled_q = compiled.pop(query_param, None)
+                effective_q = str(compiled_q) if compiled_q not in (None, "") else query
+                arxiv_ids = _extract_arxiv_ids(effective_q) if (is_arxiv and not sd and not _ARXIV_SYNTAX_RE.search(effective_q or "")) else []
                 if arxiv_ids:
                     parts.append(f"id_list={up.quote(','.join(arxiv_ids))}")
                 else:
-                    q_val = _format_arxiv_query(query) if is_arxiv else query
+                    q_val = _format_arxiv_query(effective_q) if is_arxiv else effective_q
                     if sd and q_val: q_val = f"({q_val}) AND submittedDate:{sd}"
                     if query_param == "srsearch": q_val = _clamp_query_len(q_val, 280)
                     parts.append(f"{query_param}={up.quote(q_val)}")
@@ -661,7 +663,13 @@ def _build_html_engine(spec: dict[str, Any]) -> Any:
     @safe_search
     def _engine(query: str, n: int = 5, _timeout: float | None = None, **kwargs) -> list[dict[str, Any]]:
         import urllib.parse as up
-        to = _timeout or timeout; resolved_url = _resolve(url_template, query, n, allowed_env=_allowed); separator = "&" if "?" in resolved_url else "?"; full_url = f"{resolved_url}{separator}{query_param}={up.quote(query)}"
+        to = _timeout or timeout
+        from query_operators import compile_provider_params
+        compiled = compile_provider_params(engine_name, query, operators=kwargs.get("operators"), since=kwargs.get("since"), until=kwargs.get("until"), depth=kwargs.get("depth", "fast"))
+        effective_q = str(compiled.pop(query_param, None) or query)
+        resolved_url = _resolve(url_template, effective_q, n, allowed_env=_allowed); separator = "&" if "?" in resolved_url else "?"; full_url = f"{resolved_url}{separator}{query_param}={up.quote(effective_q)}"
+        for pk, pv in compiled.items():
+            if pv not in (None, ""): full_url += f"&{pk}={up.quote(str(pv))}"
         for k, v in extra_params.items():
             if k in ("setlang", "hl", "lang", "uselang", "mkt"): v = _lang_param(k, query) or v
             if k == "mailto":

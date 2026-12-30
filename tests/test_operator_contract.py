@@ -20,7 +20,8 @@ if str(SCRIPT_DIR.parent / "scripts") not in sys.path:
 
 PROBE_OPS = {
     "sites": ["example.com"], "exclude_sites": ["spam.example.com"],
-    "exclude_terms": ["广告"], "langs": ["zh"], "country": "CN",
+    "exclude_terms": ["广告"], "filetypes": ["pdf"], "intitles": ["benchmark"],
+    "inurls": ["docs"], "langs": ["zh"], "country": "CN",
     "after": "2026-01-01", "before": "2026-12-31",
 }
 
@@ -38,6 +39,9 @@ def test_pushdown_table_matches_compiler_forward():
         "site": ({"sites": ["example.com"]}, "example.com"),
         "exclude_site": ({"exclude_sites": ["spam.example.com"]}, "spam.example.com"),
         "exclude_term": ({"exclude_terms": ["广告"]}, "广告"),
+        "filetype": ({"filetypes": ["pdf"]}, "pdf"),
+        "intitle": ({"intitles": ["benchmark"]}, "benchmark"),
+        "inurl": ({"inurls": ["docs"]}, "docs"),
         "lang": ({"langs": ["zh"]}, "zh"),
         "date": ({"after": "2026-01-01"}, ""),
         "country": ({"country": "CN"}, "cn"),
@@ -149,3 +153,95 @@ def test_postprocess_surfaces_operators_block():
     assert ops.get("pushed_down") == ["keenable_free"], ops
     from search_output import _strip_for_agent
     assert _strip_for_agent(payload).get("operators") == ops, "--agent 输出必须保留 operators 回显"
+
+
+def test_filetype_intitle_inurl_parse_roundtrip_and_postfilter():
+    from pipeline_stages import apply_request_filters
+    from query_operators import parse_query_operators, serialize_query_operators
+
+    clean, ops = parse_query_operators(
+        '固态电池 filetype:pdf ext:.xlsx intitle:"annual report" inurl:docs/2026 filetype:bad$ext'
+    )
+    assert clean == "固态电池"
+    assert ops["filetypes"] == ["pdf", "xlsx"]
+    assert ops["intitles"] == ["annual report"]
+    assert ops["inurls"] == ["docs/2026"]
+
+    # 往返幂等：serialize → parse 必须还原同一集合
+    rt_clean, rt_ops = parse_query_operators(f"{clean} {serialize_query_operators(ops)}")
+    assert rt_clean == clean
+    assert rt_ops["filetypes"] == ops["filetypes"]
+    assert rt_ops["intitles"] == ops["intitles"]
+    assert rt_ops["inurls"] == ops["inurls"]
+
+    # 结果侧兜底过滤
+    rows = [
+        {"title": "2026 Annual Report", "url": "https://a.com/docs/2026/r.pdf", "snippet": "ok"},
+        {"title": "2026 Annual Report", "url": "https://arxiv.org/pdf/2601.00001?docs/2026", "snippet": "arxiv pdf"},
+        {"title": "2026 Annual Report", "url": "https://a.com/docs/2026/page.html", "snippet": "not pdf"},
+        {"title": "Summary Only", "url": "https://a.com/docs/2026/s.pdf", "snippet": "missing title"},
+        {"title": "2026 Annual Report", "url": "https://a.com/blog/r.pdf", "snippet": "missing inurl"},
+    ]
+    kept, counts = apply_request_filters(
+        rows,
+        operators={"filetypes": ["pdf"], "intitles": ["annual report"], "inurls": ["docs/2026"]},
+    )
+    assert [r["url"] for r in kept] == [
+        "https://a.com/docs/2026/r.pdf",
+        "https://arxiv.org/pdf/2601.00001?docs/2026",
+    ]
+    assert counts["filetype_filtered"] == 1
+    assert counts["intitle_filtered"] == 1
+    assert counts["inurl_filtered"] == 1
+
+
+def test_free_and_paid_engines_pushdown_dork_and_ai_filters():
+    from query_operators import compile_provider_params
+
+    ops = {
+        "sites": ["gov.cn"],
+        "exclude_sites": ["spam.com"],
+        "exclude_terms": ["广告"],
+        "filetypes": ["pdf"],
+        "intitles": ["白皮书"],
+        "inurls": ["2026"],
+    }
+    for free_eng in ("local_bing", "so", "shenma", "brave"):
+        out = compile_provider_params(free_eng, "数据出境", operators=ops)
+        assert "site:gov.cn" in out["q"] and "-site:spam.com" in out["q"]
+        assert "filetype:pdf" in out["q"] and "intitle:白皮书" in out["q"] and "inurl:2026" in out["q"]
+
+    fg = compile_provider_params("fourget", "数据出境", operators=ops)
+    assert "site:gov.cn" in fg["s"] and "filetype:pdf" in fg["s"]
+
+    bg = compile_provider_params("byted_global", "数据出境", operators=ops, since="2026-01-01")
+    assert bg["Filter"] == {"Sites": "gov.cn", "BlockHosts": "spam.com"}
+    assert "filetype:pdf" in bg["Query"]
+    assert bg["TimeRange"].startswith("2026-01-01..")
+
+    exa = compile_provider_params("exa", "solid state battery", operators={"intitles": ["benchmark"], "exclude_terms": ["rumor"]})
+    assert exa["includeText"] == ["benchmark"]
+    assert exa["excludeText"] == ["rumor"]
+
+
+def test_wide_research_homogenization_adds_exclude_hosts():
+    from wide_research import _overrepresented_hosts, differentiate_tracks
+
+    rows = [
+        {"track_id": "t1", "sources": [{"url": "https://dup.com/a"}, {"url": "https://uniq1.com/1"}]},
+        {"track_id": "t2", "sources": [{"url": "https://dup.com/b"}, {"url": "https://uniq2.com/2"}]},
+    ]
+    hosts = _overrepresented_hosts(rows, limit=3)
+    assert hosts == ["dup.com"]
+    tracks = [{"id": "t1", "title": "市场规模", "question": "q1"}]
+    diff = differentiate_tracks(tracks, "固态电池", exclude_hosts=hosts)
+    assert len(diff) == 1 and diff[0].get("exclude_domains") == ["dup.com"]
+
+
+def test_filetype_scoped_routing_prefers_native_pushdown():
+    from query_operators import engine_operator_support
+    from route import route_query
+
+    d = route_query("Transformer attention", mode="fast", filetypes=["pdf"])
+    assert "filetype" in engine_operator_support(d["engine"]), d
+    assert d.get("route_trace", {}).get("stage") == "filetype_scope"

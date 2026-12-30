@@ -249,14 +249,38 @@ def track_keywords(track: dict[str, Any]) -> str:
     """轨道标题 → 检索关键词（去标点，保留中英文词）。"""
     title = str(track.get("title") or "").strip()
     return re.sub(r"[、，,。；;：:（）()【】/|\[\]]+", " ", title).strip()
-def differentiate_tracks(tracks: list[dict[str, Any]], question: str) -> list[dict[str, Any]]:
-    """同质化轨道的差异化重跑：短查询（主实体 + 轨道关键词），保留原 id 便于账本合并。"""
+def _overrepresented_hosts(results: list[dict[str, Any]], limit: int = 3) -> list[str]:
+    """统计跨 >=2 条轨道重复出现的域名（按跨轨频次降序），供同质化重跑下推 -site: 强制换源。"""
+    from urllib.parse import urlsplit
+    host_tracks: dict[str, set[str]] = {}
+    for row in results:
+        tid = str(row.get("track_id") or "")
+        for s in row.get("sources") or []:
+            u = str(s.get("url") or "").strip()
+            if not u: continue
+            try:
+                h = (urlsplit(u).hostname or "").lower().strip(".")
+            except ValueError:
+                h = ""
+            if not h: continue
+            host_tracks.setdefault(h, set()).add(tid)
+    repeated = [(len(tids), h) for h, tids in host_tracks.items() if len(tids) >= 2]
+    repeated.sort(key=lambda x: (-x[0], x[1]))
+    return [h for _, h in repeated[:max(0, int(limit))]]
+
+
+def differentiate_tracks(tracks: list[dict[str, Any]], question: str, *, exclude_hosts: list[str] | None = None) -> list[dict[str, Any]]:
+    """同质化轨道的差异化重跑：短查询（主实体 + 轨道关键词），可选通过 exclude_domains 下推排除重复主域（不污染查询文本）。"""
     entity = question_entity(question)
+    hosts = [str(h).strip() for h in (exclude_hosts or []) if str(h).strip()]
     out: list[dict[str, Any]] = []
     for t in tracks:
         kw = track_keywords(t)
         if not entity or not kw: continue
-        out.append({**t, "question": f"{entity} {kw}"[:200]})
+        item = {**t, "question": f"{entity} {kw}"[:200]}
+        if hosts:
+            item["exclude_domains"] = list(hosts)
+        out.append(item)
     return out
 def _union_track_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     """同 track_id 的原结果与差异化重跑结果取并集：优先保留重跑新源，避免满额截断吞掉差异化结果。"""
@@ -596,6 +620,8 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
         search_kwargs["declared_intent"] = track_intent
     if track_intent == "academic":
         search_kwargs["academic_pipe"] = True
+    if track.get("exclude_domains"):
+        search_kwargs["exclude_domains"] = list(track["exclude_domains"])
     res = super_search(**search_kwargs)
     if track_routes_out is not None:
         track_routes_out[track["id"]] = {
@@ -781,14 +807,17 @@ def run_wide_research(
         all_results.extend(_dispatch(planned))
         homogenization = detect_track_homogenization(all_results)
         if homogenization["homogenized"]:
-            # 多轨退化为单次检索：用短查询（主实体 + 轨道关键词）逐轨差异化重跑，同 id 覆盖
-            diff_tracks = differentiate_tracks(planned, _topic)
+            # 多轨退化为单次检索：用短查询（主实体 + 轨道关键词）逐轨差异化重跑，同 id 覆盖；
+            # 若用户未用 site: 锁定单站，自动附带 -site:<跨轨高频重复域> 强制上游原生下推换源。
+            _excl_hosts = [] if (_query_ops or {}).get("sites") else _overrepresented_hosts(all_results, limit=3)
+            diff_tracks = differentiate_tracks(planned, _topic, exclude_hosts=_excl_hosts)
             if diff_tracks:
                 before = homogenization["mean_jaccard"]
                 all_results = _merge_redispatch(all_results, _dispatch(diff_tracks))
                 homogenization = detect_track_homogenization(all_results)
                 homogenization["before_mean_jaccard"] = before
                 homogenization["redifferentiated_tracks"] = [t["id"] for t in diff_tracks]
+                if _excl_hosts: homogenization["excluded_hosts"] = _excl_hosts
                 homogenization["detected"] = True
                 if tracks_dir is not None:
                     for _row in all_results: _write_json_atomic(tracks_dir / f"{_row['track_id']}.json", _row, indent=2)

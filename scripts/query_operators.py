@@ -36,6 +36,10 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
+_FILETYPE_RE = re.compile(r"(?<![\w-])(?:filetype|ext):\s*([^\s]+)", re.I)
+_FILETYPE_VALID_RE = re.compile(r"^[a-z0-9]{1,10}$")
+_INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))', re.I)
+_INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))', re.I)
 # 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号），再由 _date_sub
 # 按「承诺形态」判定。此前只捕获 `\d+(?:-\d+)*`，正则先于校验截断：
 # `after:2026/08/01` 被截成 `after:2026` 静默放宽到整年、`/08/01` 落进检索词；
@@ -116,7 +120,7 @@ def _strip_country_directive(text: str, ops: dict[str, Any]) -> str:
         ops["dropped"].append(raw_directive)
         if resolved: ops["country"] = resolved
         return text[:m.start()] + " " + text[cut_end:]
-PUSHED_OPERATOR_KEYS: tuple[str, ...] = ("sites", "exclude_sites", "country", "langs", "after", "before")
+PUSHED_OPERATOR_KEYS: tuple[str, ...] = ("sites", "exclude_sites", "filetypes", "intitles", "inurls", "country", "langs", "after", "before")
 
 
 def _append_unique_ci(bucket: list[str], value: str) -> None:
@@ -153,6 +157,26 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
                 _append_unique_ci(ops["langs"], x.strip())
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
+    def _filetype_sub(m: re.Match) -> str:
+        raw_list = m.group(1).rstrip(_SITE_TRIM_CHARS)
+        for part in raw_list.split(","):
+            ext = part.strip().lstrip(".").lower()
+            if ext and _FILETYPE_VALID_RE.fullmatch(ext):
+                _append_unique_ci(ops["filetypes"], ext)
+        return _take(m)
+    text = _FILETYPE_RE.sub(_filetype_sub, text)
+    def _intitle_sub(m: re.Match) -> str:
+        val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_SITE_TRIM_CHARS)).strip()
+        if val:
+            _append_unique_ci(ops["intitles"], val)
+        return _take(m)
+    text = _INTITLE_RE.sub(_intitle_sub, text)
+    def _inurl_sub(m: re.Match) -> str:
+        val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_SITE_TRIM_CHARS)).strip()
+        if val:
+            _append_unique_ci(ops["inurls"], val)
+        return _take(m)
+    text = _INURL_RE.sub(_inurl_sub, text)
     def _date_sub(m: re.Match) -> str:
         # 日期操作符只承诺四种形态（YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD，见 usage.md）。
         # 两步判定：先按形态排除非承诺长度（6/7/9+ 位纯数字、一位月、带时刻、带斜杠等），
@@ -214,7 +238,7 @@ def operator_cache_suffix(operators: dict[str, Any] | None, *, include_exclude_t
     """
     ops = operators or {}
     parts: list[str] = []
-    fields = [("sites", "site"), ("exclude_sites", "xsite")]
+    fields = [("sites", "site"), ("exclude_sites", "xsite"), ("filetypes", "ft"), ("intitles", "title"), ("inurls", "url")]
     if include_exclude_terms:
         fields.append(("exclude_terms", "not"))
     fields.append(("langs", "lang"))
@@ -243,6 +267,15 @@ def serialize_query_operators(ops: dict[str, Any] | None) -> str:
         term = str(raw).replace('"', "").strip()
         if not term: continue
         parts.append(f'-"{term}"' if (" " in term or "\t" in term) else f"-{term}")
+    for raw in ops.get("filetypes") or []:
+        ext = str(raw).strip().lstrip(".").lower()
+        if ext: parts.append(f"filetype:{ext}")
+    for raw in ops.get("intitles") or []:
+        val = str(raw).replace('"', "").strip()
+        if val: parts.append(f'intitle:"{val}"' if (" " in val or "\t" in val) else f"intitle:{val}")
+    for raw in ops.get("inurls") or []:
+        val = str(raw).replace('"', "").strip()
+        if val: parts.append(f'inurl:"{val}"' if (" " in val or "\t" in val) else f"inurl:{val}")
     langs = [str(x).strip() for x in (ops.get("langs") or []) if str(x).strip()]
     if langs: parts.append(f"lang:{','.join(langs)}")
     for key in ("after", "before"):
@@ -281,28 +314,38 @@ def query_scope_report(scope_suffix: str, ops: dict[str, Any] | None) -> dict[st
     return {
         "applied": bool(scope_suffix), "suffix": scope_suffix,
         "sites": list(o.get("sites") or []), "exclude_sites": list(o.get("exclude_sites") or []),
-        "exclude_terms": list(o.get("exclude_terms") or []), "langs": list(o.get("langs") or []),
+        "exclude_terms": list(o.get("exclude_terms") or []),
+        "filetypes": list(o.get("filetypes") or []),
+        "intitles": list(o.get("intitles") or []),
+        "inurls": list(o.get("inurls") or []),
+        "langs": list(o.get("langs") or []),
         "after": o.get("after"), "before": o.get("before"), "country": o.get("country"),
         "dropped": list(o.get("dropped") or []),
         "note": "入口解析一次；扩词、桥接、跨语言溯源与工作包生成的每个子查询都继承同一作用域",
     }
-OPERATOR_KINDS: tuple[str, ...] = ("site", "exclude_site", "exclude_term", "lang", "date", "country")
+OPERATOR_KINDS: tuple[str, ...] = ("site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "lang", "date", "country")
 # 引擎 → 原生下推的操作符种类（唯一真源）。值来自 compile_provider_params 的实际
 # 产出，由 tests/test_operator_contract.py 双向对拍（表里有而编译不产出、编译产出
 # 而表里没有，都会红）。zhihu_global 在构建器内自带 Filter 表达式，compile 不经过它。
 OPERATOR_PUSHDOWN: dict[str, frozenset[str]] = {
-    "keenable": frozenset({"site", "exclude_site", "date"}),
-    "keenable_free": frozenset({"site", "exclude_site", "date"}),
+    "keenable": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "date"}),
+    "keenable_free": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "date"}),
     "tavily": frozenset({"site", "exclude_site", "date", "lang", "country"}),
     "tavily_free": frozenset({"site", "exclude_site", "date", "lang", "country"}),
     "parallel": frozenset({"site", "exclude_site", "date"}),
-    "exa": frozenset({"site", "exclude_site", "date", "country"}),
+    "exa": frozenset({"site", "exclude_site", "exclude_term", "intitle", "date", "country"}),
     "contextdev": frozenset({"site", "exclude_site", "date", "lang"}),
     "byted": frozenset({"site", "exclude_site", "date"}),
-    "firecrawl": frozenset({"site", "exclude_site", "date", "lang", "country"}),
+    "byted_global": frozenset({"site", "exclude_site", "filetype", "date"}),
+    "firecrawl": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "date", "lang", "country"}),
     "you": frozenset({"date", "lang", "country"}),  # boost_domains 是加权不是硬过滤
-    "deepseek_search": frozenset({"site", "exclude_site", "exclude_term", "lang", "date"}),
-    "brave": frozenset({"date", "lang", "country"}),
+    "deepseek_search": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "lang", "date"}),
+    "brave": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "date", "lang", "country"}),
+    "local_bing": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl"}),
+    "so": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl"}),
+    "shenma": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl"}),
+    "mojeek": frozenset({"site", "exclude_site", "exclude_term", "intitle", "inurl"}),
+    "fourget": frozenset({"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl"}),
     "bocha": frozenset({"date"}),
     "bocha_ai": frozenset({"date"}),
     "arxiv": frozenset({"date"}),
@@ -341,6 +384,12 @@ def _invalid_operator_tokens(ops: dict[str, Any]) -> list[str]:
             if not val or not low.endswith(val.lower()): bad.append(tok)
         elif low.startswith(("country:", "region:")) and not ops.get("country"):
             bad.append(tok)
+        elif low.startswith(("filetype:", "ext:")):
+            vals = [str(v).lower() for v in (ops.get("filetypes") or [])]
+            raw_ext = low.split(":", 1)[1].strip().lstrip(".")
+            parts = [p.strip().lstrip(".") for p in raw_ext.split(",") if p.strip()]
+            if not parts or not any(p in vals for p in parts):
+                bad.append(tok)
     return bad
 def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = None) -> dict[str, Any]:
     """查询操作符的对外回显（自明性）：生效的约束、剥离片段、没生效的指令、谁原生下推了它。
@@ -350,7 +399,7 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     """
     o = ops if isinstance(ops, dict) else {}
     out: dict[str, Any] = {}
-    for key in ("sites", "exclude_sites", "exclude_terms", "langs"):
+    for key in ("sites", "exclude_sites", "exclude_terms", "filetypes", "intitles", "inurls", "langs"):
         vals = [str(v) for v in (o.get(key) or []) if str(v).strip()]
         if vals: out[key] = vals
     for key in ("after", "before", "country"):
@@ -358,10 +407,15 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     if o.get("dropped"): out["stripped"] = [str(d) for d in o.get("dropped") or []]
     invalid = _invalid_operator_tokens(o)
     if invalid: out["invalid"] = invalid
+    if not out:
+        return {}
     kinds: set[str] = set()
     if o.get("sites"): kinds.add("site")
     if o.get("exclude_sites"): kinds.add("exclude_site")
     if o.get("exclude_terms"): kinds.add("exclude_term")
+    if o.get("filetypes"): kinds.add("filetype")
+    if o.get("intitles"): kinds.add("intitle")
+    if o.get("inurls"): kinds.add("inurl")
     if o.get("langs"): kinds.add("lang")
     if o.get("after") or o.get("before"): kinds.add("date")
     if o.get("country"): kinds.add("country")
@@ -401,7 +455,78 @@ def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | No
             dropped += 1; continue
         kept.append(r)
     return kept, dropped
-def _empty_ops() -> dict[str, Any]: return {"sites": [], "exclude_sites": [], "exclude_terms": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
+def filter_results_by_filetypes(results: list[dict[str, Any]], filetypes: list[str] | None) -> tuple[list[dict[str, Any]], int]:
+    """按 filetype:/ext: 后置过滤结果（URL 路径后缀或学术 PDF 路径），返回 (保留项, 剔除数)。"""
+    exts = [str(e).strip().lstrip(".").lower() for e in (filetypes or []) if str(e).strip()]
+    if not exts:
+        return results, 0
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for r in results:
+        if not isinstance(r, dict):
+            kept.append(r); continue
+        url = str(r.get("url") or "")
+        if not url:
+            kept.append(r); continue
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            path = urllib.parse.unquote(parsed.path or "").lower()
+            qs = (parsed.query or "").lower()
+        except (ValueError, UnicodeDecodeError):
+            path = url.lower(); qs = ""
+        matched = False
+        for ext in exts:
+            if path.endswith(f".{ext}"):
+                matched = True; break
+            if ext == "pdf" and ("/pdf/" in path or path.endswith("/pdf") or "format=pdf" in qs or "type=pdf" in qs):
+                matched = True; break
+        if not matched:
+            dropped += 1; continue
+        kept.append(r)
+    return kept, dropped
+
+
+def filter_results_by_intitles(results: list[dict[str, Any]], intitles: list[str] | None) -> tuple[list[dict[str, Any]], int]:
+    """按 intitle: 后置过滤结果（标题须包含全部约束词），返回 (保留项, 剔除数)。"""
+    terms = [str(t).strip().lower() for t in (intitles or []) if str(t).strip()]
+    if not terms:
+        return results, 0
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for r in results:
+        if not isinstance(r, dict):
+            kept.append(r); continue
+        title = str(r.get("title") or "").lower()
+        if not all(t in title for t in terms):
+            dropped += 1; continue
+        kept.append(r)
+    return kept, dropped
+
+
+def filter_results_by_inurls(results: list[dict[str, Any]], inurls: list[str] | None) -> tuple[list[dict[str, Any]], int]:
+    """按 inurl: 后置过滤结果（URL 须包含全部约束片段），返回 (保留项, 剔除数)。"""
+    terms = [str(t).strip().lower() for t in (inurls or []) if str(t).strip()]
+    if not terms:
+        return results, 0
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for r in results:
+        if not isinstance(r, dict):
+            kept.append(r); continue
+        url = str(r.get("url") or "")
+        if not url:
+            kept.append(r); continue
+        try:
+            decoded = urllib.parse.unquote(url).lower()
+        except (ValueError, UnicodeDecodeError):
+            decoded = url.lower()
+        if not all(t in decoded for t in terms):
+            dropped += 1; continue
+        kept.append(r)
+    return kept, dropped
+
+
+def _empty_ops() -> dict[str, Any]: return {"sites": [], "exclude_sites": [], "exclude_terms": [], "filetypes": [], "intitles": [], "inurls": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
 def classify_hint_topic(query: str, sites: list[str] | None = None) -> str:
     """零 LLM 轻量主题判定：code / research / finance / news / general。"""
     site_set = [str(s).lower() for s in (sites or [])]
@@ -433,6 +558,65 @@ def _norm_ymd(raw: Any, *, is_upper: bool = False) -> str | None:
         return None
     match = re.match(r"^\d{4}-\d{2}-\d{2}", iso)
     return match.group(0) if match else None
+def _compile_search_dork_query(
+    query: str,
+    *,
+    sites: list[str] = (),
+    excl_sites: list[str] = (),
+    exclude_terms: list[str] = (),
+    filetypes: list[str] = (),
+    intitles: list[str] = (),
+    inurls: list[str] = (),
+) -> str | None:
+    """将标准检索操作符编译回原生查询串（供支持 Google/Bing 语法的免费与付费引擎复用）。
+
+    空检索词不拼纯操作符串，避免上游 400 或退化成搜站点名。
+    """
+    base_q = str(query or "").strip()
+    if not base_q:
+        return None
+    lowered_q = base_q.lower()
+    terms: list[str] = []
+    if sites:
+        missing_sites = [s for s in sites if f"site:{s.lower()}" not in lowered_q]
+        if missing_sites:
+            joined = " OR ".join(f"site:{s}" for s in missing_sites)
+            terms.append(f"({joined})" if len(missing_sites) > 1 else joined)
+    for s in excl_sites:
+        tok = f"-site:{s}"
+        if tok.lower() not in lowered_q:
+            terms.append(tok)
+    for raw_term in exclude_terms:
+        term = str(raw_term or "").strip()
+        if not term:
+            continue
+        tok = f'-"{term.replace(chr(34), "")}"' if (" " in term or "\t" in term) else f"-{term}"
+        if tok.lower() not in lowered_q:
+            terms.append(tok)
+    if filetypes:
+        missing_ft = [ft for ft in filetypes if f"filetype:{ft.lower()}" not in lowered_q]
+        if missing_ft:
+            joined = " OR ".join(f"filetype:{ft}" for ft in missing_ft)
+            terms.append(f"({joined})" if len(missing_ft) > 1 else joined)
+    for raw_t in intitles:
+        val = str(raw_t or "").replace('"', "").strip()
+        if not val:
+            continue
+        tok = f'intitle:"{val}"' if (" " in val or "\t" in val) else f"intitle:{val}"
+        if tok.lower() not in lowered_q:
+            terms.append(tok)
+    for raw_u in inurls:
+        val = str(raw_u or "").replace('"', "").strip()
+        if not val:
+            continue
+        tok = f'inurl:"{val}"' if (" " in val or "\t" in val) else f"inurl:{val}"
+        if tok.lower() not in lowered_q:
+            terms.append(tok)
+    if not terms:
+        return None
+    return f"{base_q} " + " ".join(terms)
+
+
 def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any] | None = None, since: str | None = None, until: str | None = None, depth: str = "fast") -> dict[str, Any]:
     """将统一操作符与意图提示编译为目标引擎的原生请求参数（零 LLM、纯函数）。"""
     ops = operators if isinstance(operators, dict) else {}
@@ -463,6 +647,10 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if norm_dom not in excl_domains:
             excl_domains.append(norm_dom)
     langs = [str(x).strip().lower() for x in (ops.get("langs") or []) if str(x).strip()]
+    exclude_terms = [str(x).strip() for x in (ops.get("exclude_terms") or []) if str(x).strip()]
+    filetypes = [str(x).strip().lstrip(".").lower() for x in (ops.get("filetypes") or []) if str(x).strip()]
+    intitles = [str(x).strip() for x in (ops.get("intitles") or []) if str(x).strip()]
+    inurls = [str(x).strip() for x in (ops.get("inurls") or []) if str(x).strip()]
     country = str(ops.get("country") or "").strip().upper() or None; after = _norm_ymd(since or ops.get("after")); before = _norm_ymd(until or ops.get("before"), is_upper=True)
     topic = classify_hint_topic(query, site_domains); eng = (engine or "").strip().lower()
     out: dict[str, Any] = {}
@@ -471,6 +659,13 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if topic in cat_map: out["category"] = cat_map[topic]
         if site_domains: out["includeDomains"] = site_domains
         if excl_domains: out["excludeDomains"] = excl_domains
+        # Exa v3 原生支持 includeText / excludeText（单元素数组、最多 5 词）
+        if intitles:
+            inc = " ".join(intitles[0].split()[:5]).strip()
+            if inc: out["includeText"] = [inc]
+        if exclude_terms:
+            exc = " ".join(exclude_terms[0].split()[:5]).strip()
+            if exc: out["excludeText"] = [exc]
         if after: out["startPublishedDate"] = f"{after}T00:00:00.000Z"
         if before: out["endPublishedDate"] = f"{before}T23:59:59.999Z"
         if country: out["userLocation"] = country
@@ -532,10 +727,19 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
 
         if sites and not use_query_sites:
             out["site"] = sites[0]
+        # 其余查询内操作符（filetype / intitle / inurl / -term）与多站点/路径排除一并下推。
+        extra_dork = _compile_search_dork_query(
+            query,
+            exclude_terms=exclude_terms,
+            filetypes=filetypes,
+            intitles=intitles,
+            inurls=inurls,
+        )
         # 空检索词不能拼出纯 `-site:` / 多站点操作符查询：Keenable 对纯排除词直接
         # 返回 400，纯 site: 会退化成搜站点名。无检索词时只下推参数类约束，其余留后置过滤。
-        if query_terms and str(query or "").strip():
-            out["query"] = f"{str(query).strip()} " + " ".join(query_terms)
+        if (query_terms or extra_dork) and str(query or "").strip():
+            base_with_dork = extra_dork or str(query).strip()
+            out["query"] = (f"{base_with_dork} " + " ".join(query_terms)).strip() if query_terms else base_with_dork
         if host_exclusions:
             out["exclude_domains"] = host_exclusions
         if after: out["published_after"] = after
@@ -554,6 +758,32 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
             out["freshness"] = f"{lo}to{hi}"
         if country: out["country"] = country
         if langs: out["search_lang"] = langs[0]
+        dork = _compile_search_dork_query(
+            query, sites=sites, excl_sites=excl_sites, exclude_terms=exclude_terms,
+            filetypes=filetypes, intitles=intitles, inurls=inurls,
+        )
+        if dork: out["q"] = dork
+        return out
+    if eng in ("local_bing", "so", "shenma"):
+        dork = _compile_search_dork_query(
+            query, sites=sites, excl_sites=excl_sites, exclude_terms=exclude_terms,
+            filetypes=filetypes, intitles=intitles, inurls=inurls,
+        )
+        if dork: out["q"] = dork
+        return out
+    if eng == "mojeek":
+        dork = _compile_search_dork_query(
+            query, sites=sites, excl_sites=excl_sites, exclude_terms=exclude_terms,
+            intitles=intitles, inurls=inurls,
+        )
+        if dork: out["q"] = dork
+        return out
+    if eng == "fourget":
+        dork = _compile_search_dork_query(
+            query, sites=sites, excl_sites=excl_sites, exclude_terms=exclude_terms,
+            filetypes=filetypes, intitles=intitles, inurls=inurls,
+        )
+        if dork: out["s"] = dork
         return out
     if eng == "openalex":
         clauses = []
@@ -567,8 +797,9 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if before: clauses.append(f"until-pub-date:{before}")
         if clauses: out["filter"] = ",".join(clauses)
         return out
-    if eng == "byted":
-        # 火山引擎 web_search 原生支持 TimeRange（YYYY-MM-DD..YYYY-MM-DD）与 Filter.Sites / BlockHosts。
+    if eng in ("byted", "byted_global"):
+        # 火山引擎 web_search / global_search 原生支持 TimeRange（YYYY-MM-DD..YYYY-MM-DD）与 Filter.Sites / BlockHosts；
+        # global_search 另支持 Query 内 filetype: 语法。
         if after or before:
             lo = after or "1970-01-01"
             hi = before or time.strftime("%Y-%m-%d")
@@ -577,9 +808,12 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if site_domains: flt["Sites"] = "|".join(site_domains)
         if excl_domains: flt["BlockHosts"] = "|".join(excl_domains)
         if flt: out["Filter"] = flt
+        if eng == "byted_global" and filetypes:
+            dork = _compile_search_dork_query(query, filetypes=filetypes)
+            if dork: out["Query"] = dork
         return out
     if eng == "firecrawl":
-        # Firecrawl v2 /search 原生支持 tbs（Google cdr 格式时间窗）、country、lang 与查询内 site:/-site:。
+        # Firecrawl v2 /search 原生支持 tbs（Google cdr 格式时间窗）、country、lang 与查询内标准检索操作符。
         if after or before:
             tbs_parts = ["cdr:1"]
             if after:
@@ -591,20 +825,11 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
             out["tbs"] = ",".join(tbs_parts)
         if country: out["country"] = country
         if langs: out["lang"] = langs[0]
-        base_q = str(query or "").strip()
-        if base_q and (sites or excl_sites):
-            lowered_q = base_q.lower()
-            q_terms: list[str] = []
-            missing_sites = [s for s in sites if f"site:{s.lower()}" not in lowered_q]
-            if missing_sites:
-                joined = " OR ".join(f"site:{s}" for s in missing_sites)
-                q_terms.append(f"({joined})" if len(missing_sites) > 1 else joined)
-            for s in excl_sites:
-                tok = f"-site:{s}"
-                if tok.lower() not in lowered_q:
-                    q_terms.append(tok)
-            if q_terms:
-                out["query"] = f"{base_q} " + " ".join(q_terms)
+        dork = _compile_search_dork_query(
+            query, sites=sites, excl_sites=excl_sites, exclude_terms=exclude_terms,
+            filetypes=filetypes, intitles=intitles, inurls=inurls,
+        )
+        if dork: out["query"] = dork
         return out
     if eng == "hackernews":
         # Algolia HN Search API 原生支持 numericFilters=created_at_i>=<ts>,created_at_i<=<ts>。
@@ -637,36 +862,23 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         return out
     if eng == "deepseek_search":
         # DeepSeek Search 原生支持查询内操作符：
-        # site:a OR site:b / -site:a / -词 / -"短语" / "短语" / lang:zh,en / after:YYYY-MM-DD / before:YYYY-MM-DD。
-        # Argo 在 search.py 入口把操作符抽到 operators（clean_query 不再含它们），
-        # 故这里按官方文档精确编译回 query，同时兼容直接传入原始含操作符 query 的调用。
+        # site:a OR site:b / -site:a / -词 / -"短语" / "短语" / filetype: / intitle: / inurl: / lang:zh,en / after:YYYY-MM-DD / before:YYYY-MM-DD。
         base_q = str(query or "").strip()
         lowered_q = base_q.lower()
-        terms: list[str] = []
-        if sites:
-            missing_sites = [s for s in sites if f"site:{s.lower()}" not in lowered_q]
-            if missing_sites:
-                joined = " OR ".join(f"site:{s}" for s in missing_sites)
-                terms.append(f"({joined})" if len(missing_sites) > 1 else joined)
-        for s in excl_sites:
-            tok = f"-site:{s}"
-            if tok.lower() not in lowered_q:
-                terms.append(tok)
-        for raw_term in ops.get("exclude_terms") or []:
-            term = str(raw_term or "").strip()
-            if not term:
-                continue
-            tok = f'-"{term.replace(chr(34), "")}"' if (" " in term or "\t" in term) else f"-{term}"
-            if tok.lower() not in lowered_q:
-                terms.append(tok)
+        dork = _compile_search_dork_query(
+            base_q, sites=sites, excl_sites=excl_sites, exclude_terms=exclude_terms,
+            filetypes=filetypes, intitles=intitles, inurls=inurls,
+        )
+        extra_terms: list[str] = []
         if langs and "lang:" not in lowered_q:
-            terms.append(f"lang:{','.join(langs)}")
+            extra_terms.append(f"lang:{','.join(langs)}")
         if after and "after:" not in lowered_q:
-            terms.append(f"after:{after}")
+            extra_terms.append(f"after:{after}")
         if before and "before:" not in lowered_q:
-            terms.append(f"before:{before}")
-        if terms and base_q:
-            out["query"] = f"{base_q} " + " ".join(terms)
+            extra_terms.append(f"before:{before}")
+        if (dork or extra_terms) and base_q:
+            compiled_q = dork or base_q
+            out["query"] = (f"{compiled_q} " + " ".join(extra_terms)).strip() if extra_terms else compiled_q
         return out
     return out
 def format_exa_notices(notices: Any) -> str | None:

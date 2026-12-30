@@ -97,13 +97,16 @@
 
 | 操作符种类 | 原生下推的引擎 |
 |---|---|
-| `site` | `byted`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `keenable`, `keenable_free`, `parallel`, `tavily`, `tavily_free`, `zhihu_global` |
-| `exclude_site` | `byted`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `keenable`, `keenable_free`, `parallel`, `tavily`, `tavily_free` |
-| `exclude_term` | `deepseek_search` |
+| `site` | `brave`, `byted`, `byted_global`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `parallel`, `shenma`, `so`, `tavily`, `tavily_free`, `zhihu_global` |
+| `exclude_site` | `brave`, `byted`, `byted_global`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `parallel`, `shenma`, `so`, `tavily`, `tavily_free` |
+| `exclude_term` | `brave`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
+| `filetype` | `brave`, `byted_global`, `deepseek_search`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `shenma`, `so` |
+| `intitle` | `brave`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
+| `inurl` | `brave`, `deepseek_search`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
 | `lang` | `brave`, `contextdev`, `deepseek_search`, `firecrawl`, `tavily`, `tavily_free`, `you` |
-| `date` | `arxiv`, `bocha`, `bocha_ai`, `brave`, `byted`, `contextdev`, `crossref`, `deepseek_search`, `exa`, `firecrawl`, `hackernews`, `keenable`, `keenable_free`, `local_arxiv`, `openalex`, `parallel`, `semantic_scholar`, `tavily`, `tavily_free`, `you` |
+| `date` | `arxiv`, `bocha`, `bocha_ai`, `brave`, `byted`, `byted_global`, `contextdev`, `crossref`, `deepseek_search`, `exa`, `firecrawl`, `hackernews`, `keenable`, `keenable_free`, `local_arxiv`, `openalex`, `parallel`, `semantic_scholar`, `tavily`, `tavily_free`, `you` |
 | `country` | `brave`, `exa`, `firecrawl`, `tavily`, `tavily_free`, `you` |
 
-共 21 个引擎声明了至少一类操作符原生下推。
+共 27 个引擎声明了至少一类操作符原生下推。
 
 统计：共 328 个引擎声明；支持 as_of 1 个；非纯文本输入 6 个；停用 3 个。
