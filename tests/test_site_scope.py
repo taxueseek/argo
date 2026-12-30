@@ -79,14 +79,20 @@ def test_explicit_engine_wins_over_site_scope():
 
 
 def test_site_route_keeps_native_fallbacks():
-    """site: 主调度锁单源，但必须留下声明 site_filter 的原生备选供恢复链切换。"""
+    """site: 主调度锁单源，但必须留下原生备选供恢复链切换。
+
+    「原生」的判据 2026-12-30 起是能力表（query_operators.OPERATOR_PUSHDOWN 含
+    site），不再只看 spec 的 site_filter：byted / firecrawl 编译层已下推站点，
+    只是没标 site_filter——主源失败时它们比不能下推的通用池更能接住约束。
+    """
+    from query_operators import engine_operator_support
     d = route_query("OpenAI site:x.com", mode="auto", depth="fast", context="search")
     primary = d["engine"]
     fb = list(d.get("engines_fallback") or [])
     specs = get_engines(routable_only=True) or {}
     assert primary not in fb
     assert fb, "无 Key 测试环境下仍应有至少一个原生 site_filter 备选"
-    assert all(isinstance(specs.get(e), dict) and specs[e].get("site_filter") for e in fb)
+    assert all(isinstance(specs.get(e), dict) and (specs[e].get("site_filter") or "site" in engine_operator_support(e)) for e in fb)
     prios = [int((specs[e] or {}).get("priority") or 999) for e in fb]
     assert prios == sorted(prios), f"备选顺序应按 priority 确定，实际 {fb}"
 

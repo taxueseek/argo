@@ -4,7 +4,9 @@ from __future__ import annotations
 import re, time, urllib.parse
 from typing import Any
 _SITE_TARGET_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
-_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s+site:))?", re.I)
+# 冒号后允许空白：用户照文档写 site:gov.cn，也常写成 site: gov.cn（Google 文档
+# 明确说带空格不生效）。解析层入口统一归一，不让一个空格把整条约束退化成检索词。
+_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:\s*([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s*site:\s*))?", re.I)
 _SITE_TRIM_CHARS = ".,;:!?，。；：！？、"
 
 
@@ -284,6 +286,89 @@ def query_scope_report(scope_suffix: str, ops: dict[str, Any] | None) -> dict[st
         "dropped": list(o.get("dropped") or []),
         "note": "入口解析一次；扩词、桥接、跨语言溯源与工作包生成的每个子查询都继承同一作用域",
     }
+OPERATOR_KINDS: tuple[str, ...] = ("site", "exclude_site", "exclude_term", "lang", "date", "country")
+# 引擎 → 原生下推的操作符种类（唯一真源）。值来自 compile_provider_params 的实际
+# 产出，由 tests/test_operator_contract.py 双向对拍（表里有而编译不产出、编译产出
+# 而表里没有，都会红）。zhihu_global 在构建器内自带 Filter 表达式，compile 不经过它。
+OPERATOR_PUSHDOWN: dict[str, frozenset[str]] = {
+    "keenable": frozenset({"site", "exclude_site", "date"}),
+    "keenable_free": frozenset({"site", "exclude_site", "date"}),
+    "tavily": frozenset({"site", "exclude_site", "date", "lang", "country"}),
+    "tavily_free": frozenset({"site", "exclude_site", "date", "lang", "country"}),
+    "parallel": frozenset({"site", "exclude_site", "date"}),
+    "exa": frozenset({"site", "exclude_site", "date", "country"}),
+    "contextdev": frozenset({"site", "exclude_site", "date", "lang"}),
+    "byted": frozenset({"site", "exclude_site", "date"}),
+    "firecrawl": frozenset({"site", "exclude_site", "date", "lang", "country"}),
+    "you": frozenset({"date", "lang", "country"}),  # boost_domains 是加权不是硬过滤
+    "deepseek_search": frozenset({"site", "exclude_site", "exclude_term", "lang", "date"}),
+    "brave": frozenset({"date", "lang", "country"}),
+    "bocha": frozenset({"date"}),
+    "bocha_ai": frozenset({"date"}),
+    "arxiv": frozenset({"date"}),
+    "local_arxiv": frozenset({"date"}),
+    "semantic_scholar": frozenset({"date"}),
+    "openalex": frozenset({"date"}),
+    "crossref": frozenset({"date"}),
+    "hackernews": frozenset({"date"}),
+    "zhihu_global": frozenset({"site"}),
+}
+# compile 不产出、但在构建器内自带原生下推的引擎（契约测试据此豁免反向对拍）。
+BUILDER_SIDE_PUSHDOWN: frozenset[str] = frozenset({"zhihu_global"})
+
+
+def engine_operator_support(engine: str) -> frozenset[str]:
+    """引擎原生下推的操作符种类；未声明的引擎返回空集（只能全域召回 + 后置过滤）。"""
+    return OPERATOR_PUSHDOWN.get(str(engine or "").strip().lower(), frozenset())
+
+
+def engines_supporting(kind: str, enabled: Any = None) -> list[str]:
+    """声明原生下推某类操作符的引擎（可按 enabled 集合过滤，结果按名字排序）。"""
+    names = [e for e, kinds in OPERATOR_PUSHDOWN.items() if kind in kinds]
+    if enabled is not None:
+        allow = set(enabled)
+        names = [e for e in names if e in allow]
+    return sorted(names)
+
+
+def _invalid_operator_tokens(ops: dict[str, Any]) -> list[str]:
+    """ops["dropped"] 里「剥离了但没生效」的那些（非法日期、识别不了的国家指令）。"""
+    bad: list[str] = []
+    for raw in ops.get("dropped") or []:
+        tok = str(raw).strip(); low = tok.lower()
+        if low.startswith(("after:", "before:")):
+            val = str(ops.get(low.split(":", 1)[0]) or "")
+            if not val or not low.endswith(val.lower()): bad.append(tok)
+        elif low.startswith(("country:", "region:")) and not ops.get("country"):
+            bad.append(tok)
+    return bad
+def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = None) -> dict[str, Any]:
+    """查询操作符的对外回显（自明性）：生效的约束、剥离片段、没生效的指令、谁原生下推了它。
+
+    「硬下推」与「后置过滤」的区别必须在结果里看得见——pushed_down 为空即表示本次
+    没有任何引擎原生收住约束，结果靠结果侧过滤兜底（post_filtered_only）。
+    """
+    o = ops if isinstance(ops, dict) else {}
+    out: dict[str, Any] = {}
+    for key in ("sites", "exclude_sites", "exclude_terms", "langs"):
+        vals = [str(v) for v in (o.get(key) or []) if str(v).strip()]
+        if vals: out[key] = vals
+    for key in ("after", "before", "country"):
+        if o.get(key): out[key] = str(o[key])
+    if o.get("dropped"): out["stripped"] = [str(d) for d in o.get("dropped") or []]
+    invalid = _invalid_operator_tokens(o)
+    if invalid: out["invalid"] = invalid
+    kinds: set[str] = set()
+    if o.get("sites"): kinds.add("site")
+    if o.get("exclude_sites"): kinds.add("exclude_site")
+    if o.get("exclude_terms"): kinds.add("exclude_term")
+    if o.get("langs"): kinds.add("lang")
+    if o.get("after") or o.get("before"): kinds.add("date")
+    if o.get("country"): kinds.add("country")
+    if engines is not None:
+        out["pushed_down"] = [e for e in engines if engine_operator_support(e) & kinds]
+        out["post_filtered_only"] = bool(kinds) and not out["pushed_down"]
+    return out
 def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | None, exclude_sites: list[str] | None = None) -> tuple[list[dict[str, Any]], int]:
     """按 site:/-site: 后置过滤结果，返回 (保留项, 剔除数)。"""
     include = [s for s in (sites or []) if isinstance(s, str) and s.strip()]; exclude = [s for s in (exclude_sites or []) if isinstance(s, str) and s.strip()]

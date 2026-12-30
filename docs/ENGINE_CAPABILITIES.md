@@ -87,4 +87,23 @@
 | `staged` | `:pure`, `:read-net`, `:paid`, `:write-local` |
 | `workspace` | `:pure`, `:read-net`, `:paid`, `:write-local`, `:world` |
 
+## 五、查询操作符下推矩阵（派生自 `query_operators.OPERATOR_PUSHDOWN`）
+
+查询里的操作符（`site:` / `-site:` / `-词` / `lang:` / `after:` / `before:` / `country:`）由
+`scripts/query_operators.py` 在入口解析并结构化，再按引擎编译成原生请求参数；下表由
+`OPERATOR_PUSHDOWN` 派生，与 `compile_provider_params` 的实际产出双向对拍
+（`tests/test_operator_contract.py`）。未列出的引擎一律只能全域召回 + 结果侧过滤；
+结果里的 `operators.pushed_down` 记录本次真正原生收住约束的引擎。
+
+| 操作符种类 | 原生下推的引擎 |
+|---|---|
+| `site` | `byted`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `keenable`, `keenable_free`, `parallel`, `tavily`, `tavily_free`, `zhihu_global` |
+| `exclude_site` | `byted`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `keenable`, `keenable_free`, `parallel`, `tavily`, `tavily_free` |
+| `exclude_term` | `deepseek_search` |
+| `lang` | `brave`, `contextdev`, `deepseek_search`, `firecrawl`, `tavily`, `tavily_free`, `you` |
+| `date` | `arxiv`, `bocha`, `bocha_ai`, `brave`, `byted`, `contextdev`, `crossref`, `deepseek_search`, `exa`, `firecrawl`, `hackernews`, `keenable`, `keenable_free`, `local_arxiv`, `openalex`, `parallel`, `semantic_scholar`, `tavily`, `tavily_free`, `you` |
+| `country` | `brave`, `exa`, `firecrawl`, `tavily`, `tavily_free`, `you` |
+
+共 21 个引擎声明了至少一类操作符原生下推。
+
 统计：共 328 个引擎声明；支持 as_of 1 个；非纯文本输入 6 个；停用 3 个。

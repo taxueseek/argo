@@ -138,6 +138,23 @@ def render() -> str:
     for preset, allowed in PRESETS.items():
         L.append(f"| `{preset}` | {', '.join('`:' + e + '`' for e in EFFECTS if e in allowed)} |")
     L.append("")
+    from query_operators import OPERATOR_KINDS, OPERATOR_PUSHDOWN
+    L.append("## 五、查询操作符下推矩阵（派生自 `query_operators.OPERATOR_PUSHDOWN`）")
+    L.append("")
+    L.append("查询里的操作符（`site:` / `-site:` / `-词` / `lang:` / `after:` / `before:` / `country:`）由")
+    L.append("`scripts/query_operators.py` 在入口解析并结构化，再按引擎编译成原生请求参数；下表由")
+    L.append("`OPERATOR_PUSHDOWN` 派生，与 `compile_provider_params` 的实际产出双向对拍")
+    L.append("（`tests/test_operator_contract.py`）。未列出的引擎一律只能全域召回 + 结果侧过滤；")
+    L.append("结果里的 `operators.pushed_down` 记录本次真正原生收住约束的引擎。")
+    L.append("")
+    L.append("| 操作符种类 | 原生下推的引擎 |")
+    L.append("|---|---|")
+    for kind in OPERATOR_KINDS:
+        names = sorted(n for n, kinds in OPERATOR_PUSHDOWN.items() if kind in kinds)
+        L.append(f"| `{kind}` | {', '.join('`' + e + '`' for e in names) or '—'} |")
+    L.append("")
+    L.append(f"共 {len(OPERATOR_PUSHDOWN)} 个引擎声明了至少一类操作符原生下推。")
+    L.append("")
     L.append(f"统计：共 {len(specs)} 个引擎声明；支持 as_of {len(as_of_engines)} 个；非纯文本输入 {len(image_engines)} 个；停用 {len(disabled)} 个。")
     L.append("")
     return "\n".join(L)

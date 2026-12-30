@@ -428,6 +428,10 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     if _site_include or _site_exclude:
         result_payload["site_filter"] = {"sites": _site_include, "exclude_sites": _site_exclude}
         result_payload["site_filtered"] = site_filtered
+    _ops_block = decision.get("operators") if isinstance(decision, dict) else None
+    if _ops_block:
+        from query_operators import describe_operators
+        result_payload["operators"] = describe_operators(_ops_block, engines=list(engines_combo))
     result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped, title_recalled=_title_recalled)  # 观测补账：变体/标题补召已计入漏斗 returned，此处留存分项明细
     if _syndication_folded > 0:
         result_payload["syndication_folded"] = _syndication_folded
@@ -534,7 +538,7 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
         "login_hint": decision.get("login_hint"),
     }
     if result_payload.get("site_filter") is not None: out["site_filter"] = result_payload["site_filter"]; out["site_filtered"] = result_payload.get("site_filtered", 0)
-    for _key in ("video_filtered", "duration_filtered", "duration_unknown", "syndication_folded", "title_recalled", "variant_recalled", "phrase_dropped"):
+    for _key in ("operators", "video_filtered", "duration_filtered", "duration_unknown", "syndication_folded", "title_recalled", "variant_recalled", "phrase_dropped"):
         if _key in result_payload: out[_key] = result_payload[_key]
     if lang_pref_info is not None: out["lang_pref"] = lang_pref_info
     if timing is not None:

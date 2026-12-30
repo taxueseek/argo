@@ -126,6 +126,7 @@ tests/test_noise_gate_fallback.py
 tests/test_noise_weighted_relevance.py
 tests/test_non_engine_fault_gate.py
 tests/test_offline_gates.py
+tests/test_operator_contract.py
 tests/test_output_contract.py
 tests/test_p0_dangling_combo.py
 tests/test_p0_rss_family.py

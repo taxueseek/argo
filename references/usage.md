@@ -813,6 +813,8 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 
 **深度研究 / 广泛研究继承同一作用域（2026-12-30，shift-left）**：`argo research` 与 `argo wide-research` 在入口解析一次操作符，之后扩词、桥接、跨语言溯源、工作包与全部轨道（含自定义轨道、差异化重跑、补漏）逐个继承——不再各自从原文碰运气捡操作符。旧实现里 english anchor 会把 `site:` 当唯一检索词发出空查询，对比/问句拆分会把 `site:` 整条丢掉，广泛研究的实体锚点还被 `site` 污染（全部来源判离题）。输出新增 `query_scope`（`suffix` / `sites` / `exclude_sites` / `exclude_terms` / `langs` / `after` / `before` / `country` / `dropped`），无操作符时不出现该字段。离线 A/B：`python3 tools/eval/scope_bench.py --json`。
 
+**入口归一与结果回显（2026-12-30）**：`site:` / `-site:` 冒号后的空白在解析层吃掉（`site: gov.cn` 与 `site:gov.cn` 等价，`-site: spam.com` 不再退化成排除词 `site:`）。search 结果新增 `operators` 块：生效的约束、剥离片段（`stripped`）、没生效的指令（`invalid`，如非法日期）、原生下推它的引擎（`pushed_down`）与 `post_filtered_only`（没有任何引擎原生收住约束，全靠结果侧过滤）。「谁原生下推了哪类操作符」见 `docs/ENGINE_CAPABILITIES.md` 第五节（由 `query_operators.OPERATOR_PUSHDOWN` 派生，与编译器双向对拍）；`site:` 主源失败时的备选链按该能力表补全（含 byted / firecrawl）。
+
 ## 新增结果字段（2026-10-17）
 
 | 字段 | 含义 |

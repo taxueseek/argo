@@ -403,6 +403,7 @@ def site_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) ->
     下推的备选，而不是留空让通用池先挑到不能下推 `site:` 的源。
     """
     enabled_set = set(enabled or ())
+    from query_operators import engine_operator_support
     try:
         from config import get_engines
         specs = get_engines(routable_only=True) or {}
@@ -412,7 +413,8 @@ def site_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) ->
         (int(spec.get("priority") or 999), name)
         for name, spec in specs.items()
         if name != primary and name in enabled_set
-        and isinstance(spec, dict) and spec.get("site_filter")
+        and isinstance(spec, dict)
+        and (spec.get("site_filter") or "site" in engine_operator_support(name))
     ]
     candidates.sort()
     return [name for _priority, name in candidates]

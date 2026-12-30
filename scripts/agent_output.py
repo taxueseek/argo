@@ -157,6 +157,13 @@ def build_search_schema() -> dict[str, Any]:
             "truncated": "bool (true when results were capped by -n or early_stopped; omitted in --yaml when false)",
         },
         "result_fields": ["title", "url", "snippet", "source", "score", "published_at", "fetch_suggested", "upstream"],
+        "query_operators": {
+            "syntax": "site:a.com OR site:b.com / -site:x.com / -词 / -\"短语\" / \"精确短语\" / lang:zh,en / after:YYYY-MM-DD / before:YYYY-MM-DD / country:US",
+            "entry": "query_operators.parse_query_operators 在入口剥离并结构化；site: 后带空格也归一；非法值整条记 dropped 不留残词",
+            "hard_vs_soft": "operators.pushed_down 非空的引擎原生下推（硬约束）；为空即 post_filtered_only=true，结果全靠结果侧过滤",
+            "echo_field": "operators（sites / exclude_sites / exclude_terms / langs / after / before / country / stripped / invalid / pushed_down / post_filtered_only）",
+            "inherit": "argo research 与 argo wide-research 在入口解析一次，全部子查询与轨道继承同一作用域（输出 query_scope）",
+        },
         "job_pipeline": {
             "route": "--intent job 或自动识别招聘查询（engine=job / domain=job；不在 327 引擎注册表内）",
             "result_fields": ["title", "url", "snippet", "source", "published_at", "location", "fields", "hit_level", "official_confirmed", "sources", "source_count", "stale"],

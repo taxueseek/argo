@@ -170,6 +170,55 @@ def bench_wide_custom(query: str, parse) -> dict[str, Any]:
     return _wide_run(query, parse, tracks=tracks)
 
 
+def bench_entry(parse) -> dict[str, Any]:
+    """入口层（shift-left）三项：带空格操作符归一 / 结果回显 / 站点备选链覆盖。"""
+    out: dict[str, Any] = {}
+    clean, ops = parse("site: gov.cn 数据出境")
+    out["spaced_site_parsed"] = bool(ops.get("sites"))
+    out["spaced_site_clean"] = clean
+    clean2, ops2 = parse("数据出境 -site: spam.example.com")
+    out["spaced_exclude_site_parsed"] = ops2.get("exclude_sites") == ["spam.example.com"]
+    out["spaced_exclude_leaks_into_terms"] = "site:" in (ops2.get("exclude_terms") or [])
+    try:
+        from route_domains import site_scoped_fallbacks
+        fb = site_scoped_fallbacks("keenable_free", enabled={"keenable_free", "byted", "firecrawl", "tavily", "parallel", "exa", "contextdev", "anysearch"})
+    except Exception:
+        fb = []
+    out["site_fallbacks"] = fb
+    out["site_fallback_count"] = len(fb)
+    try:
+        import search_pipeline as sp
+        req = sp._SearchRequest(
+            query="数据出境", decision={"features": {"primary_lang": "zh"}, "reason": "site: 限定",
+                                        "operators": {"sites": ["gov.cn"], "exclude_sites": [], "exclude_terms": [],
+                                                      "langs": [], "country": None, "after": None, "before": None, "dropped": []}},
+            engines=["keenable_free"], engines_combo=["keenable_free"], domain="general",
+            mode="fast", depth="fast", timeout=5, max_results=3, retrieval_query="数据出境", parallel=False,
+            eff_timeout=5.0, exclude_terms=[], qu=None, since_iso=None, until_iso=None, since_ts=None, until_ts=None,
+            time_aware=False, skip_cache=True, timing=None, on_progress=None, sort="relevance", cache=None,
+            engine_label="keenable_free", cache_engine_key="auto", emit_usage_log=None, breaker=None)
+
+        class _FakeBatch:
+            def add(self, engine, success): pass
+            def flush(self): pass
+
+        run = sp._SearchRun(raw_results={"keenable_free": [{"title": "数据出境安全评估办法", "url": "https://www.gov.cn/a", "snippet": "官方", "_engine": "keenable_free"}]},
+                            engine_outcomes=[], merged=[], quota_batch=_FakeBatch())
+
+        class _Hooks:
+            engine_search = None
+            @staticmethod
+            def available_engines(): return {"keenable_free"}
+
+        payload = sp.postprocess(req, run, _Hooks()).result_payload
+        out["operators_echo"] = payload.get("operators")
+        out["operators_echo_present"] = "operators" in payload
+    except Exception as exc:  # 旧版本可能没有该字段/构造差异
+        out["operators_echo_present"] = False
+        out["operators_echo_error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
 def run(repo: Path) -> dict[str, Any]:
     _load(repo)
     from query_operators import parse_query_operators as parse
@@ -203,7 +252,7 @@ def run(repo: Path) -> dict[str, Any]:
             "sources": sum(r["sources"] for r in custom),
             "in_scope_sources": sum(r["in_scope_sources"] for r in custom),
         }
-    return {"repo": str(repo), "rows": rows, "aggregate": agg}
+    return {"repo": str(repo), "rows": rows, "aggregate": agg, "entry": bench_entry(parse)}
 
 
 def main() -> int:
