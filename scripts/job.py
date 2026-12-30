@@ -96,7 +96,12 @@ _JOB_NOISE_URL_RE = re.compile(
     r"|liepin\.com/city-|liepin\.com/career/|liepin\.com/zp"
     r"|m\.zhaopin\.com/position/|m\.zhipin\.com/(?:zhaopin|companys)/"
     r"|jrzp\.com/?$|jrzp\.com/(?:gaoxiaozhaopin|nView_)"
-    r"|jobs\.workable\.com/search|jobs\.apple\.com/[^/]+/search|\.teamtailor\.com/jobs/?$",
+    r"|jobs\.workable\.com/search|jobs\.apple\.com/[^/]+/search|\.teamtailor\.com/jobs/?$"
+    r"|//(?!www\.|jobs\.|msearch\.|m\.|we\.)[a-z0-9-]+\.51job\.com/|msearch\.51job\.com/jobs/(?!.*\.html)[^?]*(?:\?|$)"
+    r"|zhaopin\.com/(?:sou|zhaopin|companydetail)/|m\.zhaopin\.com/[a-z]+/[a-z-]+/?$|zhipin\.com/zhaopin/"
+    r"|gaoxiaojob\.com/(?:hotword|rczhaopin|announcement)/|zhiwei\.yingjiesheng\.com|liepin\.com/s/"
+    r"|597\.com/(?:guide/|institution/|hangye-|zhaopin)|597\.com/[^?]*companyjob|597\.com/newCompany|//[a-z0-9]+\.597\.com/?$|m\.597\.com/[a-z]{2,4}/?$"
+    r"|yupao\.com/(?:topic|s)/|yupao\.com/zhaogong/[a-z]|jrzp\.com/[^?]*(?:zhaopinhui|shiyezhaopin|xiaoyuanzhaopin)|jrzp\.com/[a-z0-9_]+\.html|img\.jrzp\.com|//www\.58\.com/",
     re.I)
 def _hit_word(hay: str, w: str) -> bool:
     """地区词命中：ASCII 词按词边界匹配（避免 usa 命中 usage），中文按子串。"""
@@ -351,15 +356,18 @@ def _run_parallel_collect(items, worker, budget_s: float = 12.0) -> list:
     _join_threads(threads, budget_s)
     if denied: raise denied[0]
     return out
+# 免 key 通用搜索源的 site: 下推目标：详情页路径稳定的平台锁到路径前缀（上游只回岗位详情页），
+# 锁不了的（BOSS / 597 / 今日招聘）保留域名级。智联与前程无忧详情分散在两个主机，各列一条。
+_PLATFORM_SITE_TARGETS = ("zhipin.com", "liepin.com/job", "zhaopin.com/jobdetail", "jobs.zhaopin.com", "msearch.51job.com/jobs", "597.com", "jrzp.com")
 def _search_general_free(engine: str, q: str, n: int) -> list:
-    """免 key 通用搜索源：按平台白名单逐个 site: 查询（站点约束下推 + 后置过滤）。"""
+    """免 key 通用搜索源：按平台详情页目标逐个 site: 查询（站点约束下推 + 后置过滤）。"""
     from engines import search as engine_search
     from query_operators import filter_results_by_sites
-    def _one(domain: str):
-        rows = engine_search(q, engine, max(n * 2, 10), 15, operators={"sites": [domain]})
-        rows, _ = filter_results_by_sites(rows, [domain])
+    def _one(target: str):
+        rows = engine_search(q, engine, max(n * 2, 10), 15, operators={"sites": [target]})
+        rows, _ = filter_results_by_sites(rows, [target])
         return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": (r.get("snippet") or "")[:200], "date": r.get("published_at") or r.get("date") or ""} for r in rows[: n * 2] if isinstance(r, dict)]
-    return _run_parallel_collect([d for d, _ in PLATFORMS], _one)[: n * 6]
+    return _run_parallel_collect(_PLATFORM_SITE_TARGETS, _one)[: n * len(_PLATFORM_SITE_TARGETS)]
 def _search_keenable_free(q: str, n: int) -> list: return _search_general_free("keenable_free", q, n)
 def _search_firecrawl(q: str, n: int) -> list: return _search_general_free("firecrawl", q, n)
 def _search_workable(q: str, n: int) -> list:
@@ -370,8 +378,6 @@ def _search_workable(q: str, n: int) -> list:
 def _search_jobspresso(q: str, n: int) -> list: return job_general.search_jobspresso(q, n)
 def _search_wellfound(q: str, n: int) -> list: return job_general.search_wellfound(q, n)
 def _search_chinajob(q: str, n: int) -> list: return job_general.search_chinajob(q, n)
-GREENHOUSE_BOARDS = ["asana", "stripe", "airbnb", "reddit", "shopify", "duolingo", "figma", "cloudflare", "datadog", "mongodb", "notion", "instacart", "pinterest", "doordash", "pagerduty", "box", "adobe", "godaddy", "docusign", "dropbox", "anthropic", "databricks", "scaleai", "discord"]
-ASHBY_BOARDS = ["notion", "openai", "figma", "linear", "vercel", "airtable", "plaid", "ramp", "rippling", "paddle", "perplexity", "midjourney", "cohere", "elevenlabs"]
 def _search_remotive(q: str, n: int) -> list:
     d = _get(f"https://remotive.com/api/remote-jobs?limit={n * 3}&search={quote(q)}")
     return [{"title": j.get("title", ""), "url": j.get("url", ""), "snippet": (j.get("candidate_required_location", "") or "")[:200], "location": j.get("candidate_required_location", ""), "date": j.get("publication_date", "")} for j in d.get("jobs", [])]
@@ -390,29 +396,11 @@ def _search_arbeitnow(q: str, n: int) -> list:
     d = _get(f"https://www.arbeitnow.com/api/job-board-api?search={quote(q)}")
     return [{"title": j.get("title", ""), "url": j.get("url", ""), "snippet": (j.get("location", "") or "")[:200], "location": j.get("location", ""), "date": j.get("created_at", "")} for j in d.get("data", [])[:n * 3]]
 def _search_greenhouse(q: str, n: int) -> list:
-    ql = q.lower(); qw = [w.lower() for w in ql.split()]
-    def _one(board: str):
-        d = _get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?per_page=30&content=true", timeout=8)
-        rows = []
-        for j in d.get("jobs", []):
-            lo = j.get("location") or {}; loc = lo.get("name", "") if isinstance(lo, dict) else (lo if isinstance(lo, str) else "")
-            hay = (j.get("title", "") + " " + loc).lower()
-            if ql in hay or any(w in hay for w in qw):
-                rows.append({"title": j.get("title", ""), "url": j.get("absolute_url", ""), "snippet": loc[:200], "location": loc, "date": "", "trusted": True, "_platform": "Greenhouse"})
-        return rows
-    return _run_parallel_collect(GREENHOUSE_BOARDS, _one)[: n * 3]
+    role, cwords = _split_query_city(q)
+    return job_overseas.search_greenhouse(role, cwords, n, get=_get, collect=_run_parallel_collect)
 def _search_ashby(q: str, n: int) -> list:
-    ql = q.lower(); qw = [w.lower() for w in ql.split()]
-    def _one(board: str):
-        d = _get(f"https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true", timeout=8)
-        rows = []
-        for j in d.get("jobs", []) or []:
-            loc = j.get("location") or ""; hay = (j.get("title", "") + " " + str(loc)).lower()
-            if ql in hay or any(w in hay for w in qw):
-                rows.append({"title": j.get("title", ""), "url": j.get("jobUrl", "") or j.get("applyUrl", ""), "snippet": f"{loc} | {'远程' if j.get('isRemote') else '坐班'} | {j.get('employmentType', '')}"[:200], "location": str(loc), "date": (j.get("publishedAt") or "")[:10]})
-        return rows
-    return _run_parallel_collect(ASHBY_BOARDS, _one)[: n * 3]
-LEVER_BOARDS = ["kraken", "outreach", "palantir"]
+    role, cwords = _split_query_city(q)
+    return job_overseas.search_ashby(role, cwords, n, get=_get, collect=_run_parallel_collect)
 def _ts2date(v) -> str:
     try:
         ts = int(v)
@@ -421,16 +409,8 @@ def _ts2date(v) -> str:
     except Exception:
         return str(v or "")[:10]
 def _search_lever(q: str, n: int) -> list:
-    ql = q.lower(); qw = [w.lower() for w in ql.split()]
-    def _one(board: str):
-        d = _get(f"https://api.lever.co/v0/postings/{board}?mode=json", timeout=6)
-        rows = []
-        for j in d:
-            cats = j.get("categories") or {}; loc = cats.get("location", "") if isinstance(cats, dict) else ""; hay = ((j.get("text") or "") + " " + str(loc)).lower()
-            if ql in hay or any(w in hay for w in qw):
-                rows.append({"title": j.get("text", ""), "url": j.get("hostedUrl", ""), "snippet": str(loc)[:200], "location": str(loc), "date": _ts2date(j.get("createdAt"))})
-        return rows
-    return _run_parallel_collect(LEVER_BOARDS, _one)[: n * 3]
+    role, cwords = _split_query_city(q)
+    return job_overseas.search_lever(role, cwords, n, get=_get, collect=_run_parallel_collect, ts2date=_ts2date)
 def _search_remoteok(q: str, n: int) -> list:
     d = _get("https://remoteok.com/api", timeout=15)
     out = []; ql = q.lower(); qw = [w.lower() for w in ql.split()]
@@ -830,6 +810,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     if not plat_list: raise ValueError("未识别的平台，可用: zhipin,liepin,zhaopin,51job,597,jrzp")
     overseas = is_overseas(city) if city else False
     non_tech = bool(_NON_TECH_RE.search(query or ""))
+    remote_query = job_overseas.is_remote_query(query or "")
     engines = []
     if engine == "all":
         engines = list(DEFAULT_ENGINES)
@@ -860,6 +841,9 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
             return
         if engine == "all" and non_tech and (name in OFFICIAL_BACKENDS or name == "eleduck" or name in _OVERSEAS_REMOTE_TECH_BACKENDS):
             with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "non_tech_role"}
+            return
+        if engine == "all" and overseas and not remote_query and name in job_overseas.REMOTE_ONLY_BACKENDS:
+            with stats_lock: backend_stats[name] = {"status": "skipped", "elapsed_ms": 0, "raw_count": 0, "cost_tier": tier, "reason": "city_query_remote_board"}
             return
         if _backend_down(name):
             with stats_lock:
@@ -952,7 +936,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
         winner["official_confirmed"] = merged_off; winner["fields"] = merged_fields
         seen_fp[fp] = winner
     unique = list(seen_fp.values()); unique = sort_jobs(unique, query=query)
-    return {"query": full_query, "backends": engines, "backend_stats": backend_stats_snapshot, "route_context": {"overseas": overseas, "non_tech": non_tech}, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors_snapshot, "skipped": skipped_snapshot, "results": unique}
+    return {"query": full_query, "backends": engines, "backend_stats": backend_stats_snapshot, "route_context": {"overseas": overseas, "non_tech": non_tech, "remote_query": remote_query}, "total": len(unique), "dropped_url": dropped_url, "dropped_region": dropped_region, "dropped_edu": dropped_edu, "dropped_irrelevant": dropped_irrelevant, "dropped_noise": dropped_noise, "strict": strict, "fetch_stats": fetch_stats, "errors": errors_snapshot, "skipped": skipped_snapshot, "results": unique}
 def main():
     ap = argparse.ArgumentParser(description="求职岗位搜索：职位 + 地区 → 该地区在招岗位"); ap.add_argument("query", help="职位关键词，如：工艺工程师、会计、电工"); ap.add_argument("--city", default="", help="地区：任意省/市/县（四川、成都、昆山…）或海外国家/城市" "（新加坡、东京、Sydney…），多个用空格分隔")
     ap.add_argument("-n", "--num", type=int, default=5, help="每后端条数")

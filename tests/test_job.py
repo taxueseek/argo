@@ -632,7 +632,8 @@ class TestPlanBUpgrades:
         ], query="AI工程师")
         assert [x["hit_level"] for x in ranked] == [1, 1, 1, 0]
         assert ranked[0]["official_confirmed"] is True and ranked[0]["title"] == "AI工程师" and ranked[0]["date"] == today
-        assert "anthropic" in job.GREENHOUSE_BOARDS and "cohere" in job.ASHBY_BOARDS and "palantir" in job.LEVER_BOARDS
+        import job_overseas
+        assert "anthropic" in job_overseas.GREENHOUSE_BOARDS and "cohere" in job_overseas.ASHBY_BOARDS and "palantir" in job_overseas.LEVER_BOARDS
 
     def test_global_small_town_gate_and_jsonld_and_adaptive_skip(self, monkeypatch):
         """全球小地方与普通行业：主流/政府招聘域放行、JSON-LD 通用解析、海外与非科技自适应跳过。"""
@@ -759,16 +760,18 @@ class TestNewDirectAndGeneralFreeSources:
             calls.append((engine, kwargs.get("operators")))
             site = (kwargs.get("operators") or {}).get("sites", [""])[0]
             return [
-                {"title": "命中岗位", "url": f"https://www.{site}/job/1.html", "snippet": "上海"},
+                {"title": "命中岗位", "url": f"https://{site}/job/1.html", "snippet": "上海"},
                 {"title": "站外噪音", "url": "https://example.com/x", "snippet": ""},
             ]
 
         monkeypatch.setattr(engines, "search", fake_search)
         rows = job._search_general_free("keenable_free", "python 上海", 5)
-        assert len(rows) == len(job.PLATFORMS)
-        assert all(r["url"].startswith("https://www.") for r in rows)
+        assert len(rows) == len(job._PLATFORM_SITE_TARGETS)
+        assert all(r["url"].startswith("https://") and "example.com" not in r["url"] for r in rows)
         assert all(op and op.get("sites") for _, op in calls)
-        assert {op["sites"][0] for _, op in calls} == {d for d, _ in job.PLATFORMS}
+        assert {op["sites"][0] for _, op in calls} == set(job._PLATFORM_SITE_TARGETS)
+        # 能锁详情页路径的平台锁到路径前缀，上游只回岗位详情页
+        assert "liepin.com/job" in job._PLATFORM_SITE_TARGETS and "zhaopin.com/jobdetail" in job._PLATFORM_SITE_TARGETS
 
     def test_seo_noise_urls_filtered(self, monkeypatch):
         """SEO 聚合页 / 公司页 / 城市站首页不是岗位详情，必须剔除并计入 dropped_noise。"""
@@ -925,7 +928,7 @@ class TestOverseasRegionAliases:
         assert called == ["exa"]
         assert r["backend_stats"]["remoteok"]["status"] == "skipped"
         assert r["backend_stats"]["remoteok"]["reason"] == "non_tech_role"
-        assert r["route_context"] == {"overseas": True, "non_tech": True}
+        assert r["route_context"] == {"overseas": True, "non_tech": True, "remote_query": False}
 
         recorded = []
 
@@ -1013,6 +1016,47 @@ class TestOverseasEmployerDomainPush:
         r = job.search("chef", city="伦敦", engine="all", num=3)
         assert r["dropped_noise"] == 3
         assert [x["url"] for x in r["results"]] == ["https://thebalmoral.teamtailor.com/jobs/123-chef"]
+
+
+class TestRound2ShiftLeft:
+    """第二轮：国内通用源按详情页路径下推 site、海外城市查询跳过全球远程岗源、ATS 看板按城市预筛。"""
+
+    def test_domestic_index_pages_filtered_as_noise(self, monkeypatch):
+        _patch_states(monkeypatch)
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["keenable_free"])
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"keenable_free": lambda q, n: [
+            {"title": "北京会计招聘网", "url": "https://caiwukuaiji.51job.com/beijing/zhulikjshi", "snippet": "北京"},
+            {"title": "会计招聘 2026年北京会计招聘信息", "url": "https://www.zhaopin.com/sou/jl530/kw9SD8N8", "snippet": "北京"},
+            {"title": "会计招聘", "url": "https://jobs.zhaopin.com/CC185072820J40832383316.htm", "snippet": "北京 会计"},
+        ]})
+        r = job.search("会计", city="北京", engine="all", num=3)
+        assert r["dropped_noise"] == 2
+        assert [x["url"] for x in r["results"]] == ["https://jobs.zhaopin.com/CC185072820J40832383316.htm"]
+
+    def test_city_query_skips_remote_only_boards(self, monkeypatch):
+        _patch_states(monkeypatch)
+        called = []
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["exa"])
+        monkeypatch.setattr(job, "FREE_BACKENDS", {"remotive": lambda q, n: (called.append("remotive"), [])[1]})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {
+            "exa": lambda q, n, overseas=False: [{"title": "Software Engineer - Sydney", "url": "https://jobs.ashbyhq.com/x/1", "snippet": "Sydney"}],
+            "remotive": lambda q, n: (called.append("remotive"), [])[1],
+        })
+        r = job.search("software engineer", city="悉尼", engine="all", num=3)
+        assert r["backend_stats"]["remotive"]["reason"] == "city_query_remote_board"
+        assert called == [] and r["route_context"]["remote_query"] is False
+        r2 = job.search("remote software engineer", city="悉尼", engine="all", num=3)
+        assert r2["route_context"]["remote_query"] is True and called == ["remotive"]
+
+    def test_ats_board_match_requires_city(self):
+        import job_overseas
+        tokens, places = job_overseas._board_terms("software engineer", ["英国", "伦敦", "London"])
+        assert tokens == ["software", "engineer"] and places == ["london"]
+        assert job_overseas._board_match("Full Stack Engineer, Money Movement", "London", tokens, places) is True
+        assert job_overseas._board_match("Full Stack Engineer, Money Movement", "New York, NY", tokens, places) is False
+        assert job_overseas._board_match("Accountant", "London", tokens, places) is False
+        t2, p2 = job_overseas._board_terms("nurse", [])
+        assert p2 == [] and job_overseas._board_match("Staff Nurse", "Dublin", t2, p2) is True
 
 
 # ── live 集成（有 key 时执行，回归精确率声明）──────────────────────────
