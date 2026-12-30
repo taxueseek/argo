@@ -133,6 +133,18 @@ class TestResearchExpand:
         strategies = [r["strategy"] for r in result]
         assert "english_focused" in strategies
 
+    def test_expand_plain_query_fills_coverage_angles(self):
+        """平铺查询（无 how/bug/学术信号）也补齐覆盖角度，不再只发一条综合查询。"""
+        from research_expand import expand_query
+        result = expand_query("2026 固态电池 量产进展", num_sub=3)
+        assert len(result) == 3 and result[0]["strategy"] == "general"
+        assert sum(1 for r in result if r["strategy"] == "angle") == 2
+        assert all(r["query"].startswith("2026 固态电池 量产进展") for r in result)
+        en = expand_query("Kubernetes 1.35 release notes", num_sub=4)
+        assert sum(1 for r in en if r["strategy"] == "angle") == 3
+        assert all("数据" not in r["query"] for r in en)  # 英文查询用英文角度词
+        assert len(expand_query("", num_sub=4)) == 1  # 空查询不拼角度
+
 
 class TestResearchStrategy:
     """research_strategy.resolve_route_strategy — 路由策略解析直测。"""

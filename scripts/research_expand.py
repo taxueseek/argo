@@ -12,6 +12,11 @@ from argo_rank.local.multihop import extract_bridge_terms_from_text
 _EXPLICIT_COMPARE_SPLIT_RE = re.compile(r"(?:\bvs\.?\b|\bversus\b|对比|比较|相比)", re.I)
 _CONJ_COMPARE_INTENT_RE = re.compile(r"(?:对比|比较|区别|差异|哪个好|谁更|优缺点|选哪个)", re.I)
 _CONJ_SPLIT_RE = re.compile(r"(?:和|与|及)")
+# 覆盖角度子查询（与 wide_research_presets.build_general_tracks 的通用四轨同角度）：
+# 平铺查询若只发一条综合查询，来源多样性只能靠下游缺口检测 / broaden / auto-hop 事后补救。
+# 把「数据案例 / 质疑反例 / 一手出处」在生成阶段就补齐，覆盖约束左移到最左端。
+_ANGLE_SUFFIXES_ZH = (("数据 报告 案例 最新", "数据与案例"), ("争议 风险 局限 问题 反例", "质疑与反例"), ("official report analysis", "英文一手视角"))
+_ANGLE_SUFFIXES_EN = (("data report case study latest", "数据与案例"), ("criticism risk limitation counterexample", "质疑与反例"), ("official documentation primary source", "一手出处"))
 
 
 def _split_compare_entities(query: str) -> list[str]:
@@ -125,13 +130,18 @@ def expand_query(query: str, num_sub: int = 4) -> list[dict[str, str]]:
             if sq and sq != query:
                 sub_queries.append({"query": sq, "intent": f"子问题：{body[:20]}", "strategy": "question_clause"})
     if len(sub_queries) < num_sub and all(sq["query"] != query for sq in sub_queries): sub_queries.append({"query": query, "intent": "综合搜索", "strategy": "general"})
+    if query.strip():
+        for suffix, label in (_ANGLE_SUFFIXES_EN if (has_english and not has_chinese) else _ANGLE_SUFFIXES_ZH):
+            if len(sub_queries) >= num_sub: break
+            cand = f"{query} {suffix}"
+            if all(sq["query"] != cand for sq in sub_queries): sub_queries.append({"query": cand, "intent": f"{label}补充", "strategy": "angle"})
     return _deduplicate_sub_queries(sub_queries)[:num_sub]
 def _deduplicate_sub_queries(sub_queries: list[dict[str, str]]) -> list[dict[str, str]]:
     def _tokens(q: str) -> set[str]: chars = re.findall(r"[\u4e00-\u9fff]", q.lower()); words = re.findall(r"[a-zA-Z0-9]+", q.lower()); return set(words) | {chars[i] + chars[i + 1] for i in range(len(chars) - 1)}
     def _novelty(tokens: set[str], covered: set[str]) -> float:
         if not tokens: return 1.0
         return len(tokens - covered) / len(tokens)
-    anchor = {"direct", "general", "question_clause"}
+    anchor = {"direct", "general", "question_clause", "angle"}  # angle 是显式选定的覆盖维度，不做新信息率淘汰
     unique: list[dict[str, str]] = []
     covered: set[str] = set()
     seen_exact: set[str] = set()

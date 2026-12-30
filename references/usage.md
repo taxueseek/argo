@@ -388,7 +388,7 @@ python3 scripts/research.py "查询" --work-packages '[{"id":"d","question":"定
 
 - `kind=dossier`、`conclusion_cap`（high/medium/low）、`quality_gate_results`（可判定谓词，不是空勾选）
 - 有 `--work-packages`：按 `depends_on` 分阶段，写入 `work_packages` / `work_package_stages`
-- 无工作包：`query_expansion`（扩词，不是问题树）
+- 无工作包：`query_expansion`（扩词，不是问题树）；平铺查询（无 how/bug/学术等信号）也按 `--sub-queries N` 补齐覆盖角度子查询（数据与案例 / 质疑与反例 / 英文一手视角，与 wide_research 通用四轨同角度，strategy=angle），不再只发一条综合查询等下游缺口检测补救
 - `key_findings`：各维度检索头条，不是结论
 - `citations` / `sources`：按 canonical URL 去跟踪参数去重
 - `coverage_map`：`status` 三态（COVERED/PARTIAL/NOT_COVERED）+ `reason_code` 说清成因（`two_plus_primary` / `single_primary` / `no_primary` / `no_results`）+ `primary_clusters` / `engine_count` / `engines`。`no_results`（一条结果都没有，换源扩查询）与 `no_primary`（有结果但全转述，`argo fetch` 抓原文）的下一步相反，必须读 `reason_code` 而不是只读 `status`
