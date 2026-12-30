@@ -245,3 +245,154 @@ def test_filetype_scoped_routing_prefers_native_pushdown():
     d = route_query("Transformer attention", mode="fast", filetypes=["pdf"])
     assert "filetype" in engine_operator_support(d["engine"]), d
     assert d.get("route_trace", {}).get("stage") == "filetype_scope"
+
+
+def test_exclude_terms_dispatched_and_cached_by_capability_table():
+    """纯 -词 查询必须按 OPERATOR_PUSHDOWN 下推给所有支持 exclude_term 的引擎，且单引擎缓存键须分区。"""
+    import time
+    from engine_dispatch import run_dispatch
+
+    seen_calls: list[tuple[str, dict]] = []
+    cache_keys: list[tuple[str, str]] = []
+
+    class _FakeCache:
+        def get_engine(self, q, eng, n, **kw):
+            cache_keys.append((eng, str(kw.get("op_sig") or "")))
+            return None
+
+        def set_engine(self, q, eng, n, res, **kw):
+            pass
+
+    def _fake_search(query, engine, **kw):
+        seen_calls.append((engine, dict(kw)))
+        return [{"title": "ok", "url": "https://docs.python.org/3/", "snippet": "asyncio"}]
+
+    class _FakeBatch:
+        def add(self, engine, success):
+            pass
+
+        def flush(self):
+            pass
+
+    base_kw = dict(
+        query="Python asyncio",
+        retrieval_query="Python asyncio",
+        engines=["keenable_free", "anysearch"],
+        parallel=False,
+        max_results=3,
+        timeout=5,
+        mode="fast",
+        depth="fast",
+        domain="general",
+        since_iso=None,
+        until_iso=None,
+        skip_cache=False,
+        cache=_FakeCache(),
+        breaker=None,
+        t0=time.time(),
+        quota_batch=_FakeBatch(),
+        net_timeout=5.0,
+        per_engine_budget_s=5.0,
+        fast_budget_s=5.0,
+        auto_budget_s=5.0,
+        primary_grace_s=0.0,
+        engine_search=_fake_search,
+        get_engines_fn=lambda: {"keenable_free": {"timeout": 5}, "anysearch": {"timeout": 5}},
+        get_execution_config_fn=lambda: {},
+        missing_env_for=lambda _e: [],
+        classify_outcome=lambda eng, res, lat, status_hint=None: {"engine": eng, "status": status_hint or "ok", "count": len(res)},
+        note_quota_exhausted=lambda *a, **k: None,
+    )
+    run_dispatch(decision={"operators": {"exclude_terms": ["tutorial"]}}, **base_kw)
+    run_dispatch(decision={"operators": {"exclude_terms": ["django"]}}, **base_kw)
+
+    keenable_calls = [kw for eng, kw in seen_calls if eng == "keenable_free"]
+    assert len(keenable_calls) == 2
+    assert keenable_calls[0].get("operators", {}).get("exclude_terms") == ["tutorial"], "keenable_free 必须收到纯 -词 operators"
+    assert keenable_calls[1].get("operators", {}).get("exclude_terms") == ["django"]
+
+    keenable_sigs = [sig for eng, sig in cache_keys if eng == "keenable_free"]
+    assert len(keenable_sigs) == 2 and keenable_sigs[0] != keenable_sigs[1], f"keenable_free 单引擎缓存键未区分 exclude_terms: {keenable_sigs}"
+    assert "not=tutorial" in keenable_sigs[0] and "not=django" in keenable_sigs[1]
+
+
+def test_postprocess_operators_echo_uses_executed_engines_not_planned_combo():
+    """早停只用了不支持下推的引擎时，operators.pushed_down 不得虚报未执行的引擎。"""
+    import search_pipeline as sp
+
+    req = sp._SearchRequest(
+        query="Python asyncio",
+        decision={"features": {"primary_lang": "en"}, "reason": "general",
+                  "operators": {"sites": [], "exclude_sites": [], "exclude_terms": ["tutorial"],
+                                "filetypes": [], "intitles": [], "inurls": [],
+                                "langs": [], "country": None, "after": None, "before": None, "dropped": ["-tutorial"]}},
+        engines=["octen", "keenable_free"], engines_combo=["octen", "keenable_free"], domain="general",
+        mode="fast", depth="fast", timeout=5, max_results=3,
+        retrieval_query="Python asyncio", parallel=True, eff_timeout=5.0, exclude_terms=["tutorial"], qu=None,
+        since_iso=None, until_iso=None, since_ts=None, until_ts=None, time_aware=False,
+        skip_cache=True, timing=None, on_progress=None, sort="relevance", cache=None,
+        engine_label="octen", cache_engine_key="auto", emit_usage_log=None, breaker=None,
+    )
+
+    class _FakeBatch:
+        def add(self, engine, success):
+            pass
+
+        def flush(self):
+            pass
+
+    run = sp._SearchRun(
+        raw_results={"octen": [{"title": "Python asyncio", "url": "https://docs.python.org/3/", "snippet": "ref", "_engine": "octen"}]},
+        engine_outcomes=[{"engine": "octen", "status": "ok", "count": 1}],
+        merged=[],
+        quota_batch=_FakeBatch(),
+    )
+
+    class _Hooks:
+        engine_search = None
+
+        @staticmethod
+        def available_engines():
+            return {"octen", "keenable_free"}
+
+    out = sp.postprocess(req, run, _Hooks())
+    ops = (out.result_payload or {}).get("operators") or {}
+    assert ops.get("pushed_down") == [], f"未执行的 keenable_free 不应被虚报为 pushed_down: {ops}"
+    assert ops.get("post_filtered_only") is True, ops
+
+
+def test_combined_and_structural_operator_shift_left_routing():
+    """site+filetype 优先双支持源；intitle/inurl 走 shift-left 路由并旁路缓存；site: 带空格也命中。"""
+    from query_operators import engine_operator_support
+    from route import route_query, route_query_cached
+    from route_domains import operator_scoped_engine, site_scoped_engine
+
+    # 组合约束：同时支持 site + filetype 的引擎（firecrawl / local_bing / keenable_free）必须胜过仅支持 site 的 tavily_free
+    picked = operator_scoped_engine(("site", "filetype"), enabled={"tavily_free", "keenable_free"})
+    assert picked == "keenable_free", f"组合约束应优先双支持源，实际 {picked}"
+
+    # intitle / inurl shift-left 路由
+    d_title = route_query("Kubernetes", mode="auto", intitles=["release"])
+    assert "intitle" in engine_operator_support(d_title["engine"]), d_title
+    assert d_title.get("route_trace", {}).get("stage") == "operator_scope"
+    d_url = route_query_cached("Kubernetes", mode="auto", inurls=["docs"])
+    assert "inurl" in engine_operator_support(d_url["engine"]), d_url
+    assert "route_cached" not in d_url
+
+    # site: 后带空格直接调用 site_scoped_engine 也能识别
+    assert site_scoped_engine("site: gov.cn 数据出境") is not None
+
+
+def test_filetype_or_syntax_and_mixed_invalid_detection():
+    """filetype:pdf OR filetype:docx 不留残留 OR；混写非法后缀记入 invalid。"""
+    from query_operators import describe_operators, parse_query_operators
+
+    clean, ops = parse_query_operators("Transformer filetype:pdf OR filetype:docx")
+    assert clean == "Transformer", clean
+    assert ops["filetypes"] == ["pdf", "docx"], ops
+    assert not describe_operators(ops, engines=["keenable_free"]).get("invalid")
+
+    _c2, ops2 = parse_query_operators("报告 filetype:pdf,bad$ext")
+    assert ops2["filetypes"] == ["pdf"]
+    desc = describe_operators(ops2, engines=["keenable_free"])
+    assert any("bad$ext" in tok for tok in desc.get("invalid") or []), desc

@@ -5,7 +5,7 @@ import os, sys, threading, time
 from typing import Any, Callable
 from cache_guard import (attempt_cache_write, is_state_failure_outcome, no_cache_enabled)
 from budget import over_budget_error
-from query_operators import PUSHED_OPERATOR_KEYS, operator_cache_suffix
+from query_operators import PUSHED_OPERATOR_KEYS, engine_operator_support, operator_cache_suffix
 from dispatch_result import DispatchResult, summarize_dispatch
 from query_signals import (cumulative_sufficient, query_coverage_ok)
 from retry_policy import (NON_RETRYABLE_STATUS as _NON_RETRYABLE_STATUS, classify_error_status, is_retryable_failure, record_attempts)
@@ -103,7 +103,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     request_operators = decision.get("operators") if isinstance(decision, dict) else None
     if not isinstance(request_operators, dict):
         request_operators = {}
-    # 只包含真正改变上游请求的操作符；exclude_terms 是返回后过滤，不进引擎键。
+    # 基础签名不含 exclude_terms；支持 exclude_term 原生下推的引擎在 _run_one 里按能力表补入。
     pushed_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=False)
     # 熔断器负缓存与引擎缓存同维度。此前只按 (query, engine)：带日期窗或 site: 查到 0 条后，
     # 同查询不带这些维度的请求被判成「已缓存的无结果」直接跳过引擎（2026-12-26 实测）；
@@ -146,7 +146,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             value = (decision or {}).get(key)
             if value is not None: out[key] = value
         if (decision or {}).get("video_only") or (decision or {}).get("domain") == "video": out["video_only"] = True
-        if any(request_operators.get(k) for k in PUSHED_OPERATOR_KEYS) or (eng == "deepseek_search" and request_operators.get("exclude_terms")):
+        if any(request_operators.get(k) for k in PUSHED_OPERATOR_KEYS) or ("exclude_term" in engine_operator_support(eng) and request_operators.get("exclude_terms")):
             out["operators"] = request_operators
         if eng in ("deepseek_search", "deepseek_image", "deepseek_visual", "wechat_mp"):
             # wechat_mp：查询改写会追加「微信/小程序/支付/腾讯」等扩展词，站点限定检索必须用原问句，
@@ -199,7 +199,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             return eng, [], outcome, lat
         _allow_reason = ""
         _bypass_cache = no_cache_enabled(skip_cache)
-        eng_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=(eng == "deepseek_search"))
+        eng_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=("exclude_term" in engine_operator_support(eng)))
         eng_neg_query = neg_query if eng_op_sig == pushed_op_sig else "\x1f".join((query, since_iso or "", until_iso or "", *(f"{k}={v}" for k, v in cache_key_vdom({"engine_domain": engine_domain, "engine_sub_domain": engine_sub_domain, "engine_params": engine_params, "as_of": as_of, "op_sig": eng_op_sig}))))
         if breaker is not None:
             allowed, _allow_reason = breaker.allow(eng)

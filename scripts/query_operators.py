@@ -36,7 +36,7 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
-_FILETYPE_RE = re.compile(r"(?<![\w-])(?:filetype|ext):\s*([^\s]+)", re.I)
+_FILETYPE_RE = re.compile(r"(?<![\w-])(?:filetype|ext):\s*([^\s]+)(?:\s+OR(?=\s*(?:filetype|ext):\s*))?", re.I)
 _FILETYPE_VALID_RE = re.compile(r"^[a-z0-9]{1,10}$")
 _INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))', re.I)
 _INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))', re.I)
@@ -385,10 +385,10 @@ def _invalid_operator_tokens(ops: dict[str, Any]) -> list[str]:
         elif low.startswith(("country:", "region:")) and not ops.get("country"):
             bad.append(tok)
         elif low.startswith(("filetype:", "ext:")):
-            vals = [str(v).lower() for v in (ops.get("filetypes") or [])]
-            raw_ext = low.split(":", 1)[1].strip().lstrip(".")
+            vals = {str(v).lower() for v in (ops.get("filetypes") or [])}
+            raw_ext = re.sub(r"\s+or$", "", low.split(":", 1)[1].strip()).rstrip(_SITE_TRIM_CHARS)
             parts = [p.strip().lstrip(".") for p in raw_ext.split(",") if p.strip()]
-            if not parts or not any(p in vals for p in parts):
+            if not parts or any(p not in vals for p in parts):
                 bad.append(tok)
     return bad
 def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = None) -> dict[str, Any]:

@@ -431,7 +431,13 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     _ops_block = decision.get("operators") if isinstance(decision, dict) else None
     if _ops_block:
         from query_operators import describe_operators
-        _ops_desc = describe_operators(_ops_block, engines=list(engines_combo))
+        # 基于实际执行/返回结果的引擎计算 pushed_down（不拿计划 engines_combo 充数，防早停或跳过后虚报下推）
+        _executed_engines = list(raw_results.keys()) or [
+            str(o.get("engine")) for o in engine_outcomes
+            if isinstance(o, dict) and o.get("engine")
+            and not str(o.get("status") or "").startswith("skipped_")
+        ]
+        _ops_desc = describe_operators(_ops_block, engines=_executed_engines)
         if _ops_desc:
             result_payload["operators"] = _ops_desc
     result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped, title_recalled=_title_recalled)  # 观测补账：变体/标题补召已计入漏斗 returned，此处留存分项明细
@@ -540,7 +546,6 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
         "login_hint": decision.get("login_hint"),
     }
     if result_payload.get("site_filter") is not None: out["site_filter"] = result_payload["site_filter"]; out["site_filtered"] = result_payload.get("site_filtered", 0)
-    if result_payload.get("operators"): out["operators"] = result_payload["operators"]
     for _key in ("operators", "video_filtered", "duration_filtered", "duration_unknown", "syndication_folded", "title_recalled", "variant_recalled", "phrase_dropped"):
         if _key in result_payload: out[_key] = result_payload[_key]
     if lang_pref_info is not None: out["lang_pref"] = lang_pref_info

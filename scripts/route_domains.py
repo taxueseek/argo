@@ -342,32 +342,13 @@ def platform_native_engine(query: str) -> str | None:
             return eng
     return None
 
-def site_scoped_engine(
-    query: str,
-    sites: list[str] | None = None,
-    enabled: set[str] | list[str] | None = None,
-) -> str | None:
-    """`site:` 限定查询里，能把站点约束原生下推且优先级最高的引擎。
-
-    第一性原理：`site:` 是**召回边界**，不是排序偏好。剥离操作符后若引擎不吃
-    这个约束，路由只能在全域召回再后置过滤——实测 5 个平台查询 0 条命中，
-    因为通用源连该域名都不召回。因此只认「有 site 参数」的引擎，其余一律不改。
-
-    `sites` 由调用方传入操作符解析结果（query 里的 site: 已被剥离，不能再靠正则）；
-    只传 query 时退回文本匹配，便于直接调用。`enabled` 传入本次可用集合（已剔除
-    配额耗尽/不可调度源），避免选出不可用主源后被调用方丢弃而退回全域源。声明在
-    引擎 spec 里（`site_filter: true`），不在此处硬编码名单。
-    """
-    if sites is None:
-        if not re.search(r"(?<![\w-])site:[a-zA-Z0-9.\-]+", query or ""):
-            return None
-    elif not [s for s in sites if str(s).strip()]:
-        return None
+def _load_operator_scope_env(enabled: set[str] | list[str] | None) -> tuple[dict[str, Any], set[str] | None, Any]:
+    """加载可路由引擎规格与熔断器，供结构化操作符选源与备选链共享。"""
     try:
         from config import get_engines
         specs = get_engines(routable_only=True) or {}
     except Exception:
-        return None
+        return {}, None, None
     enabled_set = set(enabled) if enabled is not None else None
     breaker = None
     try:
@@ -375,113 +356,134 @@ def site_scoped_engine(
         breaker = get_breaker()
     except (ImportError, OSError, RuntimeError):
         breaker = None
-    def _dispatchable(eng_name: str) -> bool:
-        if breaker is None:
-            return True
-        if hasattr(breaker, "is_dispatchable"):
-            return bool(breaker.is_dispatchable(eng_name))
-        return bool(breaker.allow(eng_name)[0])
-    candidates = [
-        (int(spec.get("priority") or 999), name)
-        for name, spec in specs.items()
-        if isinstance(spec, dict) and spec.get("site_filter")
-        and (enabled_set is None or name in enabled_set)
-        and _dispatchable(name)
-    ]
+    return specs, enabled_set, breaker
+
+
+def _is_breaker_dispatchable(breaker: Any, eng_name: str) -> bool:
+    if breaker is None:
+        return True
+    if hasattr(breaker, "is_dispatchable"):
+        return bool(breaker.is_dispatchable(eng_name))
+    return bool(breaker.allow(eng_name)[0])
+
+
+def _engine_supports_scope_kind(spec: dict[str, Any], name: str, kind: str) -> bool:
+    from query_operators import engine_operator_support
+    if kind == "site":
+        return bool(spec.get("site_filter")) or ("site" in engine_operator_support(name))
+    return kind in engine_operator_support(name)
+
+
+def operator_scoped_engine(
+    required_kinds: set[str] | tuple[str, ...] | list[str],
+    enabled: set[str] | list[str] | None = None,
+) -> str | None:
+    """结构化召回操作符（site/filetype/intitle/inurl）的统一 shift-left 选源。
+
+    排序契约（确定性、无 dict 迭代序依赖）：
+    1. 命中全部必需约束（如 site+filetype）的引擎优先于只命中子集的引擎；
+    2. 同覆盖度下，声明 ``site_filter`` 的专用站点源优先于通用 HTML/dork 源；
+    3. 按声明 ``priority`` 升序、再按引擎名升序。
+    跳过 ``explicit_only`` 与熔断中的引擎。
+    """
+    kinds = {str(k).strip() for k in (required_kinds or ()) if str(k).strip()}
+    if not kinds:
+        return None
+    specs, enabled_set, breaker = _load_operator_scope_env(enabled)
+    if not specs:
+        return None
+    candidates: list[tuple[int, int, int, str]] = []
+    for name, spec in specs.items():
+        if not isinstance(spec, dict) or spec.get("explicit_only"):
+            continue
+        if enabled_set is not None and name not in enabled_set:
+            continue
+        if not _is_breaker_dispatchable(breaker, name):
+            continue
+        matched = sum(1 for k in kinds if _engine_supports_scope_kind(spec, name, k))
+        if matched == 0:
+            continue
+        # site: 存在时必须原生支持 site（否则域名约束失守）
+        if "site" in kinds and not _engine_supports_scope_kind(spec, name, "site"):
+            continue
+        candidates.append((
+            -matched,
+            0 if spec.get("site_filter") else 1,
+            int(spec.get("priority") or 999),
+            name,
+        ))
     if not candidates:
         return None
-    # 按声明 priority 升序取第一个：不能依赖 dict 迭代序，否则同一查询在不同
-    # 进程（配置缓存冷热）会锁定不同引擎，行为不可复现。
     candidates.sort()
-    return candidates[0][1]
+    return candidates[0][3]
+
+
+def operator_scoped_fallbacks(
+    primary: str,
+    required_kinds: set[str] | tuple[str, ...] | list[str],
+    enabled: set[str] | list[str] | None,
+) -> list[str]:
+    """结构化召回操作符主源失败时的原生备选链（剔除 primary、explicit_only 与熔断源）。"""
+    kinds = {str(k).strip() for k in (required_kinds or ()) if str(k).strip()}
+    if not kinds:
+        return []
+    specs, enabled_set, breaker = _load_operator_scope_env(enabled)
+    if not specs or not enabled_set:
+        return []
+    candidates: list[tuple[int, int, str]] = []
+    for name, spec in specs.items():
+        if name == primary or name not in enabled_set:
+            continue
+        if not isinstance(spec, dict) or spec.get("explicit_only"):
+            continue
+        if not _is_breaker_dispatchable(breaker, name):
+            continue
+        matched = sum(1 for k in kinds if _engine_supports_scope_kind(spec, name, k))
+        if matched == 0:
+            continue
+        if "site" in kinds and not _engine_supports_scope_kind(spec, name, "site"):
+            continue
+        candidates.append((
+            -matched if len(kinds) > 1 else 0,
+            int(spec.get("priority") or 999),
+            name,
+        ))
+    candidates.sort()
+    return [name for _m, _p, name in candidates]
+
+
+def site_scoped_engine(
+    query: str,
+    sites: list[str] | None = None,
+    enabled: set[str] | list[str] | None = None,
+) -> str | None:
+    """`site:` 限定查询的原生站点下推主源（优先 `site_filter: true`，不可用时降级到能力表站点源）。"""
+    if sites is None:
+        if not re.search(r"(?<![\w-])site:\s*[a-zA-Z0-9.\-]+", query or "", re.I):
+            return None
+    elif not [s for s in sites if str(s).strip()]:
+        return None
+    return operator_scoped_engine(("site",), enabled=enabled)
 
 
 def site_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) -> list[str]:
-    """`site:` 主源失败时的原生站点备选：其余声明 `site_filter` 且本次可调度的引擎。
-
-    恢复链 L3 优先从 `engines_fallback` 挑 `web_general` 源。这里填原生支持站点
-    下推的备选，而不是留空让通用池先挑到不能下推 `site:` 的源。
-    """
-    enabled_set = set(enabled or ())
-    from query_operators import engine_operator_support
-    try:
-        from config import get_engines
-        specs = get_engines(routable_only=True) or {}
-    except Exception:
-        return []
-    candidates = [
-        (int(spec.get("priority") or 999), name)
-        for name, spec in specs.items()
-        if name != primary and name in enabled_set
-        and isinstance(spec, dict)
-        and (spec.get("site_filter") or "site" in engine_operator_support(name))
-    ]
-    candidates.sort()
-    return [name for _priority, name in candidates]
+    """`site:` 主源失败时的原生站点备选链。"""
+    return operator_scoped_fallbacks(primary, ("site",), enabled=enabled)
 
 
 def filetype_scoped_engine(
     filetypes: list[str] | None = None,
     enabled: set[str] | list[str] | None = None,
 ) -> str | None:
-    """`filetype:` / `ext:` 约束（无 site: 时）选定原生支持文件类型下推的主源。
-
-    避免 `filetype:pdf` 误落进不支持文件类型下推的源（实测学术/通用混跑耗 25s 且后置过滤归零）。
-    跳过 explicit_only 与熔断中的引擎。
-    """
+    """`filetype:` / `ext:` 约束（无 site: 时）选定原生支持文件类型下推的主源。"""
     if not filetypes or not [f for f in filetypes if str(f).strip()]:
         return None
-    from query_operators import engine_operator_support
-    try:
-        from config import get_engines
-        specs = get_engines(routable_only=True) or {}
-    except Exception:
-        return None
-    enabled_set = set(enabled) if enabled is not None else None
-    breaker = None
-    try:
-        from circuit_breaker import get_breaker
-        breaker = get_breaker()
-    except (ImportError, OSError, RuntimeError):
-        breaker = None
-    def _dispatchable(eng_name: str) -> bool:
-        if breaker is None: return True
-        if hasattr(breaker, "is_dispatchable"): return bool(breaker.is_dispatchable(eng_name))
-        return bool(breaker.allow(eng_name)[0])
-    candidates = [
-        (int(spec.get("priority") or 999), name)
-        for name, spec in specs.items()
-        if isinstance(spec, dict)
-        and not spec.get("explicit_only")
-        and "filetype" in engine_operator_support(name)
-        and (enabled_set is None or name in enabled_set)
-        and _dispatchable(name)
-    ]
-    if not candidates:
-        return None
-    candidates.sort()
-    return candidates[0][1]
+    return operator_scoped_engine(("filetype",), enabled=enabled)
 
 
 def filetype_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) -> list[str]:
-    """`filetype:` 主源失败时的原生文件类型备选。"""
-    enabled_set = set(enabled or ())
-    from query_operators import engine_operator_support
-    try:
-        from config import get_engines
-        specs = get_engines(routable_only=True) or {}
-    except Exception:
-        return []
-    candidates = [
-        (int(spec.get("priority") or 999), name)
-        for name, spec in specs.items()
-        if name != primary and name in enabled_set
-        and isinstance(spec, dict)
-        and not spec.get("explicit_only")
-        and "filetype" in engine_operator_support(name)
-    ]
-    candidates.sort()
-    return [name for _priority, name in candidates]
+    """`filetype:` 主源失败时的原生文件类型备选链。"""
+    return operator_scoped_fallbacks(primary, ("filetype",), enabled=enabled)
 
 def _expand_unless_macros(raw: str) -> str:
     """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。

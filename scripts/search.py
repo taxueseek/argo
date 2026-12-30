@@ -822,6 +822,8 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
     _op_langs = (decision_operators or {}).get("langs") or None
     _op_sites = (decision_operators or {}).get("sites") or None
     _op_filetypes = (decision_operators or {}).get("filetypes") or None
+    _op_intitles = (decision_operators or {}).get("intitles") or None
+    _op_inurls = (decision_operators or {}).get("inurls") or None
     if video_only and not local_first and engine == "auto":
         from video_route import video_decision
         decision = video_decision(min_duration, max_duration)
@@ -829,7 +831,7 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override="local_search", mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs)
         _tock(timing, "route", _tk_route)
     else:
-        _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs, academic_pipe=academic_pipe and engine in (None, "auto"), sites=_op_sites, filetypes=_op_filetypes); _tock(timing, "route", _tk_route)
+        _tk_route = _tick(timing); decision = route_query_cached(original_query, engine_override=engine, mode=mode, depth=depth, context=context, engines_boost=engines_boost, lang_override=_op_langs, academic_pipe=academic_pipe and engine in (None, "auto"), sites=_op_sites, filetypes=_op_filetypes, intitles=_op_intitles, inurls=_op_inurls); _tock(timing, "route", _tk_route)
     decision.update(video_only=video_only, min_duration=min_duration, max_duration=max_duration)
     if declared_intent: decision["declared_domain"] = declared_intent
     if decision_operators: decision["operators"] = decision_operators
