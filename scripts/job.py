@@ -114,12 +114,15 @@ def judge(item: dict, words: list) -> tuple:
     url = item.get("url", ""); title = (item.get("title", "") or "").lower(); snippet = (item.get("snippet", "") or "").lower(); words = [w.lower() for w in words]; is_gov = bool(GOV_RE.search(url)); tl = any(_hit_word(title, w) for w in words)
     sh = any(_hit_word(snippet[:120], w) for w in words)
     st = any(_hit_word(snippet[120:], w) for w in words)
+    loc = (item.get("location") or "").lower()
     if tl: return 1, "标题命中"
-    if item.get("official") and any(_hit_word((item.get("location") or "").lower(), w) for w in words): return 1, "官方地点命中"
+    if item.get("official") and loc and any(_hit_word(loc, w) for w in words): return 1, "官方地点命中"
     if sh: return 2, "摘要头部命中"
     if st and not is_gov: return 3, "摘要尾部命中"
+    if loc and any(_hit_word(loc, w) for w in words): return 2, "结构化地点命中"
     if is_gov: return 2, "政府源"
-    if item.get("region_scoped"): return 2, "上游地区约束"
+    # region_scoped 只表示上游做了雇主域/文本层约束，不证明地理精确；有明确 location 却不命中目标城市时不得豁免
+    if item.get("region_scoped") and not loc: return 2, "上游地区约束"
     return 0, "未命中"
 _DATE_RE = re.compile(r"(20\d{2})[-年./](\d{1,2})[-月./](\d{1,2})")
 def extract_date(item: dict) -> str:
@@ -371,9 +374,21 @@ def _search_general_free(engine: str, q: str, n: int) -> list:
 def _search_keenable_free(q: str, n: int) -> list: return _search_general_free("keenable_free", q, n)
 def _search_firecrawl(q: str, n: int) -> list: return _search_general_free("firecrawl", q, n)
 def _search_workable(q: str, n: int) -> list:
-    """地区下推给 Workable：角色词与地名拆开，地名转英文别名送 location 参数。"""
-    role, cwords = _split_query_city(q)
-    place = job_overseas.english_place(q.strip()[len(role):].strip()) if cwords else ""
+    """地区下推给 Workable：角色词与地名拆开（支持 New York / San Francisco 等多词城市），地名转英文送 location 参数。"""
+    s = q.strip()
+    place = ""
+    role = s
+    # 只在明确地名字典中匹配，避免把职位词（如 engineer）误当地名
+    tokens = s.split()
+    for take in (3, 2, 1):
+        if len(tokens) <= take:
+            continue
+        cand = " ".join(tokens[-take:])
+        if job_overseas.is_known_place(cand) or cand in _load_countries():
+            place = job_overseas.english_place(cand) or (cand if cand.isascii() else "")
+            if place:
+                role = " ".join(tokens[:-take])
+                break
     return job_general.search_workable(role if place else q, n, location=place)
 def _search_jobspresso(q: str, n: int) -> list: return job_general.search_jobspresso(q, n)
 def _search_wellfound(q: str, n: int) -> list: return job_general.search_wellfound(q, n)

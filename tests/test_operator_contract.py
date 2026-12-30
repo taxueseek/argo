@@ -220,7 +220,7 @@ def test_free_and_paid_engines_pushdown_dork_and_ai_filters():
     assert bg["TimeRange"].startswith("2026-01-01..")
 
     exa = compile_provider_params("exa", "solid state battery", operators={"intitles": ["benchmark"], "exclude_terms": ["rumor"]})
-    assert exa["includeText"] == ["benchmark"]
+    assert "includeText" not in exa, "Exa includeText 是全文匹配，不能冒充 intitle 硬下推"
     assert exa["excludeText"] == ["rumor"]
 
 
@@ -396,3 +396,53 @@ def test_filetype_or_syntax_and_mixed_invalid_detection():
     assert ops2["filetypes"] == ["pdf"]
     desc = describe_operators(ops2, engines=["keenable_free"])
     assert any("bad$ext" in tok for tok in desc.get("invalid") or []), desc
+
+
+def test_filetype_glued_cjk_keeps_constraint_and_topic():
+    """中文紧贴 filetype（filetype:pdf报告 / ext:xlsx数据）不得把扩展名和检索词一起吞掉；OR/纯数字不误判为后缀。"""
+    from query_operators import describe_operators, parse_query_operators
+    clean, ops = parse_query_operators("filetype:pdf报告 固态电池")
+    assert ops["filetypes"] == ["pdf"] and clean == "报告 固态电池", (clean, ops)
+    assert not describe_operators(ops, engines=["keenable_free"]).get("invalid")
+
+    for bad_q in ("filetype:OR 报告", "filetype:2026年度报告", "filetype:and 报告"):
+        _bc, bops = parse_query_operators(bad_q)
+        assert not bops["filetypes"], (bad_q, bops)
+        assert describe_operators(bops, engines=["brave"]).get("invalid"), bad_q
+
+    clean2, ops2 = parse_query_operators("filetype:pdf文件")
+    assert ops2["filetypes"] == ["pdf"] and clean2 == "文件", (clean2, ops2)
+
+    clean3, ops3 = parse_query_operators("ext:xlsx数据 统计")
+    assert ops3["filetypes"] == ["xlsx"] and clean3 == "数据 统计", (clean3, ops3)
+
+
+def test_partial_pushdown_is_explicitly_marked_not_silently_assumed_hard():
+    """引擎只覆盖部分约束种类时，必须在 partial_pushdown 标出，agent 才能知道仍有维度靠后置过滤。"""
+    from query_operators import describe_operators, parse_query_operators
+
+    _, ops = parse_query_operators("固态电池 filetype:pdf lang:zh")
+    desc = describe_operators(ops, engines=["local_bing", "brave"])
+    assert desc["pushed_down"] == ["local_bing", "brave"], desc
+    assert desc["partial_pushdown"] == ["local_bing"], desc
+    assert desc["post_filtered_only"] is False
+
+    full = describe_operators(ops, engines=["brave"])
+    assert "partial_pushdown" not in full, full
+
+
+def test_exa_intitle_is_post_filtered_not_mislabeled_as_include_text():
+    """Exa includeText 是全文过滤而非标题过滤，intitle 必须由支持它的引擎原生下推或后置过滤。"""
+    from query_operators import compile_provider_params, describe_operators, engine_operator_support, parse_query_operators
+    assert "intitle" not in engine_operator_support("exa")
+    _, ops = parse_query_operators('固态电池 intitle:"综述"')
+    assert "includeText" not in compile_provider_params("exa", "固态电池", operators=ops)
+    desc = describe_operators(ops, engines=["exa"])
+    assert desc["pushed_down"] == [] and desc["post_filtered_only"] is True, desc
+
+
+def test_attach_scope_to_query_dedupes_partially_overlapping_scope():
+    from query_operators import attach_scope_to_query
+    out = attach_scope_to_query("固态电池 filetype:pdf", "filetype:pdf lang:zh")
+    assert out == "固态电池 filetype:pdf lang:zh", out
+    assert attach_scope_to_query(out, "filetype:pdf lang:zh") == out, "二次拼接必须幂等"

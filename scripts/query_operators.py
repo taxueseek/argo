@@ -36,8 +36,9 @@ def site_parts(value: Any) -> tuple[str, str, str]:
         match_path = path
     return host, target, match_path
 _LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
-_FILETYPE_RE = re.compile(r"(?<![\w-])(?:filetype|ext):\s*([^\s]+)(?:\s+OR(?=\s*(?:filetype|ext):\s*))?", re.I)
-_FILETYPE_VALID_RE = re.compile(r"^[a-z0-9]{1,10}$")
+_FILETYPE_RE = re.compile(r"(?<![\w-])((?:filetype|ext):)\s*([^\s,，;；:：、\"'。！？]+(?:\s*,\s*[^\s,，;；:：、\"'。！？]+)*)(?:\s+OR(?=\s*(?:filetype|ext):))?", re.I)
+# 合法后缀后的中文紧贴字符（如 filetype:pdf报告）拆回检索词，而非把整段判成非法后缀丢掉
+_FILETYPE_PART_RE = re.compile(r"^([a-zA-Z0-9]{1,10})(.*)$")
 _INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))', re.I)
 _INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))', re.I)
 # 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号），再由 _date_sub
@@ -158,12 +159,23 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
     def _filetype_sub(m: re.Match) -> str:
-        raw_list = m.group(1).rstrip(_SITE_TRIM_CHARS)
+        # 逗号多值按「合法项 / 非法项」拆开记入 dropped，保证同一条 dropped 里同质（不会把合法 pdf 和非法 bad$ext 混在一起）
+        prefix, raw_list = m.group(1), m.group(2).rstrip(_SITE_TRIM_CHARS)
+        good: list[str] = []; bad: list[str] = []; tails: list[str] = []
         for part in raw_list.split(","):
-            ext = part.strip().lstrip(".").lower()
-            if ext and _FILETYPE_VALID_RE.fullmatch(ext):
+            item = part.strip().lstrip(".")
+            pm = _FILETYPE_PART_RE.match(item)
+            ext = pm.group(1).lower() if pm else ""
+            if pm and ext.isalpha() and ext not in ("or", "and") and all("\u4e00" <= ch <= "\u9fff" for ch in pm.group(2)):
                 _append_unique_ci(ops["filetypes"], ext)
-        return _take(m)
+                good.append(ext)
+                if pm.group(2): tails.append(pm.group(2))
+            elif item:
+                bad.append(item)
+        for group in (good, bad):
+            if group:
+                ops["dropped"].append(f"{prefix}{','.join(group)}")
+        return (" " + " ".join(tails) + " ") if tails else " "
     text = _FILETYPE_RE.sub(_filetype_sub, text)
     def _intitle_sub(m: re.Match) -> str:
         val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_SITE_TRIM_CHARS)).strip()
@@ -285,11 +297,22 @@ def serialize_query_operators(ops: dict[str, Any] | None) -> str:
     if country: parts.append(f"country:{country}")
     return " ".join(parts)
 def attach_scope_to_query(query: str, scope_suffix: str) -> str:
-    """把入口作用域后缀并到子查询文本尾部；空后缀或已含后缀时原样返回（幂等）。"""
+    """把入口作用域后缀并到子查询文本尾部；已存在的操作符逐项去重（幂等）。"""
     q = str(query or "").strip(); suffix = str(scope_suffix or "").strip()
     if not q or not suffix: return q
     if suffix.lower() in q.lower(): return q
-    return f"{q} {suffix}".strip()
+    _clean, existing_ops = parse_query_operators(q)
+    _missing_clean, missing_ops = parse_query_operators(suffix)
+    delta: dict[str, Any] = {}
+    for key in ("sites", "exclude_sites", "exclude_terms", "filetypes", "intitles", "inurls", "langs"):
+        cur = {str(v).lower() for v in (existing_ops.get(key) or [])}
+        vals = [v for v in (missing_ops.get(key) or []) if str(v).lower() not in cur]
+        if vals: delta[key] = vals
+    for key in ("after", "before", "country"):
+        if missing_ops.get(key) and not existing_ops.get(key):
+            delta[key] = missing_ops[key]
+    extra = serialize_query_operators(delta)
+    return f"{q} {extra}".strip() if extra else q
 def resolve_query_scope(query: str) -> tuple[str, str, dict[str, Any]]:
     """研究入口一次解析：返回 (干净主题, 可再解析的作用域后缀, 操作符字典)。
 
@@ -333,7 +356,7 @@ OPERATOR_PUSHDOWN: dict[str, frozenset[str]] = {
     "tavily": frozenset({"site", "exclude_site", "date", "lang", "country"}),
     "tavily_free": frozenset({"site", "exclude_site", "date", "lang", "country"}),
     "parallel": frozenset({"site", "exclude_site", "date"}),
-    "exa": frozenset({"site", "exclude_site", "exclude_term", "intitle", "date", "country"}),
+    "exa": frozenset({"site", "exclude_site", "exclude_term", "date", "country"}),
     "contextdev": frozenset({"site", "exclude_site", "date", "lang"}),
     "byted": frozenset({"site", "exclude_site", "date"}),
     "byted_global": frozenset({"site", "exclude_site", "filetype", "date"}),
@@ -394,8 +417,8 @@ def _invalid_operator_tokens(ops: dict[str, Any]) -> list[str]:
 def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = None) -> dict[str, Any]:
     """查询操作符的对外回显（自明性）：生效的约束、剥离片段、没生效的指令、谁原生下推了它。
 
-    「硬下推」与「后置过滤」的区别必须在结果里看得见——pushed_down 为空即表示本次
-    没有任何引擎原生收住约束，结果靠结果侧过滤兜底（post_filtered_only）。
+    pushed_down 列出原生收住至少一类约束的执行引擎；partial_pushdown 列出只覆盖部分约束种类、
+    其余维度仍需后置过滤的引擎；post_filtered_only=true 表示没有任何引擎原生收住任何约束。
     """
     o = ops if isinstance(ops, dict) else {}
     out: dict[str, Any] = {}
@@ -420,8 +443,12 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     if o.get("after") or o.get("before"): kinds.add("date")
     if o.get("country"): kinds.add("country")
     if engines is not None:
-        out["pushed_down"] = [e for e in engines if engine_operator_support(e) & kinds]
-        out["post_filtered_only"] = bool(kinds) and not out["pushed_down"]
+        pushed = [e for e in engines if engine_operator_support(e) & kinds]
+        partial = [e for e in pushed if not kinds <= engine_operator_support(e)]
+        out["pushed_down"] = pushed
+        if partial:
+            out["partial_pushdown"] = partial
+        out["post_filtered_only"] = bool(kinds) and not pushed
     return out
 def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | None, exclude_sites: list[str] | None = None) -> tuple[list[dict[str, Any]], int]:
     """按 site:/-site: 后置过滤结果，返回 (保留项, 剔除数)。"""
@@ -659,10 +686,8 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
         if topic in cat_map: out["category"] = cat_map[topic]
         if site_domains: out["includeDomains"] = site_domains
         if excl_domains: out["excludeDomains"] = excl_domains
-        # Exa v3 原生支持 includeText / excludeText（单元素数组、最多 5 词）
-        if intitles:
-            inc = " ".join(intitles[0].split()[:5]).strip()
-            if inc: out["includeText"] = [inc]
+        # Exa includeText / excludeText 是全文匹配而非标题匹配：includeText 不能替代 intitle
+        #（会误杀标题命中但正文未出现该词的页面），intitle 交由后置标题过滤兜底。
         if exclude_terms:
             exc = " ".join(exclude_terms[0].split()[:5]).strip()
             if exc: out["excludeText"] = [exc]

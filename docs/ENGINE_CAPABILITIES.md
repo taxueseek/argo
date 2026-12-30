@@ -101,7 +101,7 @@
 | `exclude_site` | `brave`, `byted`, `byted_global`, `contextdev`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `parallel`, `shenma`, `so`, `tavily`, `tavily_free` |
 | `exclude_term` | `brave`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
 | `filetype` | `brave`, `byted_global`, `deepseek_search`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `shenma`, `so` |
-| `intitle` | `brave`, `deepseek_search`, `exa`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
+| `intitle` | `brave`, `deepseek_search`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
 | `inurl` | `brave`, `deepseek_search`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
 | `lang` | `brave`, `contextdev`, `deepseek_search`, `firecrawl`, `tavily`, `tavily_free`, `you` |
 | `date` | `arxiv`, `bocha`, `bocha_ai`, `brave`, `byted`, `byted_global`, `contextdev`, `crossref`, `deepseek_search`, `exa`, `firecrawl`, `hackernews`, `keenable`, `keenable_free`, `local_arxiv`, `openalex`, `parallel`, `semantic_scholar`, `tavily`, `tavily_free`, `you` |

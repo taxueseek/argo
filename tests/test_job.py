@@ -1089,3 +1089,46 @@ class TestLivePrecision:
         l1l2 = sum(1 for r in d["results"] if r["hit_level"] in (1, 2))
         assert l1l2 / d["total"] >= 0.9, f"{city} L1/L2 占比不足"
         assert all(r["hit_level"] in (1, 2) for r in d["results"]), f"{city} 有 L3 混入"
+
+
+class TestJobLocationEvidenceAndCityPushdown:
+    """海外地区证据与约束下推：location 字段不能被忽略，region_scoped 也不能盖过明确异地 location。"""
+
+    def test_judge_uses_structured_location_and_does_not_trust_mismatched_location(self):
+        words = job.region_words("柏林")
+        lvl, _reason = job.judge({"title": "Backend Engineer", "url": "https://x.com/job/1", "snippet": "Build systems.", "location": "Berlin, Germany"}, words)
+        assert lvl == 2, "结构化 location 命中目标城市必须判 L2 以上"
+
+        bad_lvl, _ = job.judge({"title": "Software Engineer - New York", "url": "https://x.greenhouse.io/job/1", "snippet": "", "location": "New York, NY", "region_scoped": True}, job.region_words("多伦多"))
+        assert bad_lvl == 0
+
+        ok_lvl, ok_reason = job.judge({"title": "Warehouse Supervisor", "url": "https://x.myworkdayjobs.com/job/1", "snippet": "", "region_scoped": True}, job.region_words("多伦多"))
+        assert ok_lvl == 2 and ok_reason == "上游地区约束"
+
+    def test_arbeitnow_not_skipped_for_overseas_city_query(self, monkeypatch):
+        import job_overseas
+        assert "arbeitnow" not in job_overseas.REMOTE_ONLY_BACKENDS
+        monkeypatch.setattr(job, "DEFAULT_ENGINES", ["arbeitnow"])
+        monkeypatch.setattr(job, "FREE_BACKENDS", {})
+        monkeypatch.setattr(job, "ALL_BACKENDS", {"arbeitnow": lambda q, n: [
+            {"title": "Backend Engineer", "url": "https://www.arbeitnow.com/jobs/backend-berlin", "snippet": "Berlin", "location": "Berlin"},
+        ]})
+        out = job.search("backend engineer", city="柏林", engine="all", num=5)
+        assert "arbeitnow" not in (out.get("skipped") or [])
+        assert out.get("backend_stats", {}).get("arbeitnow", {}).get("reason") != "city_query_remote_board"
+        assert out["total"] >= 1
+
+    def test_workable_multiword_english_city_location_pushdown(self, monkeypatch):
+        import json
+        import job_general
+        seen = []
+
+        def fake_get(url, headers=None, timeout=10):
+            seen.append(url)
+            return json.dumps({"jobs": []})
+
+        monkeypatch.setattr(job_general, "_get_raw", fake_get)
+        job._search_workable("software engineer New York", 5)
+        job._search_workable("backend engineer San Francisco", 5)
+        assert "query=software%20engineer&" in seen[0] and "location=New%20York" in seen[0], seen[0]
+        assert "query=backend%20engineer&" in seen[1] and "location=San%20Francisco" in seen[1], seen[1]

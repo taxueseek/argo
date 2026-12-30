@@ -25,7 +25,8 @@ LEVER_BOARDS = ["kraken", "outreach", "palantir"]
 
 # 全球远程岗源：索引里没有城市维度，城市查询下推不了地点约束（实测 11 组海外城市查询 0 条留存）。
 # 城市查询直接跳过；查询里写明 remote/远程，或 --engine free 显式指定时仍会跑。
-REMOTE_ONLY_BACKENDS = frozenset({"remotive", "jobicy", "arbeitnow", "himalayas", "weworkremotely", "workingnomads", "remoteok", "jobspresso", "hn_yc"})
+# arbeitnow 大量返回带明确城市 location 的德国/欧洲本地岗（实测 Berlin 查询命中大量 Berlin 本地岗），不列入纯远程源
+REMOTE_ONLY_BACKENDS = frozenset({"remotive", "jobicy", "himalayas", "weworkremotely", "workingnomads", "remoteok", "jobspresso", "hn_yc"})
 _REMOTE_HINT_RE = re.compile(r"remote|远程|居家|在家|work from home", re.I)
 
 
@@ -34,18 +35,35 @@ def is_remote_query(q: str) -> bool:
     return bool(_REMOTE_HINT_RE.search(q or ""))
 
 
-_ALIASES = None
+_ALIASES: dict | None = None
+_KNOWN_PLACES: set[str] | None = None
 
 
-def english_place(city: str) -> str:
-    """中文地名 → 上游接口认的英文写法（城市别名优先，其次国家别名）；查不到返回空串。"""
+def is_known_place(text: str) -> bool:
+    """text 是否为地名（城市/国家中文键，或 city_aliases 里的英文城市/国家别名）。"""
+    global _KNOWN_PLACES
+    if _KNOWN_PLACES is None:
+        data = _load_alias_data()
+        keys = {str(k).strip().lower() for group in ("cities", "countries") for k in (data.get(group) or {})}
+        keys.update(str(v).strip().lower() for group in ("cities", "countries") for vals in (data.get(group) or {}).values() for v in vals if isinstance(v, str))
+        _KNOWN_PLACES = keys
+    return (text or "").strip().lower() in _KNOWN_PLACES
+
+
+def _load_alias_data() -> dict:
     global _ALIASES
     if _ALIASES is None:
         try:
             _ALIASES = json.loads((_DATA_DIR / "city_aliases.json").read_text(encoding="utf-8"))
         except Exception:
             _ALIASES = {}
+    return _ALIASES
+
+
+def english_place(city: str) -> str:
+    """中文地名 → 上游接口认的英文写法（城市别名优先，其次国家别名）；查不到返回空串。"""
     s = (city or "").strip()
+    _load_alias_data()
     for group in ("cities", "countries"):
         names = (_ALIASES.get(group) or {}).get(s)
         if names:
