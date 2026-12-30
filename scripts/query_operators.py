@@ -35,10 +35,31 @@ def site_parts(value: Any) -> tuple[str, str, str]:
     except (UnicodeDecodeError, ValueError):
         match_path = path
     return host, target, match_path
-_LANG_RE = re.compile(r"(?<![\w-])lang:([a-zA-Z,]+)")
+# 语言标签允许 BCP-47 区域子标签（lang:zh-CN / lang:en_US）：区域部分在归一环节剥掉，
+# 只把主语言标签交给引擎。旧正则 `[a-zA-Z,]+` 值只吃到 `zh`，剩下的 `-CN` 被
+# `_EXCL_TERM_RE` 当成排除词，于是 `lang:zh-CN` 变成「排除 CN」并误杀全部 .cn 结果。
+_LANG_TAG = r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*"
+# 末尾的逗号一并吃掉（`模型 lang:zh, 报告` 不得把逗号留在检索词里）
+_LANG_RE = re.compile(rf"(?<![\w-])lang:({_LANG_TAG}(?:,*{_LANG_TAG})*),*")
+def _primary_lang_tag(tag: str) -> str:
+    """语言标签归一到主语言（``lang:zh-CN`` → ``zh``）。
+
+    上游引擎的 language / search_lang / 查询内 ``lang:`` 只认主语言标签；保留区域
+    子标签既会被部分引擎拒绝，也会让 lang_override 把 primary_lang 设成 ``zh-cn``
+    而绕过语言门控（engine_langs 里只有 ``zh``）。
+    """
+    return re.split(r"[-_]", tag.strip(), maxsplit=1)[0].lower()
 _FILETYPE_RE = re.compile(r"(?<![\w-])((?:filetype|ext):)\s*([^\s,，;；:：、\"'。！？]+(?:\s*,\s*[^\s,，;；:：、\"'。！？]+)*)(?:\s+OR(?=\s*(?:filetype|ext):))?", re.I)
 # 合法后缀后的中文紧贴字符（如 filetype:pdf报告）拆回检索词，而非把整段判成非法后缀丢掉
 _FILETYPE_PART_RE = re.compile(r"^([a-zA-Z0-9]{1,10})(.*)$")
+def _is_filetype_ext(ext: str) -> bool:
+    """后缀合法性：字母数字且至少含一个字母（pdf / docx / mp3 / 7z / 3gp）。
+
+    判据不能写成 ``ext.isalpha()``：mp3 / mp4 / 7z / 3gp / h264 这些带数字的真实后缀
+    会被判非法，连检索词一起删掉且无任何回显——约束静默消失比「当成合法后缀」更坏。
+    纯数字（``filetype:2026`` 这类贴着中文的年份）仍不合法；or / and 是连词不是后缀。
+    """
+    return bool(ext) and ext.isalnum() and any(ch.isalpha() for ch in ext) and ext not in ("or", "and")
 _INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))', re.I)
 _INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))', re.I)
 # 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号），再由 _date_sub
@@ -154,8 +175,9 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     text = _SITE_RE.sub(_site_sub, text)
     def _lang_sub(m: re.Match) -> str:
         for x in m.group(1).split(","):
-            if x.strip():
-                _append_unique_ci(ops["langs"], x.strip())
+            tag = _primary_lang_tag(x)
+            if tag:
+                _append_unique_ci(ops["langs"], tag)
         return _take(m)
     text = _LANG_RE.sub(_lang_sub, text)
     def _filetype_sub(m: re.Match) -> str:
@@ -166,7 +188,7 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
             item = part.strip().lstrip(".")
             pm = _FILETYPE_PART_RE.match(item)
             ext = pm.group(1).lower() if pm else ""
-            if pm and ext.isalpha() and ext not in ("or", "and") and all("\u4e00" <= ch <= "\u9fff" for ch in pm.group(2)):
+            if pm and _is_filetype_ext(ext) and all("\u4e00" <= ch <= "\u9fff" for ch in pm.group(2)):
                 _append_unique_ci(ops["filetypes"], ext)
                 good.append(ext)
                 if pm.group(2): tails.append(pm.group(2))
@@ -347,6 +369,16 @@ def query_scope_report(scope_suffix: str, ops: dict[str, Any] | None) -> dict[st
         "note": "入口解析一次；扩词、桥接、跨语言溯源与工作包生成的每个子查询都继承同一作用域",
     }
 OPERATOR_KINDS: tuple[str, ...] = ("site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "lang", "date", "country")
+# 结果侧有后置兜底过滤的种类（唯一真源：pipeline_stages.apply_request_filters 的过滤项，
+# 加 date 走 time_utils.apply_time_window）。只有这些种类才配用 post_filtered_only 声称
+# 「没有引擎下推、结果靠结果侧过滤兜住」。
+POST_FILTERED_OPERATOR_KINDS: frozenset[str] = frozenset(
+    {"site", "exclude_site", "exclude_term", "filetype", "intitle", "inurl", "date"}
+)
+# 没有后置兜底的种类：lang 只进选源语言偏好（apply_lang_override），country 除原生下推外
+# 无任何落点。二者无引擎支持时整条约束静默无效，必须由 not_enforced 点明，不能用
+# post_filtered_only 冒充「全靠结果侧过滤」——那是把「没生效」说成「已兜底」。
+PUSHDOWN_ONLY_OPERATOR_KINDS: frozenset[str] = frozenset(OPERATOR_KINDS) - POST_FILTERED_OPERATOR_KINDS
 # 引擎 → 原生下推的操作符种类（唯一真源）。值来自 compile_provider_params 的实际
 # 产出，由 tests/test_operator_contract.py 双向对拍（表里有而编译不产出、编译产出
 # 而表里没有，都会红）。zhihu_global 在构建器内自带 Filter 表达式，compile 不经过它。
@@ -418,7 +450,9 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     """查询操作符的对外回显（自明性）：生效的约束、剥离片段、没生效的指令、谁原生下推了它。
 
     pushed_down 列出原生收住至少一类约束的执行引擎；partial_pushdown 列出只覆盖部分约束种类、
-    其余维度仍需后置过滤的引擎；post_filtered_only=true 表示没有任何引擎原生收住任何约束。
+    其余维度仍需后置过滤的引擎；post_filtered_only=true 表示没有任何引擎原生收住约束，
+    且所有限制维度都有结果侧兜底过滤。lang / country 没有兜底过滤，无引擎下推时进
+    not_enforced（这些维度实际未生效），此时 post_filtered_only 必须为 false。
     """
     o = ops if isinstance(ops, dict) else {}
     out: dict[str, Any] = {}
@@ -443,12 +477,17 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     if o.get("after") or o.get("before"): kinds.add("date")
     if o.get("country"): kinds.add("country")
     if engines is not None:
-        pushed = [e for e in engines if engine_operator_support(e) & kinds]
+        supported = [engine_operator_support(e) for e in engines]
+        pushed = [e for e, sup in zip(engines, supported) if sup & kinds]
         partial = [e for e in pushed if not kinds <= engine_operator_support(e)]
         out["pushed_down"] = pushed
         if partial:
             out["partial_pushdown"] = partial
-        out["post_filtered_only"] = bool(kinds) and not pushed
+        out["post_filtered_only"] = bool(kinds & POST_FILTERED_OPERATOR_KINDS) and not pushed
+        # 既无引擎原生支持、又无结果侧兜底的维度：约束实际未生效，必须点明。
+        unenforced = sorted((kinds & PUSHDOWN_ONLY_OPERATOR_KINDS) - (set().union(*supported) if supported else set()))
+        if unenforced:
+            out["not_enforced"] = unenforced
     return out
 def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | None, exclude_sites: list[str] | None = None) -> tuple[list[dict[str, Any]], int]:
     """按 site:/-site: 后置过滤结果，返回 (保留项, 剔除数)。"""

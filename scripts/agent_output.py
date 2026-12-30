@@ -159,9 +159,9 @@ def build_search_schema() -> dict[str, Any]:
         "result_fields": ["title", "url", "snippet", "source", "score", "published_at", "fetch_suggested", "upstream"],
         "query_operators": {
             "syntax": "site:a.com OR site:b.com / -site:x.com / -词 / -\"短语\" / \"精确短语\" / filetype:pdf / intitle:词 / inurl:词 / lang:zh,en / after:YYYY-MM-DD / before:YYYY-MM-DD / country:US",
-            "entry": "query_operators.parse_query_operators 在入口剥离并结构化；site:/filetype:/intitle:/inurl: 后带空格也归一；非法值整条记 dropped 不留残词",
-            "hard_vs_soft": "operators.pushed_down 原生下推了至少一类约束的引擎；其中 partial_pushdown 列出的引擎只覆盖部分约束种类，未覆盖维度仍走结果侧过滤；pushed_down 为空即 post_filtered_only=true，全靠结果侧过滤",
-            "echo_field": "operators（sites / exclude_sites / exclude_terms / filetypes / intitles / inurls / langs / after / before / country / stripped / invalid / pushed_down / partial_pushdown / post_filtered_only）",
+            "entry": "query_operators.parse_query_operators 在入口剥离并结构化；site:/filetype:/intitle:/inurl: 后带空格也归一；filetype 接受 pdf/docx/mp3/7z 等字母数字后缀；lang:zh-CN 这类区域子标签归一到主语言 zh；非法值整条记 dropped 不留残词",
+            "hard_vs_soft": "operators.pushed_down 原生下推了至少一类约束的引擎；其中 partial_pushdown 列出的引擎只覆盖部分约束种类，未覆盖维度仍走结果侧过滤；所有限制维度都有结果侧兜底且无引擎下推时 post_filtered_only=true；lang 与 country 没有兜底过滤（lang 只影响选源语言偏好），无引擎下推时列进 not_enforced，约束实际未生效且此时 post_filtered_only=false",
+            "echo_field": "operators（sites / exclude_sites / exclude_terms / filetypes / intitles / inurls / langs / after / before / country / stripped / invalid / pushed_down / partial_pushdown / post_filtered_only / not_enforced）",
             "inherit": "argo research 与 argo wide-research 在入口解析一次，全部子查询与轨道继承同一作用域（输出 query_scope）",
         },
         "job_pipeline": {

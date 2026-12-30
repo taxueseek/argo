@@ -446,3 +446,113 @@ def test_attach_scope_to_query_dedupes_partially_overlapping_scope():
     out = attach_scope_to_query("固态电池 filetype:pdf", "filetype:pdf lang:zh")
     assert out == "固态电池 filetype:pdf lang:zh", out
     assert attach_scope_to_query(out, "filetype:pdf lang:zh") == out, "二次拼接必须幂等"
+
+
+def test_filetype_alnum_extensions_with_digits_are_kept_not_silently_dropped():
+    """带数字的真实后缀（mp3 / mp4 / 7z / 3gp / h264）不得判非法——旧实现把整条连检索词一起删。
+
+    回退验证：把 `_is_filetype_ext` 换回 `ext.isalpha()` 后本测试必须失败。
+    """
+    from query_operators import parse_query_operators, serialize_query_operators
+
+    for ext in ("mp3", "mp4", "7z", "3gp", "h264"):
+        clean, ops = parse_query_operators(f"固态电池 filetype:{ext}")
+        assert ops["filetypes"] == [ext], (ext, clean, ops)
+        assert clean == "固态电池", (ext, clean)
+        _c, rt = parse_query_operators(f"{clean} {serialize_query_operators(ops)}")
+        assert rt["filetypes"] == [ext], (ext, rt)
+
+    # 纯数字年份不是后缀（旧实现会当成合法后缀静默放宽窗口）
+    _c2, ops2 = parse_query_operators("固态电池 filetype:2026年度报告")
+    assert ops2["filetypes"] == [], ops2
+    # 连词不是后缀
+    _c3, ops3 = parse_query_operators("报告 filetype:or")
+    assert ops3["filetypes"] == [], ops3
+
+
+def test_lang_region_subtag_normalizes_to_primary_language():
+    """lang:zh-CN 必须归一成主语言 zh，而不是把 `-CN` 变成排除词（旧实现误杀全部 .cn 结果）。
+
+    回退验证：把 `_LANG_TAG` 换回 `[a-zA-Z,]+` 后本测试必须失败。
+    """
+    from query_operators import describe_operators, parse_query_operators
+
+    for raw, primary in (("lang:zh-CN", "zh"), ("lang:en-US", "en"), ("lang:zh_CN", "zh")):
+        clean, ops = parse_query_operators(f"歌单 {raw}")
+        assert ops["langs"] == [primary], (raw, ops)
+        assert ops["exclude_terms"] == [], (raw, "区域子标签退化成了排除词", ops)
+        assert clean == "歌单", (raw, clean)
+        # 不下推 lang 的引擎：必须在 not_enforced 点明，而不是当成已兜底
+        desc = describe_operators(ops, engines=["anysearch"])
+        assert desc.get("not_enforced") == ["lang"], desc
+
+    # 尾逗号/重复逗号不得把残片留在检索词里（lang:zh, 报告 → 检索词只有「报告」）
+    for raw, expected_langs in (("模型 lang:zh, 报告", ["zh"]), ("模型 lang:zh,,en, 报告", ["zh", "en"])):
+        clean, ops = parse_query_operators(raw)
+        assert clean == "模型 报告", (raw, clean)
+        assert ops["langs"] == expected_langs, (raw, ops)
+
+    # lang_override 必须拿到主语言，否则 primary_lang="zh-cn" 会绕过语言门控
+    from route_lang import apply_lang_override
+    assert apply_lang_override({"primary_lang": "en"}, ["zh"])["primary_lang"] == "zh"
+
+
+def test_pushdown_only_kinds_report_not_enforced_instead_of_fake_post_filter():
+    """country / lang 没有结果侧兜底过滤：无引擎下推时必须报 not_enforced，不得冒充 post_filtered_only。
+
+    回退验证：把 `post_filtered_only` 换回 `bool(kinds) and not pushed` 后本测试必须失败。
+    """
+    from query_operators import describe_operators
+
+    # country:US + 不支持国家下推的执行引擎 → 约束实际未生效，post_filtered_only 必须为 false
+    desc = describe_operators({"country": "US"}, engines=["hf_papers"])
+    assert desc["pushed_down"] == [] and desc["post_filtered_only"] is False, desc
+    assert desc["not_enforced"] == ["country"], desc
+
+    # 原生下推了国家的引擎 → 不再列为未生效
+    pushed = describe_operators({"country": "US"}, engines=["brave"])
+    assert pushed["pushed_down"] == ["brave"] and "not_enforced" not in pushed, pushed
+
+    # 有结果侧兜底的维度仍然成立 post_filtered_only 语义
+    soft = describe_operators({"sites": ["gov.cn"]}, engines=["anysearch"])
+    assert soft["post_filtered_only"] is True and "not_enforced" not in soft, soft
+
+
+def test_post_filtered_kinds_match_apply_request_filters():
+    """POST_FILTERED_OPERATOR_KINDS 必须与 apply_request_filters 的实际兜底项同拍。
+
+    「声明了却没实现」在这条链上就是回显撒谎：把某一类移进 POST_FILTERED 而过滤链没实现，
+    或过滤链实现了却没登记，都会红。回退验证：把 country 塞进 POST_FILTERED 必须失败。
+    """
+    from pipeline_stages import apply_request_filters
+    from query_operators import OPERATOR_KINDS, POST_FILTERED_OPERATOR_KINDS, PUSHDOWN_ONLY_OPERATOR_KINDS
+    from time_utils import apply_time_window, parse_time_value
+
+    assert set(POST_FILTERED_OPERATOR_KINDS) | set(PUSHDOWN_ONLY_OPERATOR_KINDS) == set(OPERATOR_KINDS)
+    assert not set(POST_FILTERED_OPERATOR_KINDS) & set(PUSHDOWN_ONLY_OPERATOR_KINDS)
+
+    hit = {"title": "2026 固态电池 报告", "url": "https://gov.cn/docs/2026/r.pdf", "snippet": "数据出境", "published_at": "2026-05-01"}
+    miss = {"title": "别家页面", "url": "https://example.com/page.html", "snippet": "无关内容", "published_at": "2020-01-01"}
+    rows = [hit, miss]
+    probes = {
+        "site": ({"sites": ["gov.cn"]}, hit["url"]),
+        "exclude_site": ({"exclude_sites": ["gov.cn"]}, miss["url"]),
+        "exclude_term": ({"exclude_terms": ["无关"]}, hit["url"]),
+        "filetype": ({"filetypes": ["pdf"]}, hit["url"]),
+        "intitle": ({"intitles": ["固态电池"]}, hit["url"]),
+        "inurl": ({"inurls": ["docs/2026"]}, hit["url"]),
+    }
+    for kind, (ops, expected) in probes.items():
+        assert kind in POST_FILTERED_OPERATOR_KINDS, kind
+        kept, _counts = apply_request_filters(rows, operators=ops)
+        assert [r["url"] for r in kept] == [expected], (kind, kept)
+
+    # date 走时间窗兜底
+    _iso, since_ts = parse_time_value("2026-01-01")
+    kept, _c = apply_request_filters(rows, operators={}, since_ts=since_ts, apply_time_window_fn=apply_time_window)
+    assert [r["url"] for r in kept] == [hit["url"]], kept
+
+    # lang / country 没有兜底：过滤链必须原样放行（若哪天实现了，要把种类移出 PUSHDOWN_ONLY）
+    kept2, counts2 = apply_request_filters(rows, operators={"langs": ["zh"], "country": "US"})
+    assert [r["url"] for r in kept2] == [hit["url"], miss["url"]], kept2
+    assert counts2["site_filtered"] == 0, counts2
