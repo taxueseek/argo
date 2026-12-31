@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from typing import Any
 from cache_guard import no_cache_enabled
 from engines_base import http_open, rank_score, safe_search
+from query_signals import cjk_term_covered
 logger = logging.getLogger("unified_search.engines")
 _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
 _CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.S)
@@ -119,8 +120,8 @@ def _parse_feed(xml_text: str) -> list[dict[str, Any]]:
         items.append({"title": title[:200], "url": url, "text": body, "published_at": _clean(fields.get("pubdate") or fields.get("published") or fields.get("updated") or "")})
     return items
 def _term_hit(term: str, low_text: str) -> bool:
-    """单词命中判定：CJK 子串 / 拉丁词边界。"""
-    if _CJK_RE.search(term): return term in low_text
+    """单词命中判定：CJK（含混排）词项整串或二元组覆盖 / 拉丁词边界。"""
+    if _CJK_RE.search(term): return cjk_term_covered(term.lower(), low_text)
     return re.search(rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])", low_text) is not None
 def _is_pure_cjk(query: str) -> bool: return bool(_CJK_RE.search(query)) and not _LATIN_RE.search(query)
 def _feed_cache_disabled(kwargs: dict[str, Any] | None = None) -> bool:

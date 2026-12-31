@@ -4,7 +4,7 @@ from __future__ import annotations
 import json, os, re
 from typing import Any
 from urllib.parse import urlparse
-_RUN_RE = re.compile(r"[\u4e00-\u9fff]+|[a-z0-9]+")
+from result_lang import is_cjk_segment, script_segments
 _GUARD_WINDOW = 5      # 只看前 5 条：SERP 的「答非所问」看头部即可下结论
 _MIN_QUERY_TOKENS = 2  # query token 少于此数 → 无裁决权，恒不拦
 _MIN_COVERAGE = 0.2    # 单条结果至少要覆盖 20% 的 query token 才算「在答这题」
@@ -13,9 +13,10 @@ def guard_enabled() -> bool:
     """逃生门：仅 ARGO_SERP_GUARD=0 关闭，其余取值（含未设置）均开启。"""
     return os.environ.get(_SWITCH_ENV, "") != "0"
 def _extract_tokens(text: str) -> set[str]:
+    """文本 → 覆盖判定词元集：CJK/假名/谚文段取二元组，其余文字段（含西里尔/阿拉伯等）整段。"""
     tokens: set[str] = set()
-    for run in _RUN_RE.findall((text or "").lower()):
-        if "\u4e00" <= run[0] <= "\u9fff": tokens.update(run[i:i + 2] for i in range(len(run) - 1))
+    for run in script_segments(text or ""):
+        if is_cjk_segment(run): tokens.update(run[i:i + 2] for i in range(len(run) - 1))
         else:
             tokens.add(run)
     return tokens
@@ -24,7 +25,7 @@ def _result_text(item: object) -> str:
     return f"{item.get('title') or ''} {item.get('snippet') or ''}"
 def _query_tokens(query: str) -> set[str]:
     tokens = _extract_tokens(query)
-    if any("\u4e00" <= ch <= "\u9fff" for tok in tokens for ch in tok): tokens = {tok for tok in tokens if not tok.isdigit()}
+    if any(is_cjk_segment(tok) for tok in tokens): tokens = {tok for tok in tokens if not tok.isdigit()}
     return tokens
 def is_junk_serp(query: str, results: list[dict]) -> bool:
     """判一页 SERP 结果是否整体答非所问（口径见模块 docstring）。"""

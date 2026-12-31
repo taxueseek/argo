@@ -23,6 +23,13 @@
      不再因为查询带了年份/拉丁而整个消失；
   7. 数据侧 published_ts 的纯数字形态与年份范围与输入侧 parse_time_value 同口径
      （4/8/10/13 位四形态 + 1900-2100），非承诺位数不再落成 1970/2612/55840 年假日期。
+
+历史外部反馈梳理后的第三批（同类余项）：
+  8. 长 CJK 词项不再要求整串连续命中：二元组覆盖 >=50% 判命中（把 query_signals
+     既有口径提升为唯一真源 cjk_term_covered，噪声门相关度与 feeds 过滤共用）——
+     修复 #18 复现 B 与 #100 附注里「第十一批集采 vs 第十一批药品集采」类脆性；
+  9. serp_guard 的词元切分复用 result_lang 的书写系统切段，假名/谚文/西里尔/阿拉伯
+     查询不再因词元为空而整条守卫失效（#18 日语垃圾页、#100 同类）。
 """
 import dataclasses
 import sys
@@ -34,8 +41,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import pipeline_stages as ps  # noqa: E402
+import engines_builders_feeds as ebf  # noqa: E402
+import query_signals as qs  # noqa: E402
 import result_lang as rl  # noqa: E402
 import time_utils as tu  # noqa: E402
+from serp_guard import is_junk_serp  # noqa: E402
 
 
 class TestShortCjkTokens(unittest.TestCase):
@@ -326,6 +336,68 @@ class TestPublishedTsNumericGuard(unittest.TestCase):
         self.assertEqual([r["title"] for r in kept], ["a", "b"])
 
 
+class TestCjkTermCoverageMatching(unittest.TestCase):
+    """历史外部反馈 #18/#100 同类余项：长 CJK 词项整串匹配太脆，统一二元组覆盖口径。"""
+
+    def test_digit_glued_year_query_matches_topic_page(self):
+        item = {"title": "新能源汽车销量数据发布", "snippet": ""}
+        self.assertGreater(rl.relevance("2026年新能源汽车销量数据", item), 0.8)
+        self.assertEqual(
+            rl.assess_results("2026年新能源汽车销量数据", [item],
+                              expected_lang="zh")["verdict"], "ok")
+
+    def test_year_only_page_still_noise(self):
+        item = {"title": "2026年前三季度经济数据_中国政府网",
+                "snippet": "2026经济数据、GDP、CPI。"}
+        self.assertEqual(rl.relevance("2026年新能源汽车销量数据", item), 0.0)
+        self.assertEqual(
+            rl.assess_results("2026年新能源汽车销量数据", [item],
+                              expected_lang="zh")["verdict"], "noise")
+
+    def test_inserted_modifier_still_matches(self):
+        item = {"title": "第十一批药品集采结果公布", "snippet": ""}
+        self.assertGreater(rl.relevance("第十一批集采", item), 0.9)
+
+    def test_partial_prefix_not_counted_as_covered(self):
+        self.assertFalse(qs.cjk_term_covered("人工智能最新进展", "人工智能"))
+        self.assertTrue(qs.cjk_term_covered("第十一批集采", "第十一批药品集采结果"))
+
+    def test_feeds_term_hit_uses_same_rule(self):
+        self.assertTrue(ebf._term_hit("2026年新能源汽车销量数据", "新能源汽车销量数据出炉"))
+        self.assertFalse(ebf._term_hit("2026年新能源汽车销量数据", "2026年前三季度经济数据"))
+        self.assertTrue(ebf._term_hit("PD-1医保", "pd-1在医保谈判中的进展"))
+
+
+class TestSerpGuardAllScripts(unittest.TestCase):
+    """历史外部反馈 #18/#100 同类余项：SERP 垃圾守卫覆盖假名/谚文/西里尔/阿拉伯。"""
+
+    JUNK_JA = [
+        {"title": "Radeon 8060SとROCm 10でQwen-Image-2.1を動かす", "snippet": "GPU"},
+        {"title": "2026年9月25日に発表された新しい Microsoft Copilot", "snippet": "Copilot"},
+    ]
+
+    def test_japanese_junk_serp_blocked(self):
+        self.assertTrue(is_junk_serp("プロンプト エンジニアリング", self.JUNK_JA))
+
+    def test_japanese_relevant_serp_kept(self):
+        self.assertFalse(is_junk_serp("プロンプト エンジニアリング", [
+            {"title": "プロンプトエンジニアリング入門", "snippet": "LLM の指示設計"}]))
+
+    def test_korean_junk_serp_blocked(self):
+        self.assertTrue(is_junk_serp("인공지능 최신 동향", [
+            {"title": "서울 여행 코스 추천", "snippet": "여행"},
+            {"title": "부산 맛집 정리", "snippet": "맛집"}]))
+
+    def test_cyrillic_and_arabic_junk_serp_blocked(self):
+        self.assertTrue(is_junk_serp("искусственный интеллект 2026", [
+            {"title": "Домашний рецепт борща", "snippet": "свёкла и капуста"},
+            {"title": "Рецепт пирога", "snippet": "яблоки"}]))
+        self.assertTrue(is_junk_serp("الذكاء الاصطناعي", [
+            {"title": "وصفة كعكة الشوكولاتة", "snippet": "دقيق وسكر"},
+            {"title": "وصفة شوربة العدس", "snippet": "عدس وجزر"}]))
+
+
 if __name__ == "__main__":
     unittest.main()
+
 

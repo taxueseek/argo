@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """query_signals.py — 查询改写与「结果够不够」的判定。"""
 from __future__ import annotations
-import math, re
+import re
 from typing import Any
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _LATIN_WORD_RE = re.compile(r"[a-z0-9]+")
@@ -18,11 +18,20 @@ def _query_terms(query: str) -> list[str]:
     for term in terms:
         if term not in seen: seen.add(term); out.append(term)
     return out
+def cjk_term_covered(term: str, text: str) -> bool:
+    """CJK 词项是否被文本覆盖：整串命中，或二元组命中占比 >= 50%（查询词项匹配唯一真源）。
+
+    整串子串匹配对长词太脆：「第十一批集采」对不上「第十一批药品集采」，数字粘连的
+    「年新能源汽车销量数据」对不上无「年」前缀的正文；二元组覆盖允许少量插入/缺失，
+    阈值沿用 _term_covered 既有口径。词项与文本都应已转小写（CJK 无大小写）。
+    """
+    if term in text: return True
+    if len(term) < 3: return False
+    grams = [term[i:i + 2] for i in range(len(term) - 1)]
+    return sum(1 for g in grams if g in text) * 2 >= len(grams)
 def _term_covered(term: str, text: str, tokens: set[str] | None = None) -> bool:
     if _CJK_RUN_RE.fullmatch(term):
-        units = [term[i:i + 2] for i in range(len(term) - 1)]
-        if not units: return term in text
-        hits = sum(1 for unit in units if unit in text); return hits >= max(1, math.ceil(len(units) * 0.5))
+        return cjk_term_covered(term, text)
     if tokens is None:
         try:
             from tfidf_router import tokenize

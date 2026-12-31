@@ -3,6 +3,7 @@
 from __future__ import annotations
 import re
 from typing import Any
+from query_signals import cjk_term_covered
 _RANGES = (("han",       r"[\u4e00-\u9fff\u3400-\u4dbf]"), ("kana",      r"[\u3040-\u309f\u30a0-\u30ff]"), ("hangul",    r"[\uac00-\ud7af\u1100-\u11ff]"), ("cyrillic",  r"[\u0400-\u04ff]"), ("arabic",    r"[\u0600-\u06ff\u0750-\u077f]"), ("hebrew",    r"[\u0590-\u05ff]"), ("greek",     r"[\u0370-\u03ff]"), ("thai",      r"[\u0e00-\u0e7f]"), ("devanagari", r"[\u0900-\u097f]"), ("latin",     r"[A-Za-z\u00c0-\u024f]"))
 _COMPILED = [(name, re.compile(pat)) for name, pat in _RANGES]
 _SCRIPT_TO_LANG = {
@@ -87,6 +88,12 @@ _CJK_CLASS = _range_union({"han", "kana", "hangul"})
 _WORD_CLASS = _range_union({name for name, _ in _RANGES} - {"han", "kana", "hangul"}) + "0-9"
 _QUERY_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+|[{_WORD_CLASS}]+")
 _CJK_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+")
+def script_segments(text: str) -> list[str]:
+    """按书写系统切段（转小写）：CJK 段与其余文字段各自成段（查询切分唯一真源）。"""
+    return _QUERY_RUN_RE.findall((text or "").lower())
+def is_cjk_segment(tok: str) -> bool:
+    """段是否 CJK/假名/谚文（切分已保证段内同书写系统）。"""
+    return bool(_CJK_RUN_RE.fullmatch(tok))
 _YEAR_TOKEN = re.compile(r"^(19|20)\d{2}$")
 def _min_token_len(tok: str) -> int:
     """词元成词的最小长度：CJK/假名/谚文 2 字，其余文字（含拉丁/数字）3 字。"""
@@ -95,7 +102,7 @@ def _query_tokens(query: str) -> list[tuple[str, float]]:
     """提取查询词元与权重：长词/复合专名权重 2，年份词 0.25，其余 1。"""
     seen: list[tuple[str, float]] = []
     used: set[str] = set()
-    for tok in _QUERY_RUN_RE.findall(query.lower()):
+    for tok in script_segments(query):
         if len(tok) < _min_token_len(tok) or tok in used: continue
         used.add(tok)
         if _YEAR_TOKEN.match(tok): w = 0.25
@@ -103,6 +110,11 @@ def _query_tokens(query: str) -> list[tuple[str, float]]:
         else: w = 1.0
         seen.append((tok, w))
     return seen
+def _token_hit(tok: str, blob: str) -> bool:
+    """词元在结果文本里是否算命中：CJK 段允许二元组覆盖，其余按子串。"""
+    if not is_cjk_segment(tok):
+        return tok in blob
+    return cjk_term_covered(tok, blob)
 def relevance(query: str, item: dict[str, Any]) -> float:
     """查询词元在结果中的加权命中率（0~1）。
 
@@ -118,9 +130,9 @@ def relevance(query: str, item: dict[str, Any]) -> float:
         if words: return sum(1 for w in words if w in blob) / len(words)
         return 0.0
     content_toks = [t for t, _ in toks if not _YEAR_TOKEN.match(t)]
-    if content_toks and not any(t in blob for t in content_toks): return 0.0
+    if content_toks and not any(_token_hit(t, blob) for t in content_toks): return 0.0
     tot = sum(w for _, w in toks)
-    return sum(w for t, w in toks if t in blob) / tot if tot else 0.0
+    return sum(w for t, w in toks if _token_hit(t, blob)) / tot if tot else 0.0
 def assess_results(query: str, results: list[dict[str, Any]], *, expected_lang: str | None = None, sample: int = _SAMPLE_ITEMS) -> dict[str, Any]:
     """评估一组结果：主语言、语言匹配、相关度、噪声判定。"""
     if not results: return {"lang": None, "lang_profile": {}, "lang_match": None, "relevance": 0.0, "verdict": "empty", "sampled": 0, "reasons": ["no results"]}
