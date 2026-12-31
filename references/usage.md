@@ -12,6 +12,7 @@
 - [新源发现 — 协议探测与 HAR 合成（2026-11-21）](#新源发现-协议探测与-har-合成2026-11-21) — 给一个域名，自动探测它的零维护协议族并直接产出可准入的 Spec 草稿，把「新源接入」
 - [argo daemon — 常驻进程与 UDS 快路径（2026-10）](#argo-daemon-常驻进程与-uds-快路径2026-10) — `argo search` 每次冷调用要付「解释器启动 + engines 全家 import」约 85–100ms
 - [search 完整参数](#search-完整参数) — ```bash
+- [argo author — 作者级文献索引](#argo-author--作者级文献索引2026-12-31)
 - [argo code — 代码搜索门面（qa / doc / snippet）](#argo-code-代码搜索门面qa-doc-snippet) — 三模式与 AnySearch `code.*` 子域一一对应：`qa` 排障问答（主源 AnySearch `code.qa`，GitHub Issues、St
 - [search 输出字段与体积纪律](#search-输出字段与体积纪律) — `search --json` **默认只给答案**（实测 5 条：5.6 KB ≈ 1.4k token）。加
 - [research 输出字段](#research-输出字段) — 取证包（`kind=dossier`），不是判断稿。协议：`references/research-protocol.md`。
@@ -35,7 +36,7 @@
 - [argo quota — 知乎开放平台当日额度](#argo-quota-知乎开放平台当日额度) — ```bash
 - [日志与反馈（本地使用日志 + stats 读出口）](#日志与反馈本地使用日志-stats-读出口) — ### 数据在哪、有什么
 
-## 命令总览（42 个，唯一事实=bin/argo 分发表）
+## 命令总览（43 个，唯一事实=bin/argo 分发表）
 
 | 命令 | 一句话 |
 |------|--------|
@@ -65,6 +66,7 @@
 | `argo preflight` | 批量 URL 预检（`--probe` 联网探测） |
 | `argo engine` | 新引擎一键接入（spec→探测→派生→语料→验证→准入→同步；`add --from-yaml/--from-url`，协议探测与 HAR 合成见「新源发现」节） |
 | `argo cite` | DOI 引用条目（四格式；`--check` 字段级核验四态） |
+| `argo author` | 作者级文献索引（姓名只列候选、不替你选人；`--orcid`/`--s2` 编号跨源收书目；三键去重；每源一账） |
 | `argo code` | 代码搜索门面（`qa`/`doc`/`snippet` 三模式，规范过滤与 `--full` 二跳读取） |
 | `argo mcp` | 多客户端 MCP 注入/诊断/还原 |
 | `argo paths` | 路径自省与状态目录自检 |
@@ -245,6 +247,24 @@ python3 scripts/search.py "查询词" \
 **Context.dev 搜索**（搜索源 `contextdev`，`POST https://api.context.dev/v1/search`）：进入 `config.yaml` 通用兜底池（daily_support，普通候选源，不强制路由），也进入 recovery 兜底常量。免 Key 可搜 web 最多 10 条、不请求 highlights；配置 `CONTEXT_DEV_API_KEY` 或 `ARGO_CONTEXT_DEV_API_KEY` 后最多 100 条，并自动请求 `index.highlights`（每结果 600 字符相关段落写入 `snippet`，无 highlights 时回退 `description`）。`includeDomains`/`excludeDomains`/`languages`/`date` 由统一操作符下发；显式调用 `argo search "查询" --engine contextdev`，关闭用 `ARGO_DISABLE_ENGINES=contextdev`。
 
 **Python 解释器**：脚本最低支持 3.9（与 `bin/argo` 的 `MIN_PYTHON` 一致）。`bin/argo` 自动探测 `ARGO_PYTHON` → python3.14/3.13/3.12/3.11/3.10 → 保底。强制：`ARGO_PYTHON=/opt/homebrew/bin/python3.14 argo ...`。
+
+## argo author — 作者级文献索引（2026-12-31）
+
+**为什么不是 `argo search`**：把作者名丢给通用搜索（`argo search "Chelsea Finn arXiv papers" --intent academic`）会走 14 个学术引擎，返回《Nature》评 arXiv 的评论文章——主题检索不是人检索。作者级问题要按身份拉全量书目再合并版本。
+
+**用法**：
+- `argo author "Kaiming He"`：并列 ORCID 与 Semantic Scholar 两组候选（机构、论文数、ORCID），**不替你选人、不拉书目**；返回 `stage=candidates`。
+- `argo author "Kaiming He" --s2 39353098`：按 S2 作者号收书目，并按姓名补 arXiv；`--orcid 0000-0001-6298-0874` 走 ORCID 锚定四源（orcid / crossref / openalex / europepmc）。给了编号可省姓名，姓名从该编号公开档案回填。
+- `--json` 机器输出，`--max-per-source N` 控每源上限（默认 300，硬上限 1000）。
+
+**输出契约**（字段自解释）：
+- `stage`：`candidates` | `bibliography`；`outcome`：`ok` | `partial` | `error`（任一源失败即 partial，全败才 error）。
+- `sources[]`：每源一行 `{source, status, count?, error?, http_status?, retry_after?}`，`status` ∈ ok | empty | error。限流 429 如实进账，不静默丢弃。
+- `papers[]`：三键（DOI、arXiv 号、规范化题名 ≥10 字或多词题名 ≥6 字）取并集分组后的唯一书目，字段 `title/year/venue/dois/arxiv/sources/identity/needsIdentityCheck/url`。
+- `identity`：`anchored`（有 ORCID 过滤源背书）| `name_only`（只在 S2 作者簇或 arXiv 姓名检索命中，`needsIdentityCheck=true`）。实测 S2 作者簇会混入同名他人论文（Kaiming He 簇 8 条），`name_only` 只是待核实，不是已确认。
+- `counts`：`records`（原始记录）/ `unique`（去重后）/ `needsIdentityCheck`。
+
+**边界**：不做人名消歧的自动裁决；不抓全文、不评证据质量（后续走 `argo fetch ... --full` 与 `argo evidence`）；OpenAlex 免费额度用尽时返回原文错误信息并记 `status=error`。
 
 ## argo code — 代码搜索门面（qa / doc / snippet）
 

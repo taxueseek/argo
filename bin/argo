@@ -884,6 +884,7 @@ Usage:
   argo site      {{audit|revisit|list|show}} "url"  站点档案（审计即存档、复访廉价探测、只重测变化条目）
   argo job       "query"          招聘岗位多平台聚合
   argo cite      "doi" [doi...]   DOI → 引用条目（GB/T 7714 / APA / BibTeX）
+  argo author    "name" | --orcid/--s2  作者级文献索引（姓名→候选身份→收去重书目；每源一账）
   argo code      {{qa|doc|snippet}} "query"  代码搜索（--repo/--lang/--path/--library/--regex/--full 二跳）
   argo seek      "query" [选项]   本机文件与代码三层检索
   argo table     {{profile|query}}  本地报表与日志只读 SQL 分析（可选 DuckDB）
@@ -933,6 +934,7 @@ Usage:
   argo job       "query"          招聘岗位多平台聚合（BOSS/猎聘/智联/前程无忧/597/今日招聘）
   argo preflight "url1 url2 ..."  批量 URL 预检（登录墙/已死/已归档分类，--probe 联网探测）
   argo cite "doi" [doi...]         DOI → 引用条目（GB/T 7714/顺序编码/APA/BibTeX，--style 可选）
+  argo author "name" | --orcid <id> | --s2 <id>  作者级文献索引（姓名只列候选不选人；按 ORCID/S2 编号跨源收书目，三键去重并标身份锚定）
   argo local-image index [目录...]  本地图片建库（Vision；macOS+swiftc+numpy 默认开，ARGO_LOCAL_IMAGE=0 可关）
   argo local-image search "词"      搜本地图片（--similar-to 给图找相似；--sheet 出联络表）
   argo local-image stats            索引概况
@@ -1099,6 +1101,10 @@ def main():
         "daemon":    ("daemon.py", []),
         # cite：DOI → 引用条目（GB/T 7714/APA/BibTeX，Crossref+OpenAlex，免 key）
         "cite":     ("cite_cli.py",  []),
+        # author：作者级文献索引（姓名→候选身份→按 ORCID/S2 编号收去重书目）。
+        # 与 search 分工：search 是主题检索（实测拿作者名当查询会被评论/旁文带偏）；
+        # 作者级问题必须先定身份、再按身份拉全量书目，三键去重并标身份锚定。
+        "author":   ("author_cli.py", []),
         # code：代码搜索门面（qa/doc/snippet 三模式，规范过滤 + 托管二跳）；
         # 底层复用 anysearch code.*、GitHub、Stack Overflow、MDN、grep.app，不新增索引。
         "code":     ("code_cli.py",  ["--json"]),
