@@ -17,6 +17,12 @@
   3. 查询含内容词元时，只命中年份泛词不算相关；
   4. `YYYY.MM.DD` / `YYYY/MM/DD` 可解析并参与时间窗过滤；
   5. 时间窗告警按「过滤前日期是否可解析」区分三种情形：无字段 / 全不可解析 / 已生效。
+
+同日同类补口（MECE 审计后的第二批）：
+  6. 词元切分覆盖 _RANGES 的全部书写系统（西里尔/阿拉伯/泰文等），非拉丁题眼词
+     不再因为查询带了年份/拉丁而整个消失；
+  7. 数据侧 published_ts 的纯数字形态与年份范围与输入侧 parse_time_value 同口径
+     （4/8/10/13 位四形态 + 1900-2100），非承诺位数不再落成 1970/2612/55840 年假日期。
 """
 import dataclasses
 import sys
@@ -245,6 +251,79 @@ class TestTimeFilterWarningReflectsParseability(unittest.TestCase):
         )
         self.assertEqual([r["title"] for r in kept], ["保留行"])
         self.assertIn("无法解析", rep.time_filter_warning)
+
+
+class TestAllScriptQueryTokens(unittest.TestCase):
+    """#100 同类补口：非拉丁书写系统与年份/拉丁混排时，题眼词元不再丢失。"""
+
+    def test_cyrillic_and_year_tokens_both_kept(self):
+        self.assertEqual(
+            [t for t, _ in rl._query_tokens("искусственный интеллект 2026")],
+            ["искусственный", "интеллект", "2026"])
+
+    def test_arabic_and_year_tokens_both_kept(self):
+        toks = [t for t, _ in rl._query_tokens("الذكاء الاصطناعي 2026")]
+        self.assertIn("الذكاء", toks)
+        self.assertIn("2026", toks)
+
+    def test_thai_and_year_tokens_both_kept(self):
+        toks = [t for t, _ in rl._query_tokens("ปัญญาประดิษฐ์ 2026")]
+        self.assertIn("ปัญญาประดิษฐ์", toks)
+        self.assertIn("2026", toks)
+
+    def test_cyrillic_relevant_page_without_year_is_not_noise(self):
+        item = {"title": "искусственный интеллект: обзор", "snippet": ""}
+        self.assertEqual(
+            rl.assess_results("искусственный интеллект 2026", [item],
+                              expected_lang="ru")["verdict"], "ok")
+
+    def test_cyrillic_year_only_page_is_noise(self):
+        item = {"title": "2026 отчёт", "snippet": ""}
+        self.assertEqual(rl.relevance("искусственный интеллект 2026", item), 0.0)
+        self.assertEqual(
+            rl.assess_results("искусственный интеллект 2026", [item],
+                              expected_lang="ru")["verdict"], "noise")
+
+
+class TestPublishedTsNumericGuard(unittest.TestCase):
+    """#101 同类补口：数据侧纯数字日期与输入侧同口径，不再落成假日期。"""
+
+    def test_non_committed_digit_lengths_are_undated(self):
+        for raw in ("202610", "2026122", "202612266", "2026122666", "20261226666",
+                    "20261226120000", "1700000000000000", "99999999999999", "12345"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(tu.published_ts({"published_at": raw}))
+
+    def test_committed_digit_forms_still_parse(self):
+        self.assertEqual(tu.published_ts({"published_at": "1998"}),
+                         datetime(1998, 1, 1).timestamp())
+        self.assertEqual(tu.published_ts({"published_at": "20261226"}),
+                         datetime(2026, 12, 26).timestamp())
+        self.assertEqual(tu.published_ts({"published_at": "1700000000"}), 1700000000.0)
+        self.assertEqual(tu.published_ts({"published_at": "1700000000000"}), 1700000000.0)
+
+    def test_out_of_range_years_are_undated(self):
+        for raw in ("1234", "9999", "0999", "0001", "1899-12-31", "2101-01-01",
+                    "Sat, 26 Dec 1899 01:14:38 GMT"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(tu.published_ts({"published_at": raw}))
+
+    def test_boundary_years_parse(self):
+        self.assertIsNotNone(tu.published_ts({"published_at": "1900-01-01"}))
+        self.assertIsNotNone(tu.published_ts({"published_at": "2100-12-31"}))
+
+    def test_epoch_typo_shape_rejected_on_both_sides(self):
+        self.assertIsNone(tu.published_ts({"published_at": "2026122666"}))
+        self.assertEqual(tu.parse_time_value("2026122666"), (None, None))
+
+    def test_bogus_numeric_dates_do_not_get_dropped_by_window(self):
+        """假日期修掉后，非承诺位数行按「无日期」宽松保留，不再被 since 误删。"""
+        rows = [{"title": "a", "published_at": "202610"},
+                {"title": "b", "published_at": "20261226"}]
+        _, _, since_ts, _ = tu.normalize_time_window("2026-12-01", None)
+        kept, dropped = tu.apply_time_window(rows, since_ts, None)
+        self.assertEqual(dropped, 0)
+        self.assertEqual([r["title"] for r in kept], ["a", "b"])
 
 
 if __name__ == "__main__":

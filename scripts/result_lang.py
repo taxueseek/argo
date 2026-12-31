@@ -74,15 +74,22 @@ def _latin_subtype(text: str) -> str:
 # 词元切分按书写系统分段（2026-12-31 外部反馈 #100）：
 # - `医保2026` / `AI医保` / `PD-1医保` 里的中文与拉丁/数字各自成段，否则整段
 #   并成一个词元，页面里的中文或拉丁片段都命不中；
+# - 字符类取自模块顶部 `_RANGES`（书写系统唯一真源）：西里尔/阿拉伯/希伯来/希腊/
+#   天城文/泰文与拉丁一样按段切。此前只认拉丁+数字+CJK，查询里只要带了年份或拉丁，
+#   其他文字的题眼词就整个消失、只剩年份词元，「年份泛词」规则随之失效；
 # - 段的最小长度按书写系统定：CJK/假名/谚文 2 字即成词（`医保`、`集采` 是真词，
-#   回到 v2.28.0 的 `[...CJK]{2,}` 口径），拉丁/数字仍要 3 字（`ai`、`pd`
-#   这类双字母片段不是判别信号）。
-_CJK_CLASS = r"\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7a3"
-_QUERY_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+|[a-z0-9]+")
+#   回到 v2.28.0 的 `[...CJK]{2,}` 口径），其余文字（含拉丁/数字）仍要 3 字
+#   （`ai`、`pd` 这类双字母片段不是判别信号）。
+def _range_union(names: set[str]) -> str:
+    """`_RANGES` 里指定书写系统的字符类拼成一个方括号类（不抄第二份码位范围）。"""
+    return "".join(pat[1:-1] for name, pat in _RANGES if name in names)
+_CJK_CLASS = _range_union({"han", "kana", "hangul"})
+_WORD_CLASS = _range_union({name for name, _ in _RANGES} - {"han", "kana", "hangul"}) + "0-9"
+_QUERY_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+|[{_WORD_CLASS}]+")
 _CJK_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+")
 _YEAR_TOKEN = re.compile(r"^(19|20)\d{2}$")
 def _min_token_len(tok: str) -> int:
-    """词元成词的最小长度：CJK/假名/谚文 2 字，拉丁/数字 3 字。"""
+    """词元成词的最小长度：CJK/假名/谚文 2 字，其余文字（含拉丁/数字）3 字。"""
     return 2 if _CJK_RUN_RE.fullmatch(tok) else 3
 def _query_tokens(query: str) -> list[tuple[str, float]]:
     """提取查询词元与权重：长词/复合专名权重 2，年份词 0.25，其余 1。"""
