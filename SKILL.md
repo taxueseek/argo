@@ -49,7 +49,7 @@ argo code qa|doc|snippet "q" [--repo R --lang L --path P --regex --full]  # Code
 python3 scripts/research.py "complex question" --json  # Evidence pack (query expansion or multi-work-package → dossier)
 ```
 
-By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Industry/multi-track work uses `argo-wide-research` (`--preset industry`); single-track work uses `argo research`. Archive conclusions with `argo note study|explore|list`.
+By default `search` omits candidates/sources; use `--yaml`/`--agent` for answers and `--json --envelope` for provenance. Multi-agent team research uses `argo-wide-research` (`stage/run`); single-track uses `argo research`. Archive conclusions with `argo note study|explore|list`.
 
 **Images / Multilingual / Site profiles**: see `references/usage.md`.
 
