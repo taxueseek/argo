@@ -135,6 +135,15 @@ def run_filter_chain(
         if min_d is not None or max_d is not None: merged, rep.duration_filtered, rep.duration_unknown = filter_duration(merged, min_d, max_d)
         log_fn(f"视频过滤：非视频 {rep.video_filtered}，时长不符 {rep.duration_filtered}，" f"时长未知保留 {rep.duration_unknown}")
     _ops = (decision or {}).get("operators") if isinstance(decision, dict) else None
+    time_window_set = time_aware and (since_ts is not None or until_ts is not None)
+    # 告警判据取「过滤前引擎返回的日期认不认得出」，不取过滤后的残余：带日期的行
+    # 被时间窗剔掉后，剩下的无日期行不代表过滤没生效。
+    pre_window_coverage: tuple[int, int] | None = None
+    pre_window_sample = ""
+    if time_window_set and merged:
+        from time_utils import published_date_coverage
+        pre_window_coverage = published_date_coverage(merged)
+        pre_window_sample = next((str(r.get("published_at")) for r in merged if r.get("published_at")), "")
     merged, _fcounts = apply_request_filters(
         merged,
         operators=_ops,
@@ -157,6 +166,15 @@ def run_filter_chain(
             merged, rep.image_dropped = filter_usable_images(merged)
         except Exception as exc:
             log_fn(f"图片可用性过滤跳过: {type(exc).__name__}")
-    if time_aware and (since_ts is not None or until_ts is not None) and merged:
-        if not any(r.get("published_at") for r in merged): rep.time_filter_warning = (f"引擎未返回 published_at，时间窗 {since_iso or '任意'} ~ " f"{until_iso or '任意'} 未实际过滤")
+    if pre_window_coverage is not None and merged:
+        dated, parseable = pre_window_coverage
+        window = f"{since_iso or '任意'} ~ {until_iso or '任意'}"
+        if dated == 0:
+            rep.time_filter_warning = f"引擎未返回 published_at，时间窗 {window} 未实际过滤"
+        elif parseable == 0:
+            # 日期字段在场但一条都认不出（如非标准写法）：告警要如实说明「没过滤」，
+            # 不能让 time_filter_warning=null 假装时间窗生效。
+            rep.time_filter_warning = (
+                f"引擎返回的 {dated} 条 published_at 均无法解析（如 {pre_window_sample[:24]!r}），"
+                f"时间窗 {window} 未实际过滤")
     return merged, rep, video_scope

@@ -48,6 +48,7 @@ def is_time_capable(eng: str) -> bool:
 
 _MONTH_ABBR = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 _YM_RE = re.compile(r"^(\d{4})-(\d{1,2})$")
+_SEP_YMD_RE = re.compile(r"^(?P<year>\d{4})(?P<sep>[./])(?P<month>\d{1,2})(?P=sep)(?P<day>\d{1,2})$")
 _YMD_ABBR_RE = re.compile(r"^(\d{4}) ([A-Za-z]{3})\.? (\d{1,2})$")
 def _calendar_ts(year: int, month: int, day: int) -> float | None:
     try:
@@ -74,7 +75,8 @@ def published_ts(r: dict[str, Any]) -> float | None:
 
     认的写法取自 2026-12-26 对 254 个免 key 引擎的活网扫描：ISO、epoch 秒、RSS 的
     RFC 2822（`Sat, 26 Dec 2026 01:14:38 +0300`，17 个新闻源）、四位年份（`1998`）、
-    `YYYY-MM`、`YYYY Mon DD`。认不出的行原样保留，不因解析不了被时间窗误删。"""
+    `YYYY-MM`、`YYYY Mon DD`、`YYYY.MM.DD` / `YYYY/MM/DD`（gov_policy 的
+    pubtimeStr 口径）。认不出的行原样保留，不因解析不了被时间窗误删。"""
     raw = r.get("published_at")
     if not raw:
         return None
@@ -122,6 +124,9 @@ def published_ts(r: dict[str, Any]) -> float | None:
         return dt.timestamp()
     m = _DATE_RE.match(text)
     if not m:
+        sep = _SEP_YMD_RE.match(text)
+        if sep:
+            return _calendar_ts(int(sep.group("year")), int(sep.group("month")), int(sep.group("day")))
         ym = _YM_RE.match(text)
         if ym:
             return _calendar_ts(int(ym.group(1)), int(ym.group(2)), 1)
@@ -257,6 +262,15 @@ def apply_time_window(
                 dropped += 1; continue
         kept.append(r)
     return kept, dropped
+
+def published_date_coverage(results: list[dict[str, Any]]) -> tuple[int, int]:
+    """结果集里（带 published_at 的条数，其中能解析成日期的条数）。
+
+    判据与 ``apply_time_window`` 同源（都走 ``published_ts``）：时间窗告警据此
+    区分「引擎没给日期」与「给了日期但都认不出」，不靠字段是否存在来猜。
+    """
+    dated = [r for r in results if r.get("published_at")]
+    return len(dated), sum(1 for r in dated if published_ts(r) is not None)
 
 def sort_results_by_time(results: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
     """按时间重排结果集：oldest 升序 / newest 降序 / relevance 原序。"""

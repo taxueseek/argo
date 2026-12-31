@@ -70,14 +70,26 @@ def _latin_subtype(text: str) -> str:
 # 与真论文同为低分，一组 10 条全噪声却能以 avg 恰过 0.2 逃过噪声门。
 # - 长词元（>=6）与专名（含数字的复合词，如 arxiv 含 x 的短词不算）权重 2，
 #   年份类纯数字词元权重 0.25，其余 1；
-# - 年份词单独命中时 relevance 按覆盖率加权折算，不再按整词计满分。
+# - 查询还含内容词元时，只命中年份泛词不算相关（见 relevance）。
+# 词元切分按书写系统分段（2026-12-31 外部反馈 #100）：
+# - `医保2026` / `AI医保` / `PD-1医保` 里的中文与拉丁/数字各自成段，否则整段
+#   并成一个词元，页面里的中文或拉丁片段都命不中；
+# - 段的最小长度按书写系统定：CJK/假名/谚文 2 字即成词（`医保`、`集采` 是真词，
+#   回到 v2.28.0 的 `[...CJK]{2,}` 口径），拉丁/数字仍要 3 字（`ai`、`pd`
+#   这类双字母片段不是判别信号）。
+_CJK_CLASS = r"\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7a3"
+_QUERY_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+|[a-z0-9]+")
+_CJK_RUN_RE = re.compile(rf"[{_CJK_CLASS}]+")
 _YEAR_TOKEN = re.compile(r"^(19|20)\d{2}$")
+def _min_token_len(tok: str) -> int:
+    """词元成词的最小长度：CJK/假名/谚文 2 字，拉丁/数字 3 字。"""
+    return 2 if _CJK_RUN_RE.fullmatch(tok) else 3
 def _query_tokens(query: str) -> list[tuple[str, float]]:
     """提取查询词元与权重：长词/复合专名权重 2，年份词 0.25，其余 1。"""
     seen: list[tuple[str, float]] = []
     used: set[str] = set()
-    for tok in re.findall(r"[a-z0-9\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7a3]+", query.lower()):
-        if len(tok) < 3 or tok in used: continue
+    for tok in _QUERY_RUN_RE.findall(query.lower()):
+        if len(tok) < _min_token_len(tok) or tok in used: continue
         used.add(tok)
         if _YEAR_TOKEN.match(tok): w = 0.25
         elif len(tok) >= 6 or (any(c.isdigit() for c in tok) and any(c.isalpha() for c in tok)): w = 2.0
@@ -85,7 +97,12 @@ def _query_tokens(query: str) -> list[tuple[str, float]]:
         seen.append((tok, w))
     return seen
 def relevance(query: str, item: dict[str, Any]) -> float:
-    """查询词元在结果中的加权命中率（0~1）。"""
+    """查询词元在结果中的加权命中率（0~1）。
+
+    年份词是泛词：查询还含内容词元、却一个内容词元都没命中时，只命中年份的
+    页面不算相关（返回 0）——否则「医保 2026」会让只含 `2026` 的无关页拿正分。
+    查询本身只有年份词时照常按覆盖率计分。
+    """
     blob = ((item.get("title") or "") + " " + (item.get("snippet") or "")).lower()
     if not blob.strip(): return 0.0
     toks = _query_tokens(query)
@@ -93,6 +110,8 @@ def relevance(query: str, item: dict[str, Any]) -> float:
         words = [w for w in re.split(r"\s+", query) if len(w) >= 3]
         if words: return sum(1 for w in words if w in blob) / len(words)
         return 0.0
+    content_toks = [t for t, _ in toks if not _YEAR_TOKEN.match(t)]
+    if content_toks and not any(t in blob for t in content_toks): return 0.0
     tot = sum(w for _, w in toks)
     return sum(w for t, w in toks if t in blob) / tot if tot else 0.0
 def assess_results(query: str, results: list[dict[str, Any]], *, expected_lang: str | None = None, sample: int = _SAMPLE_ITEMS) -> dict[str, Any]:
