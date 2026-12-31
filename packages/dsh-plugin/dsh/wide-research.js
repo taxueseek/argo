@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { acquireMcp, DEFAULTS, resolveNativeSpawn, runNativeCall, resolveEnv } from './runner.js'
 import { STATES } from './native-tools.mjs'
 import { quorumBoundedMap, buildFollowUpPlan } from './wide-research-scheduler.js'
-import { analyzeTracksClifford, buildWorkerContextPacket, buildSynthesisBrief } from './clifford-interaction.js'
+import { analyzeTracksClifford, buildWorkerContextPacket, buildSynthesisBrief, cliffordGateWarnings } from './clifford-interaction.js'
+import { assignTeamRoles, buildTeamWorkerPrompt, cliffordInteractionEnabled, teamRolesEnabled } from './clifford-team.js'
 import { scanCitations, exactIndependentCount } from './cite-check.js'
 import { buildIndustryTracks, buildPlanPrompt, buildPresetTracks, industryWarningsFor, normalizePreset, persistHtmlReport } from './wide-research-industry.js'
 import { runArgoCli } from './workbench-io.js'
@@ -138,6 +139,8 @@ export function normalizeTrack(value, index) {
     question,
     rationale: clip(asString(value.rationale, 'Independent evidence-collection angle.'), 360),
     depends_on: asStringArray(value.depends_on, 8),
+    ...(value.role ? { role: String(value.role) } : {}),
+    ...(value.clifford_mode ? { clifford_mode: String(value.clifford_mode) } : {}),
   }
 }
 export function normalizeTracks(value, maximum) {
@@ -171,6 +174,9 @@ export function buildCrossLingualTracks(question, maximum = 4) {
     })
   }
   return tracks.slice(0, maximum)
+}
+function trackByIdKeyword(track) {
+  return String(track?.title || track?.id || '').replace(/[、，,。；;：:（）()【】/|[\]]+/g, ' ').trim()
 }
 export function stageTracks(tracks) {
   const byId = new Map(tracks.map(track => [track.id, track])); const warnings = []; const remaining = new Set(byId.keys()); const known = byId
@@ -564,13 +570,15 @@ export function createWideResearchTool(ctx, config, options = {}) {
       }
       const { allow: childToolAllow, deny: childToolDeny } = buildChildToolFilters(config, liveToolName)
       const toolFilter = childToolAllow.length ? { allow: childToolAllow } : { deny: childToolDeny }
-      const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks })
+      const planPrompt = buildPlanPrompt({ question, scope, perspective, maxTracks }) + ' Assign each track a complementary specialist role from [primary_retriever, deep_reader, quant_auditor, falsifier, cross_lingual] (include the role keyword in rationale).'
       const planned = preset
         ? buildPresetTracks(preset, question, maxTracks)
         : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), { allow: [] }, trackChild), maxTracks)
       if (planned.length < 2) throw new Error('wide_research planner returned fewer than two valid research tracks')
-      const { stages, warnings: stageWarnings } = stageTracks(planned)
-      const dispatchStage = async (stageTracksList, stepBudget, priorClifford = null) => quorumBoundedMap(
+      const roleTeamOn = teamRolesEnabled()
+      const plannedTeam = roleTeamOn ? assignTeamRoles(planned) : planned
+      const { stages, warnings: stageWarnings } = stageTracks(plannedTeam)
+      const dispatchStage = async (stageTracksList, stepBudget, priorClifford = null, priorOutcomes = []) => quorumBoundedMap(
         stageTracksList,
         Math.min(workers, stageTracksList.length),
         async (track, _idx, trackSignal) => {
@@ -579,8 +587,12 @@ export function createWideResearchTool(ctx, config, options = {}) {
             const status = isStraggler ? 'cancelled_straggler' : isNoQuorum ? 'cancelled_no_quorum' : 'failed'
             return { track, status, error: status === 'failed' ? 'cancelled before dispatch' : status }
           }
-          const cliffordCtx = priorClifford ? buildWorkerContextPacket(priorClifford, track.id) : ''
-          const workerPrompt = [
+          const flatSources = (priorOutcomes || []).flatMap(o => ((o?.result?.sources || [])).map(s => ({ ...s, key: s.key || s.url })))
+          const cliffordCtx = (priorClifford && cliffordInteractionEnabled()) ? buildWorkerContextPacket(priorClifford, track.id, { role: roleTeamOn ? track.role : '', sources: flatSources }) : ''
+          const roleTeamPrompt = (roleTeamOn || cliffordInteractionEnabled())
+            ? buildTeamWorkerPrompt(track, question, { stageIndex: priorClifford ? 1 : 0, upstreamResults: priorOutcomes, cliffordPacket: '', maxSources: maxSourcesPerTrack })
+            : ''
+          const workerPrompt = roleTeamPrompt ? [roleTeamPrompt, cliffordCtx, 'Scope: ' + scope, 'Hard step budget: at most ' + stepBudget + ' tool calls. When 2 steps remain, stop searching and return verified partial findings plus remaining gaps.'].filter(Boolean).join('\n') : [
             'You are one independent research worker in an evidence-first Wide Research workflow.',
             `Main question: ${question}`,
             `Scope: ${scope}`,
@@ -611,14 +623,34 @@ export function createWideResearchTool(ctx, config, options = {}) {
       )
       const outcomes = []
       let stageClifford = null
-      for (const stage of stages) {
+      for (let si = 0; si < stages.length; si += 1) {
         if (exec.signal.aborted) break
-        outcomes.push(...(await dispatchStage(stage, workerMaxSteps, stageClifford)))
-        if (outcomes.length >= 2) stageClifford = analyzeTracksClifford(outcomes, { question })
+        outcomes.push(...(await dispatchStage(stages[si], workerMaxSteps, stageClifford, outcomes)))
+        if (outcomes.length >= 2 && cliffordInteractionEnabled()) {
+          stageClifford = analyzeTracksClifford(outcomes, { question })
+          if (si === 0 && stageClifford.semanticHomogenized) {
+            const diffTracks = stages[si].map(tr => ({
+              ...tr,
+              question: (question.slice(0, 50) + " " + trackByIdKeyword(tr).slice(0, 50) + " case study specific metrics comparison").slice(0, 200),
+            }))
+            const rediff = await dispatchStage(diffTracks, Math.max(4, Math.floor(workerMaxSteps * 0.6)), stageClifford, outcomes)
+            for (const rOut of rediff) {
+              if (!rOut.result) continue
+              const existing = outcomes.findIndex(o => o.track?.id === rOut.track?.id)
+              if (existing >= 0) {
+                const baseRes = outcomes[existing].result
+                const mergedUrls = new Set((baseRes.sources || []).map(s => s.url))
+                const extraSources = (rOut.result.sources || []).filter(s => !mergedUrls.has(s.url))
+                outcomes[existing] = { ...outcomes[existing], result: { ...baseRes, sources: [...extraSources, ...(baseRes.sources || [])].slice(0, maxSourcesPerTrack), findings: [...(rOut.result.findings || []), ...(baseRes.findings || [])].slice(0, 8) } }
+              }
+            }
+            stageClifford = analyzeTracksClifford(outcomes, { question })
+          }
+        }
       }
       if (!exec.signal.aborted) {
         const followUps = buildFollowUpPlan(outcomes, 2, stageClifford, question)
-        if (followUps.length) { outcomes.push(...(await dispatchStage(followUps, Math.max(4, Math.floor(workerMaxSteps * 0.6)), stageClifford))) }
+        if (followUps.length) { outcomes.push(...(await dispatchStage(followUps, Math.max(4, Math.floor(workerMaxSteps * 0.6)), stageClifford, outcomes))) }
       }
       const completed = outcomes.filter(outcome => outcome.result); const failed = outcomes.filter(outcome => outcome.error)
       const warnings = [
@@ -654,22 +686,10 @@ export function createWideResearchTool(ctx, config, options = {}) {
           warnings.push(`verifier_skipped: ${clip(String(err), 160)}`)
         }
       }
-      const cliffordFinal = analyzeTracksClifford(completed, { question })
-      const cliffordBrief = buildSynthesisBrief(cliffordFinal)
-      const cliffordWarnings = []
-      if (cliffordFinal?.wedgeTensions?.length) {
-        cliffordWarnings.push({
-          id: 'cross_track_wedge_tension',
-          detail: `Clifford 外积检测到 ${cliffordFinal.wedgeTensions.length} 处跨轨张力（如：${cliffordFinal.wedgeTensions[0].detail.slice(0, 120)}），结论上限封顶 medium。`,
-        })
-      }
-      if (cliffordFinal?.semanticHomogenized) {
-        cliffordWarnings.push({
-          id: 'semantic_track_homogenization',
-          detail: `Clifford 内积检测到跨轨语义高度同质（meanCoherence=${cliffordFinal.meanCoherence}），虽 URL 不同但信息增量有限。`,
-        })
-      }
-      const synthesisInput = {question, scope, responseLanguage: language, cliffordBrief, researchLedger, sources, localSources, recomputedValues, workerWarnings: warnings,}
+      const cliffordFinal = cliffordInteractionEnabled() ? analyzeTracksClifford(completed, { question }) : null
+      const cliffordBrief = cliffordFinal ? buildSynthesisBrief(cliffordFinal) : null
+      const cliffordWarnings = cliffordGateWarnings(cliffordFinal)
+      const synthesisInput = {question, scope, responseLanguage: language, teamMode: roleTeamOn ? 'clifford_role_team' : 'legacy_parallel', cliffordBrief, researchLedger, sources, localSources, recomputedValues, workerWarnings: warnings,}
       const synthesisPrompt = [
         'You are the synthesis stage of an evidence-first Wide Research workflow.',
         'Write a rigorous final report using only the supplied research ledger. Do not invent facts, sources, URLs, or citations.',

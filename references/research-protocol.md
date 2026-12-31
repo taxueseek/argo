@@ -236,14 +236,36 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 - 把 dossier 的 `key_findings` 直接当研究报告交付
 - 另开第二套「深度研究」入口
 
-## Clifford 几何代数多轨协同（`clifford_interaction`）
+## Clifford 几何代数与角色子智能体团队（`clifford_interaction` / `clifford_team`）
 
-多轨并行研究与 DSH 子智能体编排默认启用基于 CliffordNet（arXiv:2601.06793v2）的几何交互层（Python `scripts/clifford_interaction.py` 与 DSH 插件 `packages/dsh-plugin/dsh/clifford-interaction.js` 对齐，可用 `ARGO_CLIFFORD_INTERACTION=0` 一键回退）：
+多轨研究与 DSH 子智能体编排默认启用基于 CliffordNet（arXiv:2601.06793v2）的几何交互层 v2 与角色化团队层（Python `scripts/clifford_interaction.py` + `clifford_claims.py` + `clifford_team.py` 与 DSH 插件 `packages/dsh-plugin/dsh/clifford-interaction.js` + `clifford-team.js` 对等对齐）。`ARGO_CLIFFORD_INTERACTION=0` 回退几何层，`ARGO_CLIFFORD_TEAM=0` 回退无角色派发。
 
-- **稀疏滚动环（$O(K \cdot |S|)$）**：将 $K$ 条轨道的特征向量 $H_i$ 排布在环 $\mathbb{Z}_K$ 上，只与步长 $s \in \{1, 2\}$ 的邻居及全局平均场 $\mathcal{C}_{\text{glo}}$ 交互，避免 $O(K^2)$ 全量比对与上下文爆炸。
-- **内积 $u \cdot v$（Coherence）**：提取跨轨共识锚点（`coherence_core`），并在 URL Jaccard 很低但内容高度同质（`mean_coherence >= ARGO_CLIFFORD_COHERENCE_MAX`，默认 `0.72`）时同样触发差异化重跑。
-- **外积 $u \wedge v$（Wedge Torque）**：自动识别同实体锚点下的跨轨数值偏差（$\ge 25\%$）或极性冲突，产出 `wedge_tensions` 写入 `## Unresolved` 并触发 `cross_track_wedge_tension` 门禁（封顶 `medium`）；同时驱动 `plan_followup` / `buildFollowUpPlan` 自动派生「外积张力核验轨」与「正交盲区补证轨」。
-- **双尺度 $O(1)$ 邻域上下文包与 GGR 压缩**：Stage 2+ 依赖轨与补漏子代理仅接收紧凑的 `Clifford Geometric Context`（全局共识核心 + 活跃外积张力 + 正交盲区方向），避免把前序轨道全文塞进子代理上下文；综合阶段同步收到 `cliffordBrief`，按门控几何残差（GGR）聚焦高信息密度来源与跨轨冲突。
+### 数学机制（对齐论文 §3.4–3.7，区别于初版的余弦近似）
+
+- **双尺度上下文（Differential Mode，λ=1）**：`C_diff = C_loc(H) - H ≈ ΔH`，全局平均场 `C_glo = mean_k(H_k)`，Hybrid 场 `C = C_diff + β·C_glo`（`β` 默认 0.5）。
+- **稀疏移位几何积（Eq.11）**：把轨道特征映射到固定维度 `D`（`RING_DIM=64`）的环 `Z_D` 上，按稀疏步长集 `S_dot={1,2,4}` 与 `S_wedge={1,3,8}`（解耦拓扑，对应论文 §6 Decoupled Sampling）计算：
+  `D_s(c) = SiLU(H_c · C_{(c+s)%D})`（一致性门控）与 `W_s(c) = H_c·C_{(c+s)%D} - C_c·H_{(c+s)%D}`（严格反对称双向量系数）。复杂度 `O(|pairs|·D·|S|)`，其中轨道环对 `K≤4` 覆盖全部无序对防漏冲突，`K>4` 用稀疏步长加直径对采样（次平方于全连接）。支持 `inner_only=True` 复现论文 Table 4 Inner-Only 消融。
+- **GGR 门控几何残差（Eq.13）**：用 `α = sigmoid(1.6·coh + 1.8·nov + 1.2·q_align - 1)` 合成来源信息密度分 `ggr_density`，**真实参与** Stage 2+/补漏上下文包与综合简报 `cliffordBrief.top_ggr_sources` 的锚点证据排序（初版算了未用）。
+
+### 口径级冲突检测与消解闭环（根除误报封顶）
+
+- **语义同质**：由 ≥3 字公共子串锚点覆盖度 + 内容字 Dice + 英文词干 Jaccard 判定（阈值 `overlap>=0.62 且 w_cov>=0.52` 或 `mean_coherence>=ARGO_CLIFFORD_COHERENCE_MAX`）；不同年份（如 2023 vs 2024 营收）属于正交时间增量，豁免同质。
+- **数值冲突必要条件**（缺一不可）：
+  1. 同 `unit_family`：支持币种归一（`亿美元` 与 `billion` 同族同量纲）与复合量纲隔离（`元/Wh`、`万元/吨`、`Wh/kg` 不与总价`万元`混比）；
+  2. 同指标（`gross_margin ≠ net_margin`）与同时间窗（年份互斥不冲突）；
+  3. 同测算性质 `basis`（`actual` / `forecast` / `target`：「超出预期」不算预测，「降到 X 以下才能」与「到 20XX 年」算目标/预测）；
+  4. 同对象切面 `obj_facets`（化学体系如全固态 vs 液态电池、部件层级电芯 vs 电池包/电解质、理论 vs 量产互斥）；
+  5. 特定主体相容：`subject_prefix`（剥离年份指标后的紧邻主语，如「比亚迪」≠「阳光电源」）不互斥，且共享非行业泛词的特定对象锚点；排除区间上下限（`20~30%`），同口径点估计量级差 >100 倍视为量纲未对齐不混比。
+- **极性冲突**：带否定词前缀识别（「并未领先」「未证实」判为负向），仅在高共识词锚点上触发。
+- **补漏与消解**：补漏优先级为「失败轨 > 离题/证据缺口 > 外积张力核验轨（角色 `quant_auditor`，查询用短主实体+指标+争议数值+`口径 说明` 构造，无 2-gram 碎片） > 同质正交补证（最多 1 条）」。补漏核验轨引用数值不再与其他轨循环互判冲突；核验轨给出含口径限定词的解释来源后，原冲突状态转为 `explained`（进 `resolved_tensions` 并附 `explained_by` 引用），**不再触发 `cross_track_wedge_tension`**；仍未解释的 active 冲突才写入 `## Unresolved` 并封顶 `medium`。
+
+### 六种角色与四步团队协议
+
+角色定义在 `scripts/clifford_team.py` / `packages/dsh-plugin/dsh/clifford-team.js`：`primary_retriever`、`deep_reader`、`quant_auditor`、`falsifier`、`cross_lingual`、`synthesizer`。DSH 原生 `wide_research` 在 `execution_mode=agent` 下用 `ctx.subagents` 派生角色子代理；非 DSH 宿主通过 `argo wide-research stage`（带 `--run-dir` 与 `--stage-index`）→ 子智能体派发与 `tracks/<id>.json` 落盘 → 下一轮 `stage`（注入 `worker_prompt`、上游证据交接与几何上下文包）→ `followup` → `merge`（读取 `team_plan.json` 与 `followup_tracks.json`，自动跑 Clifford 门禁）驱动完整团队。
+
+报告固定结构：`Executive summary`（2 句 + `conclusion_cap`）→ 主题正文（`[S1]` 行内引用）→ `Unresolved` → `Evidence ledger` → `Execution warnings`。
+
+可复现 A/B/C 评测：`.venv/bin/python tools/eval/clifford_team_eval.py [--live]`（自动从 git 加载初版 `da36e3fb` 与 Control 对拍）。
 
 ## 可选视觉化交付
 

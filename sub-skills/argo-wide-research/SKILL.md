@@ -1,32 +1,42 @@
 ---
 name: argo-wide-research
 version: 2.31.0
-description: 多轨并行深度研究与取证编排，含行业研究、赛道与产业链 MECE 四轨预设及 Clifford 几何交互协同。适用于 wide research、多轨研究、行业/投研/产业链研究、事实核查与争议核证；产出带质量门的取证报告，结论按证据封顶。不适用：日常一问（用 argo search）、单轨深挖（用 argo research）。
+description: 多轨深度研究与取证编排，含 Clifford 几何协同与角色子智能体团队。适用 wide research、多轨/行业/产业链研究与事实核查；产出带质量门的报告。不适用日常一问（argo search）或单轨（argo research）。
 ---
 
-# Argo Wide Research — 多轨编排取证
-
-将复杂问题拆为互补轨道并行取证，经 Clifford 几何交互层汇总成带来源账本、未决区与质量门的综合报告。
+# Argo Wide Research — 角色化多智能体取证
 
 ## 通道分工
 
-- 日常一问 → `argo search`｜单轨取证 → `argo research`｜多视角/跨语言/引用账本 → 本技能
+多视角/跨语言/子智能体团队用本技能；快问用 `argo search`，单轨用 `argo research`。
 
-## 五条核心护栏
+## 核心护栏
 
-1. **摸底定轨**：命中确定性预设（`--preset industry|tech|academic|general`，含 `--write-html`）直接拆轨；无预设陌生题先 `argo search` 定边界再拆轨（依赖写 `depends_on`，详见 `references/domain-industry.md`、`references/research-protocol.md`）。
-2. **选对管道**：DSH 调 `wide_research`（`agent` 或零延迟 `fast`）；其余宿主用 `argo wide-research run` / MCP `argo_research(mode=wide)`，或 `wide_research.py stage/merge`，禁套娃。
-3. **一手核验与预算折返**：每轨优先一手来源，SERP 跳转链须解析正文再入账，仅 `http(s)` URL 进账本。单轨逼近步数或时间预算时立即交回已核验部分结果与 `gaps`，禁空转重试。
-4. **门禁封顶、Clifford 几何交互与未决显式化**：收齐轨道后由门禁自动封顶结论强度（无来源或全轨失败 → `low`；存在警告、孤证、同稿转载或未解矛盾 → `medium`；独立交叉印证且无警告 → `high`）。`merge` 默认审计来源独立性（`source-independence.json`），定稿前 `--cite-bind` 核验引用与数字/引号锚点（共用 `cite-rules.json`）。冲突与缺失必须写入 `## Unresolved`，禁强行弥合。
-   - 相关性门禁：来源按问题算 BM25F + 实体锚点（`ARGO_WIDE_RELEVANCE_MIN` 默认 0.35）；离题标 `off_topic`，半数离题警告、全离题失败。
-   - Clifford 几何协同（`ARGO_CLIFFORD_INTERACTION`，默认开，`=0` 回退）：轨道在稀疏环 $\mathbb{Z}_K$ 上按 $uv = u \cdot v + u \wedge v$（$O(K \cdot |S|)$）交互——内积 $u \cdot v$ 捕获语义同质（$\ge$ `ARGO_CLIFFORD_COHERENCE_MAX` 默认 0.72 或 URL Jaccard $\ge$ 0.60 均触发差异化重跑），外积 $u \wedge v$ 检出跨轨数值/极性张力（`cross_track_wedge_tension` 写入 `Unresolved` 并封顶 `medium`）且驱动补漏子代理向正交盲区旋转；Stage 2+ 与补漏子代理只收 $O(1)$ 邻域上下文包。
-   - 补漏路由：`plan_followup` 依次派生失败轨、外积张力核验轨、正交盲区轨与离题 `gaps` 轨（`followupTracks`）。
-5. **指针式交付**：顶部 `Executive summary` 限 2 句总纲加 `conclusion_cap`。落盘后优先指针回传（`--write-report --pointer-only` 或 DSH `delivery_mode=pointer`），主对话只输出路径、总纲与未决项。
+1. **定轨与角色**：预设 `industry|tech|academic|general` 直接拆轨，陌生题先 `argo search` 再拆。角色：`primary_retriever`（一手检索）、`deep_reader`（全文精读）、`quant_auditor`（口径审计）、`falsifier`（反方证伪）、`cross_lingual`（跨语言）、`synthesizer`（综合）。`ARGO_CLIFFORD_TEAM=0` 关闭。
+2. **选对管道**：DSH 用 `wide_research`（`execution_mode=agent` 子代理，`fast` 零 LLM）；MCP 用 `argo_research(mode="wide")`；无原生工具但有子智能体的宿主走**四步循环**。禁套娃。
+3. **一手核验**：优先财报/监管/标准/arXiv 原文，SERP 跳转链解析真实 URL 再入账；`argo fetch` 读全文，数字带指标、时间窗、单位与实际/预测性质。逼近预算立即交回已核验部分与 `gaps`。
+4. **Clifford 协同（`ARGO_CLIFFORD_INTERACTION=0` 回退）**：稀疏移位几何积 `W_s=H⊙T_s(C)-T_s(H)⊙C`（反对称）+ `C=ΔH+β·C_glo`：
+   - 同质：URL 不同但信息重叠高（且非同时间窗）触发差异化重跑并告警 `semantic_track_homogenization`。
+   - 张力：须同指标、同币种/量纲（含 `元/Wh` 复合单位）、同时间窗、同实际/预测性质、同对象切面（全固态≠液态电池）才判 `numeric_conflict`；极性识别否定词。核验补漏解释口径后转 `resolved_tensions` **解除 `medium` 封顶**；未消解才以 `cross_track_wedge_tension` 封顶 `medium`。
+   - 交接：GGR 密度挑选证据锚点；Stage 2+ 与补漏 worker 只收紧凑几何上下文包 + `depends_on` 上游摘要。
+   - 补漏序：失败轨 > 离题/缺口（`ARGO_WIDE_RELEVANCE_MIN` 默认 0.35）> 张力核验（`quant_auditor`）> 同质正交补证（≤1 条）。
+5. **门禁与未决**：无来源/全失败 → `low`；警告/孤证/离题/未解张力 → `medium`；独立交叉印证 → `high`。`merge` 跑来源独立性与 Clifford 门禁；定稿前 `--cite-bind`。冲突写 `Unresolved` 禁弥合。
+6. **指针交付**：`Executive summary` 限 2 句 + `conclusion_cap`；落盘优先 `--write-report --pointer-only`（DSH `delivery_mode=pointer`）。
 
-## Worker 返回结构
+## 宿主团队四步循环（非 DSH 原生工具环境）
 
+```bash
+RUN_DIR=/tmp/argo-team-run
+# ① 规划角色并取第 0 阶段 prompt（或 --preset general --question "..."）
+argo wide-research stage --tracks '[{"id":"t1","title":"一手","question":"..."},{"id":"t2","title":"数据","question":"..."}]' --question "总问题" --run-dir "$RUN_DIR" --stage-index 0
+# ② 把 current_stage.dispatch_tracks[i].worker_prompt 逐条作为并行子智能体任务派发，
+#    返回 JSON 写入 $RUN_DIR/tracks/<track_id>.json（含 track_id）
+# ③ all_stages_complete=false 时同参数递增 --stage-index 重调 stage（自动带几何上下文与上游交接）
+# ④ 补漏 worker_prompt 派发后写入 tracks/<id>.json，再定稿
+argo wide-research followup --run-dir "$RUN_DIR" --question "总问题" --max-tracks 2
+argo wide-research merge --run-dir "$RUN_DIR" --summary "2句总纲" --answer "正文[S1]" --cite-bind --write-report --pointer-only
 ```
-trackId / summary / findings[] / sources[{title,url,source_type,claim,excerpt,confidence,limitations}] / disagreements[] / gaps[]
-```
 
-综合报告固定结构：`Executive summary`（2 句 + cap）→ 主题正文（`[S1]` 行内引用）→ `Unresolved` → `Evidence ledger` → `Execution warnings`。配图与离线 HTML 按需读 `references/research-visuals.md`（`--write-html` 自动内联 `visuals/` 图片）。安全边界：默认只读检索与本地报告落盘，不执行外发或未授权 `recompute`。
+Worker 返回：`{"track_id","summary","findings":[],"sources":[{"title","url","source_type","claim","excerpt","confidence":"high|medium|low","limitations"}],"disagreements":[],"gaps":[]}`
+
+细则读 `references/research-protocol.md` 与 `research-visuals.md`。只读检索、本地落盘，不外发或未授权 `recompute`。

@@ -23,9 +23,14 @@ from url_canon import canonical_url  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
 from query_operators import attach_scope_to_items, query_scope_report, resolve_query_scope  # noqa: E402
+from wide_research_team_io import _cmd_stage_impl as _team_io_cmd_stage, decorate_followups_for_host, run_merge_command as _team_io_run_merge  # noqa: E402
 from clifford_interaction import (  # noqa: E402
     analyze_tracks_clifford, attach_source_keys, build_synthesis_brief,
-    clifford_enabled, clifford_gate_warnings, plan_clifford_followups,
+    build_worker_context_packet, clifford_enabled, clifford_gate_warnings,
+    plan_clifford_followups, team_roles_enabled,
+)
+from clifford_team import (  # noqa: E402
+    assign_team_roles, build_team_worker_prompt, role_prompt_directive,
 )
 MAX_SOURCES_PER_TRACK = 8
 MAX_FINDINGS_PER_TRACK = 8
@@ -57,6 +62,11 @@ def normalize_track(raw: Any, index: int) -> dict[str, Any] | None:
         boost = [str(e).strip() for e in raw_boost if str(e).strip()][:6]
         if boost:
             out["engines_boost"] = boost
+    role = str(raw.get("role") or "").strip().lower().replace("-", "_")
+    if role:
+        out["role"] = role
+    if raw.get("clifford_mode"):
+        out["clifford_mode"] = str(raw.get("clifford_mode"))[:40]
     return out
 def normalize_tracks(raw: Any, maximum: int = 9) -> list[dict[str, Any]]:
     """接受 list / JSON 字符串 / {"tracks": [...]}，去重、截断到 maximum。"""
@@ -330,31 +340,35 @@ def _merge_redispatch(original: list[dict[str, Any]], rediff: list[dict[str, Any
         if row["track_id"] not in seen: merged.append(row)
     return merged
 def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | None = None, max_tracks: int = 2, research_question: str = "", *, clifford_analysis: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """门禁与 Clifford 外积张力驱动的单轮靶向补漏规划（对齐 JS buildFollowUpPlan）。"""
+    """门禁与 Clifford 外积张力驱动的单轮靶向补漏规划（对齐 JS buildFollowUpPlan）。
+
+    预算优先级：失败轨重试 > 离题/显式证据缺口 > Clifford 外积张力核验 > 同质正交补证。
+    避免 v1 中「正交盲区轨抢占全部 2 条预算导致离题轨无人补」的退化。
+    """
     limit = max(0, int(max_tracks))
     if limit == 0 or not ledger: return []
     by_id = {t["id"]: t for t in (tracks or [])}
-    follow_ups: list[dict[str, Any]] = []
+    failure_items: list[dict[str, Any]] = []
+    gap_items: list[dict[str, Any]] = []
     seen: set[str] = set()
+
     def _inherit_route_hints(base_track: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
         if base_track.get("intent"):
             item["intent"] = str(base_track["intent"])
         if base_track.get("engines_boost"):
             item["engines_boost"] = list(base_track["engines_boost"])
         return item
+
     for row in ledger:
-        if len(follow_ups) >= limit: break
-        if not row.get("error"): continue
-        tid = row["track_id"]; fid = f"{tid}-followup"
-        if fid in seen: continue
-        seen.add(fid); base = by_id.get(tid, {}); title = base.get("title") or tid; question = base.get("question") or f"Retry research track {tid}"
-        follow_ups.append(_inherit_route_hints(base, {"id": fid, "title": f"补漏：{title}", "question": question, "rationale": f"Targeted retry after track failure ({str(row['error'])[:120]}).", "depends_on": []}))
-    if clifford_analysis and len(follow_ups) < limit:
-        for item in plan_clifford_followups(clifford_analysis, research_question, tracks, max_tracks=limit - len(follow_ups), existing_ids=seen):
-            seen.add(item["id"])
-            follow_ups.append(item)
+        if row.get("error"):
+            tid = row["track_id"]; fid = f"{tid}-followup"
+            if fid in seen: continue
+            seen.add(fid); base = by_id.get(tid, {}); title = base.get("title") or tid; question = base.get("question") or f"Retry research track {tid}"
+            failure_items.append(_inherit_route_hints(base, {"id": fid, "title": f"补漏：{title}", "question": question, "rationale": f"Targeted retry after track failure ({str(row['error'])[:120]}).", "depends_on": []}))
+
     for row in ledger:
-        if len(follow_ups) >= limit: break
+        if row.get("error"):
+            continue
         gaps = row.get("gaps") or []
         if not gaps: continue
         top_gap = str(gaps[0]).strip()
@@ -362,19 +376,32 @@ def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | N
         tid = row["track_id"]; fid = f"{tid}-gap"
         if fid in seen: continue
         seen.add(fid); base = by_id.get(tid, {}); title = base.get("title") or tid; question = base.get("question") or tid
-        # 缺口描述若是系统通用空结果提示模板，不拼入检索词（避免污染查询），仅记入 rationale 保持自明
         _is_relevance_gap = ("相关性均低于阈值" in top_gap) or ("均未命中实体锚点" in top_gap)
         _is_generic_gap = _is_relevance_gap or any(m in top_gap for m in ("未检索到可用一手链接", "建议更换关键词", "人工复核"))
         if _is_relevance_gap:
-            # 整轨离题：改用短查询（主实体 + 轨道关键词）重查，避免把整段问题原样再搜一遍
             _entity = question_entity(research_question); _kw = track_keywords(base)
             fup_q = f"{_entity} {_kw}".strip()[:200] if (_entity and _kw) else question
         elif _is_generic_gap:
             fup_q = question
         else:
             fup_q = f"{question} {top_gap[:80]}"
-        follow_ups.append(_inherit_route_hints(base, {"id": fid, "title": f"缺口补证：{title}", "question": fup_q, "rationale": f"Targeted follow-up for reported evidence gap: {top_gap[:180]}", "depends_on": []}))
+        gap_items.append(_inherit_route_hints(base, {"id": fid, "title": f"缺口补证：{title}", "question": fup_q, "rationale": f"Targeted follow-up for reported evidence gap: {top_gap[:180]}", "depends_on": []}))
+
+    cliff_items: list[dict[str, Any]] = []
+    if clifford_analysis:
+        for item in plan_clifford_followups(clifford_analysis, research_question, tracks, max_tracks=max(4, limit), existing_ids=seen):
+            cliff_items.append(item)
+            seen.add(item["id"])
+
+    follow_ups = (failure_items + gap_items + cliff_items)[:limit]
+    if team_roles_enabled():
+        from clifford_team import role_for_track
+        for item in follow_ups:
+            r = item.get("role") or role_for_track(item)
+            item["role"] = r
+            item.setdefault("role_directive", role_prompt_directive(r))
     return follow_ups
+
 def evaluate_gates(sources: list[dict[str, Any]], ledger: list[dict[str, Any]], caveats: list[str], unanswered: list[str], cite_bind: dict[str, Any] | None = None, independence: dict[str, Any] | None = None, extra_warnings: list[dict[str, str]] | None = None, *, relevance: dict[str, Any] | None = None, homogenization: dict[str, Any] | None = None, clifford: dict[str, Any] | None = None) -> dict[str, Any]:
     """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。"""
     failures: list[dict[str, str]] = []
@@ -461,28 +488,40 @@ def render_report(question: str, summary: str, answer: str, sources: list[dict[s
 def persist_report(run_dir: Path, question: str, text: str) -> str:
     slug = re.sub(r"[^\w\u4e00-\u9fa5-]+", "_", question[:40]).strip("_") or "research"
     ts = time.strftime("%Y%m%d-%H%M%S"); path = run_dir / f"{ts}-{slug}.md"; path.write_text(text, encoding="utf-8"); return str(path)
+
+
+
+
+
+
+
+def cmd_followup(args: argparse.Namespace) -> int:
+    tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)
+    sources, ledger = build_ledger(results)
+    q = getattr(args, "question", "") or ""
+    clifford_a = analyze_tracks_clifford(results, question=q) if clifford_enabled() else None
+    gates = evaluate_gates(sources, ledger, [], [], clifford=clifford_a)
+    follow_ups = plan_followup(ledger, tracks, args.max_tracks, research_question=q, clifford_analysis=clifford_a)
+    decorated = decorate_followups_for_host(follow_ups, results, clifford_a, q, max_sources=MAX_SOURCES_PER_TRACK)
+    if run_dir.is_dir():
+        _write_json_atomic(run_dir / "followup_tracks.json", follow_ups, indent=2)
+    print(dumps({"follow_up_tracks": decorated, "triggered": bool(follow_ups), "conclusion_cap": gates["conclusion_cap"], "warnings": [w["id"] for w in gates["warnings"]], "clifford_interaction": build_synthesis_brief(clifford_a) if clifford_a else None}))
+    return 0
+
+
 def cmd_stage(args: argparse.Namespace) -> int:
-    preset = (getattr(args, "preset", "") or "").strip().lower()
-    if preset in VALID_PRESETS:
-        question = (getattr(args, "question", "") or "").strip()
-        if not question:
-            print(f"wide_research: --preset {preset} 需要提供 --question <目标主题>", file=sys.stderr)
-            return 2
-        tracks = build_preset_tracks(preset, question, args.max_tracks)
-    else:
-        if not getattr(args, "tracks", ""):
-            print("wide_research: 需要提供 --tracks 或 --preset <industry|tech|academic|general> --question <目标主题>", file=sys.stderr)
-            return 2
-        tracks = normalize_tracks(args.tracks, args.max_tracks)
-    if len(tracks) < 2:
-        print("wide_research: 至少需要两条有效轨道（id/title/question）", file=sys.stderr)
-        return 2
-    stages, warnings = stage_tracks(tracks)
-    payload: dict[str, Any] = {"stages": [[t["id"] for t in stage] for stage in stages], "tracks": tracks, "warnings": warnings, "hint": "每个阶段内的轨道并行取证；下一阶段等上一阶段完成。worker 产出写 <run-dir>/tracks/<track-id>.json。"}
-    if preset:
-        payload["preset"] = preset
-        if preset == "industry": payload["protocol_ref"] = "references/domain-industry.md"
-    print(dumps(payload)); return 0
+    stage_index = args.stage_index  # 本模块显式读取供 --help/死参数门禁识别；具体编排见 wide_research_team_io
+    return _team_io_cmd_stage(
+        args, stage_index_override=stage_index, preset_tracks_fn=build_preset_tracks,
+        normalize_tracks_fn=normalize_tracks, stage_tracks_fn=stage_tracks,
+        dumps_fn=dumps, valid_presets=VALID_PRESETS,
+    )
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
+    return _team_io_run_merge(args, _MergeDeps())
+
+
 def _parse_lines(raw: str) -> list[str]:
     raw = (raw or "").strip()
     if not raw: return []
@@ -534,68 +573,6 @@ def _update_coverage_stall(run_dir: Path, sources: list[dict[str, Any]], ledger:
         gates["warnings"].append({"id": "coverage_stalled", "detail": ("研究覆盖连续停滞（本轮零新增来源/findings），" "建议停止扩展检索并基于现有已验证证据收尾汇总")})
         if not gates["failures"]: gates["conclusion_cap"] = engine_states.CONCLUSION_CAP_MEDIUM
     return stall_state
-def cmd_merge(args: argparse.Namespace) -> int:
-    tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)
-    sources, ledger = build_ledger(results); independence = cluster_sources(sources); annotate_source_independence(ledger, independence); loaded = _load_synthesis_inputs(args)
-    if loaded is None: return 2
-    summary, answer, caveats, unanswered = loaded; pointer_only = bool(getattr(args, "pointer_only", False)); write_report = bool(args.write_report or pointer_only)
-    if write_report and not answer:
-        answer = "\n\n".join(
-            f"### {row['track_id']}\n{row['summary']}"
-            + ("".join(f"\n- {f}" for f in row["findings"]))
-            for row in ledger if not row["error"]
-        )
-    cite_bind: dict[str, Any] | None = None
-    cite_bind_path: str | None = None
-    if getattr(args, "cite_bind", False):
-        primary = check_report("\n".join(p for p in (summary, answer) if p), sources); appendix = "\n".join([*caveats, *unanswered])
-        cite_bind = combine_reports(primary, check_report(appendix, sources, review_narrative=False) if appendix.strip() else None); bind_file = run_dir / "cite-bind.json"
-        try:
-            _write_json_atomic(bind_file, cite_bind); cite_bind_path = str(bind_file)
-        except OSError as exc:
-            print(f"wide_research: 引用绑定结果写盘失败: {exc}", file=sys.stderr)
-            return 2
-    independence_path: str | None = None
-    ind_file = run_dir / "source-independence.json"
-    try:
-        _write_json_atomic(ind_file, independence); independence_path = str(ind_file)
-    except OSError as exc:
-        print(f"wide_research: 来源独立性审计结果写盘失败: {exc}", file=sys.stderr)
-        return 2
-    preset = (getattr(args, "preset", "") or "").strip().lower(); extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset == "industry" else None
-    gates = evaluate_gates(sources, ledger, caveats, unanswered, cite_bind, independence, extra_warnings=extra_warnings); stall_state = _update_coverage_stall(run_dir, sources, ledger, gates)
-    warnings = [w["detail"] for w in gates["warnings"]]; write_html = bool(getattr(args, "write_html", False))
-    if write_html: write_report = True
-    report = ""; report_path = None; html_report_path = None
-    if write_report:
-        report = render_report(args.question or "Wide Research", summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence)
-        report_path = persist_report(run_dir, args.question or "wide-research", report)
-        if write_html and report_path: html_report_path = persist_html_report(report_path, args.question or "Wide Research", report)
-    stats = {"plannedTracks": len(ledger), "completedTracks": sum(1 for r in ledger if not r["error"]), "failedTracks": sum(1 for r in ledger if r["error"]), "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"]}
-    if pointer_only and report_path:
-        print(dumps({
-            "question": args.question or "",
-            "delivery_mode": "pointer",
-            "executive_summary": summary,
-            "conclusion_cap": gates["conclusion_cap"],
-            "passed": gates["passed"],
-            "stats": stats,
-            "unresolved_count": len(caveats) + len(unanswered),
-            "warnings": warnings,
-            "quality_gate_results": gates,
-            "stall_state": stall_state,
-            "report_path": report_path,
-            "html_report_path": html_report_path,
-            "cite_bind_path": cite_bind_path,
-            "source_independence_path": independence_path,
-            "cite_bind_verdicts": cite_bind["verdicts"] if cite_bind else None,
-            "citation_recall": cite_bind.get("citation_recall") if cite_bind else None,
-            "citation_precision": cite_bind.get("citation_precision") if cite_bind else None,
-            "citations_for_review": (cite_bind["verdicts"]["needs_review"] if cite_bind else 0),
-        }))
-        return 1 if cite_bind and cite_bind["hard_failure"] else 0
-    print(dumps({"question": args.question or "", "delivery_mode": "inline", "stats": stats, "sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "warnings": warnings, "quality_gate_results": gates, "stall_state": stall_state, "report": report, "report_path": report_path, "html_report_path": html_report_path, "cite_bind": cite_bind, "cite_bind_path": cite_bind_path, "source_independence": independence, "source_independence_path": independence_path}))
-    return 1 if cite_bind and cite_bind["hard_failure"] else 0
 _WIDE_RUN_CACHE_LOCK = threading.Lock()
 _WIDE_RUN_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _WIDE_RUN_INFLIGHT: dict[str, threading.Event] = {}
@@ -680,6 +657,10 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
         "track_id": track["id"], "summary": summary, "findings": findings[:MAX_FINDINGS_PER_TRACK],
         "sources": sources, "disagreements": [], "gaps": gaps, "error": raw_err,
     }, track["id"])
+    if track.get("clifford_mode"):
+        row["clifford_mode"] = str(track["clifford_mode"])
+    if track.get("role"):
+        row["role"] = str(track["role"])
     row["finding_urls"] = finding_urls[:MAX_FINDINGS_PER_TRACK]
     if relevance_question and row["sources"]:
         thr = relevance_threshold()
@@ -751,6 +732,8 @@ def run_wide_research(
             preset_key = preset_info["preset"]
             preset_auto_detected = True
         planned = build_preset_tracks(preset_key, _topic, min(max_tracks, 4))
+    if team_roles_enabled():
+        planned = assign_team_roles(planned)
     if len(planned) < 2: raise ValueError("wide_research run 至少需要 2 条有效轨道")
     effective_cite_bind = _cite_bind_enabled(cite_bind, preset_key)
     from cache_guard import no_cache_enabled
@@ -758,7 +741,7 @@ def run_wide_research(
     in_pytest = use_cache is None and bool(os.environ.get("PYTEST_CURRENT_TEST"))
     ckey = None
     if not no_cache and not in_pytest and not run_dir and not write_report and not write_html and not pointer_only:
-        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind), relevance_threshold(), homogeneity_threshold(), clifford_enabled()], ensure_ascii=False).encode("utf-8")).hexdigest()
+        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind), relevance_threshold(), homogeneity_threshold(), clifford_enabled(), team_roles_enabled()], ensure_ascii=False).encode("utf-8")).hexdigest()
     inflight_ev: threading.Event | None = None
     if ckey is not None:
         while True:
@@ -841,7 +824,10 @@ def run_wide_research(
         if followup:
             _, tmp_ledger = build_ledger(all_results)
             followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2, research_question=_topic, clifford_analysis=clifford_stage1)
-            if followup_tracks: all_results.extend(_dispatch(followup_tracks))
+            if followup_tracks:
+                if tracks_dir is not None:
+                    _write_json_atomic(Path(run_dir) / "followup_tracks.json", followup_tracks, indent=2)
+                all_results.extend(_dispatch(followup_tracks))
         sources, ledger = build_ledger(all_results)
         relevance = annotate_relevance(sources, _topic)
         url_to_key = {canonical_url(s["url"]): s["key"] for s in sources}
@@ -948,19 +934,34 @@ def cmd_run(args: argparse.Namespace) -> int:
     # 自动引用绑定只降结论上限；显式 --cite-bind 才作为非零退出硬门。
     return 1 if (bool(getattr(args, "cite_bind", False)) and isinstance(cb, dict) and cb.get("hard_failure")) else 0
 
-def cmd_followup(args: argparse.Namespace) -> int:
-    tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)
-    sources, ledger = build_ledger(results)
-    q = getattr(args, "question", "") or ""
-    clifford_a = analyze_tracks_clifford(results, question=q) if clifford_enabled() else None
-    gates = evaluate_gates(sources, ledger, [], [], clifford=clifford_a)
-    follow_ups = plan_followup(ledger, tracks, args.max_tracks, research_question=q, clifford_analysis=clifford_a)
-    print(dumps({"follow_up_tracks": follow_ups, "triggered": bool(follow_ups), "conclusion_cap": gates["conclusion_cap"], "warnings": [w["id"] for w in gates["warnings"]], "clifford_interaction": build_synthesis_brief(clifford_a) if clifford_a else None}))
-    return 0
+class _MergeDeps:
+    normalize_tracks = staticmethod(normalize_tracks)
+    load_track_results = staticmethod(load_track_results)
+    normalize_track_result = staticmethod(normalize_track_result)
+    build_ledger = staticmethod(build_ledger)
+    cluster_sources = staticmethod(cluster_sources)
+    annotate_source_independence = staticmethod(annotate_source_independence)
+    _load_synthesis_inputs = staticmethod(_load_synthesis_inputs)
+    CLIP = CLIP
+    check_report = staticmethod(check_report)
+    combine_reports = staticmethod(combine_reports)
+    _write_json_atomic = staticmethod(_write_json_atomic)
+    audit_industry_report = staticmethod(audit_industry_report)
+    evaluate_gates = staticmethod(evaluate_gates)
+    _update_coverage_stall = staticmethod(_update_coverage_stall)
+    render_report = staticmethod(render_report)
+    persist_report = staticmethod(persist_report)
+    persist_html_report = staticmethod(persist_html_report)
+    dumps = staticmethod(dumps)
+    canonical_url = staticmethod(canonical_url)
+    build_synthesis_brief = staticmethod(build_synthesis_brief)
+
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wide_research", description=__doc__.splitlines()[0]); sub = parser.add_subparsers(dest="command", required=True); p_stage = sub.add_parser("stage", help="轨道按 depends_on 分阶段")
     p_stage.add_argument("--tracks", default="", help="轨道 JSON 数组（内联或文件路径）；使用 --preset 时可省略"); p_stage.add_argument("--preset", choices=VALID_PRESETS, default="", help="内置领域 MECE 拆轨预设（industry/tech/academic/general）")
-    p_stage.add_argument("--question", default="", help="配合 --preset 使用的目标研究主题"); p_stage.add_argument("--max-tracks", type=int, default=9); p_stage.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
+    p_stage.add_argument("--question", default="", help="配合 --preset 使用的目标研究主题"); p_stage.add_argument("--run-dir", default="", help="可选运行目录：提供后自动读取已完成轨道并计算 Stage 2+ Clifford 上下文与上游交接"); p_stage.add_argument("--stage-index", type=int, default=0, help="要派发的阶段序号（从 0 起；越界表示全部阶段已派完）"); p_stage.add_argument("--max-tracks", type=int, default=9); p_stage.add_argument("--json", action="store_true", help="兼容仓库 CLI 惯例；输出本就是 JSON")
     p_stage.set_defaults(func=cmd_stage); p_merge = sub.add_parser("merge", help="轨道产出 → 账本 + 门禁 + 报告"); p_merge.add_argument("--run-dir", required=True, help="本次研究运行目录（含 tracks/*.json）")
     p_merge.add_argument("--tracks", default="", help="轨道 JSON（与 stage 同输入），用于交叉校验缺失产出"); p_merge.add_argument("--question", default="")
     p_merge.add_argument("--preset", choices=VALID_PRESETS, default="", help="启用对应领域门禁（industry：证伪条件与量化口径检查）"); p_merge.add_argument("--summary", default="", help="执行摘要（模型写）")
@@ -984,3 +985,5 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--json", action="store_true"); p_run.set_defaults(func=cmd_run)
     args = parser.parse_args(argv); return int(args.func(args))
 if __name__ == "__main__": raise SystemExit(main())
+
+

@@ -4,13 +4,13 @@
 
 ## 功能开关总表（`ARGO_*`，唯一事实=源码扫描）
 
-> 206 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
+> 207 个开关按六类 MECE。原则：调试/运行配置不进模型上下文（MCP schema 不暴露）；
 > 本表由门禁与源码双向锁定——文档里的开关必须代码实存，代码新增开关必须入表。
 > 源码口径含三处：`scripts/` 与 `bin/argo(.js)` 的字面量、`backends/env_passthrough.txt`
 > 派生的引擎密钥名单、`sub-skills/*/scripts/*.py` 的字面量（后两处 2026-12-06 补齐，
 > 此前只扫 scripts/，引擎声明与子技能里的开关从不进表，漂移无人拦截）。
 
-### 能力开关（62）
+### 能力开关（63）
 
 | 变量 | 作用 | 默认/备注 |
 |------|------|----------|
@@ -42,8 +42,9 @@
 | `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（industry/academic 预设自动开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto；=0 关闭，=1 强制开启 |
 | `ARGO_WIDE_RELEVANCE_MIN` | 广泛研究来源相关性阈值（BM25F 归一化分，低于即标 off_topic） | 默认 0.35 |
 | `ARGO_WIDE_HOMOGENEITY_MAX` | 广泛研究轨道同质化阈值（轨道间来源平均 Jaccard，达到即差异化重跑） | 默认 0.60 |
-| `ARGO_CLIFFORD_INTERACTION` | CliffordNet 几何代数多轨交互引擎（稀疏环 $O(K\cdot\|S\|)$ 内积共识/语义同质检测 + 外积跨轨张力与正交补漏 + GGR 信息密度；见 `scripts/clifford_interaction.py`） | 默认开（1）；=0 回退旧逻辑（供 A/B 对拍） |
-| `ARGO_CLIFFORD_COHERENCE_MAX` | Clifford 内积语义同质化阈值（轨道间平均余弦内积，达到即触发差异化重跑） | 默认 0.72 |
+| `ARGO_CLIFFORD_INTERACTION` | CliffordNet 几何代数多轨交互引擎 v2（稀疏移位几何积 $D_s/W_s$、口径级张力与消解闭环、GGR 信息密度锚点；见 `scripts/clifford_interaction.py`） | 默认开（1）；=0 回退旧逻辑（供 A/B 对拍） |
+| `ARGO_CLIFFORD_COHERENCE_MAX` | Clifford 内积语义同质化均值阈值（另结合公共锚点信息重叠判定，互斥时间窗豁免） | 默认 0.68 |
+| `ARGO_CLIFFORD_TEAM` | 角色化子智能体研究团队（6 种职能角色分工、专属 worker 指令与上游交接注入） | 默认开（1）；=0 退回无角色分工的旧派发 |
 | `ARGO_RESEARCH_AUTO_HOP` | 深度研究自动桥接跳（常规档、无工作包且首轮稀疏/有失败子查询时执行 1 轮） | 默认开；=0 关闭；fast/budget 档不启用 |
 | `ARGO_RESEARCH_CORPUS` | 深度研究离线语料目录（设置后检索走 corpus_search，不调 super_search；评测/离线复现用） | 默认空（走真实检索）；指向含 task.json 的语料目录时启用 |
 | `ARGO_IMAGE_DB` | 本地图片索引数据库路径 | 默认 ~/.cache/unified-search/argo-image/index.db，指纹矩阵 fp.npy 同目录 |

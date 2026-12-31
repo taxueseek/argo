@@ -755,14 +755,23 @@ class TestCli(unittest.TestCase):
             self.assertTrue(all(t["id"] and t["question"] for t in tr))
 
         calls = {"n": 0}
+        # 各轨道 mock 返回内容显著不同（同质模板文本会被 Clifford 语义同质引擎正确差异化重跑）
+        topic_snippets = [
+            ("Work-stealing scheduler design", "Executor poll loop and cooperative task yielding mechanics explained"),
+            ("Criterion benchmark suite", "Throughput measurement harness and flamegraph profiling methodology"),
+            ("Production incident postmortem", "Memory leak under backpressure and cancellation safety patterns"),
+            ("Embassy migration guide", "Embedded no_std async comparison and ecosystem interoperability"),
+        ]
         def fake_super_search(**kwargs):
             calls["n"] += 1
             q = kwargs.get("query", "")
             idx = calls["n"]
+            slot = (idx - 1) % 4 if "site:" not in q else (idx - 1) % 4
+            title, snippet = topic_snippets[slot]
             return {
                 "results": [
-                    {"title": f"Primary Report {idx} for {q[:20]}", "url": f"https://primary{idx}.org/doc/{idx}", "snippet": f"Measured latency dropped by {idx * 10}% in 2026 benchmark.", "source": "github", "score": 0.85, "consensus_engines": ["github", "octen"]},
-                    {"title": f"Independent Study {idx}", "url": f"https://study{idx}.edu/paper/{idx}", "snippet": f"Independent evaluation confirms {idx * 5}ms p99 throughput.", "source": "arxiv", "score": 0.78},
+                    {"title": f"{title} {idx}", "url": f"https://primary{idx}.org/doc/{idx}", "snippet": f"{snippet} (case {idx}).", "source": "github", "score": 0.85, "consensus_engines": ["github", "octen"]},
+                    {"title": f"{title} extended analysis {idx}", "url": f"https://study{idx}.edu/paper/{idx}", "snippet": f"Detailed technical breakdown of {title.lower()} with concrete configurations.", "source": "arxiv", "score": 0.78},
                 ],
                 "engines_used": ["github", "arxiv"],
             }

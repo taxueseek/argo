@@ -303,12 +303,13 @@ def test_wide_research_preset_auto_detection(query, expected_preset):
 
 def test_wide_research_run_auto_preset_and_forwards_track_routing():
     calls = []
+    topic_words = ["flashattention tiling", "longcontext rope scaling", "mixture sparsity gating", "quantization awq kernels"]
 
     def fake_super_search(**kw):
         calls.append(kw)
         return {
             "results": [
-                {"title": "Paper A", "url": f"https://arxiv.org/abs/2601.{len(calls):05d}", "snippet": "abstract snippet", "source": "arxiv", "score": 0.85},
+                {"title": f"Paper {len(calls)} topic {topic_words[(len(calls) - 1) % 4]}", "url": f"https://arxiv.org/abs/2601.{len(calls):05d}", "snippet": f"Novel finding on {topic_words[(len(calls) - 1) % 4]} measured in experiments {len(calls)}", "source": "arxiv", "score": 0.85},
             ],
             "engines_used": ["arxiv", "openalex"],
             "domain": "academic",
