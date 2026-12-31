@@ -80,6 +80,7 @@ tests/test_env_declaration_consistency.py
 tests/test_envsync_anysearch_0907.py
 tests/test_epochal_time_portal.py
 tests/test_explicit_only_gate.py
+tests/test_external_feedback_20261231.py
 tests/test_extract_schema.py
 tests/test_fact_align.py
 tests/test_feed_engine.py

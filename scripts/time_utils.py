@@ -48,8 +48,15 @@ def is_time_capable(eng: str) -> bool:
 
 _MONTH_ABBR = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 _YM_RE = re.compile(r"^(\d{4})-(\d{1,2})$")
+_SEP_YMD_RE = re.compile(r"^(?P<year>\d{4})(?P<sep>[./])(?P<month>\d{1,2})(?P=sep)(?P<day>\d{1,2})$")
 _YMD_ABBR_RE = re.compile(r"^(\d{4}) ([A-Za-z]{3})\.? (\d{1,2})$")
+_YEAR_MIN, _YEAR_MAX = 1900, 2100   # 年份口径单真源：输入侧与数据侧同认 1900-2100
+def _in_year_range(year: int) -> bool:
+    return _YEAR_MIN <= year <= _YEAR_MAX
 def _calendar_ts(year: int, month: int, day: int) -> float | None:
+    """日历日 → 当天本地零点 epoch；年份越界或日历非法返回 None。"""
+    if not _in_year_range(year):
+        return None
     try:
         return datetime(year, month, day).timestamp()
     except ValueError:
@@ -66,38 +73,51 @@ def _compact_date_ts(text: str) -> float | None:
     if len(text) != 8 or not text.isdigit():
         return None
     yr, mo, dy = int(text[:4]), int(text[4:6]), int(text[6:8])
-    if 1900 <= yr <= 2100 and 1 <= mo <= 12 and 1 <= dy <= 31:
+    if _in_year_range(yr) and 1 <= mo <= 12 and 1 <= dy <= 31:
         return _calendar_ts(yr, mo, dy)
     return None
+def _epoch_seconds_ts(text: str) -> float | None:
+    """10 位 epoch 秒串 → float；其余位数与紧凑日期笔误一律返回 None（输入/数据两侧共用）。"""
+    if len(text) != 10 or not text.isdigit():
+        return None
+    # 「19xx/20xx 开头且第 5-6 位像月份」的 10 位数更像打多尾数的紧凑日期（如 2026122666
+    # 会被算成 2034 年），按笔误拒绝。真实 epoch 秒当前首位是 1，不会误伤。
+    if text.startswith(("19", "20")) and 1 <= int(text[4:6]) <= 12:
+        return None
+    try:
+        ts = float(text); datetime.fromtimestamp(ts, tz=timezone.utc)
+        return ts
+    except (ValueError, OSError):
+        return None
 def published_ts(r: dict[str, Any]) -> float | None:
     """解析结果的 published_at → epoch 秒；无法解析返回 None（恒排最后）。
 
     认的写法取自 2026-12-26 对 254 个免 key 引擎的活网扫描：ISO、epoch 秒、RSS 的
     RFC 2822（`Sat, 26 Dec 2026 01:14:38 +0300`，17 个新闻源）、四位年份（`1998`）、
-    `YYYY-MM`、`YYYY Mon DD`。认不出的行原样保留，不因解析不了被时间窗误删。"""
+    `YYYY-MM`、`YYYY Mon DD`、`YYYY.MM.DD` / `YYYY/MM/DD`（gov_policy 的
+    pubtimeStr 口径）。认不出的行原样保留，不因解析不了被时间窗误删。"""
     raw = r.get("published_at")
     if not raw:
         return None
     text = str(raw).strip()
     if text.isdigit():
-        # 四位数字是日历年（书目类引擎给 "1998"），八位数字是紧凑日期（"20261226"），
-        # 13 位是毫秒 epoch：按秒直接算会落到 1970 年初或公元 55834 年被时间窗误删。
+        # 纯数字只认四种形态（4 位日历年 / 8 位紧凑日期 / 10 位 epoch 秒，与输入侧
+        # parse_time_value 同口径；数据侧多一条 13 位毫秒 epoch）。
+        # 其余位数（6/7/9/11/12/14+）按秒或毫秒解释会落成 1970/2034/2612/55840 年
+        # 假日期，宁可当无日期宽松保留，也不让时间窗误删或误放行。
         if len(text) == 4:
             return _calendar_ts(int(text), 1, 1)
         if len(text) == 8:
-            ts = _compact_date_ts(text)
-            # 形似紧凑日期但日历非法（如 20261332）：不得落到 epoch 分支变成 1970-08 的假日期
-            return None if ts is None else ts
-        try:
+            return _compact_date_ts(text)
+        if len(text) == 10:
+            return _epoch_seconds_ts(text)
+        if len(text) == 13:
             val = float(text)
-            if len(text) >= 13 and val > 1e11:
-                val /= 1000.0
-            return val
-        except ValueError:
-            return None
+            return val / 1000.0 if val > 1e11 else None
+        return None
     try:
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return dt.timestamp()
+        return dt.timestamp() if _in_year_range(dt.year) else None
     except ValueError:
         pass
     if len(text) >= 15 and text[:8].isdigit() and text[8] == "T" and text[9:15].isdigit():
@@ -105,7 +125,7 @@ def published_ts(r: dict[str, Any]) -> float | None:
             dt = datetime.fromisoformat(
                 f"{text[:4]}-{text[4:6]}-{text[6:8]}"
                 f"T{text[9:11]}:{text[11:13]}:{text[13:15]}+00:00")
-            return dt.timestamp()
+            return dt.timestamp() if _in_year_range(dt.year) else None
         except ValueError:
             pass
     from email.utils import parsedate_to_datetime  # 惰性：冷导入约 4ms，无 RFC 2822 日期不付
@@ -114,6 +134,7 @@ def published_ts(r: dict[str, Any]) -> float | None:
     except (TypeError, ValueError):
         dt = None
     if dt is not None:
+        if not _in_year_range(dt.year): return None
         if dt.tzinfo is not None:
             return dt.timestamp()
         # 无时区与 ISO 路径同口径按本地时间；只有 RFC 2822 的 `-0000` 才明确是 UTC
@@ -122,15 +143,20 @@ def published_ts(r: dict[str, Any]) -> float | None:
         return dt.timestamp()
     m = _DATE_RE.match(text)
     if not m:
+        sep = _SEP_YMD_RE.match(text)
+        if sep:
+            return _calendar_ts(int(sep.group("year")), int(sep.group("month")), int(sep.group("day")))
         ym = _YM_RE.match(text)
         if ym:
             return _calendar_ts(int(ym.group(1)), int(ym.group(2)), 1)
         ymd = _YMD_ABBR_RE.match(text)
         month = _MONTH_ABBR.get(ymd.group(2).lower()) if ymd else None
         return _calendar_ts(int(ymd.group(1)), month, int(ymd.group(3))) if month else None
+    year = int(m.group(1))
+    if not _in_year_range(year): return None
     try:
         return datetime(
-            int(m.group(1)), int(m.group(2)), int(m.group(3)),
+            year, int(m.group(2)), int(m.group(3)),
             int(m.group(4) or 0), int(m.group(5) or 0), int(m.group(6) or 0),
         ).timestamp()
     except ValueError:
@@ -146,9 +172,9 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
     calendar_match = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", text)
     if calendar_match:
         _yr = int(calendar_match.group(1))
-        # 年份范围与 _compact_date_ts 同口径（1900-2100）：0999 / 1234 这类会算出负 epoch，
-        # 9999 会算出 2533 亿秒，都不该被当成有效时间窗。
-        if not 1900 <= _yr <= 2100:
+        # 年份范围与数据侧同口径（_YEAR_MIN.._YEAR_MAX）：0999 / 1234 这类会算出负
+        # epoch，9999 会算出 2533 亿秒，都不该被当成有效时间窗。
+        if not _in_year_range(_yr):
             return None, None
         try:
             dt = datetime(int(calendar_match.group(1)),
@@ -169,17 +195,11 @@ def parse_time_value(value: Any) -> tuple[str | None, float | None]:
             return datetime.fromtimestamp(ts).date().isoformat(), ts
         # 非承诺位数的纯数字不得落到 epoch 分支：6/7/9 位形似紧凑日期（202612 / 2026122 /
         # 202612266）会被算成 1970/1976 的假日期，11+ 位会算出未来时刻或触发越界；
-        # 输入侧只接受 10 位 epoch 秒（2001-09-09 起，当前 1.7e9-1.8e9），其余位数显式拒绝。
-        if len(text) != 10:
+        # 输入侧只接受 10 位 epoch 秒，判据与数据侧共用 _epoch_seconds_ts。
+        ts = _epoch_seconds_ts(text)
+        if ts is None:
             return None, None
-        # 「19xx/20xx 开头且 5-6 位像月份」的 10 位数更像打多尾数的紧凑日期（如 2026122666
-        # 会被算成 2034 年），按笔误拒绝。真实 epoch 秒当前首位是 1，不会误伤。
-        if text.startswith(("19", "20")) and text[4:6].isdigit() and 1 <= int(text[4:6]) <= 12:
-            return None, None
-        try:
-            ts = float(text); dt = datetime.fromtimestamp(ts, tz=timezone.utc); return dt.isoformat(timespec="seconds"), ts
-        except (ValueError, OSError):
-            return None, None
+        return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds"), ts
     m = _REL_TIME_RE.match(text)
     if m:
         amount = int(m.group(1)); unit = m.group(2).lower(); now = datetime.now()
@@ -257,6 +277,15 @@ def apply_time_window(
                 dropped += 1; continue
         kept.append(r)
     return kept, dropped
+
+def published_date_coverage(results: list[dict[str, Any]]) -> tuple[int, int]:
+    """结果集里（带 published_at 的条数，其中能解析成日期的条数）。
+
+    判据与 ``apply_time_window`` 同源（都走 ``published_ts``）：时间窗告警据此
+    区分「引擎没给日期」与「给了日期但都认不出」，不靠字段是否存在来猜。
+    """
+    dated = [r for r in results if r.get("published_at")]
+    return len(dated), sum(1 for r in dated if published_ts(r) is not None)
 
 def sort_results_by_time(results: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
     """按时间重排结果集：oldest 升序 / newest 降序 / relevance 原序。"""

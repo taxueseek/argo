@@ -17,8 +17,8 @@
       "replay_case": "2026 中国 GDP 增速 目标",
       "expect_domain": "macro_data",
       "min_engines": 2,
-      "min_replay_kept": 1,
-      "note": "kept=1 是录制当日 nbs_stats 单源单条的实测;数据型查询本就窄,按实测锚定"
+   "min_replay_kept": 0,
+   "note": "kept 下限 2026-12-31 改为 0:外部反馈 #100 修复短 CJK/混合书写词元切分后,该条唯一录制结果只命中查询年份词 2026(标题用「国内生产总值」而非查询词 GDP/增速/目标),按「年份词不能单独撑起相关度」判 noise 丢弃;与 pipeline_golden.json 同条 min_kept=0 对齐,录制数据本身未改"
     },
     {
       "id": "S_openai_mcp",
