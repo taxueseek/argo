@@ -39,7 +39,7 @@
 | `ARGO_AUTO_VERIFY` | 高后果域自动核验（fetch_required 且非 fast/budget 时自动 `--verify 2`） | 默认开；=0 关闭；墙钟仍受 `ARGO_VERIFY_BUDGET_S` 约束 |
 | `ARGO_ACADEMIC_PROFILE` | 学术画像层（venue 分级／引用速度／paper_type／难度／版本合并／dossier 专题包与缺口；见 `scripts/academic_profile.py`） | 默认开；=0 关闭并回退原行为 |
 | `ARGO_RAW_BUDGET_S` | 正文直达（`--raw-content`／学术标题类默认）全局墙钟预算（秒） | 默认 8：到点未回的条目标 `fetch_failed`；单条另有 2.5s 墙钟硬顶 |
-| `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（industry/academic 预设自动开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto；=0 关闭，=1 强制开启 |
+| `ARGO_WIDE_CITE_BIND` | 广泛研究引用句绑定门禁（全预设默认开启；只降结论上限，显式 `--cite-bind` 才非零退出） | 默认 auto（全预设自动）；=0 关闭，=1 强制开启 |
 | `ARGO_WIDE_RELEVANCE_MIN` | 广泛研究来源相关性阈值（BM25F 归一化分，低于即标 off_topic） | 默认 0.35 |
 | `ARGO_WIDE_HOMOGENEITY_MAX` | 广泛研究轨道同质化阈值（轨道间来源平均 Jaccard，达到即差异化重跑） | 默认 0.60 |
 | `ARGO_CLIFFORD_INTERACTION` | CliffordNet 几何代数多轨交互引擎 v2（稀疏移位几何积 $D_s/W_s$、口径级张力与消解闭环、GGR 信息密度锚点；见 `scripts/clifford_interaction.py`） | 默认开（1）；=0 回退旧逻辑（供 A/B 对拍） |

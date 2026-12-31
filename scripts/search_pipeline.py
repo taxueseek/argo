@@ -463,9 +463,20 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     result_payload.update(variant_recalled=_variant_recalled, phrase_dropped=_phrase_dropped, title_recalled=_title_recalled)  # 观测补账：变体/标题补召已计入漏斗 returned，此处留存分项明细
     if _syndication_folded > 0:
         result_payload["syndication_folded"] = _syndication_folded
+    # 回显字段一次存全：缓存命中路径直接继承这份载荷（search_entry._hit），少存一个字段
+    # 同一请求两次响应就会自相矛盾（实测丢 early_stopped 会让 truncated 由 true 翻 false）。
+    # 运行期字段（elapsed_ms / timing / reranker / cache_write_skip）不在此列。
+    result_payload.update(
+        exclude_terms=list(exclude_terms or []), excluded_count=excluded_count,
+        rank_method=rank_method, minhash_removed=minhash_removed,
+        image_dup_removed=image_dup_removed, image_dropped=image_dropped or None,
+        local_rerank_on=local_rerank_on, fact_alignment=fact_alignment,
+        number_conflict=number_conflict, recovery=recovery_info,
+        wasted_engine_ms=run.wasted_ms, early_stopped=run.early_stopped,
+    )
     return replace(run, merged=merged, minhash_removed=minhash_removed, image_dup_removed=image_dup_removed, image_dropped=image_dropped, excluded_count=excluded_count, time_filtered=time_filtered, time_filter_warning=time_filter_warning, recovery_info=recovery_info, rank_method=rank_method, reranker_status=reranker_status, local_rerank_on=local_rerank_on, fact_alignment=fact_alignment, number_conflict=number_conflict, noise_dropped=_noise_dropped, funnel=funnel, result_payload=result_payload)
 def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]:
-    """收尾：写缓存 → 自适应记账 → 语言偏好 → 装配对外响应。"""
+    """收尾：语言偏好 → 写缓存（含回显字段）→ 自适应记账 → 装配对外响应。"""
     get_cost_factor = hooks.get_cost_factor; query = req.query; decision = req.decision; engines = req.engines; engines_combo = req.engines_combo; domain = req.domain; mode, depth = req.mode, req.depth; max_results = req.max_results
     timing, on_progress = req.timing, req.on_progress; sort, cache = req.sort, req.cache; engine_label, cache_engine_key = req.engine_label, req.cache_engine_key; skip_cache = req.skip_cache
     merged = run.merged; raw_results = run.raw_results; engine_outcomes = run.engine_outcomes; engine_latency = run.engine_latency
@@ -474,6 +485,24 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
     reranker_status = run.reranker_status; local_rerank_on = run.local_rerank_on; fact_alignment = run.fact_alignment; number_conflict = run.number_conflict
     _noise_dropped = run.noise_dropped; funnel = run.funnel; result_payload = run.result_payload; wasted_ms, useful_ms = run.wasted_ms, run.useful_ms
     dispatch_tail = run.dispatch_tail; early_stopped = run.early_stopped; budget_used_ms, budget_total_ms = run.budget_used_ms, run.budget_total_ms; elapsed = run.elapsed; exclude_terms = req.exclude_terms; _tk_cache_write = _tick(timing)
+    # 语言偏好快照先算出并随载荷入缓存：缓存命中路径不再进 finalize，不存会少 lang_pref 回显。
+    lang_pref_info: dict[str, Any] | None = None
+    try:
+        from lang_pref import record_query_lang, lang_pref_snapshot
+        feats = decision.get("features") or {}; q_lang = feats.get("primary_lang") or ""
+        if not q_lang:
+            try:
+                from lang_detect import detect_language
+                q_lang = detect_language(query)
+            except ImportError:
+                q_lang = ""
+        if q_lang: record_query_lang(q_lang)
+        lang_pref_info = lang_pref_snapshot(query_lang=q_lang)
+    except ImportError:
+        pass
+    except Exception as e:
+        _log(f"语言偏好记录跳过: {type(e).__name__}")
+    if lang_pref_info is not None: result_payload["lang_pref"] = lang_pref_info
     from cache_guard import no_cache_enabled
     _bypass_cache = no_cache_enabled(skip_cache)
     cache_write_skip: str | None = None
@@ -507,22 +536,6 @@ def finalize(req: _SearchRequest, run: _SearchRun, hooks: Any) -> dict[str, Any]
             hand_off(run.stranded, query=query, cache_engine_key=cache_engine_key, max_results=max_results, domain=domain, mode=mode, depth=depth, decision=decision, skip_cache=_bypass_cache, cache_instance=cache, since_ts=req.since_ts, until_ts=req.until_ts, exclude_terms=exclude_terms)
         except Exception as e:
             _log(f"后台补全移交跳过: {type(e).__name__}")
-    lang_pref_info: dict[str, Any] | None = None
-    try:
-        from lang_pref import record_query_lang, lang_pref_snapshot
-        feats = decision.get("features") or {}; q_lang = feats.get("primary_lang") or ""
-        if not q_lang:
-            try:
-                from lang_detect import detect_language
-                q_lang = detect_language(query)
-            except ImportError:
-                q_lang = ""
-        if q_lang: record_query_lang(q_lang)
-        lang_pref_info = lang_pref_snapshot(query_lang=q_lang)
-    except ImportError:
-        pass
-    except Exception as e:
-        _log(f"语言偏好记录跳过: {type(e).__name__}")
     if on_progress: on_progress(Stage.DONE, {"count": len(merged), "elapsed_ms": elapsed})
     if req.emit_usage_log is not None and not is_synthetic_run(raw_results):
         try:

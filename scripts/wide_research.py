@@ -650,13 +650,12 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
     gaps: list[str] = []
     if not sources: gaps.append(f"轨道「{track['title']}」未检索到可用一手链接，建议更换关键词或人工复核。")
     elif len(sources) < 2: gaps.append(f"轨道「{track['title']}」仅命中 1 条来源，缺少交叉印证。")
-    summary = _clip(f"{track['title']}：命中 {len(sources)} 条信源。" + (f" 首要发现：{findings[0][:200]}" if findings else ""), CLIP["summary"])
     raw_err = None
     if not sources and res.get("errors"):
         errs = res["errors"]
         raw_err = "; ".join(f"{k}: {v}" for k, v in errs.items()) if isinstance(errs, dict) else str(errs)
     row = normalize_track_result({
-        "track_id": track["id"], "summary": summary, "findings": findings[:MAX_FINDINGS_PER_TRACK],
+        "track_id": track["id"], "summary": "", "findings": findings[:MAX_FINDINGS_PER_TRACK],
         "sources": sources, "disagreements": [], "gaps": gaps, "error": raw_err,
     }, track["id"])
     if track.get("clifford_mode"):
@@ -683,6 +682,8 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
             row["findings"] = [source_findings[i] for i in kept if source_findings[i]]
             row["finding_urls"] = [source_furls[i] for i in kept if source_furls[i]]
             row["gaps"].append(f"轨道「{track['title']}」已剔除 {dropped}/{len(flags)} 条离题来源（低于相关性阈值 {thr:.2f} 或未命中实体锚点）。")
+    # summary 在离题剔除之后统一生成：条数与首要发现必须来自最终保留的 sources / findings。
+    row["summary"] = _clip(f"{track['title']}：命中 {len(row['sources'])} 条信源。" + (f" 首要发现：{row['findings'][0][:200]}" if row["findings"] else ""), CLIP["summary"])
     if finding_urls_out is not None:
         finding_urls_out[track["id"]] = row.get("finding_urls", [])[:MAX_FINDINGS_PER_TRACK]
     return row

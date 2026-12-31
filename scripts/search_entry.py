@@ -93,7 +93,12 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
             tfidf_scores = decision.get("tfidf_scores", [])
             if tfidf_scores and all(s.get("score", 0) == 0 for s in tfidf_scores): tfidf_scores = []
             hit_results = _sort_results(hit.get("results", []), sort); cached_combo = (hit.get("engines_combo") or hit.get("engines") or engines)
-            _hit = {
+            # 命中载荷直接继承缓存里存的全部回显字段（operators / site_filter / 各过滤计数 /
+            # exclude_terms / time_filter_warning / early_stopped …），再覆盖本次请求的运行期字段。
+            # 此前手写白名单每修一批字段就漏另一批（2026-12-31 两次补丁后仍丢 truncated 依据与
+            # 排除词计数），命中与首次响应自相矛盾。
+            _hit = {k: v for k, v in hit.items() if not k.startswith("_")}
+            _hit.update({
                 "query": query, "engine": (cached_combo or engines)[0],
                 "engines": cached_combo,
                 "engines_combo": cached_combo, "cached": True,
@@ -110,17 +115,10 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
                 "reranker": engine_states.RERANK_SKIPPED_CACHE,
                 "engine_outcomes": hit.get("engine_outcomes") or [],
                 "errors": [],
-                "time_filtered": 0,
-            }
+            })
+            _hit.setdefault("time_filtered", 0)
             if as_of: _hit["as_of"] = as_of
-            # 缓存命中必须透传操作符与站点过滤回显（agent 契约）：否则首次有 operators /
-            # site_filter，命中缓存后静默消失，同一请求两次结果自相矛盾（2026-12-31 修）。
-            for _extra in ("operators", "site_filter", "site_filtered", "video_filtered",
-                           "duration_filtered", "duration_unknown", "syndication_folded",
-                           "title_recalled", "variant_recalled", "phrase_dropped"):
-                if hit.get(_extra) is not None: _hit[_extra] = hit[_extra]
             if hit.get("_semantic_hit"): _hit["semantic_hit"] = True; _hit["semantic_query"] = hit.get("_semantic_query"); _hit["semantic_similarity"] = hit.get("_semantic_similarity")
-            if hit.get("funnel") is not None: _hit["funnel"] = hit["funnel"]
             if timing is not None: _hit["timing"] = timing.summary()
             if on_progress: on_progress(Stage.DONE, {"count": len(hit_results), "elapsed_ms": cache_elapsed, "cached": True})
             _emit_cache_hit(query, _hit); return _Prepared(cached=_hit)
