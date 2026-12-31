@@ -237,7 +237,8 @@ class TestParseQuery(unittest.TestCase):
         q = train._parse_query("2026-08-10 北京 上海")
         self.assertEqual(q["date"], "2026-08-10")
         q = train._parse_query("北京到上海 8月10日")
-        self.assertEqual(q["date"], "2026-08-10")
+        # 无年份的月日由 _parse_query 按「今日（UTC+8）所在年」补齐，期望值同基准，不得写死年份
+        self.assertEqual(q["date"], f"{_cn_today(0)[:4]}-08-10")
 
     def test_train_type(self) -> None:
         self.assertEqual(train._parse_query("上海到北京 高铁")["type"], "G")

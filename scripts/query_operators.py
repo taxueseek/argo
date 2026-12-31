@@ -4,10 +4,14 @@ from __future__ import annotations
 import re, time, urllib.parse
 from typing import Any
 _SITE_TARGET_CHARS = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
+# 操作符值尾部可能粘着的句读（site:a.com。 / filetype:pdf, / after:2026.），各家族共用一份
+_OPERATOR_VALUE_TRIM_CHARS = ".,;:!?，。；：！？、"
+# 操作符剥离后孤立的句读：前面不是词字符（已是空白或开头）。全角句读直接清；ASCII 句读
+# 只在后面是空白或结尾时清，`.NET` / `.env` 这类以点开头的检索词不能被误删。
+_ORPHAN_PUNCT_RE = re.compile(r"(?<![\w\u4e00-\u9fff])(?:[，。；：！？、]|[.,;:!?](?=\s|$))")
 # 冒号后允许空白：用户照文档写 site:gov.cn，也常写成 site: gov.cn（Google 文档
 # 明确说带空格不生效）。解析层入口统一归一，不让一个空格把整条约束退化成检索词。
-_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:\s*([{_SITE_TARGET_CHARS}]+)(?:\s+OR(?=\s*site:\s*))?", re.I)
-_SITE_TRIM_CHARS = ".,;:!?，。；：！？、"
+_SITE_RE = re.compile(rf"(?<![\w-])(-?)site:\s*([{_SITE_TARGET_CHARS}]+)", re.I)
 
 
 def site_parts(value: Any) -> tuple[str, str, str]:
@@ -17,7 +21,7 @@ def site_parts(value: Any) -> tuple[str, str, str]:
     但 Keenable 的 ``site`` 参数和查询内 ``site:`` 还接受路径前缀，因此不能在
     解析时把路径丢掉。返回的目标保留原始百分号编码，路径匹配另用解码值。
     """
-    raw = str(value or "").strip().strip("\"'").rstrip(_SITE_TRIM_CHARS)
+    raw = str(value or "").strip().strip("\"'").rstrip(_OPERATOR_VALUE_TRIM_CHARS)
     if not raw:
         return "", "", ""
     candidate = raw if "://" in raw else "//" + raw
@@ -40,9 +44,7 @@ def site_parts(value: Any) -> tuple[str, str, str]:
 # `_EXCL_TERM_RE` 当成排除词，于是 `lang:zh-CN` 变成「排除 CN」并误杀全部 .cn 结果。
 _LANG_TAG = r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*"
 # 末尾的逗号一并吃掉（`模型 lang:zh, 报告` 不得把逗号留在检索词里）
-# 同族 OR 连写（lang:zh OR lang:en）整段吃掉：只剥一半会把 OR 留成检索词
-# （纯操作符查询的 clean 甚至只剩 OR），与 filetype / site 的 OR 语法同口径。
-_LANG_RE = re.compile(rf"(?<![\w-])lang:({_LANG_TAG}(?:,*{_LANG_TAG})*),*(?:\s+OR(?=\s*lang:\s*))?", re.I)
+_LANG_RE = re.compile(rf"(?<![\w-])lang:({_LANG_TAG}(?:,*{_LANG_TAG})*),*", re.I)
 def _primary_lang_tag(tag: str) -> str:
     """语言标签归一到主语言（``lang:zh-CN`` → ``zh``）。
 
@@ -51,7 +53,7 @@ def _primary_lang_tag(tag: str) -> str:
     而绕过语言门控（engine_langs 里只有 ``zh``）。
     """
     return re.split(r"[-_]", tag.strip(), maxsplit=1)[0].lower()
-_FILETYPE_RE = re.compile(r"(?<![\w-])((?:filetype|ext):)\s*([^\s,，;；:：、\"'。！？]+(?:\s*,\s*(?!filetype:|ext:)[^\s,，;；:：、\"'。！？]+)*)(?:\s+OR(?=\s*(?:filetype|ext):))?", re.I)
+_FILETYPE_RE = re.compile(r"(?<![\w-])((?:filetype|ext):)\s*([^\s,，;；:：、\"'。！？]+(?:\s*,\s*(?!filetype:|ext:)[^\s,，;；:：、\"'。！？]+)*)", re.I)
 # 合法后缀后的中文紧贴字符（如 filetype:pdf报告）拆回检索词，而非把整段判成非法后缀丢掉
 _FILETYPE_PART_RE = re.compile(r"^([a-zA-Z0-9]{1,10})(.*)$")
 def _is_filetype_ext(ext: str) -> bool:
@@ -62,31 +64,38 @@ def _is_filetype_ext(ext: str) -> bool:
     纯数字（``filetype:2026`` 这类贴着中文的年份）仍不合法；or / and 是连词不是后缀。
     """
     return bool(ext) and ext.isalnum() and any(ch.isalpha() for ch in ext) and ext not in ("or", "and")
-# 同族 OR 连写整段吃掉（intitle:a OR intitle:b），避免残余 OR 落进检索词
-_INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))(?:\s+OR(?=\s*intitle:\s*))?', re.I)
-_INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))(?:\s+OR(?=\s*inurl:\s*))?', re.I)
-# 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号），再由 _date_sub
-# 按「承诺形态」判定。此前只捕获 `\d+(?:-\d+)*`，正则先于校验截断：
+_INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))', re.I)
+_INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))', re.I)
+# 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号，外加中文年月日时分秒），
+# 再由 _date_sub 按「承诺形态」判定。此前只捕获 `\d+(?:-\d+)*`，正则先于校验截断：
 # `after:2026/08/01` 被截成 `after:2026` 静默放宽到整年、`/08/01` 落进检索词；
-# `after:2026-08-01T00:00` 被截成 `after:2026-08-01`、`T00:00` 落进检索词。
-_DATE_RE = re.compile(r"(?<![\w-])(after|before):([0-9A-Za-z:/._+-]+)")
-_DATE_TRIM_CHARS = ".,;:!?，。；：！？、"
+# `after:2026-08-01T00:00` 被截成 `after:2026-08-01`、`T00:00` 落进检索词；
+# `after:2026年8月1日` 同样被截成 `after:2026`、`年8月1日` 落进检索词。
+_DATE_RE = re.compile(r"(?<![\w-])(after|before):([0-9A-Za-z:/._+-年月日时分秒]+)")
 # 操作符日期值的承诺形态（usage.md）：YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD。
 _OPERATOR_DATE_RE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?|\d{8}")
-def _is_operator_date(val: str) -> bool:
-    """操作符 after:/before: 的值是否为承诺形态且日历合法。
+# 中文年月日是同义写法（2026年8月1日 / 2026年8月 / 2026年），先归一再按承诺形态校验
+_CN_DATE_RE = re.compile(r"(\d{4})年(?:(\d{1,2})月(?:(\d{1,2})日)?)?")
+def _parse_operator_date(val: str) -> str | None:
+    """把 after:/before: 的值归一成承诺形态；形态或日历不合法返回 None。
 
     与 CLI ``--since/--until`` 的区别：操作符只承诺四种日历写法，不接受 epoch
     秒、一位月、带时刻或斜杠；形似紧凑日期但位数不对（6/7/9+ 位）一律不认，
     避免前 8 位恰好合法时被当成日期静默放宽窗口。日历合法性仍交给
     ``time_utils.is_valid_time_window`` 这一份判据。
     """
+    val = val.strip()
+    cn = _CN_DATE_RE.fullmatch(val)
+    if cn:
+        year, month, day = cn.groups()
+        val = year if not month else f"{year}-{int(month):02d}" + (f"-{int(day):02d}" if day else "")
     if not val or not _OPERATOR_DATE_RE.fullmatch(val):
-        return False
+        return None
     from time_utils import is_valid_time_window
-    return is_valid_time_window(val)
-# 国名最多 3 个词，且不跨相邻指令（`country:jp` 的词头不得吞进上一个国名）
-_COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\-]*(?<!:)(?:\s+(?!country[:=]|region[:=])[A-Za-z][A-Za-z0-9\-]*){0,2})")
+    return val if is_valid_time_window(val) else None
+# 国名最多 3 个词，且不跨相邻指令（`country:jp` 的词头不得吞进上一个国名）。
+# 与其余操作符同口径忽略大小写（Country:us / REGION:jp 也是指令，不得沦为检索词）。
+_COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\-]*(?<!:)(?:\s+(?!country[:=]|region[:=])[A-Za-z][A-Za-z0-9\-]*){0,2})", re.I)
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
 _COUNTRY_ALIASES: dict[str, str] = {
@@ -111,6 +120,15 @@ _COUNTRY_ALIASES: dict[str, str] = {
     "br": "BR", "brazil": "BR",
     "ru": "RU", "russia": "RU",
 }
+# 「操作符 OR 操作符」在解析前先折叠成「操作符 操作符」：OR 只是操作符之间的连接词，各家族
+# 正则只管取值，不各自带一份「吃 OR 尾巴」的分支（曾 5 族各打一份、漏 3 族、跨族全漏）。
+# OR 一侧不是操作符（apple OR site:x）时不折叠，那是检索词层面的 OR。
+_OPERATOR_NAME = r"(?:-?site|filetype|ext|intitle|inurl|lang|country|region|after|before)"
+_OPERATOR_VALUE = r'(?:"[^"]*"|[^,\s]+)'
+_OPERATOR_OR_CHAIN_RE = re.compile(
+    rf"(?<![\w-])({_OPERATOR_NAME}\s*:\s*{_OPERATOR_VALUE}(?:\s*,\s*{_OPERATOR_VALUE})*)\s+OR(?=\s*{_OPERATOR_NAME}\s*:)",
+    re.I,
+)
 _TAVILY_COUNTRY_NAME: dict[str, str] = {"US": "united states", "CN": "china", "GB": "united kingdom", "DE": "germany", "FR": "france", "JP": "japan", "KR": "south korea", "SG": "singapore", "CA": "canada", "AU": "australia", "IN": "india", "HK": "hong kong", "TW": "taiwan", "NL": "netherlands", "CH": "switzerland", "SE": "sweden", "ES": "spain", "IT": "italy", "BR": "brazil", "RU": "russia"}
 _CODE_TOPIC_RE = re.compile(r"\b(github|gitlab|npm|pnpm|cargo|pip|pypi|stackoverflow|python|rust|" r"typescript|javascript|golang|react|vue|docker|kubernetes|k8s|linux|" r"api|sdk|graphql|grpc|bug|error|traceback|compiler)\b" r"|(?:代码|函数|接口|报错|崩溃|源码|组件|版本号|仓库|异常|编译)", re.I)
 _RESEARCH_TOPIC_RE = re.compile(r"\b(arxiv|paper|research|benchmark|ablation|dataset|neurips|icml|iclr|cvpr|acl|ieee)\b" r"|(?:论文|学术|评测|基准|消融实验|数据集|研报|文献)", re.I)
@@ -164,7 +182,7 @@ def _append_unique_ci(bucket: list[str], value: str) -> None:
 def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     """抽取查询操作符 → (clean_query, operators)。"""
     if not query or not isinstance(query, str): return (query or ""), _empty_ops()
-    ops = _empty_ops(); text = query
+    ops = _empty_ops(); text = _OPERATOR_OR_CHAIN_RE.sub(r"\1", query)
     def _take(match: re.Match) -> str:
         ops["dropped"].append(match.group(0).strip())
         return " "
@@ -188,7 +206,7 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     text = _LANG_RE.sub(_lang_sub, text)
     def _filetype_sub(m: re.Match) -> str:
         # 逗号多值按「合法项 / 非法项」拆开记入 dropped，保证同一条 dropped 里同质（不会把合法 pdf 和非法 bad$ext 混在一起）
-        prefix, raw_list = m.group(1), m.group(2).rstrip(_SITE_TRIM_CHARS)
+        prefix, raw_list = m.group(1), m.group(2).rstrip(_OPERATOR_VALUE_TRIM_CHARS)
         good: list[str] = []; bad: list[str] = []; tails: list[str] = []
         for part in raw_list.split(","):
             item = part.strip().lstrip(".")
@@ -207,25 +225,26 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         return (" " + " ".join(tails) + " ") if tails else " "
     text = _FILETYPE_RE.sub(_filetype_sub, text)
     def _intitle_sub(m: re.Match) -> str:
-        val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_SITE_TRIM_CHARS)).strip()
+        val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_OPERATOR_VALUE_TRIM_CHARS)).strip()
         if val:
             _append_unique_ci(ops["intitles"], val)
         return _take(m)
     text = _INTITLE_RE.sub(_intitle_sub, text)
     def _inurl_sub(m: re.Match) -> str:
-        val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_SITE_TRIM_CHARS)).strip()
+        val = (m.group(1) if m.group(1) is not None else (m.group(2) or "").rstrip(_OPERATOR_VALUE_TRIM_CHARS)).strip()
         if val:
             _append_unique_ci(ops["inurls"], val)
         return _take(m)
     text = _INURL_RE.sub(_inurl_sub, text)
     def _date_sub(m: re.Match) -> str:
-        # 日期操作符只承诺四种形态（YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD，见 usage.md）。
-        # 两步判定：先按形态排除非承诺长度（6/7/9+ 位纯数字、一位月、带时刻、带斜杠等），
-        # 再按日历合法性排除 2026-13 / 2026-02-30 / 20261332。任一步不过就整条记 dropped、
-        # 不写 ops、不留残词进检索词——此前正则先截前缀，`after:202612266` 会因前 8 位
-        # `20261226` 合法而静默放宽窗口、`6` 落进检索词，正是这里要避免的静默错值。
-        val = m.group(2).rstrip(_DATE_TRIM_CHARS)
-        if not _is_operator_date(val):
+        # 日期操作符只承诺四种形态（YYYY / YYYY-MM / YYYY-MM-DD / YYYYMMDD，见 usage.md；
+        # 中文年月日先归一）。两步判定：先按形态排除非承诺长度（6/7/9+ 位纯数字、一位月、
+        # 带时刻、带斜杠等），再按日历合法性排除 2026-13 / 2026-02-30 / 20261332。任一步
+        # 不过就整条记 dropped、不写 ops、不留残词进检索词——此前正则先截前缀，
+        # `after:202612266` 会因前 8 位 `20261226` 合法而静默放宽窗口、`6` 落进检索词，
+        # 正是这里要避免的静默错值。
+        val = _parse_operator_date(m.group(2).rstrip(_OPERATOR_VALUE_TRIM_CHARS))
+        if val is None:
             ops["dropped"].append(m.group(0).strip())
             ops["invalid"].append(m.group(0).strip())
             return " "
@@ -253,14 +272,10 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     masked = _EXCL_TERM_RE.sub(_excl_term_sub, masked)
     for idx, orig in enumerate(quoted_spans):
         masked = masked.replace(f"\x00Q{idx}\x00", orig)
-    # 相邻多值指令被剥离后，分隔逗号可能孤立残留（如 `filetype:pdf,filetype:docx` 或 `country:us, country:jp`）
-    masked = re.sub(r"(?<![\w\u4e00-\u9fff])[,、](?=\s|$)", " ", masked) if ops["dropped"] else masked
+    # 操作符剥离后紧贴其后的句读是剥离痕迹，一并清掉（规则见 _ORPHAN_PUNCT_RE）
+    if ops["dropped"]:
+        masked = _ORPHAN_PUNCT_RE.sub(" ", masked)
     clean = re.sub(r"\s+", " ", masked).strip(); return clean, ops
-def _host_matches(host: str, site: str) -> bool:
-    site_host = site_parts(site)[0] or str(site or "").lower()
-    host = (host or "").lower().strip("."); site_host = site_host.strip(".")
-    if not host or not site_host: return False
-    return host == site_host or host.endswith("." + site_host)
 
 
 def _path_matches(url_path: str, path_prefix: str) -> bool:
@@ -329,10 +344,13 @@ def serialize_query_operators(ops: dict[str, Any] | None) -> str:
     if country: parts.append(f"country:{country}")
     return " ".join(parts)
 def attach_scope_to_query(query: str, scope_suffix: str) -> str:
-    """把入口作用域后缀并到子查询文本尾部；已存在的操作符逐项去重（幂等）。"""
+    """把入口作用域后缀并到子查询文本尾部；已存在的操作符逐项去重（幂等）。
+
+    幂等按解析后的操作符集合逐项判定，不能拿后缀做裸子串匹配：``-site:a.com`` 与
+    ``site:a.com.cn`` 都含子串 ``site:a.com``，却都没收住入口约束，整条跳过即静默丢约束。
+    """
     q = str(query or "").strip(); suffix = str(scope_suffix or "").strip()
     if not q or not suffix: return q
-    if suffix.lower() in q.lower(): return q
     _clean, existing_ops = parse_query_operators(q)
     _missing_clean, missing_ops = parse_query_operators(suffix)
     delta: dict[str, Any] = {}
@@ -448,15 +466,6 @@ BUILDER_SIDE_PUSHDOWN: frozenset[str] = frozenset({"zhihu_global"})
 def engine_operator_support(engine: str) -> frozenset[str]:
     """引擎原生下推的操作符种类；未声明的引擎返回空集（只能全域召回 + 后置过滤）。"""
     return OPERATOR_PUSHDOWN.get(str(engine or "").strip().lower(), frozenset())
-
-
-def engines_supporting(kind: str, enabled: Any = None) -> list[str]:
-    """声明原生下推某类操作符的引擎（可按 enabled 集合过滤，结果按名字排序）。"""
-    names = [e for e, kinds in OPERATOR_PUSHDOWN.items() if kind in kinds]
-    if enabled is not None:
-        allow = set(enabled)
-        names = [e for e in names if e in allow]
-    return sorted(names)
 
 
 def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = None) -> dict[str, Any]:

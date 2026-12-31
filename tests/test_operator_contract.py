@@ -805,7 +805,7 @@ def test_dispatch_appends_intitle_terms_for_non_intitle_engines():
 def test_or_chained_intitle_inurl_lang_leave_no_orphan_or():
     """同族 OR 连写（intitle:a OR intitle:b / inurl / lang）整段剥离，不得把 OR 留成检索词。
 
-    回退验证：去掉 _INTITLE_RE / _INURL_RE / _LANG_RE 的 OR 分支后，前三条 clean 都带 "OR"，
+    回退验证：去掉解析前的 _OPERATOR_OR_CHAIN_RE 折叠后，前三条 clean 都带 "OR"，
     纯操作符查询的 clean 只剩 "OR"（fallback 不再触发，上游会去搜字面词 OR）。
     """
     from query_operators import fallback_query_from_operators, parse_query_operators, serialize_query_operators
@@ -839,3 +839,121 @@ def test_post_filtered_only_false_when_any_dimension_unenforced():
     assert both["post_filtered_only"] is False and both["not_enforced"] == ["country"], both
     pure = describe_operators({"filetypes": ["pdf"]}, engines=["anysearch"])
     assert pure["post_filtered_only"] is True and "not_enforced" not in pure, pure
+
+
+def test_or_chain_collapsed_across_families_and_for_left_out_families():
+    """「操作符 OR 操作符」无论同族、跨族还是哪一族，OR 都不得漏成检索词。
+
+    缺陷：OR 尾巴曾由 5 个家族正则各带一份 ``\\s+OR(?=同族:)`` 分支吃掉，漏了
+    -site / after / country 三族；跨族连接（site:a OR filetype:pdf）更是全部把 OR 漏进
+    clean，作为高频英文停词污染召回，而 dropped 回显里 OR 又只粘在其中一族上。
+    回退验证：去掉解析前的 _OPERATOR_OR_CHAIN_RE 折叠后，下列每条 clean 都带 "OR"。
+    """
+    from query_operators import parse_query_operators
+
+    cases = [
+        ("site:a.com OR filetype:pdf k8s", "k8s", "sites", ["a.com"]),
+        ("filetype:pdf OR site:a.com q", "q", "filetypes", ["pdf"]),
+        ("lang:zh OR site:a.com x", "x", "langs", ["zh"]),
+        ("intitle:a OR lang:en x", "x", "intitles", ["a"]),
+        ("site:a.com OR -site:b.com x", "x", "exclude_sites", ["b.com"]),
+        ("-site:a.com OR -site:b.com x", "x", "exclude_sites", ["a.com", "b.com"]),
+        ("after:2025-01-01 OR after:2026-01-01 news", "news", "after", "2026-01-01"),
+        ("country:us OR country:jp jobs", "jobs", "country", "JP"),
+        ("region:us OR region:jp jobs", "jobs", "country", "JP"),
+    ]
+    for query, want_clean, key, want in cases:
+        clean, ops = parse_query_operators(query)
+        assert clean == want_clean, (query, clean)
+        assert ops[key] == want, (query, key, ops[key])
+        assert not any(" OR" in d or d.endswith("OR") for d in ops["dropped"]), (query, ops["dropped"])
+
+    # OR 两侧不都是操作符时是检索词层面的 OR，不折叠
+    assert parse_query_operators("apple OR site:x.com")[0] == "apple OR"
+    assert parse_query_operators("site:x.com OR apple")[0] == "OR apple"
+
+
+def test_country_directive_is_case_insensitive():
+    """country:/region: 与其余操作符同口径忽略大小写，否则整条指令沦为检索词。
+
+    回退验证：去掉 _COUNTRY_RE 的 re.I 后，三条 clean 都原样带回复令。
+    """
+    from query_operators import parse_query_operators
+
+    for query, want in (("Country:us jobs", "US"), ("COUNTRY:us jobs", "US"), ("Region:jp anime", "JP")):
+        clean, ops = parse_query_operators(query)
+        assert clean == ("jobs" if want == "US" else "anime"), (query, clean)
+        assert ops["country"] == want, (query, ops)
+
+
+def test_operator_date_chinese_form_normalized_and_rejected_whole():
+    """中文年月日是承诺形态的同义写法：归一后接受；非法时整条拒绝、不截前缀、不留残词。
+
+    缺陷：_DATE_RE 曾不认「年月日」字符，`after:2026年8月1日` 被截成合法的 `after:2026`
+    静默放宽到整年，`年8月1日` 作为检索词参与召回与缓存键，invalid 为空、用户毫无提示。
+    回退验证：_DATE_RE 去掉 年月日时分秒 字符类后，前四条 after/before 全变成 "2026" 且 clean 带残词。
+    """
+    from query_operators import parse_query_operators
+
+    accepted = [
+        ("after:2026年8月1日 新闻", "新闻", "after", "2026-08-01"),
+        ("after:2026年8月 新闻", "新闻", "after", "2026-08"),
+        ("python after:2026年", "python", "after", "2026"),
+        ("before:2026年12月31日 新闻", "新闻", "before", "2026-12-31"),
+    ]
+    for query, want_clean, key, want in accepted:
+        clean, ops = parse_query_operators(query)
+        assert clean == want_clean, (query, clean)
+        assert ops[key] == want, (query, ops[key])
+        assert not ops["invalid"], (query, ops)
+    for bad in ("after:2026年13月", "after:2026年8月1日10时"):
+        clean, ops = parse_query_operators(f"{bad} 新闻")
+        assert clean == "新闻", (bad, clean)
+        assert ops["after"] is None and ops["invalid"] == [bad], (bad, ops)
+
+
+def test_orphan_punctuation_after_stripped_operator():
+    """操作符剥离后紧贴其后的句读一并清掉；以 ASCII 句读开头的检索词（.NET）不误删。
+
+    缺陷：孤立句读清理只认 `[,、]` 且要求后随空白，`site:a.com。` 的句号、
+    `site:a.com，关键词`（中文无空格）的全角逗号都留在 clean 里。
+    回退验证：把 _ORPHAN_PUNCT_RE 换回旧的 `[,、](?=\\s|$)` 后，前三条 clean 带句读。
+    """
+    from query_operators import parse_query_operators
+
+    for query, want_clean in (
+        ("site:a.com。 x", "x"),
+        ("lang:zh。 报告", "报告"),
+        ("site:a.com，关键词", "关键词"),
+        ("site:a.com, filetype:pdf 报告", "报告"),
+        ("site:github.com .NET core 依赖注入", ".NET core 依赖注入"),
+    ):
+        clean, _ops = parse_query_operators(query)
+        assert clean == want_clean, (query, clean)
+
+
+def test_attach_scope_idempotence_by_parsed_operators_not_substring():
+    """作用域附加按解析后的操作符集合判幂等，子查询含同族近似值时入口约束不得丢。
+
+    缺陷：曾用 `suffix in query` 裸子串判「已存在」，`-site:a.com` 与 `site:a.com.cn`
+    都含子串 `site:a.com`，于是入口的 `site:a.com` 整条跳过、研究子查询漂出域外。
+    回退验证：恢复子串捷径后，前两条原样返回、约束丢失。
+    """
+    from query_operators import attach_scope_to_query, parse_query_operators
+
+    lost = [("topic -site:a.com", "site:a.com"), ("topic site:a.com.cn", "site:a.com")]
+    for query, suffix in lost:
+        merged = attach_scope_to_query(query, suffix)
+        assert "a.com" in parse_query_operators(merged)[1]["sites"], (query, merged)
+    kept = [
+        ("topic site:a.com", "site:a.com"),
+        ("topic site:gov.cn site:stats.gov.cn", "site:gov.cn"),
+        ("topic after:2025", "after:2025 lang:en"),
+    ]
+    for query, suffix in kept:
+        merged = attach_scope_to_query(query, suffix)
+        _c, ops = parse_query_operators(merged)
+        _sc, want = parse_query_operators(suffix)
+        for key in ("sites", "exclude_sites", "filetypes", "intitles", "inurls", "langs"):
+            assert set(want[key]) <= set(ops[key]), (query, key, merged)
+        assert attach_scope_to_query(merged, suffix) == merged, (query, "不幂等", merged)

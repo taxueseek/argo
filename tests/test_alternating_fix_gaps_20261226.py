@@ -461,8 +461,10 @@ def test_tail_completion_filters_before_recording_learner():
     learner = _Learner()
     cache = _Cache()
     old = {"title": "旧闻", "url": "https://old.example/1", "snippet": "s", "published_at": "2020-01-01"}
-    off_site = {"title": "站外", "url": "https://other.example/1", "snippet": "s", "published_at": "2026-12-25"}
-    in_scope = {"title": "在窗", "url": "https://ok.example/1", "snippet": "s", "published_at": "2026-12-25"}
+    # 在窗日期相对「现在」取两天前：写死日期会在跨年后落到 7 天窗外（2026-12-25 在 2027-01-01 起出窗）
+    in_window_day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))
+    off_site = {"title": "站外", "url": "https://other.example/1", "snippet": "s", "published_at": in_window_day}
+    in_scope = {"title": "在窗", "url": "https://ok.example/1", "snippet": "s", "published_at": in_window_day}
     holder = {"t0": time.time(), "r": ("eng", [old, off_site, in_scope], {}, 0)}
     base = dict(query="在窗", cache_engine_key="auto", max_results=8, domain="general_search",
                 mode="auto", depth="fast",
