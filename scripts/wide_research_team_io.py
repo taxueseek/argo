@@ -58,7 +58,9 @@ def _build_stage_team_state(
     for r in all_results:
         for s in r.get("sources") or []:
             if isinstance(s, dict) and s.get("url"):
-                key = f"U{len(flat_sources) + 1}"
+                # 保留原 key/url：analysis 的 ggr_source_scores 按 src.key || url 建索引，
+                # 另起 U1.. 编号会让 context packet 的 GGR 证据锚点永远查不到分值。
+                key = str(s.get("key") or s.get("url") or f"U{len(flat_sources) + 1}")
                 flat_sources.append({**s, "key": key})
     packets: dict[str, str] = {}
     if planned:

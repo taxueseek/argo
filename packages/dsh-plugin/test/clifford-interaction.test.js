@@ -37,6 +37,21 @@ test('analyzeTracksClifford: zero false positives on cross-metric/year numbers, 
   assert.equal(r.wedgeTensions[0].kind, 'numeric_conflict')
 })
 
+test('analyzeTracksClifford: metric attribution stays in clause (shipment 120GWh vs 260GWh with growth suffix)', () => {
+  const mk = (id, claim, title = 't') => ({
+    track: { id, title }, status: 'completed',
+    result: { trackId: id, summary: claim, findings: [claim], sources: [{ key: id, title, url: 'https://' + id + '.example/1', claim, excerpt: '' }], disagreements: [], gaps: [] },
+  })
+  // 120GWh 属于 shipment（后半句「同比增长」不能把它抢判成 growth_rate），260GWh 必须与它同桶才能检出冲突
+  const r = analyzeTracksClifford([
+    mk('s1', '2025年全球储能电池出货量为 120GWh，同比增长明显', '出货量A'),
+    mk('s2', '2025年全球储能电池出货量达到 260GWh，行业高景气', '出货量B'),
+  ], { question: '储能电池研究' })
+  assert.equal(r.wedgeTensions.length, 1)
+  assert.equal(r.wedgeTensions[0].kind, 'numeric_conflict')
+  assert.equal(r.wedgeTensions[0].metric, 'shipment')
+})
+
 test('analyzeTracksClifford detects semantic homogenization and builds clean followups + reconciliation closure', () => {
   const body = '新能源储能电池市场规模持续扩张 磷酸铁锂电芯成本下降 头部厂商产能利用率提升'
   const homog = [1, 2, 3].map(i => ({

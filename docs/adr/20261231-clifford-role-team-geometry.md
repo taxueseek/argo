@@ -21,7 +21,7 @@
 1. **数学层严格对齐论文并支持消融**：实现固定维特征环 `Z_D` 上的稀疏移位几何积 `D_s = SiLU(H⊙T_s(C))` 与反对称 `W_s`，双尺度差分场 `C = ΔH + β·C_glo`，支持解耦 `S_dot/S_wedge` 与 `inner_only=True`（对应论文 Table 4）。GGR 用 `sigmoid` 门控（Eq.13）并真实驱动上下文包与综合简报的证据锚点排序。Python/JS 双实现保持同构。
 2. **冲突判定升级为多维口径匹配，消解闭环**：冲突需同时满足单位/复合量纲族、指标、时间窗、测算性质（actual/forecast/target）、对象切面（化学体系/部件层级/理论-实际）与特定主体前缀相容；补漏核验轨不循环互比，找到口径说明后把冲突移入 `resolved_tensions` 解除 `medium` 封顶。
 3. **六角色团队与全通道接入**：引入 `primary_retriever / deep_reader / quant_auditor / falsifier / cross_lingual / synthesizer` 六类角色（独立模块 `clifford_team.py` / `clifford-team.js`），在 Python `run/stage/followup/merge`、MCP `argo_research(mode=wide)` 与 DSH 原生 `wide_research` 子代理派发链路全部生效；非 DSH 宿主用 `stage --run-dir --stage-index` 四步循环驱动子智能体，每阶段自动注入上游证据交接与几何上下文包。
-4. **模块拆小守住千行门禁与上下文预算**：拆分为 `clifford_claims.py`（口径抽取）、`clifford_team.py`（角色）、`wide_research_team_io.py`（宿主团队 I/O）；`argo-wide-research/SKILL.md` 保持 ≤4000B 且 `lint_skill` ≥90 分。
+4. **模块拆小守住千行门禁与上下文预算**：拆分为 `clifford_claims.py`（口径抽取）、`clifford_team.py`（角色）、`wide_research_team_io.py`（宿主团队 I/O），JS 侧对称拆出 `clifford-claims.js`（与 Python 口径层对等）；`argo-wide-research/SKILL.md` 保持 ≤4000B 且 `lint_skill` ≥90 分。
 
 ## 后果与验证
 

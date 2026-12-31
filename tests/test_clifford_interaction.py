@@ -127,6 +127,24 @@ class TestCaliberAwareConflictPrecision(unittest.TestCase):
         res = ci.analyze_tracks_clifford([t1, t2], question="技术突破")
         self.assertTrue(any(t["kind"] == "polarity_conflict" for t in res["wedge_tensions"]))
 
+    def test_metric_attribution_stays_in_clause(self):
+        """「出货量 120GWh，同比增长明显」的 120GWh 属于 shipment，不能被后半句的同比增长抢判成 growth_rate。
+
+        回退验证：metric 换回「窗口内按字典序取首个指标词」时，t1 的 120GWh 变成 growth_rate、
+        t2 的 260GWh 是 shipment，不同桶 → 真冲突漏检（wedge_tensions 为空）。
+        """
+        t1 = _make_track("t1", "储能出货量", [{"key": "S1", "title": "出货量A", "url": "https://a.example/1", "claim": "2025年全球储能电池出货量为 120GWh，同比增长明显"}])
+        t2 = _make_track("t2", "储能出货量", [{"key": "S2", "title": "出货量B", "url": "https://b.example/2", "claim": "2025年全球储能电池出货量达到 260GWh，行业高景气"}])
+        res = ci.analyze_tracks_clifford([t1, t2], question="储能电池研究")
+        numeric = [t for t in res["wedge_tensions"] if t["kind"] == "numeric_conflict"]
+        self.assertEqual(len(numeric), 1, res["wedge_tensions"])
+        self.assertEqual(numeric[0]["metric"], "shipment")
+        # 增速数值自身仍归 growth_rate，不因分句规则丢失
+        t3 = _make_track("t3", "储能出货量", [{"key": "S3", "title": "出货量C", "url": "https://c.example/3", "claim": "2025年全球储能电池出货量同比增长 30%"}])
+        t4 = _make_track("t4", "储能出货量", [{"key": "S4", "title": "出货量D", "url": "https://d.example/4", "claim": "2025年全球储能电池出货量同比增长 42%"}])
+        res2 = ci.analyze_tracks_clifford([t3, t4], question="储能电池研究")
+        self.assertTrue(any(t["kind"] == "numeric_conflict" and t["metric"] == "growth_rate" for t in res2["wedge_tensions"]), res2["wedge_tensions"])
+
     def test_followup_queries_never_contain_bigram_fragments(self):
         t1 = _make_track("a", "固态电池界面阻抗", [{"key": "S1", "title": "阻抗", "url": "https://a.example/1", "claim": "固态电池硫化物电解质界面阻抗较高，锂枝晶生长抑制仍是难点"}])
         t2 = _make_track("b", "固态电池界面阻抗高", [{"key": "S2", "title": "阻抗分析", "url": "https://b.example/2", "claim": "硫化物固态电解质界面阻抗偏高，抑制锂枝晶生长存在较大难点"}])
@@ -177,6 +195,46 @@ class TestCliffordABSuperiority(unittest.TestCase):
 
 
 class TestRoleTeamAndHostProtocol(unittest.TestCase):
+    def test_stage_team_state_keeps_ggr_anchors_in_packets(self):
+        """stage 2+ 的上下文包必须带得出 GGR 高密度证据锚点（来源键不得被 U1.. 重编号打断）。
+
+        回退验证：把 flat_sources 的 key 改回 f"U{len+1}" 后 packet 里查不到 ggr_source_scores，本测试红。
+        """
+        import wide_research_team_io as tio
+        prior = [
+            _make_track("a", "固态电池量产良率提升", [{"key": "S1", "title": "固态电池量产报告", "url": "https://example.com/a", "claim": "固态电池2025年量产良率85%，成本2元/Wh", "excerpt": "固态电池 良率 成本", "confidence": "high"}]),
+            _make_track("b", "硫化物电解质界面阻抗", [{"key": "S2", "title": "硫化物电解质研究", "url": "https://example.com/b", "claim": "硫化物固态电解质界面阻抗偏高导致循环寿命下降", "excerpt": "界面阻抗 循环寿命", "confidence": "medium"}]),
+        ]
+        _ana, packets = tio._build_stage_team_state(prior, question="固态电池量产", planned=[{"id": "c", "role": "quant_auditor"}])
+        self.assertIn("GGR High-Density Evidence Anchors", packets.get("c", ""), packets.get("c", ""))
+        self.assertIn("[S1]", packets["c"])
+
+    def test_run_write_report_without_run_dir_persists_followups(self):
+        """write_report=True 且未传 run_dir 时（target_dir 是临时目录）补漏轨落盘不得崩。"""
+        from unittest import mock
+
+        calls = {"n": 0}
+
+        def fake_exec(track, *, max_results, timeout, depth, mode, shared_cache, finding_urls_out=None, track_routes_out=None, relevance_question=""):
+            tid = track["id"]
+            calls["n"] += 1
+            claim = f"轨道 {tid} 的独立证据 {tid * 3}，与其它轨道文本互不相同"
+            row = wr.normalize_track_result({
+                "track_id": tid, "summary": f"主题 {tid}", "findings": [claim],
+                "sources": [{"title": f"来源 {tid}", "url": f"https://example.com/{tid}", "claim": claim, "excerpt": claim, "confidence": "high"}],
+                "gaps": ["缺少一手 PDF 原文证据"] if calls["n"] <= 2 else [],
+                "disagreements": [], "error": "",
+            }, tid)
+            if finding_urls_out is not None:
+                finding_urls_out[tid] = [s["url"] for s in row.get("sources") or []]
+            return row
+
+        tracks = [{"id": f"t{i}", "title": f"轨道 {i}", "question": f"固态电池 方向 {i}"} for i in (1, 2)]
+        with mock.patch.object(wr, "_execute_track_search", side_effect=fake_exec), mock.patch.dict(os.environ, {"ARGO_NO_CACHE": "1"}):
+            res = wr.run_wide_research("固态电池 2025 量产", tracks=tracks, write_report=True, run_dir=None, followup=True, max_tracks=2, max_results=3)
+        self.assertGreaterEqual(res["stats"]["followupTracks"], 1)
+        self.assertTrue((Path(res["run_dir"]) / "followup_tracks.json").is_file())
+
     def test_roles_assigned_complementarily(self):
         tracks = [
             {"id": "t1", "title": "官方一手定义与财报出处", "question": "q1", "rationale": "official filings"},

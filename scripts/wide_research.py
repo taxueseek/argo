@@ -826,7 +826,9 @@ def run_wide_research(
             followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2, research_question=_topic, clifford_analysis=clifford_stage1)
             if followup_tracks:
                 if tracks_dir is not None:
-                    _write_json_atomic(Path(run_dir) / "followup_tracks.json", followup_tracks, indent=2)
+                    # 落盘目录用已解析的 target_dir（write_report/pointer_only 且未传 run_dir 时
+                    # run_dir 为 None、target_dir 是临时目录），与 tracks/ 同根，供 merge 读回。
+                    _write_json_atomic(target_dir / "followup_tracks.json", followup_tracks, indent=2)
                 all_results.extend(_dispatch(followup_tracks))
         sources, ledger = build_ledger(all_results)
         relevance = annotate_relevance(sources, _topic)

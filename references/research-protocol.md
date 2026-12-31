@@ -238,7 +238,7 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 
 ## Clifford 几何代数与角色子智能体团队（`clifford_interaction` / `clifford_team`）
 
-多轨研究与 DSH 子智能体编排默认启用基于 CliffordNet（arXiv:2601.06793v2）的几何交互层 v2 与角色化团队层（Python `scripts/clifford_interaction.py` + `clifford_claims.py` + `clifford_team.py` 与 DSH 插件 `packages/dsh-plugin/dsh/clifford-interaction.js` + `clifford-team.js` 对等对齐）。`ARGO_CLIFFORD_INTERACTION=0` 回退几何层，`ARGO_CLIFFORD_TEAM=0` 回退无角色派发。
+多轨研究与 DSH 子智能体编排默认启用基于 CliffordNet（arXiv:2601.06793v2）的几何交互层 v2 与角色化团队层（Python `scripts/clifford_interaction.py` + `clifford_claims.py` + `clifford_team.py` 与 DSH 插件 `packages/dsh-plugin/dsh/clifford-interaction.js` + `clifford-claims.js` + `clifford-team.js` 对等对齐）。`ARGO_CLIFFORD_INTERACTION=0` 回退几何层，`ARGO_CLIFFORD_TEAM=0` 回退无角色派发。
 
 ### 数学机制（对齐论文 §3.4–3.7，区别于初版的余弦近似）
 

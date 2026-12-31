@@ -24,8 +24,6 @@ _STOPWORDS = frozenset({
 })
 
 _LATIN_RE = re.compile(r"[a-z][a-z0-9_+-]{1,24}")
-
-_LATIN_RE = re.compile(r"[a-z][a-z0-9_+-]{1,24}")
 _CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]+")
 
 def _stem(word: str) -> str:
@@ -179,6 +177,39 @@ def _extract_metric(text: str) -> str:
     return ""
 
 
+_CLAUSE_BREAKS = "。，；;,、\n（）()"
+
+
+def _metric_near_number(text: str, start: int, end: int) -> str:
+    """数字所在分句内离它最近的指标词；分句内没有指标词返回空串（交回窗口/标题兜底）。
+
+    不能按字典序取窗口里第一个命中的指标词：「出货量为 120GWh，同比增长 30%」里
+    120GWh 会被后半句的「同比增长」抢判成 growth_rate，与另一轨按 shipment 抽取的
+    同口径数值不再同桶，真冲突漏检；30% 一侧也必须留在 growth_rate。
+    """
+    left = max(text.rfind(p, max(0, start - 24), start) for p in _CLAUSE_BREAKS) + 1
+    rights = [i for i in (text.find(p, end, min(len(text), end + 14)) for p in _CLAUSE_BREAKS) if i != -1]
+    right = min(rights) if rights else min(len(text), end + 14)
+    local = text[left:right].lower()
+    num_start, num_end = start - left, end - left
+    best: tuple[int, str] | None = None
+    for canon, terms in _METRIC_TERMS.items():
+        for term in terms:
+            idx = local.find(term)
+            while idx != -1:
+                term_end = idx + len(term) - 1
+                if term_end < num_start:
+                    dist = num_start - term_end
+                elif idx > num_end:
+                    dist = idx - num_end
+                else:
+                    dist = 0
+                if best is None or dist < best[0]:
+                    best = (dist, canon)
+                idx = local.find(term, idx + 1)
+    return best[1] if best else ""
+
+
 def _parse_unit(raw_unit: str, prefix_symbol: str, tail: str, comp: str = "") -> tuple[str, float] | None:
     u = raw_unit.strip().lower()
     tail_low = tail[:10].lower()
@@ -311,7 +342,7 @@ def _extract_numeric_claims(row: dict[str, Any]) -> list[dict[str, Any]]:
             obj_local = left_win + unit_str_clean + right_win.split("，")[0].split("，")[0]
             window = text[max(0, m.start() - 28):min(len(text), m.end() + 22)]
             metric_win = text[max(0, m.start() - 20):min(len(text), m.end() + 12)]
-            metric = _extract_metric(metric_win) or _extract_metric(title)
+            metric = _metric_near_number(text, m.start(), m.end()) or _extract_metric(metric_win) or _extract_metric(title)
             period = _extract_period(metric_win) or _extract_period(title)
             low_win = obj_local.lower()
             basis = "actual"
