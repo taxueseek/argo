@@ -118,7 +118,7 @@ export async function quorumBoundedMap(items, concurrency, mapper, options = {})
   } finally { if (graceTimer) clearTimeout(graceTimer); if (pendingTimer) clearTimeout(pendingTimer); if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort) }
   return results
 }
-export function buildFollowUpPlan(outcomes, maxTracks = 2) {
+export function buildFollowUpPlan(outcomes, maxTracks = 2, cliffordAnalysis = null, mainQuestion = '') {
   const limit = Math.max(0, Math.floor(maxTracks)); if (limit === 0 || !Array.isArray(outcomes) || outcomes.length === 0) return []; const followUps = []; const seenTracks = new Set()
   for (const outcome of outcomes) {
     if (followUps.length >= limit) break; if (!outcome?.error || !outcome.track) continue; const trackKey = String(outcome.track.id || ''); if (trackKey && seenTracks.has(trackKey)) continue
@@ -130,6 +130,40 @@ export function buildFollowUpPlan(outcomes, maxTracks = 2) {
       rationale: `Targeted retry after track failure (${String(outcome.error).slice(0, 120)}).`,
       depends_on: [],
     })
+  }
+  if (cliffordAnalysis?.enabled && followUps.length < limit) {
+    const qBase = String(mainQuestion || '').trim().slice(0, 80)
+    for (let i = 0; i < (cliffordAnalysis.wedgeTensions || []).length && followUps.length < limit; i += 1) {
+      const t = cliffordAnalysis.wedgeTensions[i]
+      const fid = `wedge-reconcile-${i + 1}`
+      if (seenTracks.has(fid)) continue
+      seenTracks.add(fid)
+      const entity = String(t.entity || '').trim()
+      followUps.push({
+        id: fid,
+        title: `外积张力核验：${entity || t.trackA}`,
+        question: `${qBase} ${entity} 官方 一手 核实 口径`.trim().slice(0, 200),
+        rationale: `Clifford wedge reconciliation (${t.kind}): ${String(t.detail || '').slice(0, 160)}`,
+        depends_on: [],
+      })
+    }
+    const profiles = Object.entries(cliffordAnalysis.trackProfiles || {})
+      .sort((a, b) => (a[1].globalWedgeNorm ?? 0) - (b[1].globalWedgeNorm ?? 0))
+    for (const [tid, prof] of profiles) {
+      if (followUps.length >= limit) break
+      const blind = Array.isArray(prof?.blindSpotTerms) ? prof.blindSpotTerms.slice(0, 3) : []
+      if (!blind.length || (prof?.globalCoherence ?? 0) < 0.65) continue
+      const fid = `${tid}-wedge-orth`
+      if (seenTracks.has(fid)) continue
+      seenTracks.add(fid)
+      followUps.push({
+        id: fid,
+        title: `正交盲区补证：${tid}`,
+        question: `${qBase} ${blind.join(' ')}`.trim().slice(0, 200),
+        rationale: `Clifford orthogonal rotation: track ${tid} over-aligned with global field (coherence=${prof.globalCoherence}); exploring wedge blind spot [${blind.join(', ')}].`,
+        depends_on: [],
+      })
+    }
   }
   for (const outcome of outcomes) {
     if (followUps.length >= limit) break; const gaps = outcome?.result?.gaps; if (!Array.isArray(gaps) || gaps.length === 0 || !outcome.track) continue; const topGap = String(gaps[0] || '').trim()

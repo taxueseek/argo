@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { acquireMcp, DEFAULTS, resolveNativeSpawn, runNativeCall, resolveEnv } from './runner.js'
 import { STATES } from './native-tools.mjs'
 import { quorumBoundedMap, buildFollowUpPlan } from './wide-research-scheduler.js'
+import { analyzeTracksClifford, buildWorkerContextPacket, buildSynthesisBrief } from './clifford-interaction.js'
 import { scanCitations, exactIndependentCount } from './cite-check.js'
 import { buildIndustryTracks, buildPlanPrompt, buildPresetTracks, industryWarningsFor, normalizePreset, persistHtmlReport } from './wide-research-industry.js'
 import { runArgoCli } from './workbench-io.js'
@@ -569,7 +570,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
         : normalizeTracks(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-plan', planPrompt, trackSchema, Math.min(workerMaxTokens, 3_000), { allow: [] }, trackChild), maxTracks)
       if (planned.length < 2) throw new Error('wide_research planner returned fewer than two valid research tracks')
       const { stages, warnings: stageWarnings } = stageTracks(planned)
-      const dispatchStage = async (stageTracksList, stepBudget) => quorumBoundedMap(
+      const dispatchStage = async (stageTracksList, stepBudget, priorClifford = null) => quorumBoundedMap(
         stageTracksList,
         Math.min(workers, stageTracksList.length),
         async (track, _idx, trackSignal) => {
@@ -578,6 +579,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
             const status = isStraggler ? 'cancelled_straggler' : isNoQuorum ? 'cancelled_no_quorum' : 'failed'
             return { track, status, error: status === 'failed' ? 'cancelled before dispatch' : status }
           }
+          const cliffordCtx = priorClifford ? buildWorkerContextPacket(priorClifford, track.id) : ''
           const workerPrompt = [
             'You are one independent research worker in an evidence-first Wide Research workflow.',
             `Main question: ${question}`,
@@ -585,6 +587,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
             `Your dedicated track (${track.id}): ${track.title}`,
             `Track question: ${track.question}`,
             `Why this track exists: ${track.rationale}`,
+            cliffordCtx,
             includeLocal
               ? 'When searching, set include_local to also merge hits from local files (source=local_files); they do not enter fusion scoring.'
               : '',
@@ -594,7 +597,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
             `Return at most ${maxSourcesPerTrack} sources. Every source requires a real URL and a concrete supported claim.`,
             'Record disagreements and evidence gaps. Do not call wide_research or delegate to another agent.',
             'Return only JSON conforming to the output schema.',
-          ].join('\n')
+          ].filter(Boolean).join('\n')
           try {
             const raw = await startStructured(ctx, providerName, parent, trackSignal, `research:${track.id}`, workerPrompt, researcherSchema, workerMaxTokens, toolFilter, trackChild, { maxSteps: stepBudget })
             return { track, status: 'completed', result: normalizeResearch(raw, track, maxSourcesPerTrack) }
@@ -607,10 +610,15 @@ export function createWideResearchTool(ctx, config, options = {}) {
         { signal: exec.signal, graceMs: stragglerGraceMs },
       )
       const outcomes = []
-      for (const stage of stages) { if (exec.signal.aborted) break; outcomes.push(...(await dispatchStage(stage, workerMaxSteps))) }
+      let stageClifford = null
+      for (const stage of stages) {
+        if (exec.signal.aborted) break
+        outcomes.push(...(await dispatchStage(stage, workerMaxSteps, stageClifford)))
+        if (outcomes.length >= 2) stageClifford = analyzeTracksClifford(outcomes, { question })
+      }
       if (!exec.signal.aborted) {
-        const followUps = buildFollowUpPlan(outcomes, 2)
-        if (followUps.length) {outcomes.push(...(await dispatchStage(followUps, Math.max(4, Math.floor(workerMaxSteps * 0.6)))))}
+        const followUps = buildFollowUpPlan(outcomes, 2, stageClifford, question)
+        if (followUps.length) { outcomes.push(...(await dispatchStage(followUps, Math.max(4, Math.floor(workerMaxSteps * 0.6)), stageClifford))) }
       }
       const completed = outcomes.filter(outcome => outcome.result); const failed = outcomes.filter(outcome => outcome.error)
       const warnings = [
@@ -646,20 +654,37 @@ export function createWideResearchTool(ctx, config, options = {}) {
           warnings.push(`verifier_skipped: ${clip(String(err), 160)}`)
         }
       }
-      const synthesisInput = {question, scope, responseLanguage: language, researchLedger, sources, localSources, recomputedValues, workerWarnings: warnings,}
+      const cliffordFinal = analyzeTracksClifford(completed, { question })
+      const cliffordBrief = buildSynthesisBrief(cliffordFinal)
+      const cliffordWarnings = []
+      if (cliffordFinal?.wedgeTensions?.length) {
+        cliffordWarnings.push({
+          id: 'cross_track_wedge_tension',
+          detail: `Clifford 外积检测到 ${cliffordFinal.wedgeTensions.length} 处跨轨张力（如：${cliffordFinal.wedgeTensions[0].detail.slice(0, 120)}），结论上限封顶 medium。`,
+        })
+      }
+      if (cliffordFinal?.semanticHomogenized) {
+        cliffordWarnings.push({
+          id: 'semantic_track_homogenization',
+          detail: `Clifford 内积检测到跨轨语义高度同质（meanCoherence=${cliffordFinal.meanCoherence}），虽 URL 不同但信息增量有限。`,
+        })
+      }
+      const synthesisInput = {question, scope, responseLanguage: language, cliffordBrief, researchLedger, sources, localSources, recomputedValues, workerWarnings: warnings,}
       const synthesisPrompt = [
         'You are the synthesis stage of an evidence-first Wide Research workflow.',
         'Write a rigorous final report using only the supplied research ledger. Do not invent facts, sources, URLs, or citations.',
         'Keep executiveSummary to 2 crisp sentences stating the top-line finding and main boundary.',
         'Use Markdown headings and attribute evidence with source keys such as [S1]. Separate established evidence from inference.',
-        'Reconcile disagreement when evidence conflicts. List uncertainty and unanswered questions instead of overclaiming.',
+        'Reconcile disagreement when evidence conflicts; explicitly surface any cross-track tensions flagged in cliffordBrief.wedgeTensions into caveats/Unresolved. List uncertainty and unanswered questions instead of overclaiming.',
         `Write the report in: ${language}`,
         'Return only JSON conforming to the output schema.',
         'Research ledger follows:',
         JSON.stringify(synthesisInput),
       ].join('\n\n')
       const synthesis = normalizeSynthesis(await startStructured(ctx, providerName, parent, exec.signal, 'wide-research-synthesis', synthesisPrompt, synthesisSchema, synthesisMaxTokens, { allow: [] }, trackChild),)
-      const industryWarnings = industryWarningsFor(preset, synthesis.answer, synthesis.caveats, synthesis.unansweredQuestions); for (const item of industryWarnings) warnings.push(item.detail)
+      const industryWarnings = industryWarningsFor(preset, synthesis.answer, synthesis.caveats, synthesis.unansweredQuestions)
+      const allExtraWarnings = [...industryWarnings, ...cliffordWarnings]
+      for (const item of allExtraWarnings) warnings.push(item.detail)
       const output = {
         question,
         executiveSummary: synthesis.executiveSummary,
@@ -682,7 +707,7 @@ export function createWideResearchTool(ctx, config, options = {}) {
           recomputeExpected,
           answer: synthesis.answer,
           executiveSummary: synthesis.executiveSummary,
-          extraWarnings: industryWarnings,
+          extraWarnings: allExtraWarnings,
         }),
       }
       const fullReport = renderReport(output.executiveSummary, synthesis.answer, sources, warnings, {conclusionCap: output.quality_gate_results.conclusion_cap, caveats: output.caveats, unansweredQuestions: output.unansweredQuestions,})

@@ -236,6 +236,15 @@ Return only JSON: {track_id, summary, findings[], sources[], disagreements[], ga
 - 把 dossier 的 `key_findings` 直接当研究报告交付
 - 另开第二套「深度研究」入口
 
+## Clifford 几何代数多轨协同（`clifford_interaction`）
+
+多轨并行研究与 DSH 子智能体编排默认启用基于 CliffordNet（arXiv:2601.06793v2）的几何交互层（Python `scripts/clifford_interaction.py` 与 DSH 插件 `packages/dsh-plugin/dsh/clifford-interaction.js` 对齐，可用 `ARGO_CLIFFORD_INTERACTION=0` 一键回退）：
+
+- **稀疏滚动环（$O(K \cdot |S|)$）**：将 $K$ 条轨道的特征向量 $H_i$ 排布在环 $\mathbb{Z}_K$ 上，只与步长 $s \in \{1, 2\}$ 的邻居及全局平均场 $\mathcal{C}_{\text{glo}}$ 交互，避免 $O(K^2)$ 全量比对与上下文爆炸。
+- **内积 $u \cdot v$（Coherence）**：提取跨轨共识锚点（`coherence_core`），并在 URL Jaccard 很低但内容高度同质（`mean_coherence >= ARGO_CLIFFORD_COHERENCE_MAX`，默认 `0.72`）时同样触发差异化重跑。
+- **外积 $u \wedge v$（Wedge Torque）**：自动识别同实体锚点下的跨轨数值偏差（$\ge 25\%$）或极性冲突，产出 `wedge_tensions` 写入 `## Unresolved` 并触发 `cross_track_wedge_tension` 门禁（封顶 `medium`）；同时驱动 `plan_followup` / `buildFollowUpPlan` 自动派生「外积张力核验轨」与「正交盲区补证轨」。
+- **双尺度 $O(1)$ 邻域上下文包与 GGR 压缩**：Stage 2+ 依赖轨与补漏子代理仅接收紧凑的 `Clifford Geometric Context`（全局共识核心 + 活跃外积张力 + 正交盲区方向），避免把前序轨道全文塞进子代理上下文；综合阶段同步收到 `cliffordBrief`，按门控几何残差（GGR）聚焦高信息密度来源与跨轨冲突。
+
 ## 可选视觉化交付
 
 定稿研报需要配图与图文单文件离线 HTML 时，按需读取 `references/research-visuals.md`（仅绘制通过 `quality_gate_results` 核验的证据，表格保持原生，`--write-html` 自动内联 `visuals/` 下本地图片）。

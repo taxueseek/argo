@@ -23,6 +23,10 @@ from url_canon import canonical_url  # noqa: E402
 from research_gates import CoverageStallTracker  # noqa: E402
 from research_work_packages import stage_work_packages  # noqa: E402
 from query_operators import attach_scope_to_items, query_scope_report, resolve_query_scope  # noqa: E402
+from clifford_interaction import (  # noqa: E402
+    analyze_tracks_clifford, attach_source_keys, build_synthesis_brief,
+    clifford_enabled, clifford_gate_warnings, plan_clifford_followups,
+)
 MAX_SOURCES_PER_TRACK = 8
 MAX_FINDINGS_PER_TRACK = 8
 MAX_DISAGREEMENTS = 6
@@ -325,8 +329,8 @@ def _merge_redispatch(original: list[dict[str, Any]], rediff: list[dict[str, Any
     for row in rediff:
         if row["track_id"] not in seen: merged.append(row)
     return merged
-def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | None = None, max_tracks: int = 2, research_question: str = "") -> list[dict[str, Any]]:
-    """门禁驱动的单轮靶向补漏规划（对齐 JS buildFollowUpPlan）。"""
+def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | None = None, max_tracks: int = 2, research_question: str = "", *, clifford_analysis: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """门禁与 Clifford 外积张力驱动的单轮靶向补漏规划（对齐 JS buildFollowUpPlan）。"""
     limit = max(0, int(max_tracks))
     if limit == 0 or not ledger: return []
     by_id = {t["id"]: t for t in (tracks or [])}
@@ -345,6 +349,10 @@ def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | N
         if fid in seen: continue
         seen.add(fid); base = by_id.get(tid, {}); title = base.get("title") or tid; question = base.get("question") or f"Retry research track {tid}"
         follow_ups.append(_inherit_route_hints(base, {"id": fid, "title": f"补漏：{title}", "question": question, "rationale": f"Targeted retry after track failure ({str(row['error'])[:120]}).", "depends_on": []}))
+    if clifford_analysis and len(follow_ups) < limit:
+        for item in plan_clifford_followups(clifford_analysis, research_question, tracks, max_tracks=limit - len(follow_ups), existing_ids=seen):
+            seen.add(item["id"])
+            follow_ups.append(item)
     for row in ledger:
         if len(follow_ups) >= limit: break
         gaps = row.get("gaps") or []
@@ -367,7 +375,7 @@ def plan_followup(ledger: list[dict[str, Any]], tracks: list[dict[str, Any]] | N
             fup_q = f"{question} {top_gap[:80]}"
         follow_ups.append(_inherit_route_hints(base, {"id": fid, "title": f"缺口补证：{title}", "question": fup_q, "rationale": f"Targeted follow-up for reported evidence gap: {top_gap[:180]}", "depends_on": []}))
     return follow_ups
-def evaluate_gates(sources: list[dict[str, Any]], ledger: list[dict[str, Any]], caveats: list[str], unanswered: list[str], cite_bind: dict[str, Any] | None = None, independence: dict[str, Any] | None = None, extra_warnings: list[dict[str, str]] | None = None, *, relevance: dict[str, Any] | None = None, homogenization: dict[str, Any] | None = None) -> dict[str, Any]:
+def evaluate_gates(sources: list[dict[str, Any]], ledger: list[dict[str, Any]], caveats: list[str], unanswered: list[str], cite_bind: dict[str, Any] | None = None, independence: dict[str, Any] | None = None, extra_warnings: list[dict[str, str]] | None = None, *, relevance: dict[str, Any] | None = None, homogenization: dict[str, Any] | None = None, clifford: dict[str, Any] | None = None) -> dict[str, Any]:
     """对齐插件 evaluateGates 的可判定谓词（recompute 门由 research.py 工作包链路负责）。"""
     failures: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
@@ -410,6 +418,7 @@ def evaluate_gates(sources: list[dict[str, Any]], ledger: list[dict[str, Any]], 
         else:
             detail = f"轨道来源平均重合度 {mean_j:.2f}（阈值 {thr_j:.2f}），多轨退化为单次检索"
         warnings.append({"id": "track_homogenization", "detail": detail + "。"})
+    warnings.extend(clifford_gate_warnings(clifford, homogenization))
     if extra_warnings: warnings.extend(extra_warnings)
     cap = (engine_states.CONCLUSION_CAP_LOW if failures else (engine_states.CONCLUSION_CAP_MEDIUM if warnings else engine_states.CONCLUSION_CAP_HIGH))
     return {"passed": not failures, "conclusion_cap": cap, "failures": failures, "warnings": warnings}
@@ -749,7 +758,7 @@ def run_wide_research(
     in_pytest = use_cache is None and bool(os.environ.get("PYTEST_CURRENT_TEST"))
     ckey = None
     if not no_cache and not in_pytest and not run_dir and not write_report and not write_html and not pointer_only:
-        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind), relevance_threshold(), homogeneity_threshold()], ensure_ascii=False).encode("utf-8")).hexdigest()
+        ckey = hashlib.sha1(json.dumps([q.lower(), preset_key, [t["id"] + ":" + t["question"] for t in planned], max_results, depth, mode, bool(followup), bool(effective_cite_bind), relevance_threshold(), homogeneity_threshold(), clifford_enabled()], ensure_ascii=False).encode("utf-8")).hexdigest()
     inflight_ev: threading.Event | None = None
     if ckey is not None:
         while True:
@@ -806,8 +815,11 @@ def run_wide_research(
         # 确定性检索各轨相互独立，合并为单波并行，避免 presets 的 agent 阶段屏障把延迟翻倍
         all_results.extend(_dispatch(planned))
         homogenization = detect_track_homogenization(all_results)
-        if homogenization["homogenized"]:
-            # 多轨退化为单次检索：用短查询（主实体 + 轨道关键词）逐轨差异化重跑，同 id 覆盖；
+        use_clifford = clifford_enabled()
+        clifford_stage1 = analyze_tracks_clifford(all_results, question=_topic) if use_clifford else None
+        need_rediff = bool(homogenization["homogenized"] or (clifford_stage1 and clifford_stage1.get("semantic_homogenized")))
+        if need_rediff:
+            # 多轨退化为单次检索（URL 同质或 Clifford 语义同质）：用短查询（主实体 + 轨道关键词）逐轨差异化重跑，
             # 若用户未用 site: 锁定单站，自动附带 -site:<跨轨高频重复域> 强制上游原生下推换源。
             _excl_hosts = [] if (_query_ops or {}).get("sites") else _overrepresented_hosts(all_results, limit=3)
             diff_tracks = differentiate_tracks(planned, _topic, exclude_hosts=_excl_hosts)
@@ -819,18 +831,27 @@ def run_wide_research(
                 homogenization["redifferentiated_tracks"] = [t["id"] for t in diff_tracks]
                 if _excl_hosts: homogenization["excluded_hosts"] = _excl_hosts
                 homogenization["detected"] = True
+                if clifford_stage1 and clifford_stage1.get("semantic_homogenized"):
+                    homogenization["semantic_triggered"] = True
+                    homogenization["before_mean_coherence"] = clifford_stage1.get("mean_coherence")
+                    clifford_stage1 = analyze_tracks_clifford(all_results, question=_topic)
                 if tracks_dir is not None:
                     for _row in all_results: _write_json_atomic(tracks_dir / f"{_row['track_id']}.json", _row, indent=2)
         followup_tracks: list[dict[str, Any]] = []
         if followup:
             _, tmp_ledger = build_ledger(all_results)
-            followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2, research_question=_topic)
+            followup_tracks = plan_followup(tmp_ledger, planned, max_tracks=2, research_question=_topic, clifford_analysis=clifford_stage1)
             if followup_tracks: all_results.extend(_dispatch(followup_tracks))
         sources, ledger = build_ledger(all_results)
         relevance = annotate_relevance(sources, _topic)
         url_to_key = {canonical_url(s["url"]): s["key"] for s in sources}
+        clifford_final = analyze_tracks_clifford(attach_source_keys(all_results, url_to_key, canonical_url), question=_topic) if use_clifford else None
         independence = cluster_sources(sources); annotate_source_independence(ledger, independence)
         caveats = [d for row in ledger for d in row.get("disagreements") or []][:12]
+        if clifford_final:
+            for t in clifford_final.get("wedge_tensions") or []:
+                detail = str(t.get("detail") or "").strip()
+                if detail and detail not in caveats and len(caveats) < 12: caveats.append(detail)
         unanswered = [g for row in ledger for g in row.get("gaps") or []][:12]
         semantic_contradictions = 0
         try:
@@ -871,12 +892,12 @@ def run_wide_research(
         answer = "\n\n".join(answer_blocks)
         cb = check_report("\n".join(p for p in (summary, answer) if p), sources) if effective_cite_bind else None
         extra_warnings = audit_industry_report(answer, caveats, unanswered) if preset_key == "industry" else None
-        gates = evaluate_gates(sources, ledger, caveats, unanswered, cb, independence, extra_warnings=extra_warnings, relevance=relevance, homogenization=homogenization)
+        gates = evaluate_gates(sources, ledger, caveats, unanswered, cb, independence, extra_warnings=extra_warnings, relevance=relevance, homogenization=homogenization, clifford=clifford_final)
         warnings = [*stage_warnings, *(w["detail"] for w in gates["warnings"])]
         report_text = render_report(_topic, summary, answer, sources, warnings, conclusion_cap=gates["conclusion_cap"], caveats=caveats, unanswered=unanswered, independence=independence)
         report_path = persist_report(target_dir, _topic, report_text) if (do_write and target_dir is not None) else None
         html_report_path = persist_html_report(report_path, _topic, report_text) if (write_html and report_path) else None
-        stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "semanticContradictions": semantic_contradictions, "relevantSourceCount": relevance["relevant"], "offTopicSourceCount": relevance["off_topic"], "homogenizationMeanJaccard": homogenization["mean_jaccard"], "redifferentiatedTracks": len(homogenization.get("redifferentiated_tracks") or []), "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        stats = {"plannedTracks": len(planned), "followupTracks": len(followup_tracks), "completedTracks": completed_cnt, "failedTracks": len(ledger) - completed_cnt, "sourceCount": len(sources), "independentSourceScore": independence["total_independence"], "independentClusters": independence["independent_cluster_count"], "semanticContradictions": semantic_contradictions, "relevantSourceCount": relevance["relevant"], "offTopicSourceCount": relevance["off_topic"], "homogenizationMeanJaccard": homogenization["mean_jaccard"], "redifferentiatedTracks": len(homogenization.get("redifferentiated_tracks") or []), "cliffordMeanCoherence": clifford_final["mean_coherence"] if clifford_final else None, "cliffordMeanWedge": clifford_final["mean_wedge_norm"] if clifford_final else None, "cliffordTensionCount": len(clifford_final.get("wedge_tensions") or []) if clifford_final else 0, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
         payload: dict[str, Any] = {
             "question": q, "preset": preset_key or "custom", "run_dir": str(target_dir) if target_dir is not None else "",
             "delivery_mode": "pointer" if (pointer_only and report_path) else "inline",
@@ -885,6 +906,7 @@ def run_wide_research(
             "report_path": report_path, "html_report_path": html_report_path,
             "cite_bind_auto": bool(effective_cite_bind and not cite_bind),
             "relevance": relevance, "homogenization": homogenization,
+            "clifford_interaction": build_synthesis_brief(clifford_final) if clifford_final else None,
             "routing": {
                 "preset": preset_key or "custom",
                 "preset_auto_detected": preset_auto_detected,
@@ -928,8 +950,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def cmd_followup(args: argparse.Namespace) -> int:
     tracks = normalize_tracks(args.tracks, 9) if args.tracks else []; run_dir = Path(args.run_dir).expanduser(); results = load_track_results(run_dir, tracks or None)
-    sources, ledger = build_ledger(results); gates = evaluate_gates(sources, ledger, [], []); follow_ups = plan_followup(ledger, tracks, args.max_tracks, research_question=getattr(args, "question", "") or "")
-    print(dumps({"follow_up_tracks": follow_ups, "triggered": bool(follow_ups), "conclusion_cap": gates["conclusion_cap"], "warnings": [w["id"] for w in gates["warnings"]]}))
+    sources, ledger = build_ledger(results)
+    q = getattr(args, "question", "") or ""
+    clifford_a = analyze_tracks_clifford(results, question=q) if clifford_enabled() else None
+    gates = evaluate_gates(sources, ledger, [], [], clifford=clifford_a)
+    follow_ups = plan_followup(ledger, tracks, args.max_tracks, research_question=q, clifford_analysis=clifford_a)
+    print(dumps({"follow_up_tracks": follow_ups, "triggered": bool(follow_ups), "conclusion_cap": gates["conclusion_cap"], "warnings": [w["id"] for w in gates["warnings"]], "clifford_interaction": build_synthesis_brief(clifford_a) if clifford_a else None}))
     return 0
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wide_research", description=__doc__.splitlines()[0]); sub = parser.add_subparsers(dest="command", required=True); p_stage = sub.add_parser("stage", help="轨道按 depends_on 分阶段")
