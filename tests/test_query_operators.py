@@ -316,7 +316,8 @@ class TestCountryAndProviderPushdown(unittest.TestCase):
         self.assertEqual(exa["excludeDomains"], ["medium.com"])
         self.assertEqual(exa["startPublishedDate"], "2026-01-01T00:00:00.000Z")
         self.assertEqual(exa["endPublishedDate"], "2026-06-01T23:59:59.999Z")
-        self.assertEqual(exa["userLocation"], "US")
+        # userLocation 是用户地理位置（本地化偏置），不是国家硬过滤，不应冒充 country 下推
+        self.assertNotIn("userLocation", exa)
 
         tavily = compile_provider_params(
             "tavily", "NVDA earnings revenue",

@@ -49,7 +49,7 @@ def _primary_lang_tag(tag: str) -> str:
     而绕过语言门控（engine_langs 里只有 ``zh``）。
     """
     return re.split(r"[-_]", tag.strip(), maxsplit=1)[0].lower()
-_FILETYPE_RE = re.compile(r"(?<![\w-])((?:filetype|ext):)\s*([^\s,，;；:：、\"'。！？]+(?:\s*,\s*[^\s,，;；:：、\"'。！？]+)*)(?:\s+OR(?=\s*(?:filetype|ext):))?", re.I)
+_FILETYPE_RE = re.compile(r"(?<![\w-])((?:filetype|ext):)\s*([^\s,，;；:：、\"'。！？]+(?:\s*,\s*(?!filetype:|ext:)[^\s,，;；:：、\"'。！？]+)*)(?:\s+OR(?=\s*(?:filetype|ext):))?", re.I)
 # 合法后缀后的中文紧贴字符（如 filetype:pdf报告）拆回检索词，而非把整段判成非法后缀丢掉
 _FILETYPE_PART_RE = re.compile(r"^([a-zA-Z0-9]{1,10})(.*)$")
 def _is_filetype_ext(ext: str) -> bool:
@@ -82,7 +82,8 @@ def _is_operator_date(val: str) -> bool:
         return False
     from time_utils import is_valid_time_window
     return is_valid_time_window(val)
-_COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\- ]{0,32})")
+# 国名最多 3 个词，且不跨相邻指令（`country:jp` 的词头不得吞进上一个国名）
+_COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\-]*(?<!:)(?:\s+(?!country[:=]|region[:=])[A-Za-z][A-Za-z0-9\-]*){0,2})")
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
 _COUNTRY_ALIASES: dict[str, str] = {
@@ -116,11 +117,7 @@ def resolve_country_code(raw: str) -> str | None:
     """将 ISO-2 代码或常见英文国名归一化为大写 alpha-2，无法识别返回 None。"""
     key = re.sub(r"\s+", " ", (raw or "").strip().lower()); return _COUNTRY_ALIASES.get(key)
 def _strip_country_directive(text: str, ops: dict[str, Any]) -> str:
-    pos = 0
-    while True:
-        m = _COUNTRY_RE.search(text, pos)
-        if not m:
-            return text
+    def _sub(m: re.Match) -> str:
         kind = m.group(1).lower()
         tokens = m.group(2).strip().split()[:3]
         matched_val = ""
@@ -128,20 +125,25 @@ def _strip_country_directive(text: str, ops: dict[str, Any]) -> str:
         for n in range(len(tokens), 0, -1):
             cand = " ".join(tokens[:n])
             code = resolve_country_code(cand)
-            if code: matched_val = cand; resolved = code; break
+            if code:
+                matched_val, resolved = cand, code
+                break
         if not resolved:
-            # `region:us-east-1` 等云区域/技术标识跳过并只前进到首 token 末尾，
-            # 防止贪婪 group(2) 吃掉紧随其后的合法 `country:XX` 指令；
-            # 显式 `country:<词>` 无数字时仍按旧契约剥离无效国家指令。
+            # `region:us-east-1` 等云区域标识（首 token 含数字）保留原文不吞；
+            # 显式 `country:<词>` 无数字时按非法国家指令剥离并记入 invalid。
             if kind != "country" or not tokens or any(ch.isdigit() for ch in tokens[0]):
-                pos = (m.start(2) + len(tokens[0])) if tokens else m.end()
-                continue
+                return m.group(0)
             matched_val = tokens[0]
-        prefix_end = m.start(2); cut_end = prefix_end + len(matched_val)
+        cut_end = m.start(2) + len(matched_val)
         raw_directive = text[m.start():cut_end].strip()
         ops["dropped"].append(raw_directive)
-        if resolved: ops["country"] = resolved
-        return text[:m.start()] + " " + text[cut_end:]
+        if resolved:
+            ops["country"] = resolved
+        else:
+            ops["invalid"].append(raw_directive)
+        return " "
+    # re.sub 一次扫描所有匹配，避免 while+return 只剥离第一条、把第二条留在检索词里
+    return _COUNTRY_RE.sub(_sub, text)
 PUSHED_OPERATOR_KEYS: tuple[str, ...] = ("sites", "exclude_sites", "filetypes", "intitles", "inurls", "country", "langs", "after", "before")
 
 
@@ -194,6 +196,7 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
                 if pm.group(2): tails.append(pm.group(2))
             elif item:
                 bad.append(item)
+                ops["invalid"].append(f"{prefix}{item}")
         for group in (good, bad):
             if group:
                 ops["dropped"].append(f"{prefix}{','.join(group)}")
@@ -220,6 +223,7 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         val = m.group(2).rstrip(_DATE_TRIM_CHARS)
         if not _is_operator_date(val):
             ops["dropped"].append(m.group(0).strip())
+            ops["invalid"].append(m.group(0).strip())
             return " "
         ops[m.group(1)] = val
         return _take(m)
@@ -245,6 +249,8 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     masked = _EXCL_TERM_RE.sub(_excl_term_sub, masked)
     for idx, orig in enumerate(quoted_spans):
         masked = masked.replace(f"\x00Q{idx}\x00", orig)
+    # 相邻多值指令被剥离后，分隔逗号可能孤立残留（如 `filetype:pdf,filetype:docx` 或 `country:us, country:jp`）
+    masked = re.sub(r"(?<![\w\u4e00-\u9fff])[,、](?=\s|$)", " ", masked) if ops["dropped"] else masked
     clean = re.sub(r"\s+", " ", masked).strip(); return clean, ops
 def _host_matches(host: str, site: str) -> bool:
     site_host = site_parts(site)[0] or str(site or "").lower()
@@ -388,7 +394,7 @@ OPERATOR_PUSHDOWN: dict[str, frozenset[str]] = {
     "tavily": frozenset({"site", "exclude_site", "date", "lang", "country"}),
     "tavily_free": frozenset({"site", "exclude_site", "date", "lang", "country"}),
     "parallel": frozenset({"site", "exclude_site", "date"}),
-    "exa": frozenset({"site", "exclude_site", "exclude_term", "date", "country"}),
+    "exa": frozenset({"site", "exclude_site", "exclude_term", "date"}),
     "contextdev": frozenset({"site", "exclude_site", "date", "lang"}),
     "byted": frozenset({"site", "exclude_site", "date"}),
     "byted_global": frozenset({"site", "exclude_site", "filetype", "date"}),
@@ -429,23 +435,6 @@ def engines_supporting(kind: str, enabled: Any = None) -> list[str]:
     return sorted(names)
 
 
-def _invalid_operator_tokens(ops: dict[str, Any]) -> list[str]:
-    """ops["dropped"] 里「剥离了但没生效」的那些（非法日期、识别不了的国家指令）。"""
-    bad: list[str] = []
-    for raw in ops.get("dropped") or []:
-        tok = str(raw).strip(); low = tok.lower()
-        if low.startswith(("after:", "before:")):
-            val = str(ops.get(low.split(":", 1)[0]) or "")
-            if not val or not low.endswith(val.lower()): bad.append(tok)
-        elif low.startswith(("country:", "region:")) and not ops.get("country"):
-            bad.append(tok)
-        elif low.startswith(("filetype:", "ext:")):
-            vals = {str(v).lower() for v in (ops.get("filetypes") or [])}
-            raw_ext = re.sub(r"\s+or$", "", low.split(":", 1)[1].strip()).rstrip(_SITE_TRIM_CHARS)
-            parts = [p.strip().lstrip(".") for p in raw_ext.split(",") if p.strip()]
-            if not parts or any(p not in vals for p in parts):
-                bad.append(tok)
-    return bad
 def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = None) -> dict[str, Any]:
     """查询操作符的对外回显（自明性）：生效的约束、剥离片段、没生效的指令、谁原生下推了它。
 
@@ -462,7 +451,8 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     for key in ("after", "before", "country"):
         if o.get(key): out[key] = str(o[key])
     if o.get("dropped"): out["stripped"] = [str(d) for d in o.get("dropped") or []]
-    invalid = _invalid_operator_tokens(o)
+    # 解析层在拒绝非法值时直接写 ops["invalid"]，不做事后从 dropped 反猜
+    invalid = list(dict.fromkeys(str(t).strip() for t in (o.get("invalid") or []) if str(t).strip()))
     if invalid: out["invalid"] = invalid
     if not out:
         return {}
@@ -592,7 +582,7 @@ def filter_results_by_inurls(results: list[dict[str, Any]], inurls: list[str] | 
     return kept, dropped
 
 
-def _empty_ops() -> dict[str, Any]: return {"sites": [], "exclude_sites": [], "exclude_terms": [], "filetypes": [], "intitles": [], "inurls": [], "langs": [], "country": None, "after": None, "before": None, "dropped": []}
+def _empty_ops() -> dict[str, Any]: return {"sites": [], "exclude_sites": [], "exclude_terms": [], "filetypes": [], "intitles": [], "inurls": [], "langs": [], "country": None, "after": None, "before": None, "dropped": [], "invalid": []}
 def classify_hint_topic(query: str, sites: list[str] | None = None) -> str:
     """零 LLM 轻量主题判定：code / research / finance / news / general。"""
     site_set = [str(s).lower() for s in (sites or [])]
@@ -732,7 +722,7 @@ def compile_provider_params(engine: str, query: str, *, operators: dict[str, Any
             if exc: out["excludeText"] = [exc]
         if after: out["startPublishedDate"] = f"{after}T00:00:00.000Z"
         if before: out["endPublishedDate"] = f"{before}T23:59:59.999Z"
-        if country: out["userLocation"] = country
+        # userLocation 是用户地理位置（本地化偏置）而非国家硬过滤，不在此下推 country
         return out
     if eng in ("tavily", "tavily_free"):
         if topic in ("news", "finance"): out["topic"] = topic

@@ -27,7 +27,6 @@ from route_domains import (  # noqa: E402
     _DIFFUSE_SIGNAL_RE,
     _INTENT_MIN_TOKENS,
     platform_native_engine,
-    site_scoped_engine,
     vetoed_domain_names,
 )
 from route_cache import (  # noqa: E402
@@ -591,7 +590,11 @@ def _route_query_impl(query: str, engine_override: str = "auto", mode: str = "au
             _op_kinds.append("intitle")
         if inurls and any(str(u).strip() for u in inurls):
             _op_kinds.append("inurl")
-        if _op_kinds:
+        # site:/filetype: 锁原生单源有既有契约；intitle:/inurl: 有结果侧标题/URL 过滤兜底，
+        # 若叠在学术文献池（academic）上会劫持垂直源池退化成通用单源。
+        _specialist_domains = {"academic"}
+        _has_site_or_ft = bool({"site", "filetype"} & set(_op_kinds))
+        if _op_kinds and (_has_site_or_ft or (domain or {}).get("name") not in _specialist_domains):
             from route_domains import operator_scoped_engine, operator_scoped_fallbacks
             _op_eng = operator_scoped_engine(_op_kinds, enabled=enabled)
             if _op_eng and _op_eng in enabled:

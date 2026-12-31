@@ -556,3 +556,66 @@ def test_post_filtered_kinds_match_apply_request_filters():
     kept2, counts2 = apply_request_filters(rows, operators={"langs": ["zh"], "country": "US"})
     assert [r["url"] for r in kept2] == [hit["url"], miss["url"]], kept2
     assert counts2["site_filtered"] == 0, counts2
+
+
+def test_country_directives_are_all_consumed_without_leaking_into_clean_query():
+    """连续多个 country:/region: 指令全部剥离并取最后一个生效值，残词不进检索词。"""
+    from query_operators import parse_query_operators
+
+    clean, ops = parse_query_operators("country:us country:jp 经济")
+    assert clean == "经济", clean
+    assert ops["country"] == "JP", ops
+
+    clean, ops = parse_query_operators("country:xx country:us 经济")
+    assert clean == "经济" and ops["country"] == "US", (clean, ops)
+
+    # 云区域等技术标识（含数字或带连字符非国名）不吞，也不挡住后续合法 country
+    clean, ops = parse_query_operators("region:eu-west-1 country:us 云")
+    assert "region:eu-west-1" in clean and ops["country"] == "US", (clean, ops)
+
+
+def test_invalid_echo_does_not_confuse_overwritten_valid_dates_or_mixed_directives():
+    """重复日期以最后一个为准时，先前合法的日期不得被误报为 invalid；非法+合法混合 country 中非法项要报。"""
+    from query_operators import describe_operators, parse_query_operators
+
+    _c, ops = parse_query_operators("after:2026-01-01 after:2026-05-01 报告")
+    desc = describe_operators(ops, engines=["tavily"])
+    assert desc["after"] == "2026-05-01"
+    assert "invalid" not in desc, desc
+
+    _c, ops = parse_query_operators("country:xx country:us 经济")
+    desc = describe_operators(ops, engines=["tavily"])
+    assert desc.get("country") == "US"
+    assert desc.get("invalid") == ["country:xx"], desc
+
+
+def test_exa_country_user_location_is_not_reported_as_country_hard_pushdown():
+    """Exa userLocation 是用户地理位置（本地化偏置），不是结果国家硬过滤，不得声称 country 已下推。"""
+    from query_operators import compile_provider_params, describe_operators, engine_operator_support, parse_query_operators
+
+    assert "country" not in engine_operator_support("exa")
+    assert "country" not in compile_provider_params("exa", "tesla", operators={"country": "US"})
+    _c, ops = parse_query_operators("tesla stock country:US")
+    desc = describe_operators(ops, engines=["exa"])
+    assert "exa" not in desc.get("pushed_down", []), desc
+    assert desc.get("not_enforced") == ["country"], desc
+
+
+def test_operator_fallbacks_prefer_full_support_and_non_site_scopes_keep_vertical_domains(monkeypatch):
+    """组合约束备选优先全支持源；无 site: 的 inurl:/intitle: 不劫持学术文献池成单源。"""
+    from query_operators import engine_operator_support, parse_query_operators
+    from route import route_query
+    import route_domains as rd
+
+    _names = {"keenable", "exa", "local_bing", "firecrawl"}
+    _specs, _es, _br = rd._load_operator_scope_env(_names)
+    _specs = {k: v for k, v in _specs.items() if k in _names}
+    monkeypatch.setattr(rd, "_load_operator_scope_env", lambda enabled=None: (_specs, enabled, None))
+    fb = rd.operator_scoped_fallbacks("keenable", ("site", "filetype"), enabled=_names)
+    # exa 只支持 site 不支持 filetype，local_bing/firecrawl 两者都支持：双支持者必须排在前面
+    assert len(fb) == 3 and "exa" in fb and fb[-1] == "exa", fb
+    assert all("filetype" in engine_operator_support(e) for e in fb[:2]), fb
+
+    clean, ops = parse_query_operators("inurl:arxiv 固态电池 论文")
+    d = route_query(clean, filetypes=ops["filetypes"], intitles=ops["intitles"], inurls=ops["inurls"])
+    assert d.get("domain") == "academic" and len(d["engines_combo"]) > 1, (d.get("domain"), d["engines_combo"])

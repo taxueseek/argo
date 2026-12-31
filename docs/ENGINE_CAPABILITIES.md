@@ -105,7 +105,7 @@
 | `inurl` | `brave`, `deepseek_search`, `firecrawl`, `fourget`, `keenable`, `keenable_free`, `local_bing`, `mojeek`, `shenma`, `so` |
 | `lang` | `brave`, `contextdev`, `deepseek_search`, `firecrawl`, `tavily`, `tavily_free`, `you` |
 | `date` | `arxiv`, `bocha`, `bocha_ai`, `brave`, `byted`, `byted_global`, `contextdev`, `crossref`, `deepseek_search`, `exa`, `firecrawl`, `hackernews`, `keenable`, `keenable_free`, `local_arxiv`, `openalex`, `parallel`, `semantic_scholar`, `tavily`, `tavily_free`, `you` |
-| `country` | `brave`, `exa`, `firecrawl`, `tavily`, `tavily_free`, `you` |
+| `country` | `brave`, `firecrawl`, `tavily`, `tavily_free`, `you` |
 
 共 27 个引擎声明了至少一类操作符原生下推。
 

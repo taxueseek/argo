@@ -423,7 +423,7 @@ def operator_scoped_fallbacks(
     required_kinds: set[str] | tuple[str, ...] | list[str],
     enabled: set[str] | list[str] | None,
 ) -> list[str]:
-    """结构化召回操作符主源失败时的原生备选链（剔除 primary、explicit_only 与熔断源）。"""
+    """结构化召回操作符主源失败时的原生备选链（多类约束按覆盖种类数优先，同覆盖度按 priority）。"""
     kinds = {str(k).strip() for k in (required_kinds or ()) if str(k).strip()}
     if not kinds:
         return []
@@ -470,20 +470,6 @@ def site_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) ->
     """`site:` 主源失败时的原生站点备选链。"""
     return operator_scoped_fallbacks(primary, ("site",), enabled=enabled)
 
-
-def filetype_scoped_engine(
-    filetypes: list[str] | None = None,
-    enabled: set[str] | list[str] | None = None,
-) -> str | None:
-    """`filetype:` / `ext:` 约束（无 site: 时）选定原生支持文件类型下推的主源。"""
-    if not filetypes or not [f for f in filetypes if str(f).strip()]:
-        return None
-    return operator_scoped_engine(("filetype",), enabled=enabled)
-
-
-def filetype_scoped_fallbacks(primary: str, enabled: set[str] | list[str] | None) -> list[str]:
-    """`filetype:` 主源失败时的原生文件类型备选链。"""
-    return operator_scoped_fallbacks(primary, ("filetype",), enabled=enabled)
 
 def _expand_unless_macros(raw: str) -> str:
     """把 unless 字符串中裸写或内联的 `@macro` 占位符展开成实际正则。
