@@ -10,7 +10,16 @@ SEARCH_BUDGET_MAX = 12
 QUESTION_KINDS = frozenset({"definition", "numeric", "comparison", "other"})
 ROLES = frozenset({"claim", "counter", "context"})
 _AGGREGATOR_SUFFIXES = ("zhihu.com", "baidu.com", "csdn.net", "medium.com", "sohu.com", "toutiao.com", "wikipedia.org", "reddit.com", "douban.com", "bilibili.com", "weibo.com", "xiaohongshu.com", "v2ex.com", "ycombinator.com", "xueqiu.com", "eastmoney.com")
-_PRIMARY_SUFFIXES = ("arxiv.org", "doi.org", "openalex.org", "crossref.org", "semanticscholar.org", "ncbi.nlm.nih.gov", "github.com", "sec.gov", "federalregister.gov", "govinfo.gov", "pbc.gov.cn", "csrc.gov.cn", "samr.gov.cn")
+_PRIMARY_SUFFIXES = (
+    "arxiv.org", "doi.org", "openalex.org", "crossref.org", "semanticscholar.org",
+    "ncbi.nlm.nih.gov", "github.com", "sec.gov", "federalregister.gov", "govinfo.gov",
+    "pbc.gov.cn", "csrc.gov.cn", "samr.gov.cn", "gov.cn", "gov.uk", "gov.hk",
+    "cninfo.com.cn", "sse.com.cn", "szse.cn", "bse.cn",
+    "anthropic.com", "openai.com", "deepmind.google", "blog.google", "research.google",
+    "meta.com", "ai.meta.com", "microsoft.com", "nvidia.com", "ibm.com",
+    "huggingface.co", "python.org", "who.int", "un.org", "oecd.org", "iea.org",
+    "worldbank.org", "imf.org",
+)
 _RETELLING_SOURCE_MARKERS = ("zhihu", "eastmoney", "byted", "bocha", "octen", "cls_telegraph", "em_global_news", "jin10", "twitter", "reddit", "weibo", "bilibili", "xiaohongshu", "douban", "v2ex", "hackernews", "local_sogou", "local_baidu", "wikipedia", "csdn", "medium", "sohu", "toutiao", "baidu")
 _COMPARE_RE = re.compile(r"(?:\bvs\.?\b|\bversus\b|对比|比较|哪个更|哪条|相比)", re.I)
 _NUMERIC_RE = re.compile(r"(?:是多少|有多少|多少钱|同比|环比|增速|百分比|营收|净利润)")
@@ -68,6 +77,7 @@ def is_primary_host(host: str) -> bool:
     h = host.lower()
     if h.startswith("www."): h = h[4:]
     if h.endswith(".gov") or h.endswith(".gov.cn") or h.endswith(".gov.uk") or h.endswith(".gov.hk"): return True
+    if h.startswith(("docs.", "developer.")): return True
     return _host_is(h, _PRIMARY_SUFFIXES)
 def _source_is_retelling_name(source: str) -> bool: s = (source or "").lower(); return any(k in s for k in _RETELLING_SOURCE_MARKERS)
 def is_primary_result(result: dict[str, Any], source_grades: dict[str, Any] | None = None) -> bool:

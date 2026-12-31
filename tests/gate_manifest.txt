@@ -148,6 +148,7 @@ tests/test_plan_b_hardening_20261228.py
 tests/test_plan_b_optimization_20261228.py
 tests/test_plan_b_perf_and_hygiene.py
 tests/test_plan_b_sources.py
+tests/test_primary_source_left_shift.py
 tests/test_privacy_masking.py
 tests/test_property_invariants.py
 tests/test_public_search_bench.py

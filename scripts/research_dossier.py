@@ -220,7 +220,14 @@ def _build_source_leads(sub_results: list[dict[str, Any]], source_grades: dict[s
         for best in results[:3]:
             url = best.get("url") or ""; source = best.get("source") or ""
             snippet = (best.get("snippet") or best.get("title") or "")[:120]
-            tier = evidence_tier(source, source_grades); method_parts = [f"evidence_tier={tier}"]
+            try:
+                from research_control import is_primary_result
+                host_primary = bool(url) and is_primary_result({"url": url, "source": source}, source_grades)
+            except Exception:
+                host_primary = False
+            base_tier = evidence_tier(source, source_grades)
+            tier = "primary" if host_primary else base_tier
+            method_parts = [f"evidence_tier={tier}"] + (["host_primary"] if host_primary and base_tier != "primary" else [])
             if len(results) >= 2: method_parts.append("multi_source")
             if any(c.isdigit() for c in (snippet or "")): method_parts.append("has_numbers")
             records.append({"claim": snippet or best.get("title") or sr.get("intent", ""), "source": source, "url": url, "evidence_tier": tier, "verification_method": "+".join(method_parts), "result": "unverified_snippet", "reason": "serp_snippet_is_not_a_claim"})

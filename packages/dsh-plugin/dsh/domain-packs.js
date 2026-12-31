@@ -28,7 +28,7 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
     },
     trackTemplates: [
       { id: 'track-primary-facts', title: '一手事实、官方出处与核心定义', querySuffix: '', rationale: 'Gather primary sources and official statements.', depends_on: [] },
-      { id: 'track-data-cases', title: '关键数据、案例与最新动态', querySuffix: '数据 报告 案例 最新', rationale: 'Collect quantitative evidence and recent updates.', depends_on: [] },
+      { id: 'track-data-cases', title: '关键数据、案例与最新动态', querySuffix: '数据 报告 案例 最新', rationale: 'Collect quantitative evidence, concrete examples, and recent updates.', depends_on: [] },
       { id: 'track-counter-risks', title: '质疑反例、局限与争议观点', querySuffix: '争议 风险 局限 问题 反例', rationale: 'Surface counter-evidence and disagreements.', depends_on: [] },
       { id: 'track-global-angle', title: '英文/国际一手视角对照', querySuffix: 'analysis report official', rationale: 'Cross-check against international primary sources.', depends_on: [] },
     ],
@@ -83,10 +83,10 @@ export const BUILTIN_DOMAIN_PACKS = Object.freeze([
       en: ['Data center liquid cooling value chain, margins and competitive landscape'],
     },
     trackTemplates: [
-      { id: 'track-market-sizing', title: '市场规模、增速与测算口径', querySuffix: '市场规模 增速 渗透率 统计口径 年报 行业协会', rationale: 'Establish verified market size, growth rate, measurement scope, and scenario assumptions.', engines_boost: ['eastmoney', 'byted', 'anysearch'], depends_on: [] },
-      { id: 'track-value-chain', title: '产业链上下游、成本利润与瓶颈卡点', querySuffix: '产业链 上下游 成本结构 毛利率 产能瓶颈 国产替代 代表企业', rationale: 'Map upstream/midstream/downstream players, margin pools, bottlenecks, and substitution.', engines_boost: ['eastmoney', 'zhihu', 'byted'], depends_on: [] },
-      { id: 'track-competition-model', title: '竞争格局、代表玩家与商业模式', querySuffix: '竞争格局 市场份额 CR3 CR5 商业模式 盈利模式 护城河 定价权', rationale: 'Evaluate market concentration, leader share shifts, unit economics, and pricing power.', engines_boost: ['eastmoney', 'zhihu', 'anysearch'], depends_on: [] },
-      { id: 'track-drivers-trends', title: '政策环境、行业痛点、趋势阶段与证伪条件', querySuffix: '政策监管 驱动因素 行业痛点 技术路线 风险 证伪', rationale: 'Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals.', engines_boost: ['byted', 'zhihu', 'anysearch'], depends_on: ['track-market-sizing', 'track-value-chain', 'track-competition-model'] },
+      { id: 'track-market-sizing', title: '市场规模、增速与测算口径', querySuffix: '市场规模 增速 渗透率 官方统计 统计局 行业协会 公告 年报 site:gov.cn OR site:stats.gov.cn', rationale: 'Establish verified market size, growth rate, measurement scope, and scenario assumptions from official statistics and filings.', engines_boost: ['nbs_stats', 'cninfo', 'anysearch', 'byted'], depends_on: [] },
+      { id: 'track-value-chain', title: '产业链上下游、成本利润与瓶颈卡点', querySuffix: '产业链 上下游 成本结构 毛利率 产能瓶颈 代表企业 招股书 公告 官方披露 site:cninfo.com.cn OR site:gov.cn', rationale: 'Map upstream/midstream/downstream players, margin pools, bottlenecks, and substitution from official filings.', engines_boost: ['cninfo', 'anysearch', 'byted'], depends_on: [] },
+      { id: 'track-competition-model', title: '竞争格局、代表玩家与商业模式', querySuffix: '竞争格局 市场份额 CR3 CR5 商业模式 盈利模式 护城河 定价权 公告 年报 官方披露 site:cninfo.com.cn OR site:gov.cn', rationale: 'Evaluate market concentration, leader share shifts, unit economics, and pricing power from official disclosures.', engines_boost: ['cninfo', 'anysearch', 'byted'], depends_on: [] },
+      { id: 'track-drivers-trends', title: '政策环境、行业痛点、趋势阶段与证伪条件', querySuffix: '政策监管 驱动因素 行业痛点 技术路线 风险 证伪 政策文件 部委 官方公告 site:gov.cn OR site:flk.npc.gov.cn', rationale: 'Synthesize PEST constraints, demand/tech drivers, structural pain points, and falsification signals from official policy documents.', engines_boost: ['flk_law', 'anysearch', 'byted'], depends_on: ['track-market-sizing', 'track-value-chain', 'track-competition-model'] },
     ],
   }),
   Object.freeze({

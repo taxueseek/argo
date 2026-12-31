@@ -460,8 +460,8 @@ def classify_research_topic(
 def classify_wide_preset(
     query: str,
     *,
-    min_score: float = 0.11,
-    min_margin: float = 0.01,
+    min_score: float = 0.14,
+    min_margin: float = 0.03,
 ) -> dict[str, Any]:
     """广泛研究 MECE 预设语义分类（显式包含 general 原型对抗误归类）。"""
     return _get_wide_classifier().classify(
