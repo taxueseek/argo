@@ -40,7 +40,9 @@ def site_parts(value: Any) -> tuple[str, str, str]:
 # `_EXCL_TERM_RE` 当成排除词，于是 `lang:zh-CN` 变成「排除 CN」并误杀全部 .cn 结果。
 _LANG_TAG = r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*"
 # 末尾的逗号一并吃掉（`模型 lang:zh, 报告` 不得把逗号留在检索词里）
-_LANG_RE = re.compile(rf"(?<![\w-])lang:({_LANG_TAG}(?:,*{_LANG_TAG})*),*")
+# 同族 OR 连写（lang:zh OR lang:en）整段吃掉：只剥一半会把 OR 留成检索词
+# （纯操作符查询的 clean 甚至只剩 OR），与 filetype / site 的 OR 语法同口径。
+_LANG_RE = re.compile(rf"(?<![\w-])lang:({_LANG_TAG}(?:,*{_LANG_TAG})*),*(?:\s+OR(?=\s*lang:\s*))?", re.I)
 def _primary_lang_tag(tag: str) -> str:
     """语言标签归一到主语言（``lang:zh-CN`` → ``zh``）。
 
@@ -60,8 +62,9 @@ def _is_filetype_ext(ext: str) -> bool:
     纯数字（``filetype:2026`` 这类贴着中文的年份）仍不合法；or / and 是连词不是后缀。
     """
     return bool(ext) and ext.isalnum() and any(ch.isalpha() for ch in ext) and ext not in ("or", "and")
-_INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))', re.I)
-_INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))', re.I)
+# 同族 OR 连写整段吃掉（intitle:a OR intitle:b），避免残余 OR 落进检索词
+_INTITLE_RE = re.compile(r'(?<![\w-])intitle:\s*(?:"([^"]+)"|([^\s]+))(?:\s+OR(?=\s*intitle:\s*))?', re.I)
+_INURL_RE = re.compile(r'(?<![\w-])inurl:\s*(?:"([^"]+)"|([^\s]+))(?:\s+OR(?=\s*inurl:\s*))?', re.I)
 # 日期操作符的值整条捕获到词边界（数字/字母/连字符/斜杠/点/冒号/加号），再由 _date_sub
 # 按「承诺形态」判定。此前只捕获 `\d+(?:-\d+)*`，正则先于校验截断：
 # `after:2026/08/01` 被截成 `after:2026` 静默放宽到整年、`/08/01` 落进检索词；
@@ -489,16 +492,19 @@ def describe_operators(ops: dict[str, Any] | None, engines: list[str] | None = N
     if o.get("country"): kinds.add("country")
     if engines is not None:
         supported = [engine_operator_support(e) for e in engines]
+        covered = set().union(*supported) if supported else set()
         pushed = [e for e, sup in zip(engines, supported) if sup & kinds]
         partial = [e for e in pushed if not kinds <= engine_operator_support(e)]
         out["pushed_down"] = pushed
         if partial:
             out["partial_pushdown"] = partial
-        out["post_filtered_only"] = bool(kinds & POST_FILTERED_OPERATOR_KINDS) and not pushed
         # 既无引擎原生支持、又无结果侧兜底的维度：约束实际未生效，必须点明。
-        unenforced = sorted((kinds & PUSHDOWN_ONLY_OPERATOR_KINDS) - (set().union(*supported) if supported else set()))
+        unenforced = sorted((kinds & PUSHDOWN_ONLY_OPERATOR_KINDS) - covered)
         if unenforced:
             out["not_enforced"] = unenforced
+        # 只有「无引擎原生下推、且每个限制维度都有结果侧兜底」才配称 post_filtered_only；
+        # 存在未生效维度（not_enforced）时不得同时声称「已全部兜底」（与 schema / usage 契约一致）。
+        out["post_filtered_only"] = bool(kinds) and not pushed and not unenforced
     return out
 def filter_results_by_sites(results: list[dict[str, Any]], sites: list[str] | None, exclude_sites: list[str] | None = None) -> tuple[list[dict[str, Any]], int]:
     """按 site:/-site: 后置过滤结果，返回 (保留项, 剔除数)。"""

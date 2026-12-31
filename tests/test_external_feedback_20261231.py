@@ -25,9 +25,10 @@
      （4/8/10/13 位四形态 + 1900-2100），非承诺位数不再落成 1970/2612/55840 年假日期。
 
 历史外部反馈梳理后的第三批（同类余项）：
-  8. 长 CJK 词项不再要求整串连续命中：二元组覆盖 >=50% 判命中（把 query_signals
-     既有口径提升为唯一真源 cjk_term_covered，噪声门相关度与 feeds 过滤共用）——
+  8. 长 CJK 词项不再要求整串连续命中：噪声门相关度与 feeds 过滤共用的单词命中
+     口径 cjk_term_hit 容忍粘连年份量词与长词中间 <=2 字插入（第十一批[药品]集采）——
      修复 #18 复现 B 与 #100 附注里「第十一批集采 vs 第十一批药品集采」类脆性；
+     二元组覆盖 cjk_term_covered 只留给聚合覆盖守卫（否则「固态电池」会命中「液态电池」）；
   9. serp_guard 的词元切分复用 result_lang 的书写系统切段，假名/谚文/西里尔/阿拉伯
      查询不再因词元为空而整条守卫失效（#18 日语垃圾页、#100 同类）。
 """
@@ -395,6 +396,47 @@ class TestSerpGuardAllScripts(unittest.TestCase):
         self.assertTrue(is_junk_serp("الذكاء الاصطناعي", [
             {"title": "وصفة كعكة الشوكولاتة", "snippet": "دقيق وسكر"},
             {"title": "وصفة شوربة العدس", "snippet": "عدس وجزر"}]))
+
+
+class TestCjkTermHitPrecision(unittest.TestCase):
+    """第三批的收尾：二元组覆盖口径只属于聚合覆盖守卫，不能当单词命中去打噪声门。
+
+    回退验证：把 result_lang._token_hit / feeds._term_hit 换回 cjk_term_covered，
+    下面「形近实体不得命中」的用例全部会红（相关度 0.667/1.0，verdict ok）。
+    """
+
+    NEAR_ENTITY = [
+        ("固态电池", "液态电池研究进展"),
+        ("第十一批集采", "第十批集采结果"),
+        ("東京の天気予報", "全国の天気予報"),
+        ("北京烤鸭哪家好吃", "上海烤鸭哪家好吃"),
+        ("医保报销比例", "医保报销指南"),
+        ("固态电池产业化", "液态电池产业化"),
+    ]
+
+    def test_near_entity_pages_are_not_covered(self):
+        for q, title in self.NEAR_ENTITY:
+            item = {"title": title, "snippet": ""}
+            with self.subTest(q=q, title=title):
+                self.assertEqual(rl.relevance(q, item), 0.0)
+                self.assertEqual(
+                    rl.assess_results(q, [item], expected_lang="zh")["verdict"], "noise")
+
+    def test_intended_long_term_gains_survive(self):
+        self.assertGreater(rl.relevance("2026年新能源汽车销量数据",
+                                        {"title": "新能源汽车销量数据发布", "snippet": ""}), 0.8)
+        self.assertGreater(rl.relevance("第十一批集采",
+                                        {"title": "第十一批药品集采结果公布", "snippet": ""}), 0.9)
+
+    def test_word_hit_and_coverage_stay_separate(self):
+        self.assertTrue(qs.cjk_term_covered("固态电池", "液态电池研究进展"), "聚合覆盖口径保持宽松")
+        self.assertFalse(qs.cjk_term_hit("固态电池", "液态电池研究进展"), "单词命中口径必须精确")
+        self.assertTrue(qs.cjk_term_hit("第十一批集采", "第十一批药品集采结果公布"))
+
+    def test_feeds_filter_blocks_near_entity(self):
+        self.assertFalse(ebf._term_hit("固态电池", "一文了解锂电池"))
+        self.assertTrue(ebf._term_hit("第十一批集采", "第十一批药品集采结果公布"))
+        self.assertFalse(ebf._term_hit("2026年新能源汽车销量数据", "2026年前三季度经济数据"))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 from __future__ import annotations
 import re
 from typing import Any
-from query_signals import cjk_term_covered
+from query_signals import cjk_term_hit
 _RANGES = (("han",       r"[\u4e00-\u9fff\u3400-\u4dbf]"), ("kana",      r"[\u3040-\u309f\u30a0-\u30ff]"), ("hangul",    r"[\uac00-\ud7af\u1100-\u11ff]"), ("cyrillic",  r"[\u0400-\u04ff]"), ("arabic",    r"[\u0600-\u06ff\u0750-\u077f]"), ("hebrew",    r"[\u0590-\u05ff]"), ("greek",     r"[\u0370-\u03ff]"), ("thai",      r"[\u0e00-\u0e7f]"), ("devanagari", r"[\u0900-\u097f]"), ("latin",     r"[A-Za-z\u00c0-\u024f]"))
 _COMPILED = [(name, re.compile(pat)) for name, pat in _RANGES]
 _SCRIPT_TO_LANG = {
@@ -102,7 +102,13 @@ def _query_tokens(query: str) -> list[tuple[str, float]]:
     """提取查询词元与权重：长词/复合专名权重 2，年份词 0.25，其余 1。"""
     seen: list[tuple[str, float]] = []
     used: set[str] = set()
-    for tok in script_segments(query):
+    segments = script_segments(query)
+    for idx, raw_tok in enumerate(segments):
+        # 四位年份后紧贴的量词不并入主题词（「2026年新能源汽车」→ 词元「新能源汽车」）：
+        # 正文常省略年份量词，把它留在词项里会让整条查询永远对不上；「年度/年份/年化/年代」是词根，不剥。
+        tok = raw_tok
+        if idx and len(raw_tok) > 2 and raw_tok[0] == "年" and raw_tok[1] not in "度份化代" and re.fullmatch(r"\d{4}", segments[idx - 1]):
+            tok = raw_tok[1:]
         if len(tok) < _min_token_len(tok) or tok in used: continue
         used.add(tok)
         if _YEAR_TOKEN.match(tok): w = 0.25
@@ -111,10 +117,10 @@ def _query_tokens(query: str) -> list[tuple[str, float]]:
         seen.append((tok, w))
     return seen
 def _token_hit(tok: str, blob: str) -> bool:
-    """词元在结果文本里是否算命中：CJK 段允许二元组覆盖，其余按子串。"""
+    """词元在结果文本里是否算命中：CJK 段按单词命中口径（cjk_term_hit），其余按子串。"""
     if not is_cjk_segment(tok):
         return tok in blob
-    return cjk_term_covered(tok, blob)
+    return cjk_term_hit(tok, blob)
 def relevance(query: str, item: dict[str, Any]) -> float:
     """查询词元在结果中的加权命中率（0~1）。
 

@@ -19,16 +19,67 @@ def _query_terms(query: str) -> list[str]:
         if term not in seen: seen.add(term); out.append(term)
     return out
 def cjk_term_covered(term: str, text: str) -> bool:
-    """CJK 词项是否被文本覆盖：整串命中，或二元组命中占比 >= 50%（查询词项匹配唯一真源）。
+    """CJK 词项**覆盖**判定：整串命中，或二元组命中占比 >= 50%（聚合覆盖守卫口径）。
 
     整串子串匹配对长词太脆：「第十一批集采」对不上「第十一批药品集采」，数字粘连的
     「年新能源汽车销量数据」对不上无「年」前缀的正文；二元组覆盖允许少量插入/缺失，
-    阈值沿用 _term_covered 既有口径。词项与文本都应已转小写（CJK 无大小写）。
+    阈值沿用 _term_covered 既有口径。只用于「多条结果合计是否覆盖查询」的聚合判定
+    （_discriminative_coverage_ok）；单词命中/噪声门请改用 cjk_term_hit——把 50%
+    覆盖当单词命中，会让「固态电池」命中「液态电池」（2/3 二元组相同）这类形近实体。
+    词项与文本都应已转小写（CJK 无大小写）。
     """
     if term in text: return True
     if len(term) < 3: return False
     grams = [term[i:i + 2] for i in range(len(term) - 1)]
     return sum(1 for g in grams if g in text) * 2 >= len(grams)
+
+
+# 数字后粘连的量词（「2026年新能源汽车销量数据」的「年」）：年份被正文省掉不算未命中。
+# 「年度/年份/年化/年代」是词根不是量词，不剥。
+_LEADING_YEAR_GLUE_RE = re.compile(r"^\d{4}年(?![度份化代])")
+_FUZZY_HIT_MIN_CHARS = 6   # 短词（<=5 字）必须整串命中，容忍插入只给长词
+_INSERTION_SLACK = 2       # 长词容忍中间插入至多 2 个字符（如「第十一批[药品]集采」）
+
+
+def _subsequence_in_window(term: str, text: str, slack: int = _INSERTION_SLACK) -> bool:
+    """term 是否为 text 中某个「长度 <= len(term)+slack」窗口的子序列（只容忍中间插入）。"""
+    n = len(term)
+    if n == 0 or n > len(text):
+        return False
+    for start in range(len(text) - n + 1):
+        end = start + n + slack
+        pos = start
+        for ch in term:
+            found = text.find(ch, pos, end)
+            if found == -1:
+                break
+            pos = found + 1
+        else:
+            return True
+    return False
+
+
+def cjk_term_hit(term: str, text: str) -> bool:
+    """CJK 词项**单词命中**判定（噪声门相关性 / feed 词项过滤的唯一真源）。
+
+    精度优先：命中条件为下列之一
+    1. 整串子串命中；
+    2. 剥掉粘连年份量词后整串命中（「2026年新能源汽车销量数据」对「新能源汽车销量数据发布」）；
+    3. 6 字以上的长词允许中间插入至多 2 个字符（「第十一批[药品]集采」）。
+
+    短词与替换/删除型差异（固态电池 vs 液态电池、北京烤鸭 vs 上海烤鸭）不算命中——
+    那属于 cjk_term_covered 的聚合覆盖口径，不能拿来当单词命中。
+    """
+    if not term or not text:
+        return False
+    if term in text:
+        return True
+    core = _LEADING_YEAR_GLUE_RE.sub("", term)
+    if core != term and core and core in text:
+        return True
+    if len(core) < _FUZZY_HIT_MIN_CHARS:
+        return False
+    return _subsequence_in_window(core, text)
 def _term_covered(term: str, text: str, tokens: set[str] | None = None) -> bool:
     if _CJK_RUN_RE.fullmatch(term):
         return cjk_term_covered(term, text)
