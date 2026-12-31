@@ -80,6 +80,24 @@ class TestCiteBind(unittest.TestCase):
         self.assertEqual(result["verdicts"]["needs_review"], 1)
         self.assertFalse(result["hard_failure"])
 
+    def test_verbatim_sentence_is_grounded_without_numeric_anchor(self):
+        sources = [{"key": "S1", "url": "https://a.example/x", "claim": "这是一段逐字引用的完整句子", "excerpt": ""}]
+        result = check_report("这是一段逐字引用的完整句子 [S1]。", sources)
+        self.assertEqual(result["verdicts"]["auto_pass"], 1)
+        self.assertEqual(result["verdicts"]["needs_review"], 0)
+
+    def test_markdown_bullet_before_year_is_not_negative_number(self):
+        sources = [{"key": "S1", "url": "https://a.example/x", "claim": "2026 年市场规模 100 亿元", "excerpt": ""}]
+        result = check_report("- 2026 年市场规模 100 亿元 [S1]。", sources)
+        self.assertFalse(result["hard_failure"], result)
+        self.assertEqual(result["verdicts"]["auto_pass"], 1)
+
+    def test_clip_does_not_split_currency_number(self):
+        import cite_bind
+        clipped = cite_bind._clip("a" * 497 + " $1.30", 500)
+        self.assertFalse(clipped.endswith("1"), clipped[-20:])
+        self.assertNotIn("$1", clipped[-10:])
+
     def test_marker_number_not_treated_as_claim(self):
         """[S1] 自身的编号不得被当成断言数字，否则每条引用都误报。"""
         result = check_report("结论成立 [S1]。", SOURCES)

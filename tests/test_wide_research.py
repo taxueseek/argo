@@ -883,6 +883,14 @@ class TestRelevanceHomogenizationFollowup(unittest.TestCase):
         self.assertTrue(sources[1]["off_topic"], "同名人物未命中实体锚点必须判离题")
         self.assertEqual((summary["relevant"], summary["off_topic"]), (1, 1))
 
+    def test_relevance_anchor_hit_overrides_low_bm25(self):
+        from wide_research import annotate_relevance
+
+        sources = [{"title": "FAQ | GPT Researcher", "claim": "定价 与 成本", "excerpt": "", "url": "https://docs.gptr.dev/docs/faq"}]
+        summary = annotate_relevance(sources, "GPT Researcher 一次研究报告的成本是多少")
+        self.assertEqual(summary["anchor"], "researcher")
+        self.assertFalse(sources[0]["off_topic"])
+
     def test_relevance_and_homogenization_gates(self):
         from wide_research import evaluate_gates
 
@@ -959,7 +967,8 @@ def test_wide_cite_bind_auto_by_preset_and_env(monkeypatch):
     monkeypatch.delenv("ARGO_WIDE_CITE_BIND", raising=False)
     assert wr._cite_bind_enabled(False, "industry") is True
     assert wr._cite_bind_enabled(False, "academic") is True
-    assert wr._cite_bind_enabled(False, "tech") is False
+    assert wr._cite_bind_enabled(False, "tech") is True
+    assert wr._cite_bind_enabled(False, "general") is True
     assert wr._cite_bind_enabled(True, "tech") is True
     monkeypatch.setenv("ARGO_WIDE_CITE_BIND", "0")
     assert wr._cite_bind_enabled(False, "industry") is False

@@ -65,10 +65,15 @@ def _clip(text: str, limit: int = _MAX_SENTENCE) -> str:
     text = " ".join(str(text).split())
     if len(text) <= limit: return text
     cut = limit
-    # 不要把数字串截成半截（「1995」被切成「199」会被误判 unsupported）
-    while cut > 0 and text[cut - 1].isdigit() and cut < len(text) and text[cut].isdigit():
-        cut -= 1
-    return text[:cut]
+    # 不要把数字串（含货币/小数/区间/单位）截成半截；优先退到标点或空白边界。
+    for match in _NUMBER_RE.finditer(text):
+        if match.start() < cut < match.end():
+            cut = match.start(); break
+    if cut <= 0: cut = limit
+    for idx in range(cut, max(0, cut - 80), -1):
+        if text[idx - 1] in " ,，;；。!?！？、":
+            cut = idx; break
+    return text[:cut].rstrip()
 
 def _source_text(source: dict[str, Any]) -> str:
     """ledger source 的可核验文本：claim + excerpt；缺 excerpt 时仅 claim。"""
@@ -79,7 +84,12 @@ def _source_text(source: dict[str, Any]) -> str:
 
 def _sentences(text: str) -> list[str]:
     """按中英文句末标点切句，保留引用标记所在的完整句。"""
-    return [s.strip() for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]
+    out: list[str] = []
+    for raw in _SENTENCE_SPLIT_RE.split(text):
+        s = re.sub(r"^\s*[-*•]+\s+", "", raw.strip())
+        if s:
+            out.append(s)
+    return out
 
 def _is_label_like(sentence: str, start: int, end: int) -> bool:
     before = sentence[max(0, start - 24):start]
@@ -278,7 +288,13 @@ def check_report(
                 hit.append(issue); reasons.append(why)
         if unparsed:
             hit.append("needs_review"); reasons.append("引用写法 " + "、".join(unparsed) + " 不受支持，无法机器核验")
+        verbatim = False
         if not hit and not numeric and not quoted:
+            probe = re.sub(r"[。！？!?；;，,]+$", "", " ".join(sentence.split())).strip()
+            body_flat = " ".join(body.split())
+            if len(probe) >= int(_RULES.get("exact_min_chars", 8)) and probe in body_flat:
+                verbatim = True
+        if not hit and not numeric and not quoted and not verbatim:
             hit.append("needs_review"); reasons.append("纯叙述句无数字/引号锚点，需人工复核语义")
         verdict = max(hit, key=_VERDICT_RANK.__getitem__) if hit else "auto_pass"; counts[verdict] += 1
         cited_markers += len(markers)
@@ -289,7 +305,7 @@ def check_report(
             "marker": dangling[0] if dangling else (markers[0] if markers else unparsed[0]),
             "resolved_url": str(resolved[0].get("url") or "") if resolved else "",
             "verdict": verdict,
-            "reason": "；".join(reasons) or "数字与引号锚点逐字命中来源 claim/excerpt",
+            "reason": "；".join(reasons) or ("整句逐字命中来源 claim/excerpt" if verbatim else "数字与引号锚点逐字命中来源 claim/excerpt"),
         }
         if _store_finding(findings, finding):
             truncated = True

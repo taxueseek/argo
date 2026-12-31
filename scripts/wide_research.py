@@ -41,12 +41,15 @@ def _clip(value: Any, limit: int, default: str = "") -> str:
     text = str(value if value is not None else default).strip()
     return text[:limit]
 def _safe_slice(text: str, limit: int) -> str:
-    """截断但不切断数字串（「1995」被切成「199」会让 cite_bind 误判 unsupported）。"""
+    """截断但不切断数字串（含货币、小数、区间、单位），避免 cite_bind 误判 unsupported。"""
     if len(text) <= limit: return text
-    cut = limit
-    while cut > 0 and text[cut - 1].isdigit() and text[cut].isdigit():
-        cut -= 1
-    return text[:cut]
+    cut = limit; num_re = re.compile(r"(?:[$¥￥€£]\s*)?[+-]?\d[\d,]*(?:\.\d+)*(?:[-–—]\d[\d,]*(?:\.\d+)*)?(?:\s*(?:%|％|亿|万|千|倍|人|元|美元|件|次|年|月|日|pp|bps|million|billion|trillion|bn|mn))?", re.I)
+    for match in num_re.finditer(text):
+        if match.start() < cut < match.end(): cut = match.start(); break
+    if cut <= 0: cut = limit
+    for idx in range(cut, max(0, cut - 60), -1):
+        if text[idx - 1] in " ,，;；。!?！？、": cut = idx; break
+    return text[:cut].rstrip()
 def normalize_track(raw: Any, index: int) -> dict[str, Any] | None:
     """对齐插件 normalizeTrack：id/title/question 必需，rationale/depends_on 及可选路由提示透传。"""
     if not isinstance(raw, dict): return None
@@ -221,7 +224,8 @@ def _off_topic_flags(question: str, sources: list[dict[str, Any]], scores: list[
     anchor = question_anchor(question)
     flags: list[bool] = []
     for s, sc in zip(sources, scores):
-        off = sc < thr
+        anchor_hit = bool(anchor and anchor in _source_text(s))
+        off = sc < thr and not anchor_hit
         if not off and anchor and anchor not in _source_text(s):
             off = True
         flags.append(off)
@@ -618,9 +622,8 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
             "route_reason": res.get("route_reason") or "",
         }
     hits = res.get("results") or []
-    sources: list[dict[str, Any]] = []
-    findings: list[str] = []
-    finding_urls: list[str] = []
+    sources: list[dict[str, Any]] = []; findings: list[str] = []; finding_urls: list[str] = []
+    source_findings: list[str | None] = []; source_furls: list[str | None] = []
     for h in hits[:MAX_SOURCES_PER_TRACK]:
         url = str(h.get("url") or "").strip()
         title = str(h.get("title") or "").strip()
@@ -640,11 +643,10 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
             "confidence": conf,
             "limitations": "Deterministic retrieval snippet; verify primary document for high-stakes claims.",
         })
-        if snippet:
-            findings.append(_clip(f"{title}：{_safe_slice(snippet, 240)}", CLIP["finding"]))
-            finding_urls.append(canonical_url(url))
-    if finding_urls_out is not None:
-        finding_urls_out[track["id"]] = finding_urls[:MAX_FINDINGS_PER_TRACK]
+        item_finding = _clip(f"{title}：{_safe_slice(snippet, 240)}", CLIP["finding"]) if snippet else None
+        item_furl = canonical_url(url) if snippet else None
+        if snippet: findings.append(item_finding); finding_urls.append(item_furl)
+        source_findings.append(item_finding); source_furls.append(item_furl)
     gaps: list[str] = []
     if not sources: gaps.append(f"轨道「{track['title']}」未检索到可用一手链接，建议更换关键词或人工复核。")
     elif len(sources) < 2: gaps.append(f"轨道「{track['title']}」仅命中 1 条来源，缺少交叉印证。")
@@ -675,12 +677,20 @@ def _execute_track_search(track: dict[str, Any], *, max_results: int, timeout: i
             else:
                 reason = f"相关性均低于阈值 {thr:.2f}（最高 {max(scores):.2f}）"
             row["gaps"].append(f"轨道「{track['title']}」{len(scores)} 条来源{reason}，缺少直接证据。")
+        kept = [i for i, off in enumerate(flags) if not off]; dropped = len(flags) - len(kept)
+        if dropped and len(kept) >= 2:
+            kept_set = set(kept); row["sources"] = [s for i, s in enumerate(row["sources"]) if i in kept_set]
+            row["findings"] = [source_findings[i] for i in kept if source_findings[i]]
+            row["finding_urls"] = [source_furls[i] for i in kept if source_furls[i]]
+            row["gaps"].append(f"轨道「{track['title']}」已剔除 {dropped}/{len(flags)} 条离题来源（低于相关性阈值 {thr:.2f} 或未命中实体锚点）。")
+    if finding_urls_out is not None:
+        finding_urls_out[track["id"]] = row.get("finding_urls", [])[:MAX_FINDINGS_PER_TRACK]
     return row
 
 def _cite_bind_enabled(requested: bool, preset_key: str) -> bool:
-    """引用句绑定门禁：显式开启 > 环境开关 > 预设条件（industry/academic 自动开启）。
+    """引用句绑定门禁：显式开启 > 环境开关 > 默认开启（所有预设）。
 
-    环境变量 ARGO_WIDE_CITE_BIND：``0`` 强制关闭，``1`` 强制开启，空/auto 按预设。
+    环境变量 ARGO_WIDE_CITE_BIND：``0`` 强制关闭，``1`` 强制开启，空/auto 默认开启。
     自动开启只降结论上限、不让 CLI 以非零退出（显式 --cite-bind 才作为硬门）。
     """
     if requested:
@@ -694,7 +704,7 @@ def _cite_bind_enabled(requested: bool, preset_key: str) -> bool:
         return False
     if raw in ("1", "true", "yes", "on"):
         return True
-    return (preset_key or "").strip().lower() in ("industry", "academic")
+    return True
 
 
 def run_wide_research(
@@ -987,5 +997,3 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--json", action="store_true"); p_run.set_defaults(func=cmd_run)
     args = parser.parse_args(argv); return int(args.func(args))
 if __name__ == "__main__": raise SystemExit(main())
-
-
