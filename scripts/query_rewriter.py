@@ -55,9 +55,61 @@ def _has_english(text: str) -> bool: return bool(_RE_ENGLISH_WORD.search(text))
 def _extract_english_terms(text: str) -> list[str]:
     """提取英文术语（用于混合语言查询的拆分改写）。"""
     return [w.lower() for w in _RE_ENGLISH_WORD.findall(text) if len(w) > 2]
+# ── 价格历史/比价意图的「中国行情口径」补全（2026-12-31，入口左移）──────────
+#
+# 为什么在入口补词而不是新增引擎：**没有可准入的中文比价/历史价源**，逐条实测——
+#   慢慢买  robots.txt 为 `User-agent: * → Disallow: /`（全站禁抓，不可准入）
+#   京东    p.3.cn 价格 JSON 端点从本机 SSL 不可达
+#   什么值得买 search 返回 202 + 209B 反爬挑战
+#   price-history.in 403；lsshouji / qiandu / bijia 三个中文比价站不可达
+# 结论：新增引擎这条路走不通，能做的只有最左的形态补全——发生在路由与派发之前，
+# 零新增网络依赖，且走既有 `rewrite` 阶段（默认开），改写经 `rewritten_query` 与
+# `[改写]` 轨迹回显，用户可见可审计。
+#
+# 实测的失败形态：「<型号> 历史价格 比价」召回的是**境外**比价站（price-history.in
+# 的 ₹ 报价、thepricer.org 的 $ 报价、refurbtrack 的 £ 报价），中国用户拿不到中国
+# 渠道行情。
+#
+# 实测补词（8 条价格查询 x 3 次取中位，满分 5，判据为结果含中国渠道/币种口径）：
+#   基线 29/40 → 补「京东 天猫 价格」40/40，**逐条无回退**。
+# 关键在补词里**不含「多少钱」**：加了「多少钱」会把路由从 chinese_general
+# 翻到 fact_check（wikipedia+anysearch 单源），实测出现 5→3 的回退（电视/戴森两条）。
+# 这就是「最左」的意思——补词不改路由，只改派发查询。
+_PRICE_INTENT_RE = re.compile(r"(历史价格|历史价|价格走势|比价|降价历史|最低价|买贵了|价格查询)")
+# 行情口径词已存在则不重复补（幂等；用户自己写清了口径时不动）。
+# **不得把「价格」放进这张表**：意图词「历史价格/价格走势」自带「价格」，放进来会让
+# 触发词被自己的幂等守卫吃掉（2026-12-31 实测：8 条价格查询一条都不补）。
+_PRICE_MARKET_PRESENT_RE = re.compile(r"(京东|天猫|淘宝|拼多多|苏宁|国行|到手价|官方价|多少钱)")
+# 问的是比价工具/网站/插件本身：补行情词会把「工具查询」变成「行情查询」
+_PRICE_META_RE = re.compile(r"(比价|历史价格|价格查询|价格走势).{0,8}(网站|网址|软件|插件|工具|app|APP|小程序|机器人|推荐|哪个|有哪些|怎么用|怎么用啊)")
+_PRICE_MARKET_SUFFIX = "京东 天猫 价格"
+
+
+def complete_price_market(query: str) -> dict[str, Any] | None:
+    """价格历史/比价意图 → 补「中国行情口径」词；不补时返回 None。
+
+    返回结构与 rewrite_query 一致（original/rewritten/confidence/reason/type），
+    因此既有回显链路（result["rewritten_query"]、`[改写]` 轨迹）无需改动即可用。
+    """
+    q = (query or "").strip()
+    if not q or len(q) > 60: return None
+    if not _PRICE_INTENT_RE.search(q): return None
+    if _PRICE_META_RE.search(q): return None
+    if _PRICE_MARKET_PRESENT_RE.search(q): return None
+    return {
+        "original": query,
+        "rewritten": f"{q} {_PRICE_MARKET_SUFFIX}",
+        "confidence": 0.8,
+        "type": "price_market",
+        "reason": "价格历史/比价意图：补中国渠道行情口径词（无可用比价引擎，见 references/shopping-decision.md 第三节）",
+    }
+
+
 def rewrite_query(query: str, min_confidence: float = 0.7) -> dict[str, Any]:
     """改写查询，追加领域关键词以提升搜索质量。"""
     from clarify import AMBIGUOUS_TERMS, BRAND_COLLISIONS
+    _price = complete_price_market(query)
+    if _price is not None: return _price
     if len(query) > 60: return {"original": query, "rewritten": None, "confidence": 0.0, "reason": "长查询跳过改写（自带完整上下文）", "type": "direct"}
     if re.search(r"(公众号|微信文章|微信搜索|搜公众号|搜狗微信|mp\.weixin)", query or ""):
         # 平台限定的内容检索：「微信」在这里是来源约束而不是待消歧的品牌词。

@@ -15,6 +15,9 @@ F3a 画像模板污染：build_profile_sub_queries 把「…流行玩法全景�
 F3b 改写器型号守卫：子查询里的「GPT-4o」被当品牌歧义词展开成
    「大语言模型 OpenAI ChatGPT GPT-4」。修复：长查询跳过改写 + 型号后缀
    （词后跟数字）不展开。
+F4 价格意图缺中国行情口径：「<型号> 历史价格 比价」召回的是境外比价站
+   （price-history.in 的 ₹、thepricer.org 的 $），中国用户拿不到中国渠道行情。
+   修复：入口补「京东 天猫 价格」（见 TestPriceMarketCompletion）。
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from route import _lang_aware_combo_order, route_query  # noqa: E402
 from search import _missing_env_for  # noqa: E402
-from query_rewriter import rewrite_query  # noqa: E402
+from query_rewriter import complete_price_market, rewrite_query  # noqa: E402
 from topic_research_profiles import TOPIC_PROFILES, build_profile_sub_queries  # noqa: E402
 
 # 当时的故障原查询：提到平台词（小红书/微信），主题却是拍立得照片趋势
@@ -152,6 +155,50 @@ class TestRewriterGuards(unittest.TestCase):
         r = rewrite_query("苹果 股价")
         self.assertIsNotNone(r["rewritten"], "既有消歧改写不得回归")
         self.assertIn("Apple", r["rewritten"])
+
+
+class TestPriceMarketCompletion(unittest.TestCase):
+    """价格历史/比价意图的「中国行情口径」补全（2026-12-31，入口左移）。
+
+    为什么这条要锁：补词走的是**默认开**的 rewrite 阶段，会改掉派发查询；它的两个
+    守卫（意图词 / 元查询）任一写错都会静默失能或误伤元查询。实测形态：8 条价格查询
+    x 3 次取中位，基线 29/40 → 补词 40/40，且逐条无回退。
+    为什么补词而不是加引擎：无可准入的中文比价源（慢慢买 robots `User-agent: *
+    → Disallow: /`；京东 p.3.cn 不可达；什么值得买 202 反爬；price-history.in 403）。
+    """
+
+    def test_price_history_intent_is_completed(self):
+        for q in ("iPhone 17 历史价格 比价", "笔记本 价格走势 比价", "戴森吹风机 比价"):
+            r = complete_price_market(q)
+            self.assertIsNotNone(r, f"{q} 未被补全")
+            self.assertTrue(r["rewritten"].endswith("京东 天猫 价格"), r)
+            self.assertEqual(r["type"], "price_market")
+            self.assertGreaterEqual(r["confidence"], 0.7)  # 过 apply_query_rewrite 的门槛
+
+    def test_meta_and_already_priced_queries_are_left_alone(self):
+        for q in ("比价 网站 推荐", "什么比价软件好用", "历史价格 查询 插件",
+                  "iPhone 17 京东 天猫 价格", "iPhone 17 多少钱 价格",
+                  "扫地机器人 怎么选", "海尔 保修 几年"):
+            self.assertIsNone(complete_price_market(q), f"{q} 被误补")
+
+    def test_completion_keeps_the_route(self):
+        """补词不得改路由。
+
+        补词里若含「多少钱」会把路由从 chinese_general 翻到 fact_check
+        （wikipedia+anysearch 单源），实测出现 5→3 的回退——所以后缀里没有它。
+        """
+        q = "iPhone 17 历史价格 比价"
+        r = complete_price_market(q)
+        self.assertIsNotNone(r)
+        self.assertNotIn("多少钱", r["rewritten"])
+        self.assertEqual(route_query(q)["domain"], route_query(r["rewritten"])["domain"])
+
+    def test_apply_query_rewrite_surfaces_the_completion(self):
+        """走既有改写入口时，补全必须真的改掉派发查询（回显链路靠它）。"""
+        from query_signals import apply_query_rewrite
+        q, meta = apply_query_rewrite("iPad 历史价格 比价")
+        self.assertEqual(q, "iPad 历史价格 比价 京东 天猫 价格")
+        self.assertIsNotNone(meta)
 
 
 class TestHttpEnvelopeError(unittest.TestCase):
