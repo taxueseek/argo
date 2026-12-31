@@ -97,7 +97,11 @@ def test_describe_operators_separates_hard_pushdown_from_post_filter():
     assert "after:2026-13-99" in hard["invalid"], "非法日期必须回显在 invalid 里，不能静默消失"
     assert "after:2026-01-01" not in hard["invalid"], "合法日期不得被误标为 invalid"
     soft = describe_operators(ops, engines=["anysearch"])
-    assert soft["pushed_down"] == [] and soft["post_filtered_only"] is True
+    # 该查询还带 lang:zh（无结果侧兜底）：不能一边报 not_enforced 一边声称 post_filtered_only
+    assert soft["pushed_down"] == [] and soft["post_filtered_only"] is False
+    assert soft["not_enforced"] == ["lang"], soft
+    pure_soft = describe_operators({"sites": ["gov.cn"]}, engines=["anysearch"])
+    assert pure_soft["pushed_down"] == [] and pure_soft["post_filtered_only"] is True
 
 
 def test_site_scoped_fallbacks_include_capability_engines():
@@ -796,3 +800,42 @@ def test_dispatch_appends_intitle_terms_for_non_intitle_engines():
     )
     assert "固态电池" in seen["wechat_mp"], seen
     assert seen["keenable"] == "公众号", seen
+
+
+def test_or_chained_intitle_inurl_lang_leave_no_orphan_or():
+    """同族 OR 连写（intitle:a OR intitle:b / inurl / lang）整段剥离，不得把 OR 留成检索词。
+
+    回退验证：去掉 _INTITLE_RE / _INURL_RE / _LANG_RE 的 OR 分支后，前三条 clean 都带 "OR"，
+    纯操作符查询的 clean 只剩 "OR"（fallback 不再触发，上游会去搜字面词 OR）。
+    """
+    from query_operators import fallback_query_from_operators, parse_query_operators, serialize_query_operators
+
+    cases = [
+        ("固态电池 intitle:a OR intitle:b", "固态电池", "intitles", ["a", "b"]),
+        ("固态电池 inurl:docs OR inurl:api", "固态电池", "inurls", ["docs", "api"]),
+        ("solid state lang:zh OR lang:en", "solid state", "langs", ["zh", "en"]),
+        ('kubernetes intitle:"release notes" OR intitle:changelog', "kubernetes", "intitles", ["release notes", "changelog"]),
+    ]
+    for query, want_clean, key, want_vals in cases:
+        clean, ops = parse_query_operators(query)
+        assert clean == want_clean, (query, clean)
+        assert ops[key] == want_vals, (query, ops[key])
+        _c, rt = parse_query_operators(f"{clean} {serialize_query_operators(ops)}")
+        assert rt[key] == want_vals, (query, rt[key])
+
+    clean, ops = parse_query_operators("intitle:Transformer OR intitle:Attention filetype:pdf")
+    assert clean == "", clean
+    assert ops["intitles"] == ["Transformer", "Attention"]
+    assert fallback_query_from_operators(ops) == "Transformer Attention"
+
+
+def test_post_filtered_only_false_when_any_dimension_unenforced():
+    """有维度未生效（not_enforced）时不得同时声称 post_filtered_only（契约见 agent schema / usage.md）。"""
+    from query_operators import describe_operators
+
+    desc = describe_operators({"sites": ["gov.cn"], "langs": ["zh"]}, engines=["anysearch"])
+    assert desc["post_filtered_only"] is False and desc["not_enforced"] == ["lang"], desc
+    both = describe_operators({"filetypes": ["pdf"], "country": "US"}, engines=["anysearch"])
+    assert both["post_filtered_only"] is False and both["not_enforced"] == ["country"], both
+    pure = describe_operators({"filetypes": ["pdf"]}, engines=["anysearch"])
+    assert pure["post_filtered_only"] is True and "not_enforced" not in pure, pure

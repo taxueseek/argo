@@ -809,9 +809,9 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 | `-词` / `-"短语"` | `GPT-4o -gpt-3` | 排除关键词/短语（汇合否定理解，融合后过滤） |
 | `"短语"` | `"精确短语"` | 精确匹配（保留在检索串，phrase_filter 照常提取） |
 | `filetype:` / `ext:` | `固态电池 filetype:pdf`；逗号多值与 `OR` 连写均可 | 文件类型限定：声明了 filetype 下推的引擎原生下推，其余走结果侧后缀过滤。合法后缀是字母数字（pdf / docx / mp3 / 7z / 3gp），纯数字不是后缀 |
-| `intitle:` | `Kubernetes intitle:release` | 标题须含约束词：声明了下推的引擎原生下推（Exa 不做标题下推——`includeText` 是全文匹配），其余走结果侧标题过滤 |
-| `inurl:` | `Kubernetes inurl:docs` | URL 须含约束片段：同上，其余走结果侧 URL 过滤 |
-| `lang:` | `模型 lang:zh,en` | 语言覆盖（替代自动检测，走路由语言偏好）；`lang:zh-CN` 这类区域子标签归一到主语言 `zh` |
+| `intitle:` | `Kubernetes intitle:release` | 标题须含约束词（多个约束词须全部命中）：声明了下推的引擎原生下推（Exa 不做标题下推——`includeText` 是全文匹配），其余走结果侧标题过滤；同族 `OR` 连写（`intitle:a OR intitle:b`）整段剥离并合并为多个约束词，不留残词 `OR` |
+| `inurl:` | `Kubernetes inurl:docs` | URL 须含约束片段（多个片段须全部命中）：同上，其余走结果侧 URL 过滤；同族 `OR` 连写整段剥离并合并为多个约束片段 |
+| `lang:` | `模型 lang:zh,en` | 语言覆盖（替代自动检测，走路由语言偏好）；`lang:zh-CN` 这类区域子标签归一到主语言 `zh`；`lang:zh OR lang:en` 同族 `OR` 连写同样剥离 |
 | `after:` / `before:` | `模型 after:2026-01-01`、`after:2026-02` | 发布时间窗兜底（只认 `YYYY`、`YYYY-MM`、`YYYY-MM-DD`、`YYYYMMDD` 四种形态；非承诺形态如 6/7/9+ 位纯数字、一位月、带时刻、斜杠/点分隔、epoch 秒一律整条记 `dropped` 不生效，不留残词进检索词；CLI `--since/--until` 显式值优先，且支持 epoch 秒与 ISO 时刻） |
 
 **深度研究 / 广泛研究继承同一作用域（2026-12-30，shift-left）**：`argo research` 与 `argo wide-research` 在入口解析一次操作符，之后扩词、桥接、跨语言溯源、工作包与全部轨道（含自定义轨道、差异化重跑、补漏）逐个继承——不再各自从原文碰运气捡操作符。旧实现里 english anchor 会把 `site:` 当唯一检索词发出空查询，对比/问句拆分会把 `site:` 整条丢掉，广泛研究的实体锚点还被 `site` 污染（全部来源判离题）。输出新增 `query_scope`（`suffix` / `sites` / `exclude_sites` / `exclude_terms` / `langs` / `after` / `before` / `country` / `dropped`），无操作符时不出现该字段。离线 A/B：`python3 tools/eval/scope_bench.py --json`。
