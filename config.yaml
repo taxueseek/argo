@@ -1839,9 +1839,10 @@ domains:
   # 2026-10-21 决定里的「泛意图」，而是购物动作的下游——买回来怎么样。
   # 补前实测（2026-12-31）：「<品类> 通病 差评」落 chinese_general 只有 2/5 命中
   # 口碑类内容（返回的是广告口吻的选购软文）；补后同类查询由本域接，交付的是
-  # 口碑/差评聚合内容。与 social 的「口碑」类查询同日由本域收口（本域 priority
-  # 220 > social 10），同类查询归一处，避免「种草落 social、避坑落 shopping」
-  # 这种同决策环节两个组合的分裂。
+  # 口碑/差评聚合内容。
+  # 2026-12-31 复核修正（修 c126ad6f 的过度收口）：口碑词的域边界由 social 的 unless
+  # 单一裁决（社交平台/社区语境 → social，否则 shopping）。因为 _social_domain_first
+  # 会让 social 命中即置顶，本域无需另加 unless——单边让位会让社交平台词落空到通用域。
   - (?i)(差评|通病|吐槽|翻车|避坑|口碑|踩雷)
   - (?i)\b(product\s+review|buyer's?\s+guide|worth\s+buying|best\s+buy|shopping)\b
   primary: yuanbao
@@ -2370,7 +2371,7 @@ domains:
   #      才否决，同句带评价/讨论/舆情则保留本域。实测「小红书 露营 攻略」
   #      仍归内容域，「小红书 GPT-6 测评/评价/热议」归本域。
   - match: '(?i)(小红书|抖音|推特|twitter|reddit|b站|bilibili|微博|评论|帖子|热门|trending|viral|public opinion|public sentiment|market sentiment|舆论|舆情|种草|拔草|用户体验|口碑|社区讨论|社区评价|(?<![A-Za-z0-9])X(?![A-Za-z0-9])\s*(?:上|平台)|\bTwitter\s+上)'
-    unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术)|\b(?:github|gitlab|huggingface|pypi|npm|crates)\s+trending\b)|(?:口碑|差评|通病|吐槽|翻车|避坑|踩雷)'
+    unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术)|\b(?:github|gitlab|huggingface|pypi|npm|crates)\s+trending\b|^(?![\s\S]*(?:小红书|抖音|推特|twitter|reddit|b站|bilibili|微博|v2ex|社区讨论|社区评价|舆论|舆情|帖子))(?=[\s\S]*(?:差评|通病|吐槽|翻车|避坑|口碑|踩雷)))'
   - (?i)(xhs|douyin|tweet|retweet|up主|博主|粉丝|点赞|转发|收藏)
   # 2026-12-22：收紧平台搜索操作符语法（冒号前禁空格、冒号后须紧跟非空值），
   # 避免普通英文标点冒号（how to: / refer to: / guide from: / sent via: /

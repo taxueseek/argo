@@ -113,6 +113,12 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
                 "time_filtered": 0,
             }
             if as_of: _hit["as_of"] = as_of
+            # 缓存命中必须透传操作符与站点过滤回显（agent 契约）：否则首次有 operators /
+            # site_filter，命中缓存后静默消失，同一请求两次结果自相矛盾（2026-12-31 修）。
+            for _extra in ("operators", "site_filter", "site_filtered", "video_filtered",
+                           "duration_filtered", "duration_unknown", "syndication_folded",
+                           "title_recalled", "variant_recalled", "phrase_dropped"):
+                if hit.get(_extra) is not None: _hit[_extra] = hit[_extra]
             if hit.get("_semantic_hit"): _hit["semantic_hit"] = True; _hit["semantic_query"] = hit.get("_semantic_query"); _hit["semantic_similarity"] = hit.get("_semantic_similarity")
             if hit.get("funnel") is not None: _hit["funnel"] = hit["funnel"]
             if timing is not None: _hit["timing"] = timing.summary()

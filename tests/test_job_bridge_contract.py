@@ -70,7 +70,10 @@ def _stub_payload() -> dict:
 
 # ── 1. 意图识别 ─────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("query", ["AI工程师 上海 招聘", "成都 会计 招聘", "AI Engineer jobs London", "Python 招聘"])
+@pytest.mark.parametrize("query", ["AI工程师 上海 招聘", "成都 会计 招聘", "AI Engineer jobs London", "Python 招聘",
+                                   # 2026-12-31：职位名内嵌「数据/分析/系统/平台/软件」不得判为元问题
+                                   "软件工程师 上海 招聘", "数据分析师 北京 招聘",
+                                   "系统工程师 深圳 招聘", "平台工程师 杭州 招聘"])
 def test_detect_job_intent_hits(query):
     hit, why = job_bridge.detect_job_intent(query)
     assert hit is True

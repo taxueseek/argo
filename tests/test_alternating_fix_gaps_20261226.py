@@ -1021,3 +1021,31 @@ def test_subskill_cli_rejects_invalid_time_window():
     with pytest.raises(argparse.ArgumentTypeError):
         mod._window_arg("2026-02-30")
 
+
+
+# ── 4. 缓存命中回显契约（2026-12-31 修）─────────────────────────────────────
+
+def test_cache_hit_preserves_operator_and_site_filter_echo(monkeypatch):
+    """带操作符的请求命中缓存后，operators / site_filter 回显必须与首次一致。
+
+    缺陷：search_entry._hit 手写白名单未含这两个字段，首次有、命中后静默消失，
+    同一请求两次结果自相矛盾（agent 回显契约被破坏）。
+    """
+    import search
+    from cache import SearchCache
+
+    def fake(q, e, **kw):
+        return [{"title": "数据出境 安全评估", "url": "https://www.gov.cn/a",
+                 "snippet": "x", "source": "fake"}]
+
+    monkeypatch.setattr(search, "engine_search", fake)
+    cache = SearchCache(db_path=":memory:")
+    kwargs = dict(engine="keenable_free", n=5, cache=cache, rewrite=False,
+                  include_local=False, quiet=True)
+    first = search.super_search("数据出境 site:gov.cn", **kwargs)
+    second = search.super_search("数据出境 site:gov.cn", **kwargs)
+    assert first.get("cached") is not True
+    assert second.get("cached") is True
+    assert first.get("operators") is not None
+    assert second.get("operators") == first.get("operators")
+    assert second.get("site_filter") == first.get("site_filter")

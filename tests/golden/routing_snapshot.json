@@ -560,6 +560,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "reddit 口碑",
+   "domain": "social",
+   "kind": "regex",
+   "expect": "social",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "refer to: section 3",
    "domain": "general_search",
    "kind": "tfidf",
@@ -1136,6 +1144,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "小红书 口碑 讨论",
+   "domain": "social",
+   "kind": "regex",
+   "expect": "social",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "小红书 技能 排行榜",
    "domain": "redskill_search",
    "kind": "regex",
@@ -1574,6 +1590,14 @@
    "expect": "zhihu_hot_list",
    "forbid": null,
    "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "社区讨论 口碑",
+   "domain": "social",
+   "kind": "regex",
+   "expect": "social",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
   },
   {
    "query": "科研数据集 开放数据 下载",

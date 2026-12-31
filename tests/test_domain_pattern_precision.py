@@ -157,6 +157,11 @@ LEGITIMATE_ROUTES = [
     ("X 上对 GPT-6 的评价", "social"),
     ("小红书 上 GPT-6 测评", "social"),
     ("reddit 上对 rust 的讨论", "social"),
+    # 2026-12-31：口碑词在社交平台/社区语境下仍是社交讨论（修 c126ad6f 过度收口）；
+    # 摘掉 social unless 里的「平台语境豁免」分支，这两条即红
+    ("社区讨论 口碑", "social"),
+    ("reddit 口碑", "social"),
+    ("小红书 口碑 讨论", "social"),
     ("Twitter 情感分析 研究综述", "academic"),
     ("rust 内存安全 深入研究", "chinese_tech_deep"),
     # 平台词是内容来源，但同句有论文词时仍须归 academic（复合守卫不误伤）

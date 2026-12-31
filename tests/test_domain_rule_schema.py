@@ -203,7 +203,8 @@ def test_every_rule_compiles_and_survives_compilation():
         # fact_check 让位词（2026-12-31）：「这家店是谁的」问运营主体而非事实点查
         ("fact_check", "这家店是谁的 店铺 运营主体"),
         # social 让位词（2026-12-31）：口碑/差评/通病类不是社区舆情，归 shopping
-        # （social 组合以英文社区为主，实测中文口碑查询只 1/5）
+        # （social 组合以英文社区为主，实测中文口碑查询只 1/5）；但社交平台/社区
+        # 语境下的「口碑」（社区讨论/reddit/小红书）仍归 social（同日复核 c126ad6f）
         ("social", "空气炸锅 口碑 差评 通病"),
         # ── 2026-10-25 六族 MECE 扫描的新 unless 反例 ──
         # ai_model：综述语境让位学术/深潜域
