@@ -162,6 +162,36 @@ templates:
     note: 公司全名用 --add 追加。实缴资本与参保人数决定售后承载能力与授权层级上限。
     query: '股东 持股比例 实缴资本 股权结构 企业类型 统一社会信用代码'
 
+  # ── 购物决策（协议见 references/shopping-decision.md）──────────────────────
+  # 这三条各对应一类决策环节，问法是实测出来的（2026-12-31，同一查询跑 3 次取
+  # 中位）：选品类不带「消协/比较试验」实测 0/5、带则 5/5；价格类用「历史价格/
+  # 比价」实测 0/5、换「多少钱 + 年份 + 降价」4/5；口碑类单问「通病 差评」2/5、
+  # 换「抽检 不合格 市场监管 召回」5/5。参数/售后/门店三类的朴素问法本来就 5/5，
+  # 因此不设模板——改了反而引入噪声（见协议第五节）。
+  shopping_pick_compare:
+    description: 选品对比（消协比较试验与横评）
+    category: 购物决策
+    command: search
+    tags: [shopping, decision, compare]
+    note: 品类用 --add 追加。必须带「消协 / 比较试验」这类权威主体词，否则只召回选购软文。
+    query: '选购指南 消协 比较试验 测评 对比'
+
+  shopping_price_timing:
+    description: 价格与购买时机（含降价时间线）
+    category: 购物决策
+    command: search
+    tags: [shopping, decision, price]
+    note: 型号用 --add 追加，并手写年份。**不要**用「历史价格 / 比价 / 价格走势」——Argo 无比价引擎，该形态实测 0/5。
+    query: '多少钱 价格 降价 到手价'
+
+  shopping_defect_recall:
+    description: 口碑缺陷与召回（监管抽检、召回公告）
+    category: 购物决策
+    command: search
+    tags: [shopping, decision, recall, defect]
+    note: 品类或车型用 --add 追加。车型召回会由 vehicle_data 直连 NHTSA 召回库。
+    query: '抽检 不合格 市场监管 召回 通病'
+
 # ── X 原生搜索语法速查（供改 query 时参考）─────────────────────────────────
 #   去转发         -is:retweet
 #   语言           lang:en / lang:zh

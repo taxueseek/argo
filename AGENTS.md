@@ -13,6 +13,7 @@
 |-----------|------|-----------|
 | 新增或改搜索源 | `engines/specs/*.yaml`（唯一真源）+ `docs/ADDING_NEW_ENGINE.md` | `python3 scripts/sync_backends.py && python3 scripts/sync_backends.py --check` → `python3 -m pytest tests/ -q` |
 | 改路由（域/语言/引擎组合） | `references/engines.md` + `scripts/route_domains.py` 文件头 | `tools/eval/matrix_search_eval.py --offline` → `pytest tests/test_route_*.py` |
+| 购物决策（选品对比/价格时机/真伪/门店/售后/口碑缺陷召回） | `references/shopping-decision.md`（七类 MECE 与实测问法） | `argo template shopping_pick_compare --add "<品类>"`；`shopping_price_timing` / `shopping_defect_recall` 同法；回归 `pytest tests/test_domain_pattern_precision.py tests/test_domain_rule_schema.py` |
 | 核验企业/店铺运营主体、品牌授权链、店铺可靠性 | `references/entity-verification.md`（五角协议与查询形态） | `argo template store_operator_check --add "<店铺名>"`；回归 `pytest tests/test_domain_pattern_precision.py tests/test_domain_rule_schema.py` → `tools/eval/matrix_search_eval.py --offline` |
 | 改选源（谁进组合/顺序） | `references/architecture.md` 的选源代数节 + `scripts/router_select.py` | `pytest tests/test_plan_a_selector_algebra.py tests/test_source_selection_1026.py` |
 | 改排序或融合 | `references/architecture.md` 的量化公式节 | `tools/eval/replay_eval.py --check` → `pytest tests/test_ranking_*.py` |

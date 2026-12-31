@@ -314,6 +314,25 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "domain_not": ["company_search"], "scenario": "company"},
     {"id": "R_zh_store_not_apply", "q": "品牌授权书 办理 流程 费用", "lang": "zh",
      "domain_not": ["company_search"], "scenario": "company"},
+    # 2026-12-31 购物决策 MECE 收口（七类归属与实测问法见
+    # references/shopping-decision.md）：只把「口碑/购物动作」一类收口到
+    # shopping——此前「<品类> 通病 差评」落 chinese_general 只 2/5，且 social
+    # 凭「口碑」把同类查询抢走，同一决策环节出现两个组合。其余六类维持原归属，
+    # 下面四条反向锁就是防 shopping 扩张误伤。
+    {"id": "R_zh_shop_reputation", "q": "晨曦牌空气炸锅 通病 差评 吐槽", "lang": "zh",
+     "domain": "shopping", "primary": "yuanbao", "scenario": "shopping"},
+    {"id": "R_zh_shop_action", "q": "晨曦牌 避雷 踩坑 开箱 好物", "lang": "zh",
+     "domain": "shopping", "primary": "yuanbao", "scenario": "shopping"},
+    # 反向锁一：泛意图仍归通用保底（2026-10-21 收窄决定维持，本域不独占）
+    {"id": "R_zh_shop_not_generic", "q": "扫地机器人 怎么选", "lang": "zh",
+     "domain_not": ["shopping"], "scenario": "shopping"},
+    # 反向锁二：真伪归 company_search，售后/价格各有更合适的域
+    {"id": "R_zh_shop_not_auth", "q": "海尔 是不是正品 官方渠道", "lang": "zh",
+     "domain_not": ["shopping"], "scenario": "shopping"},
+    {"id": "R_zh_shop_not_aftersale", "q": "海尔 保修 几年 售后", "lang": "zh",
+     "domain_not": ["shopping"], "scenario": "shopping"},
+    {"id": "R_zh_shop_not_price", "q": "iPhone 17 多少钱 价格 降价", "lang": "zh",
+     "domain_not": ["shopping"], "scenario": "shopping"},
     # ── 2026-10-25 六族 MECE 扫描（学术/金融财务/法律/医药）──
     # 全部为真实场景类目，企业名/人名保持合成名（脱敏纪律）。每处 config 改动
     # 都有成对的 unless 让位，反例见 tests/test_domain_rule_schema.py。
@@ -527,7 +546,11 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
     {"id": "R_scholar_search", "q": "google scholar 学术论文 期刊", "lang": "zh", "domain": "scholar_search", "primary": "google_scholar", "scenario": "academic"},
     {"id": "R_sec_filings", "q": "SEC EDGAR 招股书 财报申报", "lang": "zh", "domain": "sec_filings", "primary": "sec_edgar", "scenario": "finance"},
     {"id": "R_semantic_discovery", "q": "discover landscape ecosystem emerging", "lang": "en", "domain": "semantic_discovery", "primary": "exa", "scenario": "tech"},
-    {"id": "R_shopping", "q": "购物 评测 推荐 踩坑", "lang": "zh", "domain": "shopping", "primary": "zhihu", "scenario": "media"},
+    # 2026-12-31 primary 由 zhihu 改 yuanbao：本域 combo 从 [zhihu, anysearch]
+    # 补强为 [yuanbao, bocha, zhihu, anysearch]（原 combo 的 budget=2 窗口只跑
+    # 知乎单源，实测选购类查询零条消协/监管类权威源）。见 config.yaml 该域注释与
+    # references/shopping-decision.md 第五节。
+    {"id": "R_shopping", "q": "购物 评测 推荐 踩坑", "lang": "zh", "domain": "shopping", "primary": "yuanbao", "scenario": "media"},
     {"id": "R_skill_search", "q": "agent skills 市场 目录", "lang": "mixed", "domain": "skill_search", "primary": "skillsmp", "scenario": "community"},
     {"id": "R_dsh_plugin", "q": "dsh 插件 记忆", "lang": "zh", "domain": "dsh_plugin_search", "primary": "dshopen", "scenario": "community"},  # DSH 插件目录（与 skill_search 语义不同：插件是 npm 包，技能是 SKILL.md）
     {"id": "R_species_search", "q": "物种 学名 生物分类 拉丁名", "lang": "zh", "domain": "species_search", "primary": "gbif", "scenario": "academic"},

@@ -440,6 +440,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "iPhone 17 多少钱 价格 降价",
+   "domain": "fact_check",
+   "kind": "regex",
+   "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
    "query": "log4j 漏洞 CVSS",
    "domain": "security_search",
    "kind": "regex",
@@ -1216,6 +1224,14 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "扫地机器人 怎么选",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
    "query": "掘金 前端文章 技术博客",
    "domain": "cn_tech_community",
    "kind": "regex",
@@ -1284,6 +1300,22 @@
    "domain": "company_search",
    "kind": "regex",
    "expect": "company_search",
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "晨曦牌 避雷 踩坑 开箱 好物",
+   "domain": "shopping",
+   "kind": "regex",
+   "expect": "shopping",
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "晨曦牌空气炸锅 通病 差评 吐槽",
+   "domain": "shopping",
+   "kind": "regex",
+   "expect": "shopping",
    "forbid": null,
    "src": "ROUTE_MATRIX"
   },
@@ -1416,6 +1448,30 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "海尔 保修 几年 售后",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "海尔 是不是正品 官方渠道",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "海尔 避雷 踩坑 开箱 好物",
+   "domain": "shopping",
+   "kind": "regex",
+   "expect": "shopping",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
+  },
+  {
    "query": "深度学习 paper 论文",
    "domain": "academic",
    "kind": "regex",
@@ -1534,6 +1590,14 @@
    "expect": null,
    "forbid": "air_quality",
    "src": "SUBSTRING_ACCIDENTS"
+  },
+  {
+   "query": "空气炸锅 通病 差评 吐槽",
+   "domain": "shopping",
+   "kind": "regex",
+   "expect": "shopping",
+   "forbid": null,
+   "src": "LEGITIMATE_ROUTES"
   },
   {
    "query": "糖尿病 症状 用药",

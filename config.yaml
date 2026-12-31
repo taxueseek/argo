@@ -1811,8 +1811,17 @@ domains:
   patterns:
   - (?i)(research|deep dive|综述|survey|state of the art|SOTA)
   primary: openalex
-- desc: 购物评测/选购推荐
+- desc: 购物评测/选购推荐（口碑与购物动作；泛意图不独占，见下方 2026-10-21 决定）
+  # 组合补强（2026-12-31，有实测依据）：原 combo 是 [zhihu, anysearch]，而
+  # combo_budget 只按声明顺序取前 2，实际只跑到知乎单源。实测同一选购查询下，
+  # 知乎组合 4/5 且**零条**消协/监管比较试验类权威源；yuanbao/bocha 领跑 4/4，
+  # 前三条全是消协比较试验结果。口碑类同理（zhihu 4/5 → yuanbao 5/5，多出
+  # 「N 万条评论深度分析」聚合）。故 yuanbao/bocha 领跑，zhihu 保留作口碑源，
+  # anysearch 仍为兜底。这不是推翻 2026-10-21 的收窄决定——泛意图依旧不独占，
+  # 只是本域自己覆盖的形态不再被单源限制。
   engines_combo:
+  - yuanbao
+  - bocha
   - zhihu
   - anysearch
   fallback: anysearch
@@ -1824,9 +1833,18 @@ domains:
   # 2026-10-21：泛购物意图（评测/推荐/哪个好/值得买/选购/入手）不再由本域
   # 独占——它们占中文查询的很大一块，锁到知乎单源等于用问答站替代全网。
   # 这里只留「购物动作」本身；泛意图落通用保底（octen/anysearch），覆盖更宽。
+  # 该决定 2026-12-31 复核后维持：选购/哪个好 等泛意图仍归通用保底，本域不收。
   - (?i)(踩坑|避雷|种草|拔草|海淘|好物|开箱|平替)
+  # 2026-12-31 补「口碑/缺陷」类（差评/通病/吐槽/翻车/避坑/口碑）：它们不是
+  # 2026-10-21 决定里的「泛意图」，而是购物动作的下游——买回来怎么样。
+  # 补前实测（2026-12-31）：「<品类> 通病 差评」落 chinese_general 只有 2/5 命中
+  # 口碑类内容（返回的是广告口吻的选购软文）；补后同类查询由本域接，交付的是
+  # 口碑/差评聚合内容。与 social 的「口碑」类查询同日由本域收口（本域 priority
+  # 220 > social 10），同类查询归一处，避免「种草落 social、避坑落 shopping」
+  # 这种同决策环节两个组合的分裂。
+  - (?i)(差评|通病|吐槽|翻车|避坑|口碑|踩雷)
   - (?i)\b(product\s+review|buyer's?\s+guide|worth\s+buying|best\s+buy|shopping)\b
-  primary: zhihu
+  primary: yuanbao
 - desc: 语义发现/开放式调研（Exa 语义引擎）
   # 2026-11-10：mwmbl/mojeek 从队尾（位次 9/8）前移到 exa 之后（位次 2/3）。
   # 二者是独立索引（非大厂代理），能力与 exa 同类但来源独立，本就该紧挨
@@ -2352,7 +2370,7 @@ domains:
   #      才否决，同句带评价/讨论/舆情则保留本域。实测「小红书 露营 攻略」
   #      仍归内容域，「小红书 GPT-6 测评/评价/热议」归本域。
   - match: '(?i)(小红书|抖音|推特|twitter|reddit|b站|bilibili|微博|评论|帖子|热门|trending|viral|public opinion|public sentiment|market sentiment|舆论|舆情|种草|拔草|用户体验|口碑|社区讨论|社区评价|(?<![A-Za-z0-9])X(?![A-Za-z0-9])\s*(?:上|平台)|\bTwitter\s+上)'
-    unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术)|\b(?:github|gitlab|huggingface|pypi|npm|crates)\s+trending\b)'
+    unless: '(?i)(?:(?:攻略|推荐|路线|景点|美食|做法|教程|怎么玩|清单)(?![\s\S]*(?:评价|测评|热议|讨论|评论|舆情|口碑|用户体验))|(?:论文|paper|综述|文献|期刊|arXiv|DOI|研究|实验|数据集|dataset|survey|preprint|引用|学报|学术)|\b(?:github|gitlab|huggingface|pypi|npm|crates)\s+trending\b)|(?:口碑|差评|通病|吐槽|翻车|避坑|踩雷)'
   - (?i)(xhs|douyin|tweet|retweet|up主|博主|粉丝|点赞|转发|收藏)
   # 2026-12-22：收紧平台搜索操作符语法（冒号前禁空格、冒号后须紧跟非空值），
   # 避免普通英文标点冒号（how to: / refer to: / guide from: / sent via: /

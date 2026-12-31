@@ -235,6 +235,14 @@ LEGITIMATE_ROUTES = [
     ("晨曦合成科技有限公司 天猫店铺 是不是品牌自营", "company_search"),
     ("天猫店铺 营业执照 查运营方", "company_search"),
     ("晨曦旗舰店 品牌授权书 怎么查", "company_search"),
+    # 2026-12-31 购物决策收口的双向锁：口碑/购物动作归 shopping，同时**防伪扩张**——
+    # 泛意图（怎么选/哪个好）仍归通用保底、真伪归 company_search、售后与价格各有
+    # 更合适的域。摘掉 config.yaml 里 shopping 的口碑词或 social 的让位词，前两组即红；
+    # 把 shopping 词表扩到泛意图/真伪/售后，后两组即红。
+    ("空气炸锅 通病 差评 吐槽", "shopping"),
+    ("海尔 避雷 踩坑 开箱 好物", "shopping"),
+    ("扫地机器人 怎么选", "chinese_general"),
+    ("海尔 保修 几年 售后", "chinese_general"),
 ]
 
 

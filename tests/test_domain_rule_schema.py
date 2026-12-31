@@ -202,6 +202,9 @@ def test_every_rule_compiles_and_survives_compilation():
         ("org_entity", "晨曦合成集团有限公司 天猫旗舰店 是不是品牌自营"),
         # fact_check 让位词（2026-12-31）：「这家店是谁的」问运营主体而非事实点查
         ("fact_check", "这家店是谁的 店铺 运营主体"),
+        # social 让位词（2026-12-31）：口碑/差评/通病类不是社区舆情，归 shopping
+        # （social 组合以英文社区为主，实测中文口碑查询只 1/5）
+        ("social", "空气炸锅 口碑 差评 通病"),
         # ── 2026-10-25 六族 MECE 扫描的新 unless 反例 ──
         # ai_model：综述语境让位学术/深潜域
         ("ai_model", "大模型 长上下文 综述"),
