@@ -6,7 +6,6 @@ from typing import Any
 from bounded_run import run_bounded
 from except_sets import OPT_IMPORT, SHAPE_BENIGN
 from search_rank import deduplicate_by_url
-from query_operators import filter_results_by_sites
 def run_pipeline_recovery(
     *,
     query: str,
@@ -56,6 +55,7 @@ def run_pipeline_recovery(
         ops = ops if isinstance(ops, dict) else {}
         has_phrase = '"' in str(q or "") or "“" in str(q or "")
         if not (ops.get("sites") or ops.get("exclude_sites") or ops.get("exclude_terms")
+                or ops.get("filetypes") or ops.get("intitles") or ops.get("inurls")
                 or exclude_terms or has_phrase or since_ts is not None or until_ts is not None):
             return rows
         from pipeline_stages import apply_request_filters

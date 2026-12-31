@@ -431,12 +431,32 @@ def postprocess(req: _SearchRequest, run: _SearchRun, hooks: Any) -> _SearchRun:
     _ops_block = decision.get("operators") if isinstance(decision, dict) else None
     if _ops_block:
         from query_operators import describe_operators
-        # 基于实际执行/返回结果的引擎计算 pushed_down（不拿计划 engines_combo 充数，防早停或跳过后虚报下推）
-        _executed_engines = list(raw_results.keys()) or [
-            str(o.get("engine")) for o in engine_outcomes
+        # 基于实际完成调用的引擎计算 pushed_down（排除报错/超时/限流/跳过等未完成引擎，
+        # 并纳入恢复链实际召回的引擎，防止失败源虚报下推或恢复源漏报）。
+        _completed_statuses = engine_states.CONTRIBUTING_OUTCOMES | {
+            engine_states.OUTCOME_NO_RESULTS,
+            engine_states.OUTCOME_NO_RESULTS_CACHED,
+        }
+        _outcome_status = {
+            str(o.get("engine")): str(o.get("status") or "")
+            for o in engine_outcomes
             if isinstance(o, dict) and o.get("engine")
-            and not str(o.get("status") or "").startswith("skipped_")
-        ]
+        }
+        _executed_engines: list[str] = []
+        for _eng, _rows in raw_results.items():
+            _has_valid = isinstance(_rows, list) and any(isinstance(r, dict) and "error" not in r for r in _rows)
+            if _has_valid or _outcome_status.get(_eng) in _completed_statuses:
+                if _eng not in _executed_engines:
+                    _executed_engines.append(_eng)
+        for _eng in sorted(_recovery_engines):
+            if _eng not in _executed_engines:
+                _executed_engines.append(_eng)
+        if not _executed_engines:
+            _executed_engines = [
+                str(o.get("engine")) for o in engine_outcomes
+                if isinstance(o, dict) and o.get("engine")
+                and str(o.get("status") or "") in _completed_statuses
+            ]
         _ops_desc = describe_operators(_ops_block, engines=_executed_engines)
         if _ops_desc:
             result_payload["operators"] = _ops_desc

@@ -619,3 +619,180 @@ def test_operator_fallbacks_prefer_full_support_and_non_site_scopes_keep_vertica
     clean, ops = parse_query_operators("inurl:arxiv 固态电池 论文")
     d = route_query(clean, filetypes=ops["filetypes"], intitles=ops["intitles"], inurls=ops["inurls"])
     assert d.get("domain") == "academic" and len(d["engines_combo"]) > 1, (d.get("domain"), d["engines_combo"])
+
+
+def test_country_directive_preserves_following_english_terms():
+    """country:/region: 剥离时必须归还紧随其后的英文检索词（防止多词正则吞词回归）。"""
+    from query_operators import parse_query_operators
+
+    clean, ops = parse_query_operators("country:us python tutorial")
+    assert clean == "python tutorial" and ops["country"] == "US", (clean, ops)
+
+    clean, ops = parse_query_operators("country:united states inflation rate")
+    assert clean == "inflation rate" and ops["country"] == "US", (clean, ops)
+
+    clean, ops = parse_query_operators("country:xx python tutorial")
+    assert clean == "python tutorial" and ops["country"] is None and ops["invalid"] == ["country:xx"], (clean, ops)
+
+    clean, ops = parse_query_operators("country:US lang:en AI")
+    assert clean == "AI" and ops["country"] == "US" and ops["langs"] == ["en"], (clean, ops)
+
+
+def test_pure_intitle_and_inurl_queries_derive_fallback_search_terms():
+    """纯 intitle:/inurl: 操作符查询（clean_query 为空）应提取核心内容词作检索词并保留完整下推。"""
+    from query_operators import compile_provider_params, fallback_query_from_operators, parse_query_operators, resolve_query_scope
+
+    clean, ops = parse_query_operators("intitle:Transformer filetype:pdf")
+    assert clean == ""
+    eff = clean or fallback_query_from_operators(ops)
+    assert eff == "Transformer", eff
+    kp = compile_provider_params("keenable", eff, operators=ops)
+    assert kp.get("query") == "Transformer filetype:pdf intitle:Transformer", kp
+
+    topic, suffix, _ = resolve_query_scope('intitle:"Attention Is All You Need" filetype:pdf')
+    assert topic == "Attention Is All You Need"
+    assert "intitle:" in suffix and "filetype:pdf" in suffix
+
+
+def test_non_site_operators_preserve_wechat_specialist_domain():
+    """无 site:/filetype: 的 intitle:/inurl: 不劫持 wechat_search 等专有垂直域。"""
+    from query_operators import parse_query_operators
+    from route import route_query
+
+    clean, ops = parse_query_operators("intitle:固态电池 公众号")
+    d = route_query(clean, filetypes=ops["filetypes"], intitles=ops["intitles"], inurls=ops["inurls"])
+    assert d.get("domain") == "wechat_search" and d.get("engine") != "keenable", (d.get("domain"), d.get("engine"), d.get("engines_combo"))
+
+
+def test_recovery_keep_in_scope_enforces_filetype_and_intitle_constraints():
+    """恢复链 _keep_in_scope 必须对 filetype/intitle/inurl 执行过滤，禁止离题网页假恢复成功。"""
+    from recovery_runner import run_pipeline_recovery
+
+    fake_rows = [
+        {"title": "无关新闻页", "url": "https://example.com/news.html", "snippet": "hello"},
+        {"title": "Transformer Survey", "url": "https://example.com/transformer.pdf", "snippet": "pdf"},
+    ]
+    ops = {"sites": [], "exclude_sites": [], "exclude_terms": [], "filetypes": ["pdf"], "intitles": ["Transformer"], "inurls": []}
+
+    def _l0_run_one(_eng):
+        return "local_bing", fake_rows, {"engine": "local_bing", "status": "ok", "results_count": 2}, 10
+
+    merged, info = run_pipeline_recovery(
+        query="Transformer",
+        merged=[],
+        raw_results={},
+        decision={"domain": "general", "engines_fallback": []},
+        engines=["keenable", "local_bing"],
+        available_engines_fn=lambda **kw: ["keenable", "local_bing"],
+        max_results=5,
+        max_rec_level="L1",
+        echo_triggered=False,
+        primary_grace_s=0.0,
+        timeout=5.0,
+        depth="fast",
+        mode="fast",
+        since_iso=None,
+        until_iso=None,
+        skip_cache=True,
+        quota_batch=None,
+        engine_search_fn=lambda *a, **kw: [],
+        engine_domain_extra={"operators": ops},
+        l0_early_stopped=True,
+        l0_run_one=_l0_run_one,
+        l0_ingest=lambda *a, **kw: None,
+        l0_budget_used_ms=0,
+    )
+    assert info is not None and len(merged) == 1 and merged[0]["url"].endswith(".pdf"), (merged, info)
+
+
+def test_operators_echo_excludes_failed_engines_and_includes_recovery_engines(monkeypatch):
+    """报错引擎不得被回显为 pushed_down；恢复链成功召回的引擎应纳入 pushed_down。"""
+    from types import SimpleNamespace
+    import engine_states
+    import search_pipeline as sp
+
+    ops = {"sites": ["gov.cn"], "filetypes": ["pdf"], "dropped": ["site:gov.cn", "filetype:pdf"]}
+    req = SimpleNamespace(
+        query="数据出境", retrieval_query="数据出境",
+        decision={"domain": "chinese_general", "operators": ops, "reason": "test"},
+        engines=["keenable"], engines_combo=["keenable"],
+        domain="chinese_general", mode="fast", depth="fast", max_results=5,
+        timing=None, on_progress=None, since_iso=None, until_iso=None,
+        since_ts=None, until_ts=None, time_aware=False, skip_cache=True,
+        timeout=5.0, exclude_terms=[], qu=None,
+        emit_usage_log=lambda *a, **kw: None, breaker=None,
+    )
+    run = sp._SearchRun(
+        raw_results={},
+        engine_outcomes=[{"engine": "keenable", "status": engine_states.OUTCOME_ERROR, "results_count": 0}],
+        merged=[],
+        quota_batch=SimpleNamespace(flush=lambda: None),
+        engine_latency={"keenable": 100},
+    )
+    hooks = SimpleNamespace(
+        engine_search=lambda *a, **kw: [], available_engines=lambda **kw: ["keenable"],
+        primary_grace_s=0.0,
+    )
+
+    # 场景 1：唯一引擎报错且无恢复 -> pushed_down 必须为空（不可虚报 keenable）
+    monkeypatch.setattr("recovery_runner.run_pipeline_recovery", lambda **kw: ([], None))
+    out1 = sp.postprocess(req, run, hooks)
+    assert out1.result_payload["operators"]["pushed_down"] == [], out1.result_payload["operators"]
+
+    # 场景 2：主引擎报错，恢复链由 firecrawl 成功召回 -> pushed_down 必须包含 firecrawl 且不含失败的 keenable
+    def _fake_recovery(**kw):
+        kw["recovery_engines_set"].add("firecrawl")
+        return [{"title": "报告", "url": "https://www.gov.cn/a.pdf", "snippet": "数据出境"}], {"triggered": True, "recovered": True}
+
+    monkeypatch.setattr("recovery_runner.run_pipeline_recovery", _fake_recovery)
+    out2 = sp.postprocess(req, run, hooks)
+    assert out2.result_payload["operators"]["pushed_down"] == ["firecrawl"], out2.result_payload["operators"]
+
+
+def test_dispatch_appends_intitle_terms_for_non_intitle_engines():
+    """不支持 intitle 原生下推的引擎（如 wechat_mp/arxiv）必须收到 intitle 核心词，防止检索词被剥空。"""
+    import time
+    import engine_dispatch as ed
+
+    seen: dict[str, str] = {}
+
+    def _fake_engine_search(q, eng, **kw):
+        seen[eng] = q
+        return [{"title": "固态电池最新进展", "url": "https://mp.weixin.qq.com/s/1", "snippet": "test"}]
+
+    class _DummyCache:
+        def get_engine(self, *a, **kw): return None
+        def set_engine(self, *a, **kw): pass
+
+    ed.run_dispatch(
+        engines=["wechat_mp", "keenable"],
+        query="公众号",
+        retrieval_query="公众号",
+        decision={"domain": "wechat_search", "operators": {"intitles": ["固态电池"]}},
+        parallel=False,
+        domain="wechat_search",
+        mode="fast",
+        depth="fast",
+        max_results=5,
+        timeout=5,
+        net_timeout=5.0,
+        since_iso=None,
+        until_iso=None,
+        skip_cache=True,
+        cache=_DummyCache(),
+        breaker=None,
+        t0=time.time(),
+        quota_batch=type("Q", (), {"add": lambda *a, **kw: None, "record": lambda *a, **kw: None})(),
+        note_quota_exhausted=lambda *a, **kw: None,
+        engine_search=_fake_engine_search,
+        missing_env_for=lambda e: [],
+        classify_outcome=ed.classify_engine_outcome,
+        get_execution_config_fn=lambda: {"retry_count": 0},
+        get_engines_fn=lambda: {},
+        per_engine_budget_s=5.0,
+        fast_budget_s=5.0,
+        auto_budget_s=5.0,
+        primary_grace_s=0.0,
+    )
+    assert "固态电池" in seen["wechat_mp"], seen
+    assert seen["keenable"] == "公众号", seen

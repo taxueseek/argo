@@ -141,7 +141,8 @@ def _strip_country_directive(text: str, ops: dict[str, Any]) -> str:
             ops["country"] = resolved
         else:
             ops["invalid"].append(raw_directive)
-        return " "
+        # 必须归还 m.group(0) 中未被 matched_val 消耗的尾部词，避免吞掉紧随其后的英文检索词
+        return " " + text[cut_end:m.end()]
     # re.sub 一次扫描所有匹配，避免 while+return 只剥离第一条、把第二条留在检索词里
     return _COUNTRY_RE.sub(_sub, text)
 PUSHED_OPERATOR_KEYS: tuple[str, ...] = ("sites", "exclude_sites", "filetypes", "intitles", "inurls", "country", "langs", "after", "before")
@@ -341,6 +342,25 @@ def attach_scope_to_query(query: str, scope_suffix: str) -> str:
             delta[key] = missing_ops[key]
     extra = serialize_query_operators(delta)
     return f"{q} {extra}".strip() if extra else q
+def fallback_query_from_operators(ops: dict[str, Any] | None) -> str:
+    """纯操作符查询（clean_query 为空）时，从正向内容操作符提取兜底检索词。
+
+    资深搜索用户常写 ``intitle:Transformer filetype:pdf`` 或 ``inurl:openapi.json``：
+    ``intitles`` / ``inurls`` 的值本身就是核心主题词；提取它作检索词（同时保留完整
+    operators 约束）可避免上游引擎因「无非操作符检索词」报 HTTP 400，也避免改写/
+    恢复链把 ``intitle:`` 拆成字面词去搜。
+    """
+    if not isinstance(ops, dict):
+        return ""
+    terms: list[str] = []
+    for key in ("intitles", "inurls"):
+        for raw in ops.get(key) or []:
+            val = str(raw).strip()
+            if val and not any(t.lower() == val.lower() for t in terms):
+                terms.append(val)
+    return " ".join(terms)
+
+
 def resolve_query_scope(query: str) -> tuple[str, str, dict[str, Any]]:
     """研究入口一次解析：返回 (干净主题, 可再解析的作用域后缀, 操作符字典)。
 
@@ -349,7 +369,8 @@ def resolve_query_scope(query: str) -> tuple[str, str, dict[str, Any]]:
     发出空查询，对比拆分与问句拆分会把 site: 整条丢掉，子查询各自漂出域外。
     """
     clean, ops = parse_query_operators(query)
-    return (clean or str(query or "").strip()), serialize_query_operators(ops), ops
+    topic = clean or fallback_query_from_operators(ops) or str(query or "").strip()
+    return topic, serialize_query_operators(ops), ops
 def attach_scope_to_items(items: list[dict[str, Any]], scope_suffix: str, key: str = "query") -> list[dict[str, Any]]:
     """把作用域后缀并到每个条目的 key 字段（子查询 query / 广泛研究轨道 question）。"""
     if not scope_suffix: return items

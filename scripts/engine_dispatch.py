@@ -136,6 +136,16 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         eng_timeout = _declared_timeout(eng)
         if eng_timeout is not None and eng_timeout >= 8.0: return 0
         return retry_count
+    def _engine_query(eng: str, base: str | None = None) -> str:
+        """对不支持 intitle 原生下推的引擎，将 intitles 词补回检索词以保召回，再由结果侧标题过滤收口。"""
+        text = retrieval_query if base is None else base
+        if "intitle" not in engine_operator_support(eng):
+            intitles = [str(t).strip() for t in (request_operators.get("intitles") or []) if str(t).strip()]
+            lowered = text.lower()
+            missing = [t for t in intitles if t.lower() not in lowered]
+            if missing:
+                text = f"{text} {' '.join(missing)}".strip()
+        return text
     def _engine_domain_kwargs(eng: str = "") -> dict[str, Any]:
         out: dict[str, Any] = {}
         if engine_domain: out["domain"] = engine_domain
@@ -151,8 +161,9 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         if eng in ("deepseek_search", "deepseek_image", "deepseek_visual", "wechat_mp"):
             # wechat_mp：查询改写会追加「微信/小程序/支付/腾讯」等扩展词，站点限定检索必须用原问句，
             # 否则 固态电池 被扩成杂词、整组被判低相关。
-            ori_q = str((decision or {}).get("ori_question") or query or "").strip()
-            if ori_q and ori_q != (retrieval_query or "").strip():
+            eff_q = _engine_query(eng)
+            ori_q = _engine_query(eng, str((decision or {}).get("ori_question") or query or "").strip())
+            if ori_q and ori_q != eff_q.strip():
                 out["ori_question"] = ori_q
         return out
     def _exec_engine(eng: str, retries: int | None = None, eff_timeout: float | None = None) -> list[dict[str, Any]]:
@@ -160,12 +171,13 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         to = eff_timeout if eff_timeout is not None else net_timeout; _eng_budget = _budget_cfg
         if mode == "fast": _eng_budget = min(_eng_budget, fast_budget_s)
         _t_eng_start = _now()
+        eff_q = _engine_query(eng)
         last_result: list[dict[str, Any]] = []
         for _attempt in range(retries + 1):
             _remain = _eng_budget - (_now() - _t_eng_start)
             if _attempt > 0 and _remain <= 0.5: break
             attempt_to = min(to, max(0.5, _remain))
-            last_result = engine_search(retrieval_query, eng, n=max_results, timeout=attempt_to, depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs(eng))
+            last_result = engine_search(eff_q, eng, n=max_results, timeout=attempt_to, depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs(eng))
             _attempt_counts[eng] = _attempt_counts.get(eng, 0) + 1
             if last_result and any("error" not in r for r in last_result): return last_result
             from engines_base import peek_failure_note
@@ -177,7 +189,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             # 预算耗尽不跑（此前补跑用 eff_timeout=8 而非剩余预算，10s 墙钟就是这么来的）。
             from engines_base import peek_failure_note as _peek_note
             if _remain > 0.5 and is_retryable_failure(last_result, failure_note=_peek_note(eng)):
-                last_result = engine_search(retrieval_query, eng, n=max_results, timeout=min(to, max(0.5, _remain)), depth="balanced", mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs(eng))
+                last_result = engine_search(eff_q, eng, n=max_results, timeout=min(to, max(0.5, _remain)), depth="balanced", mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **_engine_domain_kwargs(eng))
                 _attempt_counts[eng] = _attempt_counts.get(eng, 0) + 1
         return last_result
     def _run_one(eng: str) -> tuple[str, list[dict[str, Any]], dict[str, Any], int]:

@@ -693,9 +693,11 @@ def super_search(query: str, engine: str = "auto", n: int = 5, explain: bool = F
         timeout = min(timeout, GROK_TIMEOUT_CAP)
     original_query = query
     try:
-        from query_operators import parse_query_operators
+        from query_operators import fallback_query_from_operators, parse_query_operators
         _op_clean, _operators = parse_query_operators(original_query)
-        if _op_clean and _op_clean != original_query: original_query = _op_clean
+        _effective_clean = _op_clean or fallback_query_from_operators(_operators)
+        if _effective_clean and _effective_clean != original_query:
+            original_query = _effective_clean
         decision_operators = _operators
     except ImportError:
         decision_operators = None
