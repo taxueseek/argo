@@ -226,6 +226,15 @@ LEGITIMATE_ROUTES = [
     # （GitHub + 通用源），单个拉丁词的百科点查仍归 cn_encyclopedia。
     ("Verovo roy-tong AI bill verification Proof Bundle 是什么项目，可信度如何", "code_search"),
     ("BERT 是什么", "cn_encyclopedia"),
+    # 2026-12-31 主体核验收口对照面：店铺运营主体/品牌授权核验必须落 company_search
+    # （交付源是元宝的中文工商数据）。此前落 chinese_general（知乎组合）与
+    # org_entity/fact_check（wikidata/wikipedia），三类都不交付主体。摘掉
+    # config.yaml 里 company_search 的两条店铺触发词、或 org_entity / fact_check
+    # 的对应让位词，本组即红。
+    ("晨曦旗舰店 运营主体是谁", "company_search"),
+    ("晨曦合成科技有限公司 天猫店铺 是不是品牌自营", "company_search"),
+    ("天猫店铺 营业执照 查运营方", "company_search"),
+    ("晨曦旗舰店 品牌授权书 怎么查", "company_search"),
 ]
 
 

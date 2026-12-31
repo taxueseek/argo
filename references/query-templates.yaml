@@ -133,6 +133,35 @@ templates:
     note: 主题用 --add 追加。时间窗另加 --since。
     query: '(site:sec.gov OR site:federalregister.gov OR site:govinfo.gov) filetype:pdf'
 
+  # ── 企业与主体核验（协议见 references/entity-verification.md）──────────────
+  # 这三条把「店铺名 → 运营主体 → 股权穿透」的固定查询形态固化成模板。形态是
+  # 实测出来的（2026-12-31）：朴素问法（「<店铺名> 运营公司 是谁」）只拿回经销商
+  # 软文，必须带「名单/营业执照名称」或「抽检/统一社会信用代码」把语义钉在官方
+  # 映射表上。核验类查询已在 config.yaml 收口到 company_search 域。
+  store_operator_check:
+    description: 店铺名 → 运营主体（以旧换新名单映射）
+    category: 企业与主体核验
+    command: search
+    tags: [entity-verification, storefront, registry]
+    note: 店铺名用 --add 追加。要的是名单表格里「门店名称 / 营业执照名称 / 统一社会信用代码」三列同表。
+    query: '旗舰店 专卖店 以旧换新 名单 营业执照名称 统一社会信用代码'
+
+  store_regulator_check:
+    description: 店铺名或品牌 → 监管抽检与受检主体
+    category: 企业与主体核验
+    command: search
+    tags: [entity-verification, regulator, quality]
+    note: 必须带「不合格 / 市场监督管理局 / 统一社会信用代码」；只写「公告」会被上市公司公告域接走。
+    query: '旗舰店 抽检 不合格 市场监督管理局 经营主体 统一社会信用代码'
+
+  company_ownership_check:
+    description: 企业 → 股东与股权穿透（判断是否品牌系）
+    category: 企业与主体核验
+    command: search
+    tags: [entity-verification, ownership, registry]
+    note: 公司全名用 --add 追加。实缴资本与参保人数决定售后承载能力与授权层级上限。
+    query: '股东 持股比例 实缴资本 股权结构 企业类型 统一社会信用代码'
+
 # ── X 原生搜索语法速查（供改 query 时参考）─────────────────────────────────
 #   去转发         -is:retweet
 #   语言           lang:en / lang:zh

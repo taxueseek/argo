@@ -192,6 +192,16 @@ def test_every_rule_compiles_and_survives_compilation():
         # company_search unless（2026-10-25）：办事指南形态（流程/怎么办）不是
         # 主体尽调查询，新词表（注销/开票/税号…）不得误吸
         ("company_search", "公司注销流程 怎么办"),
+        # company_search 店铺/品牌授权核验词表 unless（2026-12-31）：新词表不得
+        # 误吸开店运营教程与授权书办理指南——前者是 howto，后者是办事流程，
+        # 都不是主体核验。触发词见 config.yaml company_search 的店铺两条。
+        ("company_search", "旗舰店 运营方案 怎么写"),
+        ("company_search", "品牌授权书 办理 流程 费用"),
+        # org_entity 让位词（2026-12-31）：店铺/品牌授权核验让位 company_search
+        # （本域 wikidata 组合对中文店铺主体全废）
+        ("org_entity", "晨曦合成集团有限公司 天猫旗舰店 是不是品牌自营"),
+        # fact_check 让位词（2026-12-31）：「这家店是谁的」问运营主体而非事实点查
+        ("fact_check", "这家店是谁的 店铺 运营主体"),
         # ── 2026-10-25 六族 MECE 扫描的新 unless 反例 ──
         # ai_model：综述语境让位学术/深潜域
         ("ai_model", "大模型 长上下文 综述"),

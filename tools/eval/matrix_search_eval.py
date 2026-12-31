@@ -296,6 +296,24 @@ ROUTE_MATRIX: list[dict[str, Any]] = [
      "domain_not": ["company_search", "org_entity"], "scenario": "company"},
     {"id": "R_zh_company_not_job", "q": "晨曦合成科技有限公司 招聘", "lang": "zh",
      "domain_not": ["company_search"], "scenario": "company"},
+    # 2026-12-31 电商店铺/品牌授权核验（MECE 补类）：此前「店铺运营主体是谁」落
+    # chinese_general（知乎组合）、「<公司名> 天猫店铺 是不是自营」落 org_entity
+    # （wikidata），两类都不交付主体。config.yaml 三处成对改动：company_search
+    # 收口店铺触发词、org_entity 与 fact_check 让位。流程见
+    # references/entity-verification.md。
+    {"id": "R_zh_store_operator", "q": "晨曦旗舰店 运营主体是谁", "lang": "zh",
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
+    {"id": "R_zh_store_selfrun", "q": "晨曦合成科技有限公司 天猫店铺 是不是品牌自营", "lang": "zh",
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
+    {"id": "R_zh_store_license", "q": "天猫店铺 营业执照 查运营方", "lang": "zh",
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
+    {"id": "R_zh_store_auth", "q": "晨曦旗舰店 品牌授权书 怎么查", "lang": "zh",
+     "domain": "company_search", "primary": "yuanbao", "scenario": "company"},
+    # 反向锁：开店运营教程与授权书办理指南不得被店铺核验词表吸走
+    {"id": "R_zh_store_not_howto", "q": "旗舰店 运营方案 怎么写", "lang": "zh",
+     "domain_not": ["company_search"], "scenario": "company"},
+    {"id": "R_zh_store_not_apply", "q": "品牌授权书 办理 流程 费用", "lang": "zh",
+     "domain_not": ["company_search"], "scenario": "company"},
     # ── 2026-10-25 六族 MECE 扫描（学术/金融财务/法律/医药）──
     # 全部为真实场景类目，企业名/人名保持合成名（脱敏纪律）。每处 config 改动
     # 都有成对的 unless 让位，反例见 tests/test_domain_rule_schema.py。

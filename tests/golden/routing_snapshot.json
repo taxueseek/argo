@@ -952,6 +952,14 @@
    "src": "LEGITIMATE_ROUTES"
   },
   {
+   "query": "品牌授权书 办理 流程 费用",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
    "query": "国务院职能",
    "domain": "org_entity",
    "kind": "regex",
@@ -1060,6 +1068,14 @@
    "domain": "academic",
    "kind": "regex",
    "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "天猫店铺 营业执照 查运营方",
+   "domain": "company_search",
+   "kind": "regex",
+   "expect": "company_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
   },
@@ -1208,10 +1224,26 @@
    "src": "ROUTE_MATRIX"
   },
   {
+   "query": "旗舰店 运营方案 怎么写",
+   "domain": "chinese_general",
+   "kind": "regex",
+   "expect": null,
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
    "query": "日本 法令 民法 条文",
    "domain": "japan_law",
    "kind": "regex",
    "expect": "japan_law",
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "晨曦合成科技有限公司 天猫店铺 是不是品牌自营",
+   "domain": "company_search",
+   "kind": "regex",
+   "expect": "company_search",
    "forbid": null,
    "src": "ROUTE_MATRIX"
   },
@@ -1233,6 +1265,22 @@
   },
   {
    "query": "晨曦合成科技有限公司 注销了吗",
+   "domain": "company_search",
+   "kind": "regex",
+   "expect": "company_search",
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "晨曦旗舰店 品牌授权书 怎么查",
+   "domain": "company_search",
+   "kind": "regex",
+   "expect": "company_search",
+   "forbid": null,
+   "src": "ROUTE_MATRIX"
+  },
+  {
+   "query": "晨曦旗舰店 运营主体是谁",
    "domain": "company_search",
    "kind": "regex",
    "expect": "company_search",
