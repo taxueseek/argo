@@ -65,6 +65,9 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --group dev
       - name: 与本地完全相同的七道门（scripts/pre-commit 可直接独立运行）
+        env:
+          # GitHub ubuntu-latest 为 4 核：与核数对齐，避免默认 8 片并行产生启动/CPU 争抢
+          ARGO_GATE_SPLITS: "4"
         run: bash scripts/pre-commit
 
   unit:
@@ -83,7 +86,7 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --group dev
       - name: 系统依赖（local-seek 用 rg；缺了会退回 grep 并红 5 条）
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
+        run: command -v rg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep)
       - name: pytest（按历史耗时切片）
         run: >
           .venv/bin/python -m pytest
@@ -158,7 +161,7 @@ jobs:
           time uv pip install --python .venv/bin/python -r requirements-dev.txt -r requirements-optional.txt
 
       - name: 系统依赖（local-seek 用 rg；缺了会退回 grep 并红 5 条）
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
+        run: command -v rg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep)
 
       - name: 装全之后仍要全绿（unit 只装测试所需的三件）
         run: >

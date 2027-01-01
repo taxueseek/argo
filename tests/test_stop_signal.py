@@ -44,6 +44,23 @@ def _fake_public_dns():
     )
 
 
+# 离线主链测试隔离非目标外部抓取车道：避免 fetch_v3 后续新增的 jina/parallel/
+# contextdev/keenable/tinyfish/crawl4ai 等默认开启车道真发外网请求并干等超时。
+_ISOLATE_EXTERNAL_LANES = {
+    "ARGO_FETCH_MD_VARIANT": "0",
+    "ARGO_FETCH_MD_NEGOTIATE": "0",
+    "ARGO_FETCH_MOBILE": "0",
+    "ARGO_FETCH_JINA": "0",
+    "ARGO_FETCH_PARALLEL": "0",
+    "ARGO_FETCH_CONTEXTDEV": "0",
+    "ARGO_FETCH_KEENABLE": "0",
+    "ARGO_FETCH_CRAWL4AI": "0",
+    "ARGO_FETCH_FIRECRAWL": "0",
+    "ARGO_FETCH_TINYFISH": "0",
+    "ARGO_FETCH_JSRUN": "0",
+}
+
+
 class TestRetryAfterParsing(unittest.TestCase):
     """retry_after_seconds 解析规则。"""
 
@@ -226,6 +243,7 @@ class TestFetchV3StopSignalGate(unittest.TestCase):
         import fetch_v3
         stopped = self._result("http", "HTTP 429", status=429, stop_signal=True)
         with _fake_public_dns(), \
+             patch.dict("os.environ", _ISOLATE_EXTERNAL_LANES), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch.object(fetch_v3, "_http_fetch", return_value=stopped) as m_http, \
              patch.object(fetch_v3, "_tls_spoof_fetch") as m_tls, \
@@ -246,6 +264,7 @@ class TestFetchV3StopSignalGate(unittest.TestCase):
         stopped = self._result("tls_spoof", "HTTP 429", status=429,
                                stop_signal=True)
         with _fake_public_dns(), \
+             patch.dict("os.environ", _ISOLATE_EXTERNAL_LANES), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch.object(fetch_v3, "_http_fetch", return_value=failed), \
              patch.object(fetch_v3, "_tls_spoof_fetch", return_value=stopped) as m_tls, \
@@ -262,6 +281,7 @@ class TestFetchV3StopSignalGate(unittest.TestCase):
         import fetch_v3
         stopped = self._result("http", "HTTP 503", status=503, stop_signal=True)
         with _fake_public_dns(), \
+             patch.dict("os.environ", _ISOLATE_EXTERNAL_LANES), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch.object(fetch_v3, "_http_fetch", return_value=stopped), \
              patch.object(fetch_v3, "_tls_spoof_fetch") as m_tls, \
@@ -283,6 +303,7 @@ class TestFetchV3StopSignalGate(unittest.TestCase):
                  "html": "<p>" + "y" * 300 + "</p>",
                  "url": "https://example.com/", "fetch_method": "wayback"}
         with _fake_public_dns(), \
+             patch.dict("os.environ", _ISOLATE_EXTERNAL_LANES), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch.object(fetch_v3, "_http_fetch", return_value=failed), \
              patch.object(fetch_v3, "_tls_spoof_fetch",
@@ -303,6 +324,7 @@ class TestFetchV3RobotsGate(unittest.TestCase):
     def test_blocked_path_returns_robots_blocked(self):
         import fetch_v3
         with _fake_public_dns(), \
+             patch.dict("os.environ", _ISOLATE_EXTERNAL_LANES), \
              patch("robots_guard.robots_blocked", return_value=True), \
              patch.object(fetch_v3, "_http_fetch") as m_http, \
              patch.object(fetch_v3, "_assess_quality", side_effect=lambda r: r):
@@ -319,6 +341,7 @@ class TestFetchV3RobotsGate(unittest.TestCase):
               "html": "<p>" + "x" * 300 + "</p>",
               "url": "https://example.com/", "fetch_method": "http"}
         with _fake_public_dns(), \
+             patch.dict("os.environ", _ISOLATE_EXTERNAL_LANES), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch.object(fetch_v3, "_http_fetch", return_value=ok) as m_http, \
              patch.object(fetch_v3, "_assess_quality", side_effect=lambda r: r):

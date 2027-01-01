@@ -213,16 +213,21 @@ class TestPrecommitCountIsComputed(unittest.TestCase):
     """pre-commit 打印的条数必须现算，不允许手抄。"""
 
     def test_print_count_is_not_hardcoded(self) -> None:
-        """printf 里的条数位置必须是 %s（由变量填充），且变量由 gate_tests.py 现算。
+        """printf 里的条数与分片数位置必须是 %s（由变量填充），且条数由 gate_tests.py 现算。
 
-        回退验证：把 GATE_COUNT 改回字面量 76，本条挂。
+        回退验证：把 GATE_COUNT 改回字面量 76 或把 GATE_SPLITS 改回硬编码数字，本条挂。
         """
         line = next(
             (ln for ln in PRECOMMIT.splitlines() if "argo 快门禁" in ln and "printf" in ln),
             None,
         )
         self.assertIsNotNone(line, "pre-commit 缺快门禁打印行")
-        self.assertIn("%s 条 8 片并行", line, f"打印条数仍是手写数字：{line}")
+        self.assertIn("%s 条 %s 片并行", line, f"打印条数或分片数仍是手写数字：{line}")
+        self.assertRegex(
+            PRECOMMIT,
+            r'GATE_SPLITS="\$\{ARGO_GATE_SPLITS:-8\}"',
+            "GATE_SPLITS 必须支持 ARGO_GATE_SPLITS 覆盖（默认 8）",
+        )
         self.assertRegex(
             PRECOMMIT,
             r'GATE_TESTS=\$\("\$PY"\s+tools/lint/gate_tests\.py\)',

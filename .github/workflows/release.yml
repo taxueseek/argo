@@ -48,6 +48,7 @@ jobs:
       # CSafeLoader 对拍与无 rg 保底检索失败，本地 macOS 抓不到。推 tag 发版前先确认
       # 该 commit 在 main 上且最新一次 ci workflow 全绿；workflow_dispatch 人工补发不拦。
       - name: Gate tag on green main CI
+        id: ci_gate
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,8 +59,12 @@ jobs:
             exit 1
           fi
           .venv/bin/python scripts/release.py ci-gate --sha "$GITHUB_SHA" --timeout 600 --interval 15
+          echo "verified=true" >> "$GITHUB_OUTPUT"
 
+      # tag 发版若已由 ci-gate 确认同一 commit 的 main CI（含 gates 即本 pre-commit）全绿，
+      # 直接复用该证明，避免重复跑一遍 80s 快门禁；workflow_dispatch 人工补发未走 ci-gate 时照常执行。
       - name: Run pre-commit gates verification
+        if: steps.ci_gate.outputs.verified != 'true'
         run: |
           bash scripts/pre-commit
 

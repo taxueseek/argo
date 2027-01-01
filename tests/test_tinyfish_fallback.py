@@ -151,11 +151,21 @@ def no_robots(monkeypatch):
 
 @pytest.fixture()
 def chain_env(monkeypatch):
-    """关闭 md 探测 / 移动分支 / TLS 指纹，直达 tinyfish↔浏览器降级段。"""
-    monkeypatch.setenv("ARGO_FETCH_MD_VARIANT", "0")
-    monkeypatch.setenv("ARGO_FETCH_MOBILE", "0")
-    monkeypatch.setenv("ARGO_FETCH_IMPERSONATE", "0")
-    monkeypatch.setenv("ARGO_FETCH_CONTEXTDEV", "0")  # 隔离 keyless contextdev 车道
+    """关闭非目标外部抓取车道，直达 tinyfish↔浏览器降级段（全离线、不真打外网）。"""
+    for flag in (
+        "ARGO_FETCH_MD_VARIANT",
+        "ARGO_FETCH_MD_NEGOTIATE",
+        "ARGO_FETCH_MOBILE",
+        "ARGO_FETCH_IMPERSONATE",
+        "ARGO_FETCH_CONTEXTDEV",
+        "ARGO_FETCH_JINA",
+        "ARGO_FETCH_PARALLEL",
+        "ARGO_FETCH_KEENABLE",
+        "ARGO_FETCH_CRAWL4AI",
+        "ARGO_FETCH_FIRECRAWL",
+        "ARGO_FETCH_JSRUN",
+    ):
+        monkeypatch.setenv(flag, "0")
     _set_key(monkeypatch)
 
 

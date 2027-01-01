@@ -133,7 +133,8 @@ if [ "$GATE_COUNT" -eq 0 ]; then
     echo "[pre-commit] gate_tests.py 解析为空，门禁视为失败" >&2
     exit 1
 fi
-printf "[pre-commit] argo 快门禁（%s 条 8 片并行，实测 ~20s，解释器 %s；全量回归请手动跑 tests/）...\n" "$GATE_COUNT" "$PY"
+GATE_SPLITS="${ARGO_GATE_SPLITS:-8}"
+printf "[pre-commit] argo 快门禁（%s 条 %s 片并行，本地实测 ~20s，解释器 %s；全量回归请手动跑 tests/）...\n" "$GATE_COUNT" "$GATE_SPLITS" "$PY"
 # 新增测试文件当场归类（2026-11-21 审计）：test_gate_manifest.py 的词根
 # 反向断言拦不住命名不带 gate/… 的 <1s 文件（两个漏册实证），本检查把
 # 拦截点前移到 commit 时刻——staged 新增 tests/test_*.py 必须入册；存量
@@ -183,7 +184,7 @@ else
     "$PY" tools/lint/affected_tests.py --staged --run --budget 12
 fi
 
-GATE_SPLITS=8
+# 本机多核默认 8 片；CI 4 核 runner 可通过 ARGO_GATE_SPLITS=4 避免进程过度竞争。
 DURATIONS=tests/.test_durations
 if [ "$(uname -s)" = "Darwin" ] && [ -f tests/.test_durations.darwin ]; then
     DURATIONS=tests/.test_durations.darwin

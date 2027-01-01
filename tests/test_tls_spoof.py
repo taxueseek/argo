@@ -40,6 +40,23 @@ def _fake_public_dns():
     )
 
 
+# 离线主链测试隔离非目标外部抓取车道：避免 fetch_v3 后续新增的 jina/parallel/
+# contextdev/keenable/tinyfish/crawl4ai 等默认开启车道真发外网请求并干等超时。
+_ISOLATE_EXTERNAL_LANES = {
+    "ARGO_FETCH_MD_VARIANT": "0",
+    "ARGO_FETCH_MD_NEGOTIATE": "0",
+    "ARGO_FETCH_MOBILE": "0",
+    "ARGO_FETCH_JINA": "0",
+    "ARGO_FETCH_PARALLEL": "0",
+    "ARGO_FETCH_CONTEXTDEV": "0",
+    "ARGO_FETCH_KEENABLE": "0",
+    "ARGO_FETCH_CRAWL4AI": "0",
+    "ARGO_FETCH_FIRECRAWL": "0",
+    "ARGO_FETCH_TINYFISH": "0",
+    "ARGO_FETCH_JSRUN": "0",
+}
+
+
 class TestImpersonateGuard(unittest.TestCase):
     """get_impersonated 的 SSRF 防护与失败路径。"""
 
@@ -146,7 +163,7 @@ class TestFetchV3Integration(unittest.TestCase):
         http_ok = {"success": True, "content": "x" * 300, "html": "<p>" + "x" * 300 + "</p>",
                    "url": "https://example.com/", "fetch_method": "http"}
         with _fake_public_dns(), \
-             patch.dict("os.environ", {"ARGO_FETCH_IMPERSONATE": "1"}), \
+             patch.dict("os.environ", {**_ISOLATE_EXTERNAL_LANES, "ARGO_FETCH_IMPERSONATE": "1"}), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch("fetch_v3._http_fetch", return_value=http_ok) as http_mock, \
              patch("fetch_v3._tls_spoof_fetch") as spoof_mock:
@@ -164,7 +181,7 @@ class TestFetchV3Integration(unittest.TestCase):
                     "url": "https://medium.com/x", "fetch_method": "tls_spoof",
                     "impersonate": "safari"}
         with _fake_public_dns(), \
-             patch.dict("os.environ", {"ARGO_FETCH_IMPERSONATE": "1"}), \
+             patch.dict("os.environ", {**_ISOLATE_EXTERNAL_LANES, "ARGO_FETCH_IMPERSONATE": "1"}), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch("fetch_v3._http_fetch", return_value=http_fail), \
              patch("fetch_v3._tls_spoof_fetch", return_value=spoof_ok), \
@@ -181,7 +198,7 @@ class TestFetchV3Integration(unittest.TestCase):
                      "url": "https://example.com/", "fetch_method": "http",
                      "error": "HTTP 403"}
         with _fake_public_dns(), \
-             patch.dict("os.environ", {"ARGO_FETCH_IMPERSONATE": "0"}), \
+             patch.dict("os.environ", {**_ISOLATE_EXTERNAL_LANES, "ARGO_FETCH_IMPERSONATE": "0"}), \
              patch("robots_guard.robots_blocked", return_value=False), \
              patch("fetch_v3._http_fetch", return_value=http_fail), \
              patch("fetch_v3._tls_spoof_fetch") as spoof_mock, \
