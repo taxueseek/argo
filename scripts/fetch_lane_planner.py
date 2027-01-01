@@ -671,10 +671,13 @@ def emit_fetch_usage(url: str, result: dict[str, Any], elapsed_ms: int, cached: 
     try:
         from usage_log import emit as _emit_fetch_log
         if url:
+            from output_tokens import estimate_tokens
             _emit_fetch_log("fetch", {
                 "url": url,
                 "fetch_method": str(result.get("fetch_method") or ""),
                 "length": result.get("length", 0),
+                "token_estimate": estimate_tokens(str(result.get("content") or "")),
+                "revalidated": bool(result.get("revalidated")),
                 "cached": bool(cached),
                 "elapsed_ms": int(elapsed_ms),
             })

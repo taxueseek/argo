@@ -8,7 +8,7 @@ def print_result(r: dict, *, json_only: bool, include_links: bool, focus: str, p
     summary["content_trust"] = CONTENT_TRUST_UNTRUSTED
     if isinstance(summary.get("title"), str): summary["title"] = strip_boundary_markers(summary["title"])
     if json_only and "content" in r: summary["content"] = strip_boundary_markers(r["content"])
-    for k in ("truncated", "full_length", "full_text_path", "total_length", "offset", "full_source", "final_url", "is_fulltext", "note", "image_count", "attempts", "login_state_used", "cache_eligible", "local_only", "blocked_third_party_lanes"):
+    for k in ("truncated", "full_length", "full_text_path", "total_length", "offset", "full_source", "final_url", "is_fulltext", "note", "image_count", "attempts", "login_state_used", "cache_eligible", "local_only", "blocked_third_party_lanes", "revalidated", "token_estimate"):
         if k in r: summary[k] = r[k]
     delivered = strip_boundary_markers(r.get("content", "") or ""); show_all = bool(full) or bool(limit and limit > 0)
     shown = delivered if show_all else delivered[:_DISPLAY_CHARS]

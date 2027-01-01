@@ -120,10 +120,15 @@ def diff_text(old: str, new: str) -> dict:
         "removed_blocks": [b[:200] for b in removed],
     }
 
-def _snapshot(url: str, skip_cache: bool = True) -> dict:
-    """抓一帧快照；skip_cache=True 观察必须拿新鲜内容（fetch 缓存会掩盖变化）。"""
+def _revalidate_enabled() -> bool:
+    """快照走条件再验证的开关（ARGO_WATCH_REVALIDATE=0 回退整页重抓）。"""
+    from engine_env import env_flag
+    return env_flag("ARGO_WATCH_REVALIDATE")
+
+def _snapshot(url: str) -> dict:
+    """抓一帧快照：默认条件再验证（源站未变 → 304 复用缓存正文；变了或无校验头 → 整页重抓）。"""
     from fetch_v3 import fetch_v3
-    r = fetch_v3(url, max_chars=20000, skip_cache=skip_cache); content = r.get("content") or ""
+    r = fetch_v3(url, max_chars=20000, revalidate=_revalidate_enabled()); content = r.get("content") or ""
     return {
         "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "hash": _content_hash(content) if content else "",
@@ -132,6 +137,7 @@ def _snapshot(url: str, skip_cache: bool = True) -> dict:
         "method": str(r.get("fetch_method") or ""),
         "head": _norm(content)[:200],
         "content": content[:20000],
+        "revalidated": bool(r.get("revalidated")),
         "success": bool(r.get("success")) and bool(content),
         "error": str(r.get("error") or "")[:200],
     }
@@ -202,6 +208,7 @@ def cmd_check(only_url: str | None, *, goal: str = "", max_workers: int = 8) -> 
                 "new_hash": snap["hash"],
                 "length_delta": snap["length"] - prev.get("length", 0),
                 "previous_fetched_at": prev.get("fetched_at"),
+                "revalidated": bool(snap.get("revalidated")),
             })
             if prev.get("content") and snap.get("content"):
                 diff = diff_text(prev["content"], snap["content"]); report.update(diff); report["changed"] = (diff["change_type"] != engine_states.WATCH_CHANGE_NONE)
@@ -212,6 +219,23 @@ def cmd_check(only_url: str | None, *, goal: str = "", max_workers: int = 8) -> 
         entry["snapshots"] = (entry["snapshots"] + [snap])[-_SNAP_CAP:]
         _trim_contents(entry); entry["last_checked"] = snap["fetched_at"]; reports.append(report)
     _save(data); return reports
+
+def summarize(reports: list[dict]) -> dict:
+    """一次 check 的增量摘要：宿主只看这一段就能决定要不要叫醒人。"""
+    changed = [r["url"] for r in reports if r.get("changed") is True]
+    failed = [r["url"] for r in reports if r.get("error")]
+    return {"checked": len(reports), "changed": len(changed), "changed_urls": changed,
+            "errors": len(failed), "revalidated": sum(1 for r in reports if r.get("revalidated")),
+            "quiet": not changed and not failed}
+
+def check_payload(only_url: str | None, *, goal: str = "", max_workers: int = 8,
+                  only_changed: bool = False) -> dict:
+    """check 的标准交付：summary 恒在；only_changed=True 时 results 只留变化与失败项。"""
+    reports = cmd_check(only_url, goal=goal, max_workers=max_workers)
+    payload: dict[str, Any] = {"summary": summarize(reports), "results": reports}
+    if only_changed:
+        payload["results"] = [r for r in reports if r.get("changed") is True or r.get("error")]
+    return payload
 
 def cmd_list() -> list[dict]:
     data = _load(); out = []
@@ -234,7 +258,9 @@ def cmd_remove(url: str) -> bool:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="观察模式：网页快照与变化检测"); ap.add_argument("action", choices=["add", "check", "list", "remove"]); ap.add_argument("url", nargs="?", default="", help="目标 URL")
-    ap.add_argument("--note", default="", help="add 时的备注"); ap.add_argument("--goal", default="", help="check 时的关注关键词过滤（逗号/空格分隔）"); ap.add_argument("--workers", type=int, default=8, help="check 并发数（默认 8）"); ap.add_argument("--json", action="store_true"); args = ap.parse_args()
+    ap.add_argument("--note", default="", help="add 时的备注"); ap.add_argument("--goal", default="", help="check 时的关注关键词过滤（逗号/空格分隔）"); ap.add_argument("--workers", type=int, default=8, help="check 并发数（默认 8）"); ap.add_argument("--json", action="store_true")
+    ap.add_argument("--only-changed", action="store_true", help="check 只留变化与失败项（定时任务省宿主上下文）"); ap.add_argument("--brief", action="store_true", help="check 只打一行摘要，无变化时也不刷屏")
+    args = ap.parse_args()
     if args.action == "add":
         if not args.url:
             print(dumps({"status": "error", "error": "用法: argo watch add <url>"}))
@@ -242,7 +268,7 @@ def main() -> None:
         r = cmd_add(args.url, args.note)
         payload = {"status": "completed", **r}
     elif args.action == "check":
-        payload = {"status": "completed", "results": cmd_check(args.url or None, goal=args.goal, max_workers=args.workers)}
+        payload = {"status": "completed", **check_payload(args.url or None, goal=args.goal, max_workers=args.workers, only_changed=args.only_changed)}
     elif args.action == "list":
         payload = {"status": "completed", "results": cmd_list()}
     else:
@@ -251,6 +277,10 @@ def main() -> None:
                          "error": f"未找到观察目标: {args.url}"}))
             sys.exit(1)
         payload = {"status": "completed", "removed": args.url}
+    if args.brief and args.action == "check":
+        s = payload["summary"]
+        print(f"{s['changed']}/{s['checked']} 变化" + (" → " + "、".join(s["changed_urls"]) if s["changed_urls"] else "") + (f"；{s['errors']} 个失败" if s["errors"] else ""))
+        return
     if args.json or args.action in ("check", "list"):
         print(dumps(payload)); return
     if args.action == "add":

@@ -495,6 +495,7 @@ argo fetch "https://example.com/post" --json --include-links    # 附带正文�
   存档只在**确实发生截断**时写入，超上限（单档 8MB / 共 300 份）自动淘汰最旧的；`ARGO_FULLTEXT=0` 关闭
 - **正文双轨交付**（`ARGO_FETCH_DUAL_TRACK`，默认开）：除 `content` 主轨（原文裁剪版）外，另给 `content_fit` 净化轨（去掉目录/样板块后的结构净化版，全文不裁剪）与 `fit_length`，超 2000 字时另存 `fit_full_text_path`（与正文存档独立 kind、互不覆盖）。无可净化块时省略双轨字段；`content_fit` 从安全门交付文本派生，不绕过内容安全引擎。`--focus` 仍按查询选块，与双轨正交（可叠加：先净化、再聚焦）
 - **降级触发**：HTTP 失败 / 内容 < 50 字符 / 检测到 CF 挑战 / 检测到 JS shell
+- **条件再验证与 token 粗估**：直连 HTTP 车道的成功响应把 `ETag` / `Last-Modified` 存在缓存条目的 `_validators`（`_` 前缀，不进交付输出）。带 `revalidate=True` 调用 `fetch_v3` 时先发一次条件 GET：304 就沿用缓存正文并续期，结果带 `revalidated: true`（与普通缓存命中 `cached: true` 区分）；无校验头 / 200 内容已变 / 出错一律走原抓取链，不丢内容。结果另带 `token_estimate`（CJK 1 字 ≈ 1 token、其余 4 字符 ≈ 1 token 的粗估，只用来比较优化前后，不是计费口径）；抓取用量日志同样记这两个字段（`revalidated` / `token_estimate`）
 - **Wayback 回退**：失败或空内容自动查最新快照（`fetch_method=wayback` + `snapshot_url`/`snapshot_ts`）
 - **内容安全引擎**：抓取内容先过注入检测再交给 Agent——多语种中英日韩俄阿希泰模式（指令覆盖/角色操纵/系统提示泄露/越狱/数据外泄/身份冒充/凭证收集/XSS）+ 编码归一化（零宽字符/RTL/Unicode 同形字/base64/URL 编码）+ 语义意图分析 + 风险评分 + 目标脱敏。其中**凭证收集**（`credential_harvesting`）针对「请提交这些字段」式间接指令：命中 attestation 框架术语、本地敏感路径（`~/.claude`、`~/.ssh` 等）或敏感环境变量名；敏感路径类弱证据需与收集动作词共现才隔离，避免误杀配置文档。输出 `content_security.content_clean / risk_score / threat_count / threat_types / redactions / content_lang`。**风险门禁**（v2.9.8，默认开）：`risk_score ≥ ARGO_CONTENT_RISK_THRESHOLD`（默认 0.5）的正文被隔离——用清洗后正文替换原始正文、标 `content_quarantined`、`content_ok=false`，且不进证据分；开关 `ARGO_CONTENT_RISK_GATE=0` 应急放行。
 - 单独调用：`python3 scripts/content_security.py "文本" --json` 或 `--stdin < content.txt`
@@ -861,11 +862,16 @@ argo argo-search merge --public /tmp/p.json --login /tmp/l.json
 
 ```bash
 argo watch add "url" --note "备注"   # 登记快照（本地状态文件）
-argo watch check [url]               # 复查变化（缺省查全部）；cron 可用
+argo watch check [url]               # 复查变化（缺省查全部）；每个 URL 默认条件再验证
+argo watch check --only-changed --json   # 定时任务：results 只留变化与失败项
+argo watch check --brief                 # 一行摘要（如 `0/3 变化`），无变化不刷屏
 argo watch list                      # 看清单
 argo watch remove "url"              # 取消关注
 ```
-适合盯价格页/公告页/版本发布页。MCP 工具 `argo_watch` 的 action 参数与此一一对应。
+适合盯价格页/公告页/版本发布页。MCP 工具 `argo_watch` 的 action 参数与此一一对应（check 返回 `summary` + `results`）。
+
+- **条件再验证**：快照走 `fetch_v3(revalidate=True)`——源站给了 ETag/Last-Modified 时只发条件 GET，304 就复用缓存正文（结果 `revalidated: true`），不再每次整页重拉；没给校验头的站点行为同改动前（整页重抓）。开关 `ARGO_WATCH_REVALIDATE=0` 一键回退。
+- **增量摘要**：`summary` = `checked` / `changed` / `changed_urls` / `errors` / `revalidated` / `quiet`。定时任务（cron 或宿主 ScheduledTask）用 `--only-changed`：无变化时 `changed_urls` 为空、`results` 为空，宿主不必为「没变化」付上下文。
 
 ### argo site — 站点档案（审计即存档，复访只测变化）
 

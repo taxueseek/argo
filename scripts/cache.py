@@ -822,6 +822,12 @@ class SearchCache:
                     effective_ttl, mode=mode, depth=depth)
     def get_fetch(self, url: str) -> Optional[dict]:
         return self._read(self._fetch_key(url))
+    def get_fetch_stale(self, url: str) -> Optional[dict]:
+        """读 fetch 条目，**不看过期**：条件再验证 304 时续期复用（见 fetch_revalidate）。"""
+        if self._disabled() or self._l2.degraded: return None
+        with self._l2._conn(readonly=True) as conn:
+            row = conn.execute("SELECT value_blob, compressed FROM search_cache WHERE key = ?", (self._fetch_key(url),)).fetchone()
+        return self._l2._deserialize(row[0], row[1]) if row else None
     def set_fetch(self, url: str, payload: dict, ttl: int = FETCH_DEFAULT_TTL):
         """写入 fetch 缓存。登录态正文硬拒绝，防止同 URL 登录页污染公共库。"""
         assert_cacheable(payload, context="SearchCache.set_fetch"); self._write(self._fetch_key(url), url, "fetch", 0, payload, "fetch", ttl)

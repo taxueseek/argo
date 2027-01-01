@@ -14,6 +14,9 @@ _fetch_crawl4ai, _fetch_contextdev, _fetch_keenable, _fetch_jina, _fetch_firecra
     _lane_planner.LazyModule(m) for m in ("fetch_crawl4ai", "fetch_contextdev", "fetch_keenable", "fetch_jina", "fetch_firecrawl")
 )
 import engine_states
+from fetch_cache_store import store_fetch_cache
+from fetch_revalidate import attach_validators, revalidate_cache
+from output_tokens import attach_token_estimate
 from except_sets import IO_BENIGN, OPT_IMPORT, SHAPE_BENIGN  # 收窄词汇表（2026-11-13 裸吞收口）
 from github_meta import apply_meta_to_content as _gh_meta
 try:
@@ -366,7 +369,7 @@ def _mobile_http_fetch(url: str, max_chars: int = 8000,
     if not resp.get("text"):
         return _make_result(url, "", 0, engine_states.FETCH_HTTP_MOBILE, ok=False,
                             error="empty response")
-    result = _make_result(url, resp["text"], max_chars, engine_states.FETCH_HTTP_MOBILE); _mark_stop_signal(result, resp); return result
+    result = _make_result(url, resp["text"], max_chars, engine_states.FETCH_HTTP_MOBILE); _mark_stop_signal(result, resp); return attach_validators(result, resp.get("headers"))
 
 def _mark_stop_signal(result: dict, resp: dict) -> dict:
     """把 429/503 明确停止信号记录到结果，供主链检查使用。"""
@@ -411,9 +414,8 @@ def _http_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0,
     if negotiate:
         text = _negotiated_markdown(resp)
         if text is not None:
-            return _markdown_result(url, text, max_chars, "http_md",
-                                    final_url=resp.get("url", ""))
-    return _make_result(url, resp["text"], max_chars, engine_states.FETCH_HTTP)
+            return attach_validators(_markdown_result(url, text, max_chars, "http_md", final_url=resp.get("url", "")), resp.get("headers"))
+    return attach_validators(_make_result(url, resp["text"], max_chars, engine_states.FETCH_HTTP), resp.get("headers"))
 
 def _tls_spoof_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> dict:
     """TLS 指纹伪造层：curl_cffi impersonate 多指纹轮换抓取。"""
@@ -438,7 +440,7 @@ def _tls_spoof_fetch(url: str, max_chars: int = 8000, timeout: float = 8.0) -> d
     if not resp.get("text"):
         return _make_result(url, "", 0, engine_states.FETCH_TLS_SPOOF, ok=False,
                             error=resp.get("error", "empty response"))
-    result = _make_result(url, resp["text"], max_chars, engine_states.FETCH_TLS_SPOOF); result["impersonate"] = resp.get("impersonate", ""); return result
+    result = _make_result(url, resp["text"], max_chars, engine_states.FETCH_TLS_SPOOF); result["impersonate"] = resp.get("impersonate", ""); return attach_validators(result, resp.get("headers"))
 
 def _wayback_fetch(url: str, max_chars: int = 8000, timeout: float = 12.0) -> dict:
     """Wayback Machine 快照回退：CDX API 查最新快照 → 抓取。"""
@@ -696,23 +698,25 @@ def _cache_content_too_short(hit: dict, max_chars: int) -> bool:
     except (TypeError, ValueError):
         return max_chars > len(content)
 
-def _strip_html_unless_needed(result: dict, need_html: bool) -> dict:
-    """模型/CLI 默认只要正文。html 只在调用方声明 need_html（extract/crawl）时保留。"""
-    if not need_html and isinstance(result, dict):
-        result.pop("html", None)
-    return result
+def _deliver(result: dict, need_html: bool) -> dict:
+    """交付收口：按需留 html、剥 `_` 前缀内部键（如 `_validators`），并附 token_estimate。"""
+    if isinstance(result, dict):
+        if not need_html: result.pop("html", None)
+        for k in [k for k in result if str(k).startswith("_")]: result.pop(k, None)
+    return attach_token_estimate(result)
 
 def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
              use_browser_fallback: bool = True, actions: list[dict] | None = None,
              force_browser: bool = False, skip_cache: bool = False,
              need_html: bool = False, deadline_s: float | None = None,
-             answer_offset: int | None = None, local_only: bool = False) -> dict:
-    """多级抓取降级链主函数（逐级升级，受全局 deadline 约束）。"""
+             answer_offset: int | None = None, local_only: bool = False,
+             revalidate: bool = False) -> dict:
+    """多级抓取降级链主函数（逐级升级，受全局 deadline 约束）。revalidate=True：先条件再验证（304 复用缓存）。"""
     try:
         from url_safety import check_url
         ok, reason = check_url(url)
         if not ok:
-            return _strip_html_unless_needed({
+            return _deliver({
                 "url": url, "title": "", "content": "",
                 "html": "", "length": 0, "success": False,
                 "error": f"URL 被 SSRF 防护拦截: {reason}",
@@ -755,7 +759,8 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
     if max_chars is not None and max_chars <= 0:
         skip_cache = True
     from cache_guard import no_cache_enabled as _no_cache_enabled  # 统一无缓存口径：ARGO_NO_CACHE=1 同时旁路结果缓存读取与 .md 负缓存读写（写入仍只听 skip_cache）
-    if not _no_cache_enabled(skip_cache) and not force_browser:
+    _revalidated = bool(revalidate and not force_browser and not _no_cache_enabled(skip_cache) and revalidate_cache(url, timeout=timeout))
+    if not _no_cache_enabled(skip_cache) and not force_browser and (not revalidate or _revalidated):
         try:
             from cache import get_shared_cache
             hit = get_shared_cache().get_fetch(url)
@@ -772,9 +777,10 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
                 except SHAPE_BENIGN:
                     pass
                 out["cached"] = True; out["cache_level"] = hit.get("_cache_level", engine_states.CACHE_LEVEL_UNKNOWN); out["url"] = url
+                if _revalidated: out["revalidated"] = True
                 if local_only: out["local_only"] = True; out["blocked_third_party_lanes"] = ["jina", "firecrawl", "contextdev", "keenable", "tinyfish", "crawl4ai", "parallel", "wayback"]
                 _lane_planner.emit_fetch_usage(url, out, int((clock() - _t_fetch0) * 1000), True)
-                return _strip_html_unless_needed(out, need_html)
+                return _deliver(out, need_html)
         except Exception:
             pass
     try:
@@ -782,7 +788,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         if robots_blocked(url, timeout=min(_early_timeout(timeout), 5.0)):
             result = _make_result(url, "", 0, engine_states.FETCH_ROBOTS_BLOCKED, ok=False,
                                   error="robots.txt 禁止抓取")
-            result = _assess_quality(result); result["cached"] = False; return _strip_html_unless_needed(result, need_html)
+            result = _assess_quality(result); result["cached"] = False; return _deliver(result, need_html)
     except ImportError:
         pass
     # X Article 已由 dispatch 前置分发（classify=x_article），此处仅保留兜底：正常路径不会到这里。
@@ -879,34 +885,13 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
             pass
     result.pop("_meta_extracted", None)
     if result.get("success") and result.get("html"): _lane_planner.attach_cached_schema(url, result)
-    if not skip_cache and result.get("success"):
-        try:
-            from cache import get_shared_cache, FETCH_DEFAULT_TTL, FETCH_EVIDENCE_KEY
-            to_store = {
-                k: v for k, v in result.items()
-                if k not in ("html",) and not str(k).startswith("_")
-            }
-            to_store["_max_chars"] = max_chars; ttl = FETCH_DEFAULT_TTL; st = (result.get("source_type") or result.get("page_type") or "")
-            if st in ("news", "realtime"):
-                ttl = 600
-            elif st in ("docs", "documentation", "reference"):
-                ttl = 86400
-            try:
-                from evidence_loop import extract_fetch_evidence
-                ev = extract_fetch_evidence(result)
-                if ev:
-                    to_store[FETCH_EVIDENCE_KEY] = {
-                        k: v for k, v in ev.items() if k != "url"}
-            except OPT_IMPORT + SHAPE_BENIGN:
-                pass
-            get_shared_cache().set_fetch(url, to_store, ttl=ttl)
-        except Exception:
-            pass
+    if not skip_cache:
+        store_fetch_cache(result, url, max_chars)
     result["cached"] = False
     if local_only: result["local_only"] = True; result["blocked_third_party_lanes"] = ["jina", "firecrawl", "contextdev", "keenable", "tinyfish", "crawl4ai", "parallel", "wayback"]
     if result.get("success") and result.get("url"):
         _lane_planner.emit_fetch_usage(result["url"], result, int((clock() - _t_fetch0) * 1000), False)
-    return _strip_html_unless_needed(result, need_html)
+    return _deliver(result, need_html)
 
 def fetch_page_v3(url: str, max_chars: int = 3000,
                   timeout: int = 8, raw: bool = False) -> dict:

@@ -30,7 +30,7 @@ def handle_surface_tool(name: str, arguments: dict[str, Any], pretty: bool = Fal
         if action == "add":
             if not url: return _err_is("add 需要 url")
             return _ok(watch_mod.cmd_add(url, arguments.get("note", "")), pretty=pretty)
-        if action == "check": return _ok(watch_mod.cmd_check(url or None), pretty=pretty)
+        if action == "check": return _ok(watch_mod.check_payload(url or None), pretty=pretty)
         if action == "list": return _ok(watch_mod.cmd_list(), pretty=pretty)
         if action == "remove":
             if not url: return _err_is("remove 需要 url")
