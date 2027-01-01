@@ -54,19 +54,23 @@ def run_pipeline_recovery(
         ops = (engine_domain_extra or {}).get("operators")
         ops = ops if isinstance(ops, dict) else {}
         has_phrase = '"' in str(q or "") or "“" in str(q or "")
-        if not (ops.get("sites") or ops.get("exclude_sites") or ops.get("exclude_terms")
-                or ops.get("filetypes") or ops.get("intitles") or ops.get("inurls")
-                or exclude_terms or has_phrase or since_ts is not None or until_ts is not None):
-            return rows
-        from pipeline_stages import apply_request_filters
+        has_boundary = bool(ops.get("sites") or ops.get("exclude_sites") or ops.get("exclude_terms")
+                            or ops.get("filetypes") or ops.get("intitles") or ops.get("inurls")
+                            or exclude_terms or has_phrase or since_ts is not None or until_ts is not None)
+        from pipeline_stages import apply_request_filters, apply_result_guards
+        if has_boundary:
+            try:
+                rows = apply_request_filters(
+                    rows, query=q, operators=ops, exclude_terms=exclude_terms,
+                    since_ts=since_ts, until_ts=until_ts,
+                )[0]
+            except OPT_IMPORT + SHAPE_BENIGN as e:
+                # 过滤器自身出错不吞恢复结果（恢复链尽力而为）；交付前主管线还有站点/时间窗兜底。
+                sys.stderr.write(f"[recovery] 恢复结果过滤跳过（{type(e).__name__}）\n")
         try:
-            return apply_request_filters(
-                rows, query=q, operators=ops, exclude_terms=exclude_terms,
-                since_ts=since_ts, until_ts=until_ts,
-            )[0]
+            return apply_result_guards(rows, decision=decision)
         except OPT_IMPORT + SHAPE_BENIGN as e:
-            # 过滤器自身出错不吞恢复结果（恢复链尽力而为）；交付前主管线还有站点/时间窗兜底。
-            sys.stderr.write(f"[recovery] 恢复结果过滤跳过（{type(e).__name__}）\n")
+            sys.stderr.write(f"[recovery] 恢复结果质量闸跳过（{type(e).__name__}）\n")
             return rows
     recovery_info = None
     if not merged and l0_early_stopped and l0_run_one is not None:

@@ -173,6 +173,38 @@ def test_skip_cache_forces_refetch(monkeypatch, tmp_path):
     assert calls["n"] == 2
 
 
+def test_cache_key_isolates_recall_n_and_local_only_20270102(monkeypatch, tmp_path):
+    """n 与 local_only 进缓存键：先 n=2 再 n=6 不得命中只有 2 条的旧包。"""
+    from cache import SearchCache
+
+    cache = SearchCache(db_path=str(tmp_path / "c3.db"))
+    calls = []
+
+    def fake(*_a, **k):
+        n = k.get("num", 2); calls.append((n, k.get("local_only")))
+        return _fake_job_raw(results=[_row(i) for i in range(n)], total=n)
+
+    monkeypatch.setattr(job, "search", fake)
+    small = job_bridge.search("AI工程师 上海 招聘", n=2, limit=None, cache=cache, mode="fast", depth="fast")
+    big = job_bridge.search("AI工程师 上海 招聘", n=6, limit=None, cache=cache, mode="fast", depth="fast")
+    assert len(small["results"]) == 2 and len(big["results"]) == 6, (small["count"], big["count"])
+    assert calls == [(2, False), (6, False)], calls
+    job_bridge.search("AI工程师 上海 招聘", n=6, limit=None, cache=cache, mode="fast", depth="fast", local_only=True)
+    assert len(calls) == 3 and calls[-1] == (6, True), "local_only 变了不得复用缓存"
+
+
+def test_job_search_respects_read_only_effect_policy(monkeypatch):
+    """ARGO_EFFECT_PRESET=read-only 时招聘后端的付费源（exa）必须被策略拒绝且不发起调用。"""
+    from effect_policy import EffectDenied
+
+    called = []
+    monkeypatch.setenv("ARGO_EFFECT_PRESET", "read-only")
+    monkeypatch.setattr(job, "_post", lambda *a, **k: called.append(a[0]) or {})
+    with pytest.raises(EffectDenied):
+        job.search("python", city="", num=3, engine="exa")
+    assert called == [], f"策略拒绝前仍发起了付费请求: {called}"
+
+
 # ── 5. 入口统一 ─────────────────────────────────────────────────────────
 
 def test_intent_router_job_intent():

@@ -196,3 +196,28 @@ def run_filter_chain(
                 f"引擎返回的 {dated} 条 published_at 均无法解析（如 {pre_window_sample[:24]!r}），"
                 f"时间窗 {window} 未实际过滤")
     return merged, rep, video_scope
+
+
+def apply_result_guards(results: list[dict[str, Any]], *, decision: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """旁路召回共用的结果质量闸：SERP 壳 / 内容农场 + 视频范围（video_only 与时长）。
+
+    与 apply_request_filters 正交：请求边界看 site/排除词/时间窗，质量闸看条目本身
+    是否可作信源、是否符合视频约束。主管线在 run_serp_and_dedupe 已执行同一套闸门；
+    恢复链与早停补全若不补这一层，农场页/非视频条目会进缓存并被记成引擎成功。
+    """
+    items = [r for r in (results or []) if isinstance(r, dict)]
+    try:
+        from serp_guard import is_unusable_row
+        items = [r for r in items if not is_unusable_row(r)]
+    except ImportError:
+        pass
+    d = decision if isinstance(decision, dict) else {}
+    video_only = bool(d.get("video_only")); min_d = d.get("min_duration"); max_d = d.get("max_duration")
+    if items and (video_only or min_d is not None or max_d is not None):
+        try:
+            from video_meta import filter_duration, filter_video_results
+            if video_only: items, _ = filter_video_results(items)
+            if min_d is not None or max_d is not None: items, _, _ = filter_duration(items, min_d, max_d)
+        except ImportError:
+            pass
+    return items

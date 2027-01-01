@@ -452,6 +452,32 @@ def test_attach_scope_to_query_dedupes_partially_overlapping_scope():
     assert attach_scope_to_query(out, "filetype:pdf lang:zh") == out, "二次拼接必须幂等"
 
 
+def test_attach_scope_overrides_conflicting_dimension_20270102():
+    """入口作用域同维冲突时覆盖子查询值：industry 预设的 site 不得与用户 site 做并集稀释。"""
+    from query_operators import attach_scope_to_query, parse_query_operators
+    from wide_research_presets import build_industry_tracks
+
+    merged = attach_scope_to_query("topic site:gov.cn site:stats.gov.cn lang:zh", "site:example.com")
+    _, ops = parse_query_operators(merged)
+    assert ops["sites"] == ["example.com"], ops
+    assert ops["langs"] == ["zh"], "非冲突维度必须保留"
+    assert attach_scope_to_query(merged, "site:example.com") == merged, "覆盖后必须幂等"
+
+    tracks = build_industry_tracks("固态电池行业", 4)
+    scoped = [attach_scope_to_query(t["question"], "site:example.com") for t in tracks]
+    assert all(parse_query_operators(q)[1]["sites"] == ["example.com"] for q in scoped), scoped
+
+
+def test_cli_short_flag_function_word_not_treated_as_exclusion_20270102():
+    """`docker run -it ubuntu` 的 -it 是 CLI 开关，不得变成排除词 it 击穿全部英文结果。"""
+    from query_operators import parse_query_operators
+
+    clean, ops = parse_query_operators("docker run -it ubuntu")
+    assert clean == "docker run -it ubuntu" and ops["exclude_terms"] == [], (clean, ops)
+    clean2, ops2 = parse_query_operators("GPT-4o -gpt-3 -广告")
+    assert ops2["exclude_terms"] == ["gpt-3", "广告"], (clean2, ops2)
+
+
 def test_filetype_alnum_extensions_with_digits_are_kept_not_silently_dropped():
     """带数字的真实后缀（mp3 / mp4 / 7z / 3gp / h264）不得判非法——旧实现把整条连检索词一起删。
 

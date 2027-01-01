@@ -81,8 +81,8 @@ def _worker() -> None:
                 except Exception:
                     pass
 def _filter_goods(goods, job) -> list:
-    """按请求边界过滤迟到结果；与主流水线、恢复链共用 apply_request_filters。"""
-    from pipeline_stages import apply_request_filters
+    """按请求边界与结果质量闸过滤迟到结果；与主流水线、恢复链共用同一套边界。"""
+    from pipeline_stages import apply_request_filters, apply_result_guards
     ops = (job.get("decision") or {}).get("operators") or {}
     filtered, _ = apply_request_filters(
         goods,
@@ -92,7 +92,7 @@ def _filter_goods(goods, job) -> list:
         since_ts=job.get("since_ts"),
         until_ts=job.get("until_ts"),
     )
-    return filtered
+    return apply_result_guards(filtered, decision=job.get("decision"))
 def _record_adaptive(eng, goods, holder, now_fn, job) -> None:
     from adaptive import get_learner, scenario_of
     from query_signals import result_relevance

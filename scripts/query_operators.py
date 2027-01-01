@@ -98,6 +98,8 @@ def _parse_operator_date(val: str) -> str | None:
 _COUNTRY_RE = re.compile(r"(?<![\w-])(country|region)[:=]([A-Za-z][A-Za-z0-9\-]*(?<!:)(?:\s+(?!country[:=]|region[:=])[A-Za-z][A-Za-z0-9\-]*){0,2})", re.I)
 _EXCL_PHRASE_RE = re.compile(r'-\s*"([^"]+)"')
 _EXCL_TERM_RE = re.compile(r"(?<![\w\"])-(\S+)")
+# 单横线短开关守卫：`-it` 是 CLI 开关而非「排除 it」；英文功能词进排除词会击穿几乎全部英文结果
+_EXCL_FLAG_STOPWORDS = frozenset("a an as at be by do go he if in is it me my no of on or so to up us we".split())
 _COUNTRY_ALIASES: dict[str, str] = {
     "us": "US", "usa": "US", "united states": "US", "america": "US",
     "cn": "CN", "china": "CN",
@@ -257,9 +259,9 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
     text = _EXCL_PHRASE_RE.sub(_excl_phrase_sub, text)
     def _excl_term_sub(m: re.Match) -> str:
         term = m.group(1).strip()
-        # 放行 CLI 开关（`--amend` / `-m` / `-s`）与纯单 ASCII 字符：否则 `"python -m pytest"`
-        # 会生成 `exclude_terms=["m"]`，子串过滤击穿所有 `.com` 结果。
-        if not term or term.startswith("-") or (len(term) == 1 and term.isascii()):
+        # 放行 CLI 开关（`--amend` / `-m` / `-s` / `-it`）与纯单 ASCII 字符：否则
+        # `"python -m pytest"` 会生成 `exclude_terms=["m"]`，子串过滤击穿所有 `.com` 结果。
+        if not term or term.startswith("-") or (term.isascii() and (len(term) == 1 or term.lower() in _EXCL_FLAG_STOPWORDS)):
             return m.group(0)
         ops["exclude_terms"].append(term)
         return _take(m)
@@ -344,21 +346,33 @@ def serialize_query_operators(ops: dict[str, Any] | None) -> str:
     if country: parts.append(f"country:{country}")
     return " ".join(parts)
 def attach_scope_to_query(query: str, scope_suffix: str) -> str:
-    """把入口作用域后缀并到子查询文本尾部；已存在的操作符逐项去重（幂等）。
+    """把入口作用域后缀并到子查询文本尾部；同维冲突时入口作用域覆盖子查询。
 
     幂等按解析后的操作符集合逐项判定，不能拿后缀做裸子串匹配：``-site:a.com`` 与
     ``site:a.com.cn`` 都含子串 ``site:a.com``，却都没收住入口约束，整条跳过即静默丢约束。
+    同维不同值时入口作用域是硬约束，必须覆盖子查询值——并集等于「哪个站点都行」，
+    会把 industry 预设的 site:gov.cn 与用户的 site:example.com 稀释成站点并集（2027-01-02 实测）。
     """
     q = str(query or "").strip(); suffix = str(scope_suffix or "").strip()
     if not q or not suffix: return q
-    _clean, existing_ops = parse_query_operators(q)
+    clean, existing_ops = parse_query_operators(q)
     _missing_clean, missing_ops = parse_query_operators(suffix)
+    list_keys = ("sites", "exclude_sites", "exclude_terms", "filetypes", "intitles", "inurls", "langs")
+    scalar_keys = ("after", "before", "country")
+    def _norm_list(ops: dict[str, Any], key: str) -> set[str]: return {str(v).lower() for v in (ops.get(key) or [])}
+    conflicts = [key for key in list_keys if _norm_list(existing_ops, key) and _norm_list(missing_ops, key) and _norm_list(existing_ops, key) != _norm_list(missing_ops, key)]
+    conflicts += [key for key in scalar_keys if missing_ops.get(key) and existing_ops.get(key) and missing_ops[key] != existing_ops[key]]
+    if conflicts:
+        merged_ops = {key: list(missing_ops[key]) if missing_ops.get(key) else list(existing_ops.get(key) or []) for key in list_keys if missing_ops.get(key) or existing_ops.get(key)}
+        merged_ops.update({key: (missing_ops.get(key) or existing_ops.get(key)) for key in scalar_keys if missing_ops.get(key) or existing_ops.get(key)})
+        extra = serialize_query_operators(merged_ops)
+        return f"{clean} {extra}".strip() if extra else clean
     delta: dict[str, Any] = {}
-    for key in ("sites", "exclude_sites", "exclude_terms", "filetypes", "intitles", "inurls", "langs"):
+    for key in list_keys:
         cur = {str(v).lower() for v in (existing_ops.get(key) or [])}
         vals = [v for v in (missing_ops.get(key) or []) if str(v).lower() not in cur]
         if vals: delta[key] = vals
-    for key in ("after", "before", "country"):
+    for key in scalar_keys:
         if missing_ops.get(key) and not existing_ops.get(key):
             delta[key] = missing_ops[key]
     extra = serialize_query_operators(delta)

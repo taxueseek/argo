@@ -516,3 +516,35 @@ def test_time_utils_invalid_year_zero_and_mixed_region_country():
     assert "region:us-east-1" in clean_q
     assert ops["country"] == "DE"
     assert "country:de" not in clean_q.lower()
+
+
+def test_bypass_recall_result_guards_20270102(monkeypatch):
+    """恢复链与早停补全必须与主管线共用结果质量闸：SERP 壳/内容农场与 video_only。"""
+    import tail_completion
+    import recovery
+    from recovery_runner import run_pipeline_recovery
+
+    farm = {"title": "某产品2026最新推荐10款，看完这篇你就懂了", "url": "https://spam.xyz/a",
+            "snippet": "首先 其次 然后 接下来 最后 综上所述 业内人士表示 专家分析 消费者认为 建议收藏"}
+    shell = {"title": "x", "url": "https://www.baidu.com/s?wd=x", "snippet": "x"}
+    video = {"title": "text page", "url": "https://example.com/a", "snippet": "hello"}
+    job = {"query": "x", "decision": {"video_only": True}, "exclude_terms": [],
+           "since_ts": None, "until_ts": None}
+    assert tail_completion._filter_goods([farm, shell, video], job) == []
+
+    good = {"title": "kubernetes release notes", "url": "https://example.com/good",
+            "snippet": "kubernetes release"}
+    monkeypatch.setattr(recovery, "pick_alternative_engines", lambda *a, **k: ["bing"])
+
+    class _Q:
+        def add(self, *_a, **_k): pass
+
+    merged, _info = run_pipeline_recovery(
+        query="kubernetes release", merged=[], raw_results={"bocha": []},
+        decision={"domain": "general", "engines_fallback": ["bing"]}, engines=["bocha"],
+        available_engines_fn=lambda routable_only=True: ["bocha", "bing"], max_results=5,
+        max_rec_level="L3", echo_triggered=False, primary_grace_s=0.0, timeout=2.0,
+        depth="balanced", mode="auto", since_iso=None, until_iso=None, skip_cache=False,
+        quota_batch=_Q(), engine_search_fn=lambda q, eng, **kw: [farm, good],
+    )
+    assert [r["url"] for r in merged] == ["https://example.com/good"], merged

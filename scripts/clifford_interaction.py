@@ -578,29 +578,6 @@ def analyze_tracks_clifford(
     }
 
 
-def _unique_full_terms(vec: dict[str, float], all_vecs: list[dict[str, float]], self_idx: int, top_k: int = 5) -> list[str]:
-    """选出相对其他轨道增益最大的完整词元，剔除 2-gram 碎片与虚词切片。"""
-    from clifford_team import clean_query_terms
-    scored = []
-    for term, val in vec.items():
-        if len(term) < 2 or term.isdigit():
-            continue
-        global_mass = sum(v.get(term, 0.0) for j, v in enumerate(all_vecs) if j != self_idx) / max(1, len(all_vecs) - 1)
-        gain = val - global_mass
-        if gain > 0.02:
-            scored.append((term, gain))
-    scored.sort(key=lambda x: (-x[1], x[0]))
-    candidates = clean_query_terms([t for t, _ in scored], limit=top_k * 3)
-    chosen: list[str] = []
-    for term in candidates:
-        if any(len(prev) > len(term) and term in prev for prev in chosen):
-            continue
-        chosen.append(term)
-        if len(chosen) >= top_k:
-            break
-    return chosen
-
-
 def plan_clifford_followups(
     analysis: dict[str, Any],
     question: str,

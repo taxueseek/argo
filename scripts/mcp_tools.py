@@ -50,22 +50,6 @@ ANNOTATIONS: dict[str, dict[str, Any]] = {
     "argo_cite": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
     "argo_code": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": True},
 }
-# 执行层参数白名单 = schema 字段 ∪ 历史兼容键 ∪ CORE 隐藏字段（全量视图已含）。
-# 未知键在触达后端前拒绝（-32602）；兼容键清单见 mcp_handlers._EXTRA_ACCEPTED。
-def accepted_params(name: str) -> frozenset[str]:
-    """该工具执行层接受的参数全集（schema ∪ CORE 隐藏 ∪ 历史兼容键）。"""
-    base: set[str] = set()
-    for tool in TOOLS:
-        if tool.get("name") == name:
-            base |= set(((tool.get("inputSchema") or {}).get("properties") or {}).keys())
-            break
-    base |= set(CORE_HIDDEN_PARAMS.get(name, frozenset()))
-    try:
-        from mcp_handlers import _EXTRA_ACCEPTED
-        base |= set(_EXTRA_ACCEPTED.get(name, _EXTRA_ACCEPTED.get("*", frozenset())))
-    except Exception:
-        base |= {"timeout", "num", "pretty", "skip_cache"}
-    return frozenset(base)
 # 常驻参数分级（2026-12-18，方案 A）：CORE 默认面只展开高频参数，低频参数
 # 不进 tools/list 但 handler 仍认全量旧调用（传了就生效，向后兼容）。
 # 取舍标准：每轮都变的、决定「这轮做什么」的参数留下；一次性旋钮与

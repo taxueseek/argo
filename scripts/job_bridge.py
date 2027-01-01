@@ -114,8 +114,14 @@ def detect_job_intent(query: str) -> tuple[bool, str]:
     return True, f"招聘意图：命中关键词「{m_en.group(0)}」+ 地区「{city}」"
 
 
-def _option_suffix(*, engine: str, platforms: str, loose: bool, edu: str, fetch_n: int) -> str:
-    """把影响结果的选项编码进缓存 engine 键，防不同选项互相命中。"""
+def _option_suffix(*, engine: str, platforms: str, loose: bool, edu: str, fetch_n: int,
+                   n: int = 0, local_only: bool = False) -> str:
+    """把影响结果的选项编码进缓存 engine 键，防不同选项互相命中。
+
+    ``n`` 是传给上游的召回条数（不是输出裁剪 limit）：缓存整包按 n 抓取，键里漏掉 n
+    时先查 n=3 再查 n=10 会命中只有 3 条的旧包（2027-01-02 实测）。``local_only``
+    只影响详情页抓取车道，同样改变结果，必须进键。
+    """
     parts = [f"engine={engine}"]
     if platforms:
         parts.append(f"platforms={platforms}")
@@ -125,6 +131,10 @@ def _option_suffix(*, engine: str, platforms: str, loose: bool, edu: str, fetch_
         parts.append(f"edu={edu}")
     if fetch_n:
         parts.append(f"fetch={fetch_n}")
+    if n:
+        parts.append(f"n={int(n)}")
+    if local_only:
+        parts.append("local_only=1")
     return "|" + "|".join(parts)
 
 
@@ -221,7 +231,10 @@ def search(query: str, *, n: int = 5, city: str = "", limit: int | None = 5, eng
     city_eff = (city or "").strip() or detected_city
     role_eff = role.strip() or (query or "").strip()
     cache_query = f"{role_eff} {city_eff}".strip()
-    engine_key = JOB_ENGINE + _option_suffix(engine=engine, platforms=platforms, loose=loose, edu=edu, fetch_n=fetch_n)
+    engine_key = JOB_ENGINE + _option_suffix(
+        engine=engine, platforms=platforms, loose=loose, edu=edu, fetch_n=fetch_n,
+        n=n, local_only=local_only,
+    )
     use_cache = cache is not None and not skip_cache
     if use_cache:
         hit = cache.get(cache_query, engine_key, JOB_CACHE_MAX_RESULTS, domain=JOB_DOMAIN, mode=mode, depth=depth)

@@ -66,12 +66,6 @@ def _archive_fresh(url: str, kind: str) -> bool:
     except (OSError, ValueError, TypeError):
         pass
     return False
-def _archive_present(url: str, kind: str) -> bool:
-    """存档正文是否存在（不论代次），供安全审计路径登记旧档在场。"""
-    try:
-        return path_for(url, kind).is_file()
-    except OSError:
-        return False
 def _stamp_meta(url: str, kind: str) -> None:
     try:
         import argo_paths

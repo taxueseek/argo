@@ -435,21 +435,3 @@ def resolve_identifier(kind: str, value: str) -> dict[str, Any]:
     if fn is None:
         raise CiteError(f"不支持解析的标识符类型：{kind!r}（支持 doi/arxiv/pmid/pmcid/openalex/nct/semantic_scholar）")
     return fn(canonical)
-
-
-def resolve_query_identifier(text: Any) -> dict[str, Any] | None:
-    """整串标识符 → 权威记录（search 入口的 Resolve 快路径）。
-
-    返回 None 表示不是纯标识符（调用方走正常检索，不得把 None 解释为查无此文）。
-    解析失败（查无/网络）返回含 error 的 dict，由调用方决定降级，禁止静默吞。
-    """
-    det = detect_identifier(text)
-    if det is None:
-        return None
-    try:
-        record = resolve_identifier(det["type"], det["value"])
-    except Exception as e:
-        return {"identifier": det, "error": str(e), "entity_type": "trial" if det["type"] == "nct" else "publication"}
-    record["identifier"] = det
-    record["record_id"] = stable_record_id(record)
-    return record

@@ -10,6 +10,7 @@ from net_proxy import http_get, open_url  # 出口调度唯一入口（issue #13
 import engine_states  # 状态词表唯一真源（2026-11-09 收口）
 from cli_io import dumps
 from effect_policy import EffectDenied  # 策略拒绝不可吞（BaseException，须在调度层冒泡）
+from job_guard import JobGuard
 PLATFORMS = [("zhipin.com", "BOSS直聘"), ("liepin.com", "猎聘"), ("zhaopin.com", "智联招聘"), ("51job.com", "前程无忧"), ("597.com", "597直聘"), ("jrzp.com", "今日招聘")]
 EXTRA = [("jobcn.com", "卓博人才网"), ("yupao.com", "鱼泡直聘"), ("chinahr.com", "中华英才网"), ("job5156.com", "智通人才网"), ("58.com", "58同城"), ("iguopin.com", "国聘"), ("ncss.cn", "新职业24365"), ("91job.org.cn", "校园就业联盟"), ("yingjiesheng.com", "应届生求职网"), ("bysjy.com.cn", "北京高校毕业生就业信息网"), ("jobsdb.com", "JobsDB"), ("jobstreet.com", "JobStreet"), ("hrss.suzhou.gov.cn", "苏州人社局"), ("81rc.81.cn", "军队人才网"), ("gaoxiaojob.com", "高校人才网"), ("jybzp.chsi.com.cn", "教育部直属单位公招"), ("mohrss.gov.cn", "人社部事业单位招聘")]
 DOMAINS = [d for d, _ in PLATFORMS] + [d for d, _ in EXTRA]
@@ -847,6 +848,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     else:
         engines = [engine]
     engines = list(dict.fromkeys(engines))
+    _guard = JobGuard()
     full_query = f"{query} {city}".strip(); words = region_words(city) if city else []; results, errors = [], []
     skipped: list[str] = []; backend_stats: dict[str, dict] = {}; stats_lock = threading.Lock(); denied: list[EffectDenied] = []
     def run(name: str):
@@ -867,7 +869,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
             return
         try:
             fn = ALL_BACKENDS[name]
-            rows = fn(full_query, num, overseas=overseas) if (overseas and name in ("exa", "tavily")) else fn(full_query, num)
+            rows = _guard.run(name, fn, full_query, num, overseas=overseas)
             if rows: _record_backend_success(name)
             with stats_lock:
                 for r in rows: r["backend"] = name; results.append(r)
@@ -887,6 +889,7 @@ def search(query: str, city: str = "", num: int = 5, engine: str = "all", platfo
     threads = [threading.Thread(target=run, args=(e,)) for e in engines]
     for t in threads: t.start()
     _join_threads(threads, 12.0)
+    _guard.flush()
     with stats_lock:
         if denied: raise denied[0]
         for e in engines:

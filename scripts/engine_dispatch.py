@@ -105,11 +105,20 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         request_operators = {}
     # 基础签名不含 exclude_terms；支持 exclude_term 原生下推的引擎在 _run_one 里按能力表补入。
     pushed_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=False)
-    # 熔断器负缓存与引擎缓存同维度。此前只按 (query, engine)：带日期窗或 site: 查到 0 条后，
-    # 同查询不带这些维度的请求被判成「已缓存的无结果」直接跳过引擎（2026-12-26 实测）；
-    # 754191c9 只补齐了引擎缓存键，负缓存在这里是另一套键，被漏掉了。
+    # 熔断器负缓存与引擎缓存同维度：查询文本、模式/深度/返回数/域、时间窗、下推参数与
+    # 操作符签名。漏掉任一维度，同一查询换个 n=20 或 deep 就会在 45 秒内被上一次空结果
+    # 毒成「已缓存的无结果」而不再调用引擎（2027-01-02 实测 n/deep 均命中污染）。
     from cache_key_vdom import cache_key_vdom
-    neg_query = "\x1f".join((query, since_iso or "", until_iso or "", *(f"{k}={v}" for k, v in cache_key_vdom({"engine_domain": engine_domain, "engine_sub_domain": engine_sub_domain, "engine_params": engine_params, "as_of": as_of, "op_sig": pushed_op_sig}))))
+    def _neg_query_for(op_sig: str) -> str:
+        return "\x1f".join((
+            query, mode, depth, str(max_results), domain or "",
+            since_iso or "", until_iso or "",
+            *(f"{k}={v}" for k, v in cache_key_vdom({
+                "engine_domain": engine_domain, "engine_sub_domain": engine_sub_domain,
+                "engine_params": engine_params, "as_of": as_of, "op_sig": op_sig,
+            })),
+        ))
+    neg_query = _neg_query_for(pushed_op_sig)
     _attempt_counts: dict[str, int] = {}
     try:
         from quota import get_quota_manager
@@ -212,7 +221,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
         _allow_reason = ""
         _bypass_cache = no_cache_enabled(skip_cache)
         eng_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=("exclude_term" in engine_operator_support(eng)))
-        eng_neg_query = neg_query if eng_op_sig == pushed_op_sig else "\x1f".join((query, since_iso or "", until_iso or "", *(f"{k}={v}" for k, v in cache_key_vdom({"engine_domain": engine_domain, "engine_sub_domain": engine_sub_domain, "engine_params": engine_params, "as_of": as_of, "op_sig": eng_op_sig}))))
+        eng_neg_query = neg_query if eng_op_sig == pushed_op_sig else _neg_query_for(eng_op_sig)
         if breaker is not None:
             allowed, _allow_reason = breaker.allow(eng)
             if not allowed: lat = int((_now() - t_eng) * 1000); outcome = classify_outcome(eng, [], lat, _s.OUTCOME_SKIPPED_CIRCUIT_OPEN); outcome["detail"] = _allow_reason; return eng, [], outcome, lat

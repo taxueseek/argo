@@ -360,3 +360,51 @@ def test_no_cache_env_is_parsed_only_by_cache_guard():
     fn_src = inspect.getsource(cache_guard.no_cache_enabled)
     assert "env_flag" in fn_src and "flag_value" in fn_src and "environ" not in fn_src
 
+
+def test_negative_cache_key_includes_mode_depth_n_and_domain_20270102():
+    """负缓存键必须与引擎缓存同维度：n / mode / depth / domain 变了不能复用空结果负缓存。
+
+    缺陷：45 秒内先以 n=5 / balanced / general_search 查到 0 条，再以 n=20、deep 或
+    换域请求同一查询，会被判成 no-results-cached 而根本不调用引擎。
+    """
+    import time as _t
+    from circuit_breaker import CircuitBreaker
+    from engine_dispatch import run_dispatch
+
+    def _status(overrides):
+        breaker = CircuitBreaker(); cache = SearchCache(db_path=":memory:"); calls = []
+
+        def fake(q, eng, **kw):
+            calls.append((kw.get("n"), kw.get("mode"), kw.get("depth")))
+            return [] if len(calls) == 1 else [{"title": "fresh", "url": "https://example.com/fresh", "snippet": "ok"}]
+
+        class _Q:
+            def add(self, *_a, **_k): pass
+
+        def _run(**over):
+            d = {"mode": "auto", "depth": "balanced", "max_results": 5, "domain": "general_search"}; d.update(over)
+            return run_dispatch(
+                query="k8s ingress", retrieval_query="k8s ingress", engines=["demo_eng"],
+                decision={"domain": d["domain"]}, parallel=False, domain=d["domain"],
+                mode=d["mode"], depth=d["depth"], max_results=d["max_results"],
+                timeout=5, net_timeout=5.0, skip_cache=False, cache=cache, breaker=breaker,
+                t0=_t.time(), t0_mono=_t.monotonic(), since_iso=None, until_iso=None,
+                engine_search=fake, get_engines_fn=lambda: {}, get_execution_config_fn=lambda: {},
+                missing_env_for=lambda _e: [],
+                classify_outcome=lambda e, r, lat, status_hint=None: {
+                    "engine": e, "status": status_hint or ("ok" if r else "no-results"),
+                    "results_count": len(r), "latency_ms": lat,
+                },
+                quota_batch=_Q(), note_quota_exhausted=lambda *_a: None,
+                per_engine_budget_s=5.0, fast_budget_s=6.0, auto_budget_s=10.0, primary_grace_s=0.5,
+            )
+
+        first = _run()
+        assert [o["status"] for o in first.engine_outcomes] == ["no-results"]
+        second = _run(**overrides)
+        return second.engine_outcomes[0]["status"], len(calls)
+
+    for overrides in ({"max_results": 20}, {"mode": "deep"}, {"depth": "deep"}, {"domain": "general"}):
+        status, n_calls = _status(overrides)
+        assert status == "ok" and n_calls == 2, f"{overrides} 命中了别的请求维度的负缓存：{status}, calls={n_calls}"
+
