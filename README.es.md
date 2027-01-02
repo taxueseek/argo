@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.31.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.32.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 
 | Versión | Novedades |
 | :--- | :--- |
+| **v2.32.0** | **What's New**: |
 | **v2.31.0** | Búsqueda de empleo en \`argo search\` (30+ fuentes oficiales sin clave), artículos reales de cuentas oficiales de WeChat, fuentes oficiales de anime/química/vehículos, política de sandbox de efectos y referencia determinista de evidencia. |
 | **v2.30.3** | Índice de documentos Markdown integrado en \`argo seek\`, backend Blood de solo lectura, pool cálido anónimo de ChromeCDP, carriles X/Firecrawl, preflight de paquetes de investigación, refuerzo de ventanas temporales y atribución de errores, y mejoras de rendimiento. |
 | **v2.30.2** | Soporte trimodal de DeepSeek Search, extracción en la nube con Keenable y fallback sin clave, reconstrucción de X Article con Guest GraphQL, aislamiento de caché por `site:`/fechas, mejoras de rendimiento y seguridad. |
@@ -117,9 +118,11 @@ argo search "arquitectura de agentes RAG 2026" --verify 2 --json --fields agent
 | **v2.13.0** | Consolidación documental, máquina de 22 estados SSOT, gracia de despacho |
 
 <details>
-<summary>Resumen de la versión v2.31.0</summary>
+<summary>Resumen de la versión v2.32.0</summary>
 
-### Capacidades actuales (v2.31.0)
+### Capacidades actuales (v2.32.0)
+
+v2.32.0 incorpora revalidación condicional HTTP (`ETag` / `Last-Modified` → `304`), resúmenes incrementales en `watch check` y `token_estimate` en todas las salidas de `fetch`, añade `argo author` para indexación bibliográfica por autor en ORCID / Semantic Scholar / OpenAlex / arXiv, introduce interacción geométrica CliffordNet y equipos de investigación por roles en búsqueda amplia y el plugin DSH, unifica operadores de consulta y herencia de alcance, mejora las rutas de decisión de compra / historial de precios (28/40 → 40/40) y verificación de tiendas, añade la sub-skill `monid` y cierra brechas de caché, políticas, citas y Cordis (#103).
 
 v2.31.0 convierte la búsqueda de empleo en un dominio de primera clase de `argo search` (`--intent job` o detección automática, caché de 30 minutos, mismo contrato de entrega; 「AI工程师 上海 招聘」 resultados oficiales de primera mano y campos estructurados 0/5 → 5/5, total 5 → 83) y añade 30+ fuentes oficiales de empleo sin clave (「AI工程师 上海」 modo amplio 49 → 116 resultados, +136,7%; 「护士 伦敦」 2,24 s → 1,39 s, −38%); la búsqueda de cuentas oficiales de WeChat devuelve artículos reales (top-5 de artículos reales 0/5 → 4~5/5); añade fuentes oficiales sin clave para anime, química y retiradas de vehículos (AniList, ChEMBL, NHTSA); introduce sellos de efecto por motor y una política de sandbox `read-only` / `staged` / `workspace` (`ARGO_EFFECT_PRESET`, por defecto `staged`), y una referencia determinista de evidencia sin LLM (media 0,663 → 0,8958); en el benchmark de 30 preguntas y seis dominios la tasa Top-5 en modo deep sube de 26/30 a 29/30 con p95 9.219 ms → 5.932 ms, el índice local de documentos baja un 49,6% y la documentación técnica benigna ya no se marca como exfiltración (8/15 → 0/16).
 
@@ -153,6 +156,10 @@ v2.20.0 no añade nuevas fuentes: el foco pasa de la expansión de capacidades a
 v2.19.0 añade salida YAML compacta para agentes (`argo search --yaml`, con reducción del 39.8%–46.7% en tamaño sin pérdida de evidencia) y `--schema` sin conexión; mejora la búsqueda local de código con expansión de identificadores (`ARGO_LOCAL_FTS=1`, 0.55 ms Top-1), priorización de definiciones principales, bloques en un paso con `--block` (-47.5% de latencia) y búsqueda estructural sintáctica (`ast-grep` opcional); incorpora analítica SQL de solo lectura `argo table`, indexación local de imágenes (`ARGO_LOCAL_IMAGE=1`), correcciones en tendencias y mejoras continuas del plugin DSH mediante `plugin-fast-adapt`.
 
 v2.18.0 unifica la entrada orientada a agentes, el despacho especializado de URL y las mejoras comunitarias de búsqueda social: añade `--agent` y enrutamiento `--intent` (`intent_router.py`), despacho unificado (`fetch_dispatch.py` para WeChat, X, arXiv y PDF), `local-seek` modular (`--outline` con rangos y `--symbol-body`) conectado directamente a Argo Workbench (`local-inspect` y `note-study`), selección incremental de pruebas L2 (`affected_tests.py`) y 4 PRs de `@OMSociety` (#52/#53/#54/#55: lectura exacta de respuestas de Zhihu con `--answer-offset`, búsqueda verificada en X con fallback FxTwitter (313→314), retención de metadatos de imagen en `--fields agent` e inicialización del directorio de bloqueo en DSH) conservando la autoría original.
+
+### v2.32.0: **What's New**:
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.31.0: Búsqueda de empleo como dominio de primera clase en `argo search` (30+ fuentes oficiales sin clave), artículos reales de cuentas oficiales de WeChat, fuentes oficiales de anime/química/vehículos, política de sandbox de efectos y referencia de evidencia
 

@@ -1,6 +1,6 @@
 ---
 name: argo-wide-research
-version: 2.31.0
+version: 2.32.0
 description: 多轨深度研究与取证编排，含 Clifford 几何协同与角色子智能体团队。触发：wide research、行业/产业链研究与事实核查；产出带质量门的报告。不适用日常一问（argo search）或单轨（argo research）。
 ---
 

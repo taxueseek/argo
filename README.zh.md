@@ -26,7 +26,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.31.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.32.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -267,6 +267,7 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 
 | 版本 | 核心更新 |
 | :--- | :--- |
+| **v2.32.0** | 抓取条件再验证与 `watch` 增量摘要、作者级文献索引 `argo author`、CliffordNet 几何代数多轨角色团队、操 |
 | **v2.31.0** | 招聘检索成为 `argo search` 一等域并接入 30+ 官方免密钥直连源、微信公众号搜索返回真实文章、动漫/化学/车辆三域补官方直连源、效果戳与代数沙箱策略、研究取证评测升级与检索质量收口。 |
 | **v2.30.3** | 本地 Markdown 文档索引合并进 \`argo seek\`、Blood 只读浏览器后端、匿名 ChromeCDP 暖池、X 浏览/批量与 Firecrawl 抓取车道、研究工包预检、时间窗与引擎归因加固及热路径降耗。 |
 | **v2.30.2** | DeepSeek Search 三模态适配、Keenable 云端抓取与免 key 兜底重排、X Article 正文重建与长串修复、` |
@@ -292,9 +293,11 @@ Argo 提供完整的 **DeepSeek Harness（DSH）** 插件（`@taxueseek/argo-dsh
 | **v2.13.0** | 文档收口、22 台状态机单一真源、派发尾宽宽限 |
 
 <details>
-<summary>v2.31.0 版本摘要与当前能力</summary>
+<summary>v2.32.0 版本摘要与当前能力</summary>
 
-### 当前大致能力（v2.31.0）
+### 当前大致能力（v2.32.0）
+
+v2.32.0 新增抓取条件再验证（`ETag` / `Last-Modified` → `304`）、`watch check` 增量摘要与全链路 `token_estimate`，新增 `argo author` 作者级文献索引（跨 ORCID / Semantic Scholar / OpenAlex / arXiv 三键去重），为广泛研究与 DSH 插件引入 CliffordNet 几何代数多轨交互与角色化研究团队，全链路左移收口 `filetype:` / `intitle:` / `inurl:` / `lang:` / `country:` / `after:` / `before:` / `-term` 操作符与作用域继承，升级购物决策 / 中国行情比价补全（实测 28/40 → 40/40）与店铺主体核验路由，纳入 `monid` 子技能并精简常驻文档预算，同时统一收口跨模块缓存、策略、引用绑定与 Cordis（#103）缺口。
 
 v2.31.0 把招聘做成 `argo search` 一等域（`--intent job` 或自动识别，30 分钟缓存，与其他域同一交付契约；「AI工程师 上海 招聘」官方一手与结构化字段 0/5 → 5/5、total 5 → 83），并接入 30+ 官方免密钥招聘源（「AI工程师 上海」宽松模式 49 → 116 条，+136.7%；「护士 伦敦」2.24 s → 1.39 s，−38%）；微信公众号搜索返回真实文章（top5 真实文章 0/5 → 4~5/5）；动漫、化学、车辆三域补官方免密钥直连源（AniList、ChEMBL、NHTSA）；新增引擎效果戳与 `read-only` / `staged` / `workspace` 代数沙箱策略（`ARGO_EFFECT_PRESET`，默认 `staged`）；新增零 LLM 确定性取证评测（均值 0.663 → 0.8958）。30 题六域基准 deep 模式 Top-5 通过率 26/30 → 29/30 且 p95 9,219 ms → 5,932 ms；本地文档索引体积 −49.6%；正常技术文档不再被判为数据外泄（误杀 8/15 → 0/16）。
 
@@ -329,6 +332,10 @@ v2.20.0 零新增数据源，重心从能力扩张转向底层可用性与「如
 v2.19.0 新增 Agent 紧凑 YAML 输出（`argo search --yaml`，实测体积再降 39.8%–46.7% 且证据无损）与离线 `--schema` 自描述；升级本地代码检索，支持跨词搜连写符号（`ARGO_LOCAL_FTS=1`，0.55 ms Top-1 命中）、核心定义置顶、`--block` 一跳获取函数/章节边界（耗时降 47.5%）与语法级结构搜索（可选 `ast-grep`）；新增 `argo table` 只读 SQL 分析与 PDF 抽表联动及本地图片检索（`ARGO_LOCAL_IMAGE=1`）；修复全网热榜早停与霸屏问题，优化 DSH 插件细节并补充 `plugin-fast-adapt` 持续适配说明，同时升级跨平台启动与发版单源校验流程。
 
 v2.18.0 完成 Agent 入口收口、统一 URL 分发与社区社媒检索增强：新增 `--agent` 单开关与 `--intent` 高层意图路由（`intent_router.py`）、统一专用抓取分发层（`fetch_dispatch.py` 覆盖微信、推文、arXiv 论文与 PDF）、`local-seek` 模块化精读（`--outline` 行跨度与 `--symbol-body` 符号直读）并直连 DSH 工作台（`local-inspect` 路径沙箱与 `note-study` 管道）、L2 变更感知增量选测（`affected_tests.py`）；完整吸纳社区贡献者 `@OMSociety` 4 项 PR（#52/#53/#54/#55：知乎指定回答精确抓取与 `--answer-offset` 续查、X 关键词核验选路与单帖 FxTwitter 补读、agent 档图片元数据保留、工作台状态锁目录修复；源 313→314）。
+
+### v2.32.0: 抓取条件再验证与 `watch` 增量摘要、作者级文献索引 `argo author`、CliffordNet 几何代数多轨角色团队、操作符全链路左移收口、购物
+
+详见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ### v2.31.0: 招聘检索成为 `argo search` 一等域、微信公众号搜索返回真实文章、三域官方免密钥直连源、效果沙箱策略与研究取证评测
 

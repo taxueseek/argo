@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.31.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.32.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 
 | バージョン | 主な変更点 |
 | :--- | :--- |
+| **v2.32.0** | **What's New**: |
 | **v2.31.0** | 採用検索を \`argo search\` の一級ドメイン化（30+ 公式キー不要ソース）、WeChat 公式アカウント実記事、アニメ/化学/車両の公式ソース、効果サンドボックス方針、決定的な証拠ベンチマーク。 |
 | **v2.30.3** | Markdown 文書インデックスの \`argo seek\` 統合、Blood 読み取り専用ブラウザ、匿名 ChromeCDP ウォームプール、X/Firecrawl 取得レーン、研究ワークパッケージ事前検査、時間窓・エラー帰属の強化とホットパス高速化。 |
 | **v2.30.2** | DeepSeek Search 3モダリティ対応、Keenable クラウド取得・キーレスフォールバック再編、X Article 本文復元と Guest GraphQL 予備経路、`site:`/日付窓キャッシュ分離、ホットパス高速化とセキュリティ強化。 |
@@ -117,9 +118,11 @@ argo search "Rust async tokio エラーハンドリング" --verify 2 --json --f
 | **v2.13.0** | ドキュメント統合、22 ステートマシン SSOT、ディスパッチ待機改善 |
 
 <details>
-<summary>v2.31.0 リリース概要・機能サマリー</summary>
+<summary>v2.32.0 リリース概要・機能サマリー</summary>
 
-### 現時点の能力概要（v2.31.0）
+### 現時点の能力概要（v2.32.0）
+
+v2.32.0 では HTTP 条件付き再検証（`ETag` / `Last-Modified` → `304`）、`watch check` の差分サマリーおよび全 `fetch` 出力への `token_estimate` を追加し、ORCID / Semantic Scholar / OpenAlex / arXiv を横断する著者別文献インデックス `argo author` を新設しました。広域リサーチと DSH プラグインに CliffordNet 幾何代数マルチトラック相互作用と役割分担チームを導入し、検索演算子とスコープ継承を左シフト統合、購買意思決定・価格履歴補完（28/40 → 40/40）と店舗主体検証ルーティングを強化、`monid` サブスキルを追加し、キャッシュ・ポリシー・引用検証・Cordis（#103）の不整合を一括修正しました。
 
 v2.31.0 では採用検索を `argo search` の一級ドメインにし（`--intent job` または自動判定、30 分キャッシュ、他ドメインと同じ納品契約。「AI工程师 上海 招聘」の公式一次情報と構造化項目 0/5 → 5/5、total 5 → 83）、30+ のキー不要な公式採用ソースを追加しました（「AI工程师 上海」ルーズモード 49 → 116 件、+136.7%、「护士 伦敦」2.24 s → 1.39 s、−38%）。WeChat 公式アカウント検索は実記事を返し（top5 の実記事 0/5 → 4~5/5）、アニメ・化学・車両には公式キー不要ソース（AniList、ChEMBL、NHTSA）を追加、エンジン効果スタンプと `read-only` / `staged` / `workspace` のサンドボックス方針（`ARGO_EFFECT_PRESET`、既定 `staged`）を導入し、LLM 不要の決定的な証拠ベンチマークを追加しました（平均 0.663 → 0.8958）。30 問六ドメインベンチマークの deep モード Top-5 通過率は 26/30 → 29/30、p95 9,219 ms → 5,932 ms、ローカル文書インデックスは −49.6%、正常な技術文書の誤検出は 8/15 → 0/16 です。
 
@@ -154,6 +157,10 @@ v2.20.0 は新規ソースを追加せず、能力拡張から基盤の可用性
 v2.19.0 では Agent 向けコンパクト YAML 出力（`argo search --yaml`、サイズ 39.8%–46.7% 削減）とオフライン `--schema` を追加し、ローカルコード検索で識別子展開（`ARGO_LOCAL_FTS=1`、0.55ms ヒット）、コア定義優先順位付け、`--block` ワンホップ範囲取得（所要時間 -47.5%）、構文ベース構造検索（`ast-grep` 任意対応）を実現しました。さらに `argo table` 読み取り専用 SQL 分析・ローカル画像検索（`ARGO_LOCAL_IMAGE=1`）・ホットトピック検索修正・DSH プラグインの安定化（`plugin-fast-adapt` 継続最適化）を反映しています。
 
 v2.18.0 では Agent 向けエントリーポイント・専用 URL 取得・コミュニティ由来の SNS 検索を統合強化しました。`--agent` と `--intent` ルーティング（`intent_router.py`）、WeChat・X・arXiv・PDF を自動振り分けする `fetch_dispatch.py`、`local-seek` の `--outline` 範囲表示と `--symbol-body` 直読および Workbench 直結（`local-inspect`・`note-study`）、L2 変更検知テスト選択（`affected_tests.py`）を追加。さらに `@OMSociety` 氏による 4 件のコミュニティ PR（#52/#53/#54/#55：Zhihu 指定回答の本文・ページング要約取得、X キーワード検索検証と単体ポスト補完（313→314）、agent 出力での画像メタデータ保持、DSH 状態ロックディレクトリ初期化修正）を原作者署名付きで取り込みました。
+
+### v2.32.0: **What's New**:
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.31.0: 採用検索を `argo search` の一級ドメイン化（30+ の公式キー不要ソース）、WeChat 公式アカウントの実記事検索、アニメ/化学/車両の公式直結ソース、効果サンドボックス方針、証拠ベンチマーク
 

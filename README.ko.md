@@ -16,7 +16,7 @@
   <a href="https://skills.sh/taxueseek/argo"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-argo-black"></a>
   <img alt="license" src="https://img.shields.io/badge/license-Apache_2.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9+-green">
-  <img alt="version" src="https://img.shields.io/badge/version-2.31.0-informational">
+  <img alt="version" src="https://img.shields.io/badge/version-2.32.0-informational">
   <img alt="engines" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaxueseek%2Fargo%2Fmain%2Fassets%2Freadme%2Fcounts.json">
   <img alt="mcp" src="https://img.shields.io/badge/MCP-15%20tools-purple">
 </p>
@@ -92,6 +92,7 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 
 | 버전 | 주요 업데이트 |
 | :--- | :--- |
+| **v2.32.0** | **What's New**: |
 | **v2.31.0** | 채용 검색을 \`argo search\`의 1급 도메인으로(30+ 공식 무키 소스), WeChat 공식 계정 실제 기사, 애니메/화학/차량 공식 소스, 효과 샌드박스 정책, 결정적 증거 벤치마크. |
 | **v2.30.3** | Markdown 문서 인덱스의 \`argo seek\` 통합, Blood 읽기 전용 브라우저, 익명 ChromeCDP 웜 풀, X/Firecrawl 추출 레인, 연구 작업 패키지 사전 점검, 시간 창·오류 귀속 강화 및 핫패스 최적화. |
 | **v2.30.2** | DeepSeek Search 3모달 지원, Keenable 클라우드 추출 및 무키 폴백 재편, X Article 본문 복원 및 Guest GraphQL 예비 경로, `site:`/날짜창 캐시 분리, 핫패스 최적화 및 보안 강화. |
@@ -117,9 +118,11 @@ argo search "LLM 에이전트 RAG 최신 아키텍처" --verify 2 --json --field
 | **v2.13.0** | 문서 통합, 22개 상태 머신 SSOT, 디스패치 테일 유예 |
 
 <details>
-<summary>v2.31.0 릴리스 요약 및 기능 개요</summary>
+<summary>v2.32.0 릴리스 요약 및 기능 개요</summary>
 
-### 현재 기능 개요 (v2.31.0)
+### 현재 기능 개요 (v2.32.0)
+
+v2.32.0에서는 HTTP 조건부 재검증(`ETag` / `Last-Modified` → `304`), `watch check` 증분 요약 및 모든 `fetch` 출력의 `token_estimate`를 추가하고 ORCID / Semantic Scholar / OpenAlex / arXiv를 아우르는 저자 단위 문헌 색인 `argo author`를 신설했습니다. 광역 리서치와 DSH 플러그인에 CliffordNet 기하 대수 멀티트랙 상호작용과 역할 기반 팀을 도입하고, 검색 연산자와 스코프 상속을 통합했으며, 쇼핑 의사결정·가격 이력 보완(28/40 → 40/40) 및 상점 주체 검증 라우팅을 강화하고 `monid` 서브스킬을 추가하며 캐시·정책·인용 검증·Cordis(#103) 결함을 일괄 정비했습니다.
 
 v2.31.0에서는 채용 검색을 `argo search`의 1급 도메인으로 만들고(`--intent job` 또는 자동 감지, 30분 캐시, 다른 도메인과 동일한 전달 계약. 「AI工程师 上海 招聘」 공식 1차 정보와 구조화 필드 0/5 → 5/5, total 5 → 83) 30+ 공식 무키 채용 소스를 추가했습니다(「AI工程师 上海」 느슨한 모드 49 → 116건, +136.7%, 「护士 伦敦」 2.24 s → 1.39 s, −38%). WeChat 공식 계정 검색은 실제 기사를 반환하고(top5 실제 기사 0/5 → 4~5/5), 애니메·화학·차량에는 공식 무키 소스(AniList, ChEMBL, NHTSA)를 추가했으며, 엔진 효과 스탬프와 `read-only` / `staged` / `workspace` 샌드박스 정책(`ARGO_EFFECT_PRESET`, 기본 `staged`)을 도입하고 LLM 없는 결정적 증거 벤치마크를 추가했습니다(평균 0.663 → 0.8958). 30문항 6도메인 벤치마크의 deep 모드 Top-5 통과율은 26/30 → 29/30, p95 9,219 ms → 5,932 ms, 로컬 문서 인덱스는 −49.6%, 정상 기술 문서 오탐은 8/15 → 0/16입니다.
 
@@ -153,6 +156,10 @@ v2.20.0에서는 새 소스 추가 없이 기능 확장에서 기반 가용성�
 v2.19.0에서는 Agent용 압축 YAML 출력(`argo search --yaml`, 크기 39.8%–46.7% 절감)과 오프라인 `--schema`를 추가하고, 로컬 코드 검색에 식별자 확장(`ARGO_LOCAL_FTS=1`, 0.55ms Top-1 매칭), 핵심 정의 우선 정렬, `--block` 원홉 블록 범위 반환(지연 -47.5%), 구문 기반 구조 검색(`ast-grep` 선택 지원)을 도입했습니다. 또한 `argo table` 읽기 전용 SQL 분석, 로컬 이미지 인덱싱(`ARGO_LOCAL_IMAGE=1`), 핫토픽 검색 수정 및 DSH 플러그인 안정화(`plugin-fast-adapt` 지속 최적화)를 반영했습니다.
 
 v2.18.0에서는 Agent 우선 진입점, 전용 URL 수집 및 커뮤니티 소셜 검색 기능을 통합 강화했습니다. `--agent` 스위치와 `--intent` 라우팅(`intent_router.py`), WeChat·X·arXiv·PDF 통합 분기(`fetch_dispatch.py`), `local-seek`의 `--outline` 범위 및 `--symbol-body` 심볼 원문 직독과 Workbench 직결(`local-inspect`·`note-study`), L2 변경 감지 테스트 선택(`affected_tests.py`)을 도입했습니다. 또한 `@OMSociety`의 커뮤니티 PR 4건(#52/#53/#54/#55: Zhihu 지정 답변 본문 및 페이징 요약 수집, X 키워드 검증 라우팅과 단건 FxTwitter 폴백(313→314), agent 출력 이미지 메타데이터 유지, DSH 상태 락 디렉터리 초기화 수정)을 원작자 서명과 함께 반영했습니다.
+
+### v2.32.0: **What's New**:
+
+See [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ### v2.31.0: 채용 검색을 `argo search`의 1급 도메인으로(30+ 공식 무키 소스), WeChat 공식 계정 실제 기사 검색, 애니메/화학/차량 공식 직결 소스, 효과 샌드박스 정책, 증거 벤치마크
 

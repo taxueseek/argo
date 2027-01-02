@@ -1,6 +1,6 @@
 ---
 name: monid
-version: 2.31.0
+version: 2.32.0
 description: "Proactively run `monid discover` before writing a scraper, using generic web fetch for structured data, or claiming a source is inaccessible — covers scraping, enrichment, social/company/people/product data, search, monitoring, and APIs. Skip if a dedicated MCP server or API key already exists for that service."
 metadata:
   version: "0.2.0"
