@@ -742,7 +742,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
         need_html=need_html, actions=actions, force_browser=force_browser,
         use_browser_fallback=use_browser_fallback, answer_offset=answer_offset,
         assess_quality=_assess_quality, optimize_url=_optimize_url)
-    if _early is not None: return _early
+    if _early is not None: return _deliver(_early, need_html)
     url = _optimize_url(url)
     auth_profile = None
     try:
@@ -759,7 +759,7 @@ def fetch_v3(url: str, max_chars: int = 8000, timeout: float = 8.0,
     if max_chars is not None and max_chars <= 0:
         skip_cache = True
     from cache_guard import no_cache_enabled as _no_cache_enabled  # 统一无缓存口径：ARGO_NO_CACHE=1 同时旁路结果缓存读取与 .md 负缓存读写（写入仍只听 skip_cache）
-    _revalidated = bool(revalidate and not force_browser and not _no_cache_enabled(skip_cache) and revalidate_cache(url, timeout=timeout))
+    _revalidated = bool(revalidate and not force_browser and not _no_cache_enabled(skip_cache) and revalidate_cache(url, timeout=_early_timeout(timeout), min_max_chars=max_chars))
     if not _no_cache_enabled(skip_cache) and not force_browser and (not revalidate or _revalidated):
         try:
             from cache import get_shared_cache

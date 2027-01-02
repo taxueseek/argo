@@ -99,7 +99,7 @@ def prepare(query: str, decision: dict[str, Any], max_results: int, timeout: int
             # 排除词计数），命中与首次响应自相矛盾。
             _hit = {k: v for k, v in hit.items() if not k.startswith("_")}
             _hit.update({
-                "query": query, "engine": (cached_combo or engines)[0],
+                "query": query, "engine": (cached_combo or engines or [decision.get("engine") or "auto"])[0],
                 "engines": cached_combo,
                 "engines_combo": cached_combo, "cached": True,
                 "cache_level": hit.get("_cache_level", engine_states.CACHE_LEVEL_UNKNOWN),

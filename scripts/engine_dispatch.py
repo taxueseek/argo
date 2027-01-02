@@ -104,7 +104,17 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
     if not isinstance(request_operators, dict):
         request_operators = {}
     # 基础签名不含 exclude_terms；支持 exclude_term 原生下推的引擎在 _run_one 里按能力表补入。
-    pushed_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=False)
+    _video_parts: list[str] = []
+    if (decision or {}).get("video_only") or (decision or {}).get("domain") == "video":
+        _video_parts.append("video=1")
+    for _vk in ("min_duration", "max_duration"):
+        _vv = (decision or {}).get(_vk)
+        if _vv is not None:
+            _video_parts.append(f"{_vk}={_vv}")
+    _video_sig = ("|" + "|".join(_video_parts)) if _video_parts else ""
+    def _scope_sig(include_excl: bool) -> str:
+        return operator_cache_suffix(request_operators, include_exclude_terms=include_excl) + _video_sig
+    pushed_op_sig = _scope_sig(False)
     # 熔断器负缓存与引擎缓存同维度：查询文本、模式/深度/返回数/域、时间窗、下推参数与
     # 操作符签名。漏掉任一维度，同一查询换个 n=20 或 deep 就会在 45 秒内被上一次空结果
     # 毒成「已缓存的无结果」而不再调用引擎（2027-01-02 实测 n/deep 均命中污染）。
@@ -220,7 +230,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             return eng, [], outcome, lat
         _allow_reason = ""
         _bypass_cache = no_cache_enabled(skip_cache)
-        eng_op_sig = operator_cache_suffix(request_operators, include_exclude_terms=("exclude_term" in engine_operator_support(eng)))
+        eng_op_sig = _scope_sig("exclude_term" in engine_operator_support(eng))
         eng_neg_query = neg_query if eng_op_sig == pushed_op_sig else _neg_query_for(eng_op_sig)
         if breaker is not None:
             allowed, _allow_reason = breaker.allow(eng)
@@ -344,10 +354,7 @@ def run_dispatch(*, query: str, retrieval_query: str, engines: list[str],
             from engine_budget import bind_budget as _bind_sched
             def _work_bounded() -> None:
                 _remain_s = _sched_deadline_mono - time.monotonic()
-                if _remain_s > 0:
-                    with _bind_sched(_remain_s):
-                        _work()
-                else:
+                with _bind_sched(max(_remain_s, 0.01)):
                     _work()
             _target = _budget_propagate(_work_bounded)
         t = threading.Thread(target=_target, daemon=True); t.start(); return holder, t

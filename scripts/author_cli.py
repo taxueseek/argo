@@ -81,6 +81,7 @@ def _norm_doi(value: Any) -> str:
 def _norm_arxiv(value: Any) -> str:
     s = str(value or "").strip()
     s = re.sub(r"^(https?://arxiv\.org/(abs|pdf)/|arxiv:\s*)", "", s, flags=re.I)
+    s = re.sub(r"\.pdf$", "", s, flags=re.I)
     s = re.sub(r"v\d+$", "", s, flags=re.I)
     return s.lower()
 
@@ -353,7 +354,8 @@ def fetch_arxiv_author(name: str, x: Fetcher | None = None, max_n: int = MAX_PER
     x = x or _fetch
     out: list[dict] = []
     start = 0
-    while len(out) < max_n:
+    max_scan = max(max_n * 5, PAGE * 10)
+    while len(out) < max_n and start < max_scan:
         query = urllib.parse.quote(f'au:"{name}"')
         url = ("https://export.arxiv.org/api/query?search_query=" + query
                + f"&start={start}&max_results={PAGE}&sortBy=submittedDate&sortOrder=descending")

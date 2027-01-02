@@ -132,12 +132,15 @@ def run_pipeline_recovery(
             if eng in _det and rq == query: return []
             _remain_s = _rec_budget_s - (_rtime.monotonic() - _rec_start)
             if _remain_s < 0.2: return []
-            if recovery_engines_set is not None: recovery_engines_set.add(eng)
+            _failed = False
             try:
                 res = engine_search_fn(rq, eng, n=max_results, timeout=min(float(timeout or 0) or _remain_s, _remain_s), depth=depth, mode=mode, since=since_iso, until=until_iso, skip_cache=skip_cache, **dk)
             except Exception as e:
                 sys.stderr.write(f"[recovery] 恢复链异常（{type(e).__name__}）: {e}\n")
-                res = []
+                res = []; _failed = True
+            _has_error_row = any(isinstance(r, dict) and "error" in r for r in (res or []))
+            if recovery_engines_set is not None and not _failed and not _has_error_row:
+                recovery_engines_set.add(eng)
             goods = [r for r in (res or []) if isinstance(r, dict) and "error" not in r]
             goods = _keep_in_scope(goods, q=rq)
             quota_batch.add(eng, bool(goods))
@@ -151,7 +154,9 @@ def run_pipeline_recovery(
             return goods
         def _recovery_executor(rq: str, rengines: list[str]) -> list[dict[str, Any]]:
             if len(rengines) <= 1: return _fire(rengines[0], rq) if rengines else []
-            grace = max(0.0, float(primary_grace_s or 0.0)); wait_s = grace * (len(rengines) - 1) + max(1.0, float(timeout)) + 1.0
+            grace = max(0.0, float(primary_grace_s or 0.0))
+            _rem = max(0.2, _rec_budget_s - (_rtime.monotonic() - _rec_start))
+            wait_s = min(grace * (len(rengines) - 1) + max(1.0, float(timeout)) + 1.0, _rem)
             def _enough(finished: list[tuple[str, Any]]) -> bool: return any(isinstance(v, list) and v for _i, v in finished)
             finished, _unfinished = run_bounded(rengines, lambda eng: _fire(eng, rq), wait_s, max_workers=3, enough=_enough, stagger_s=grace)
             for _item, value in finished:

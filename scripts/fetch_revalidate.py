@@ -47,7 +47,7 @@ def conditional_headers(validators: dict | None) -> dict:
         out["If-Modified-Since"] = str(v["last_modified"])
     return out
 
-def revalidate_cache(url: str, *, timeout: float = 8.0) -> bool:
+def revalidate_cache(url: str, *, timeout: float = 8.0, min_max_chars: int = 0) -> bool:
     """对已缓存条目发一次条件 GET；304 就续期复用缓存正文并返回 True。
 
     任何不确定情况一律 False（调用方走原抓取链），不猜、不静默改内容。
@@ -57,6 +57,9 @@ def revalidate_cache(url: str, *, timeout: float = 8.0) -> bool:
         cache = get_shared_cache()
         entry = cache.get_fetch_stale(url)
         if not entry or not entry.get("success"):
+            return False
+        cached_max = int(entry.get("_max_chars") or 0)
+        if min_max_chars > 0 and 0 < cached_max < min_max_chars and len(entry.get("content") or "") >= cached_max:
             return False
         headers = conditional_headers(entry.get("_validators"))
         if not headers:
@@ -71,6 +74,12 @@ def revalidate_cache(url: str, *, timeout: float = 8.0) -> bool:
         resp = HttpClient(timeout=timeout, max_retries=0, jitter=False).get(url, extra_headers=headers)
         if resp.get("status") != 304:
             return False
+        fresh_v = validators_from_headers(resp.get("headers"))
+        if fresh_v:
+            merged_v = dict(entry.get("_validators") or {})
+            merged_v.update(fresh_v)
+            entry = dict(entry)
+            entry["_validators"] = merged_v
         from fetch_cache_store import ttl_for
         cache.set_fetch(url, entry, ttl=ttl_for(entry))
         return True

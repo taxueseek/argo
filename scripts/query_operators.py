@@ -125,12 +125,9 @@ _COUNTRY_ALIASES: dict[str, str] = {
 # 「操作符 OR 操作符」在解析前先折叠成「操作符 操作符」：OR 只是操作符之间的连接词，各家族
 # 正则只管取值，不各自带一份「吃 OR 尾巴」的分支（曾 5 族各打一份、漏 3 族、跨族全漏）。
 # OR 一侧不是操作符（apple OR site:x）时不折叠，那是检索词层面的 OR。
-_OPERATOR_NAME = r"(?:-?site|filetype|ext|intitle|inurl|lang|country|region|after|before)"
+_OPERATOR_NAME = r"(?:-?site|filetype|ext|intitle|inurl|lang|after|before)"
 _OPERATOR_VALUE = r'(?:"[^"]*"|[^,\s]+)'
-_OPERATOR_OR_CHAIN_RE = re.compile(
-    rf"(?<![\w-])({_OPERATOR_NAME}\s*:\s*{_OPERATOR_VALUE}(?:\s*,\s*{_OPERATOR_VALUE})*)\s+OR(?=\s*{_OPERATOR_NAME}\s*:)",
-    re.I,
-)
+_OPERATOR_OR_CHAIN_RE = re.compile(rf"(?<![\w-])((?:{_OPERATOR_NAME}:{_OPERATOR_VALUE}(?:\s*,\s*{_OPERATOR_VALUE})*|(?:country|region)[:=]{_OPERATOR_VALUE}(?:\s+[A-Za-z]+){{0,2}}))\s+OR(?=\s+(?:{_OPERATOR_NAME}:|(?:country|region)[:=]))", re.I)
 _TAVILY_COUNTRY_NAME: dict[str, str] = {"US": "united states", "CN": "china", "GB": "united kingdom", "DE": "germany", "FR": "france", "JP": "japan", "KR": "south korea", "SG": "singapore", "CA": "canada", "AU": "australia", "IN": "india", "HK": "hong kong", "TW": "taiwan", "NL": "netherlands", "CH": "switzerland", "SE": "sweden", "ES": "spain", "IT": "italy", "BR": "brazil", "RU": "russia"}
 _CODE_TOPIC_RE = re.compile(r"\b(github|gitlab|npm|pnpm|cargo|pip|pypi|stackoverflow|python|rust|" r"typescript|javascript|golang|react|vue|docker|kubernetes|k8s|linux|" r"api|sdk|graphql|grpc|bug|error|traceback|compiler)\b" r"|(?:代码|函数|接口|报错|崩溃|源码|组件|版本号|仓库|异常|编译)", re.I)
 _RESEARCH_TOPIC_RE = re.compile(r"\b(arxiv|paper|research|benchmark|ablation|dataset|neurips|icml|iclr|cvpr|acl|ieee)\b" r"|(?:论文|学术|评测|基准|消融实验|数据集|研报|文献)", re.I)
@@ -254,17 +251,15 @@ def parse_query_operators(query: str) -> tuple[str, dict[str, Any]]:
         return _take(m)
     text = _DATE_RE.sub(_date_sub, text); text = _strip_country_directive(text, ops)
     def _excl_phrase_sub(m: re.Match) -> str:
-        ops["exclude_terms"].append(m.group(1).strip())
+        val = m.group(1).strip()
+        if val: _append_unique_ci(ops["exclude_terms"], val)
         return _take(m)
     text = _EXCL_PHRASE_RE.sub(_excl_phrase_sub, text)
     def _excl_term_sub(m: re.Match) -> str:
-        term = m.group(1).strip()
-        # 放行 CLI 开关（`--amend` / `-m` / `-s` / `-it`）与纯单 ASCII 字符：否则
-        # `"python -m pytest"` 会生成 `exclude_terms=["m"]`，子串过滤击穿所有 `.com` 结果。
-        if not term or term.startswith("-") or (term.isascii() and (len(term) == 1 or term.lower() in _EXCL_FLAG_STOPWORDS)):
-            return m.group(0)
-        ops["exclude_terms"].append(term)
-        return _take(m)
+        term = m.group(1).strip().rstrip(_OPERATOR_VALUE_TRIM_CHARS)
+        # 放行 CLI 开关（`--amend` / `-m` / `-s` / `-it`）与纯单 ASCII 字符：否则 `"python -m pytest"` 会击穿 `.com`。
+        if not term or term.startswith("-") or (term.isascii() and (len(term) == 1 or term.lower() in _EXCL_FLAG_STOPWORDS)): return m.group(0)
+        _append_unique_ci(ops["exclude_terms"], term); return _take(m)
     # 保护双引号短语内部（如 `"gpt-4o -mini"`）不被当作排除词挖空
     quoted_spans: list[str] = []
     def _mask_quote(m: re.Match) -> str:
@@ -357,24 +352,27 @@ def attach_scope_to_query(query: str, scope_suffix: str) -> str:
     if not q or not suffix: return q
     clean, existing_ops = parse_query_operators(q)
     _missing_clean, missing_ops = parse_query_operators(suffix)
-    list_keys = ("sites", "exclude_sites", "exclude_terms", "filetypes", "intitles", "inurls", "langs")
+    override_keys = ("sites", "filetypes", "langs")
+    union_keys = ("exclude_sites", "exclude_terms", "intitles", "inurls")
     scalar_keys = ("after", "before", "country")
-    def _norm_list(ops: dict[str, Any], key: str) -> set[str]: return {str(v).lower() for v in (ops.get(key) or [])}
-    conflicts = [key for key in list_keys if _norm_list(existing_ops, key) and _norm_list(missing_ops, key) and _norm_list(existing_ops, key) != _norm_list(missing_ops, key)]
-    conflicts += [key for key in scalar_keys if missing_ops.get(key) and existing_ops.get(key) and missing_ops[key] != existing_ops[key]]
-    if conflicts:
-        merged_ops = {key: list(missing_ops[key]) if missing_ops.get(key) else list(existing_ops.get(key) or []) for key in list_keys if missing_ops.get(key) or existing_ops.get(key)}
-        merged_ops.update({key: (missing_ops.get(key) or existing_ops.get(key)) for key in scalar_keys if missing_ops.get(key) or existing_ops.get(key)})
+    def _norm(ops: dict[str, Any], key: str) -> set[str]: return {str(v).lower() for v in (ops.get(key) or [])}
+    has_conflict = any(_norm(existing_ops, k) and _norm(missing_ops, k) and _norm(existing_ops, k) != _norm(missing_ops, k) for k in override_keys) or any(missing_ops.get(k) and existing_ops.get(k) and missing_ops[k] != existing_ops[k] for k in scalar_keys)
+    if has_conflict:
+        merged_ops: dict[str, Any] = {k: list(missing_ops[k]) if missing_ops.get(k) else list(existing_ops[k]) for k in override_keys if missing_ops.get(k) or existing_ops.get(k)}
+        for k in union_keys:
+            combined: list[str] = []
+            for v in (existing_ops.get(k) or []) + (missing_ops.get(k) or []): _append_unique_ci(combined, str(v))
+            if combined: merged_ops[k] = combined
+        merged_ops.update({k: (missing_ops.get(k) or existing_ops.get(k)) for k in scalar_keys if missing_ops.get(k) or existing_ops.get(k)})
         extra = serialize_query_operators(merged_ops)
         return f"{clean} {extra}".strip() if extra else clean
     delta: dict[str, Any] = {}
-    for key in list_keys:
-        cur = {str(v).lower() for v in (existing_ops.get(key) or [])}
+    for key in override_keys + union_keys:
+        cur = _norm(existing_ops, key)
         vals = [v for v in (missing_ops.get(key) or []) if str(v).lower() not in cur]
         if vals: delta[key] = vals
     for key in scalar_keys:
-        if missing_ops.get(key) and not existing_ops.get(key):
-            delta[key] = missing_ops[key]
+        if missing_ops.get(key) and not existing_ops.get(key): delta[key] = missing_ops[key]
     extra = serialize_query_operators(delta)
     return f"{q} {extra}".strip() if extra else q
 def fallback_query_from_operators(ops: dict[str, Any] | None) -> str:

@@ -14,8 +14,6 @@ import engine_states  # noqa: E402
 _RULES: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parent / "cite_rules.json").read_text(encoding="utf-8")
 )
-_MARKER_KEY = _RULES["marker_key"]
-_MARKER_SEPARATORS = _RULES["marker_separators"]
 _MARKER_RE = re.compile(_RULES["marker_re"], re.I)
 _UNPARSED_CITE_RE = re.compile(_RULES["unparsed_cite_re"], re.I)
 _SENTENCE_SPLIT_RE = re.compile(_RULES["sentence_split_re"], re.I)
@@ -121,13 +119,6 @@ def _quoted_claims(sentence: str) -> list[str]:
                 out.append(content)
     return out[:6]
 
-def _resolve(sources: list[dict[str, Any]], marker: str) -> dict[str, Any] | None:
-    key = marker.upper()
-    for source in sources:
-        if str(source.get("key") or "").upper() == key:
-            return source
-    return None
-
 def _unique_markers(sentence: str) -> list[str]:
     """拆出句内全部引用键；括号组 [S1, S2] / (S1; S2) 拆成各键，升序范围 [S1-S3] 展开中间键。"""
     markers: list[str] = []
@@ -186,7 +177,7 @@ def _contains_number(body: str, token: str) -> bool:
             after in {".", ","} and after_at + 1 < len(body) and body[after_at + 1].isdigit()
         )
         range_hyphen = before == "-" and index >= 2 and body[index - 2].isdigit(); minus_before = before == "-" and not range_hyphen; magnitude_extension = _magnitude_extension(body, probe, after, after_at)
-        sign_ok = minus_before if require_minus else not minus_before
+        sign_ok = minus_before if require_minus else (not minus_before and not range_hyphen)
         if not longer_before and not longer_after and not magnitude_extension and sign_ok:
             return True
         start = index + 1
@@ -297,7 +288,7 @@ def check_report(
         if not hit and not numeric and not quoted and not verbatim:
             hit.append("needs_review"); reasons.append("纯叙述句无数字/引号锚点，需人工复核语义")
         verdict = max(hit, key=_VERDICT_RANK.__getitem__) if hit else "auto_pass"; counts[verdict] += 1
-        cited_markers += len(markers)
+        cited_markers += len(markers) + len(unparsed)
         if verdict == "auto_pass":
             effective_citations += len(resolved)
         finding = {

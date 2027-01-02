@@ -125,18 +125,16 @@ export function silu(x) {
   if (x > 20) return x
   return x / (1 + Math.exp(-x))
 }
-function shiftedComponents(hRing, cRing, shifts) {
+function shiftedWedge(hRing, cRing, shifts) {
   const d = hRing.length
-  const dots = []; const wedges = []
+  const wedges = []
   for (const s of shifts) {
     const cr = roll(cRing, s), hr = roll(hRing, s)
     for (let i = 0; i < d; i += 1) {
-      const prod = hRing[i] * cr[i]
-      dots.push(silu(prod))
-      wedges.push(prod - cRing[i] * hr[i])
+      wedges.push(hRing[i] * cr[i] - cRing[i] * hr[i])
     }
   }
-  return [dots, wedges]
+  return wedges
 }
 
 export function cliffordGeometricProduct(uIn, vIn, options = {}) {
@@ -158,7 +156,7 @@ export function cliffordGeometricProduct(uIn, vIn, options = {}) {
       vOrthogonalTerms: [...v.entries()].sort((a, b) => b[1] - a[1]).slice(0, topK).map(x => x[0]),
     }
   }
-  const [, wUv] = shiftedComponents(projectRing(u), projectRing(v), shifts)
+  const wUv = shiftedWedge(projectRing(u), projectRing(v), shifts)
   const wn = Math.sqrt(wUv.reduce((s, x) => s + x * x, 0) / Math.max(1, wUv.length))
   let uOnly = 0, vOnly = 0
   for (const [, val] of uPerp) uOnly += Math.max(0, val) ** 2
@@ -361,7 +359,7 @@ export function analyzeTracksClifford(outcomes, options = {}) {
   for (const [i, j, s] of ringPairs) {
     const gp = cliffordGeometricProduct(vecs[i], vecs[j], { topK: 5, shifts: sDot })
     if (sWedge.join(",") !== sDot.join(",") && !innerOnly) {
-      const [, wDec] = shiftedComponents(projectRing(vecs[i]), projectRing(vecs[j]), sWedge)
+      const wDec = shiftedWedge(projectRing(vecs[i]), projectRing(vecs[j]), sWedge)
       gp.wedgeNorm = round4(Math.min(1, Math.sqrt(wDec.reduce((a, x) => a + x * x, 0) / Math.max(1, wDec.length)) * 8))
     }
     const cosC = Math.max(0, Math.min(1, dot(vecs[i], vecs[j])))
@@ -396,13 +394,17 @@ export function analyzeTracksClifford(outcomes, options = {}) {
       }
     }
   })
+  const isRec = (idx) => {
+    const tid = valid[idx].track_id || ""
+    return tid.startsWith("wedge-reconcile") || tid.endsWith("-followup") || tid.endsWith("-gap")
+      || valid[idx].clifford_mode === "wedge_reconcile" || valid[idx].clifford_mode === "gap_followup"
+  }
   const pairGpCache = new Map(), seenPairClaim = new Set()
   for (const items of buckets.values()) {
     for (let a = 0; a < items.length; a += 1) {
       const [i, ca] = items[a]
       for (let b = a + 1; b < items.length; b += 1) {
         const [j, cb] = items[b]
-        const isRec = (idx) => valid[idx].track_id.startsWith("wedge-reconcile") || valid[idx].clifford_mode === "wedge_reconcile"
         if (i === j || isRec(i) || isRec(j)) continue
         const [lo, hi] = i < j ? [ca, cb] : [cb, ca]
         const i0 = Math.min(i, j), j0 = Math.max(i, j)
@@ -422,8 +424,9 @@ export function analyzeTracksClifford(outcomes, options = {}) {
   }
   for (let i = 0; i < k; i += 1) {
     for (let j = i + 1; j < k; j += 1) {
+      if (isRec(i) || isRec(j)) continue
       const ta = valid[i].track_id, tb = valid[j].track_id
-      const gpT = ringInteractions.find(r => r.trackA === ta && r.trackB === tb) || cliffordGeometricProduct(vecs[i], vecs[j], { topK: 5 })
+      const gpT = ringInteractions.find(r => r.trackA === ta && r.trackB === tb) || cliffordGeometricProduct(vecs[i], vecs[j], { topK: 5, shifts: sDot })
       for (const t of detectPairTensions(valid[i], valid[j], gpT, [], [])) {
         if (t.kind === "polarity_conflict") rawTensions.push(t)
       }
@@ -433,7 +436,7 @@ export function analyzeTracksClifford(outcomes, options = {}) {
   const dedup = new Map()
   for (const t of rawTensions) {
     const vals = [String(t.valueA || ""), String(t.valueB || "")].sort().join("|")
-    const dk = t.kind === "numeric_conflict" ? `${t.kind}|${t.metric || ""}|${vals}` : `${t.kind}|${t.entity}`
+    const dk = t.kind === "numeric_conflict" ? `${t.kind}|${t.metric || ""}|${t.period || ""}|${t.basis || ""}|${vals}` : `${t.kind}|${t.entity}`
     if (!dedup.has(dk)) dedup.set(dk, t)
   }
   const [allActive, resolved] = reconcileTensions([...dedup.values()], outcomes || [])

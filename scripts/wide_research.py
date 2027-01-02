@@ -41,15 +41,9 @@ def _clip(value: Any, limit: int, default: str = "") -> str:
     text = str(value if value is not None else default).strip()
     return text[:limit]
 def _safe_slice(text: str, limit: int) -> str:
-    """截断但不切断数字串（含货币、小数、区间、单位），避免 cite_bind 误判 unsupported。"""
-    if len(text) <= limit: return text
-    cut = limit; num_re = re.compile(r"(?:[$¥￥€£]\s*)?[+-]?\d[\d,]*(?:\.\d+)*(?:[-–—]\d[\d,]*(?:\.\d+)*)?(?:\s*(?:%|％|亿|万|千|倍|人|元|美元|件|次|年|月|日|pp|bps|million|billion|trillion|bn|mn))?", re.I)
-    for match in num_re.finditer(text):
-        if match.start() < cut < match.end(): cut = match.start(); break
-    if cut <= 0: cut = limit
-    for idx in range(cut, max(0, cut - 60), -1):
-        if text[idx - 1] in " ,，;；。!?！？、": cut = idx; break
-    return text[:cut].rstrip()
+    """复用 cite_bind._clip：截断但不切断数字串（含货币、小数、区间、单位），避免两份正则漂移。"""
+    from cite_bind import _clip as _safe_clip
+    return _safe_clip(text, limit) if len(text) > limit else text
 def normalize_track(raw: Any, index: int) -> dict[str, Any] | None:
     """对齐插件 normalizeTrack：id/title/question 必需，rationale/depends_on 及可选路由提示透传。"""
     if not isinstance(raw, dict): return None
@@ -124,7 +118,11 @@ def normalize_track_result(raw: Any, track_id: str) -> dict[str, Any]:
     elif error: status = "failed"
     else:
         status = "completed"
-    return {"track_id": track_id, "status": status, "summary": _clip(record.get("summary"), CLIP["summary"], "No usable summary returned."), "findings": [_clip(f, CLIP["finding"]) for f in (record.get("findings") or [])[:MAX_FINDINGS_PER_TRACK]], "sources": sources, "disagreements": [_clip(d, CLIP["disagreement"]) for d in (record.get("disagreements") or [])[:MAX_DISAGREEMENTS]], "gaps": [_clip(g, CLIP["gap"]) for g in (record.get("gaps") or [])[:MAX_GAPS]], "error": error}
+    row: dict[str, Any] = {"track_id": track_id, "status": status, "summary": _clip(record.get("summary"), CLIP["summary"], "No usable summary returned."), "findings": [_clip(f, CLIP["finding"]) for f in (record.get("findings") or [])[:MAX_FINDINGS_PER_TRACK]], "sources": sources, "disagreements": [_clip(d, CLIP["disagreement"]) for d in (record.get("disagreements") or [])[:MAX_DISAGREEMENTS]], "gaps": [_clip(g, CLIP["gap"]) for g in (record.get("gaps") or [])[:MAX_GAPS]], "error": error}
+    if record.get("clifford_mode"): row["clifford_mode"] = str(record["clifford_mode"])
+    if record.get("role"): row["role"] = str(record["role"])
+    if isinstance(record.get("finding_urls"), list): row["finding_urls"] = [str(u) for u in record["finding_urls"][:MAX_FINDINGS_PER_TRACK]]
+    return row
 def load_track_results(run_dir: Path, tracks: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """读 <run-dir>/tracks/*.json。给了 --tracks 时交叉校验：缺失产出的轨道记失败行，"""
     tracks_dir = run_dir / "tracks"
@@ -222,14 +220,7 @@ def _source_text(source: dict[str, Any]) -> str:
 def _off_topic_flags(question: str, sources: list[dict[str, Any]], scores: list[float], thr: float) -> list[bool]:
     """离题判定：BM25 低于阈值，或未命中实体锚点（同名人物/同名包等词面误配）。"""
     anchor = question_anchor(question)
-    flags: list[bool] = []
-    for s, sc in zip(sources, scores):
-        anchor_hit = bool(anchor and anchor in _source_text(s))
-        off = sc < thr and not anchor_hit
-        if not off and anchor and anchor not in _source_text(s):
-            off = True
-        flags.append(off)
-    return flags
+    return [(sc < thr) or (bool(anchor) and anchor not in _source_text(s)) for s, sc in zip(sources, scores)]
 def annotate_relevance(sources: list[dict[str, Any]], question: str, threshold: float | None = None) -> dict[str, Any]:
     """把相关性分写回来源（relevance / off_topic），返回汇总（阈值与计数都进 payload，保持自明）。"""
     thr = relevance_threshold() if threshold is None else float(threshold)
@@ -306,6 +297,10 @@ def _union_track_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, 
     base_urls = {canonical_url(s["url"]) for s in base_sources if s.get("url")}
     extra_findings = list(extra.get("findings") or [])
     extra_furls = list(extra.get("finding_urls") or [])
+    finding_by_url: dict[str, str] = {}
+    for f, fu in zip(extra_findings, extra_furls):
+        if fu and fu not in finding_by_url:
+            finding_by_url[canonical_url(fu)] = f
     new_sources: list[dict[str, Any]] = []
     new_findings: list[str] = []
     new_furls: list[str] = []
@@ -316,9 +311,10 @@ def _union_track_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, 
         key = canonical_url(url)
         if key in base_urls or key in seen_new: continue
         seen_new.add(key); new_sources.append(s)
-        if i < len(extra_findings):
-            new_findings.append(extra_findings[i])
-            new_furls.append(extra_furls[i] if i < len(extra_furls) else key)
+        matched_f = finding_by_url.get(key) if finding_by_url else (extra_findings[i] if i < len(extra_findings) else None)
+        if matched_f:
+            new_findings.append(matched_f)
+            new_furls.append(key)
     # 新源前置确保满额截断后仍保留差异化新增，旧源按原序补齐余量
     sources = (new_sources + base_sources)[:MAX_SOURCES_PER_TRACK]
     findings = (new_findings + list(base.get("findings") or []))[:MAX_FINDINGS_PER_TRACK]
@@ -327,7 +323,7 @@ def _union_track_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, 
     out = {**base, "sources": sources, "findings": findings, "finding_urls": furls}
     if not extra.get("error") and (extra.get("sources") or []):
         out["error"] = ""
-        out["status"] = extra.get("status") or "ok"
+        out["status"] = extra.get("status") or "completed"
         out["gaps"] = list(extra.get("gaps") or [])
     out["summary"] = _clip(f"{base.get('summary') or ''} ｜ 差异化重跑补充 {kept_new} 条来源。", CLIP["summary"])
     return out
@@ -918,8 +914,10 @@ def run_wide_research(
             payload.update({"sources": sources, "ledger": ledger, "caveats": caveats, "unanswered_questions": unanswered, "source_independence": independence, "cite_bind": cb, "report": report_text})
         else:
             payload["unresolved_count"] = len(caveats) + len(unanswered)
+            if isinstance(cb, dict) and cb.get("hard_failure"):
+                payload["cite_bind_hard_failure"] = True
         if _scope_suffix: payload["query_scope"] = query_scope_report(_scope_suffix, _query_ops)
-        if ckey is not None:
+        if ckey is not None and completed_cnt > 0:
             with _WIDE_RUN_CACHE_LOCK:
                 if len(_WIDE_RUN_CACHE) >= _WIDE_RUN_CACHE_MAX: _WIDE_RUN_CACHE.pop(next(iter(_WIDE_RUN_CACHE)), None)
                 _WIDE_RUN_CACHE[ckey] = (time.monotonic(), copy.deepcopy(payload))
@@ -944,8 +942,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"wide_research run: {exc}", file=sys.stderr); return 2
     print(dumps(payload))
     cb = payload.get("cite_bind")
+    cb_hard = (isinstance(cb, dict) and bool(cb.get("hard_failure"))) or bool(payload.get("cite_bind_hard_failure"))
     # 自动引用绑定只降结论上限；显式 --cite-bind 才作为非零退出硬门。
-    return 1 if (bool(getattr(args, "cite_bind", False)) and isinstance(cb, dict) and cb.get("hard_failure")) else 0
+    return 1 if (bool(getattr(args, "cite_bind", False)) and cb_hard) else 0
 
 class _MergeDeps:
     normalize_tracks = staticmethod(normalize_tracks)

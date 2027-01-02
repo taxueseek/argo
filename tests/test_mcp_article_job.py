@@ -143,7 +143,7 @@ def test_job_search_overseas_adds_free_backends(patched_job):
 
 # ── MCP 工具（execute_tool 真分发）───────────────────────────────────────
 
-def test_mcp_argo_article_success_and_truncate():
+def test_mcp_argo_article_success_and_truncate(allow_fake_hosts):
     from mcp_handlers import execute_tool
     with patch.object(article, "fetch", return_value=_FIXTURE_HTML):
         res = execute_tool("argo_article", {"url": _WX_URL})

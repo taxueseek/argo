@@ -71,11 +71,10 @@ def _mask_noise(text: str) -> str:
     return text
 
 def _noise_categories(old: str, new: str) -> list[str]:
-    """找出「把该类替换成占位符后两版就一致」的类别——即这次差异由谁解释。"""
+    """找出在两版正文间发生变化的噪声类别（支持多类同时变化）。"""
     changed = []
     for name, pattern in _NOISE_PATTERNS:
-        if not (pattern.search(old) or pattern.search(new)): continue
-        if _norm(pattern.sub("<X>", old)) == _norm(pattern.sub("<X>", new)):
+        if pattern.findall(old) != pattern.findall(new):
             changed.append(name)
     return changed
 
@@ -128,7 +127,8 @@ def _revalidate_enabled() -> bool:
 def _snapshot(url: str) -> dict:
     """抓一帧快照：默认条件再验证（源站未变 → 304 复用缓存正文；变了或无校验头 → 整页重抓）。"""
     from fetch_v3 import fetch_v3
-    r = fetch_v3(url, max_chars=20000, revalidate=_revalidate_enabled()); content = r.get("content") or ""
+    reval = _revalidate_enabled()
+    r = fetch_v3(url, max_chars=20000, revalidate=reval, skip_cache=not reval); content = r.get("content") or ""
     return {
         "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "hash": _content_hash(content) if content else "",
@@ -168,8 +168,10 @@ def cmd_add(url: str, note: str) -> dict:
                                       time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                                       "snapshots": []}
     entry["note"] = note or entry.get("note", ""); snap = _safe_snapshot(url)
-    entry["snapshots"] = (entry["snapshots"] + [snap])[-_SNAP_CAP:]
-    _trim_contents(entry); data["urls"][url] = entry; _save(data)
+    if snap["success"] or not entry["snapshots"]:
+        entry["snapshots"] = (entry["snapshots"] + [snap])[-_SNAP_CAP:]
+        _trim_contents(entry)
+    data["urls"][url] = entry; _save(data)
     return {"url": url, "snapshot": snap}
 
 def _goal_matches(goal: str, blocks: list[str]) -> bool:

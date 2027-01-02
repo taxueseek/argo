@@ -321,7 +321,8 @@ class TestVideoFetch(unittest.TestCase):
             "page_type": "video", "source_type": "video",
             "video_meta": {"duration_seconds": 507},
         }
-        with mock.patch("video_fetch.fetch_video", return_value=fixture):
+        with mock.patch("url_safety.check_url", return_value=(True, "")), \
+             mock.patch("video_fetch.fetch_video", return_value=fixture):
             result = fetch_v3.fetch_v3(
                 "https://www.bilibili.com/video/BV1x", max_chars=8000,
                 timeout=3, skip_cache=True)

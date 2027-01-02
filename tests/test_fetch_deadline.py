@@ -486,7 +486,7 @@ def test_ego_deadline_zero_omits_hard_deadline(chain_env, monkeypatch):
     assert out["success"] is True and out["fetch_method"] == "ego"
 
 
-def test_early_returns_obey_empty_content_guard(chain_env, monkeypatch):
+def test_early_returns_obey_empty_content_guard(chain_env, allow_fake_hosts, monkeypatch):
     """前置早退（知乎/视频/专用分发）也必须过空正文守卫（2026-12-24 收口）。
 
     guard_empty_unknown_result 此前只挂在降级链尾部，三条早退路径直接 return，

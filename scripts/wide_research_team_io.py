@@ -200,38 +200,25 @@ def run_merge_command(args: Any, deps: Any) -> int:
         except (OSError, ValueError, json.JSONDecodeError):
             pass
     results = deps.load_track_results(run_dir, tracks or None)
-    # 补漏轨道产出（<run-dir>/tracks/<followup-id>.json）不在原始 tracks 列表内，显式纳入审计
-    tdir = run_dir / "tracks"
-    known_tids = {r["track_id"] for r in results}
-    extra_specs: list[dict[str, Any]] = []
+    # 补漏轨道产出已由 load_track_results 统一加载并透传 clifford_mode/role；
+    # 此处仅从 followup_tracks.json 补齐未写入单轨 JSON 的元数据。
     if (run_dir / "followup_tracks.json").is_file():
         try:
-            extra_specs = json.loads((run_dir / "followup_tracks.json").read_text(encoding="utf-8"))
+            spec_by_id = {
+                str(s.get("id")): s
+                for s in json.loads((run_dir / "followup_tracks.json").read_text(encoding="utf-8"))
+                if isinstance(s, dict) and s.get("id")
+            }
+            for row in results:
+                spec = spec_by_id.get(str(row.get("track_id") or ""))
+                if not spec:
+                    continue
+                if spec.get("clifford_mode") and not row.get("clifford_mode"):
+                    row["clifford_mode"] = str(spec["clifford_mode"])
+                if spec.get("role") and not row.get("role"):
+                    row["role"] = str(spec["role"])
         except (OSError, json.JSONDecodeError):
-            extra_specs = []
-    extra_ids = {str(s.get("id")) for s in extra_specs if s.get("id")} - known_tids
-    if tdir.is_dir():
-        for fp in sorted(tdir.glob("*.json")):
-            tid_stem = fp.stem
-            if tid_stem in known_tids or (tid_stem not in extra_ids and not tid_stem.startswith("wedge-reconcile")):
-                continue
-            try:
-                raw_row = json.loads(fp.read_text(encoding="utf-8"))
-                # 兼容子代理返回驼峰 trackId 或 sources[].sourceType 的契约
-                if isinstance(raw_row, dict) and not raw_row.get("track_id") and raw_row.get("trackId"):
-                    raw_row["track_id"] = str(raw_row["trackId"])
-                norm = deps.normalize_track_result(raw_row, raw_row.get("track_id") or tid_stem)
-                spec = next((s for s in extra_specs if str(s.get("id")) == tid_stem), {})
-                mode = spec.get("clifford_mode") or raw_row.get("clifford_mode")
-                if mode:
-                    norm["clifford_mode"] = str(mode)
-                if spec.get("role") or raw_row.get("role"):
-                    norm["role"] = str(spec.get("role") or raw_row.get("role"))
-                if norm.get("sources") or norm.get("error"):
-                    results.append(norm)
-                    known_tids.add(norm["track_id"])
-            except (OSError, json.JSONDecodeError):
-                continue
+            pass
     sources, ledger = deps.build_ledger(results); independence = deps.cluster_sources(sources); deps.annotate_source_independence(ledger, independence); loaded = deps._load_synthesis_inputs(args)
     if loaded is None: return 2
     summary, answer, caveats, unanswered = loaded; pointer_only = bool(getattr(args, "pointer_only", False)); write_report = bool(args.write_report or pointer_only)

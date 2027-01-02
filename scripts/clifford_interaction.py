@@ -151,19 +151,23 @@ def _silu(x: float) -> float:
     return x / (1.0 + math.exp(-x))
 
 
-def _shifted_components(h_ring: list[float], c_ring: list[float], shifts: tuple[int, ...]) -> tuple[list[float], list[float]]:
-    """论文 Eq.11 稀疏移位实现：D_s = SiLU(H⊙T_s(C))，W_s = H⊙T_s(C) - T_s(H)⊙C。"""
+def _shifted_wedge(h_ring: list[float], c_ring: list[float], shifts: tuple[int, ...]) -> list[float]:
+    """论文 Eq.11 稀疏移位双向量：W_s = H⊙T_s(C) - T_s(H)⊙C（热路径免算未用的 SiLU 内积）。"""
     d = len(h_ring)
-    dot_parts: list[float] = []
     wedge_parts: list[float] = []
     for s in shifts:
         cr = _roll(c_ring, s)
         hr = _roll(h_ring, s)
         for i in range(d):
-            prod = h_ring[i] * cr[i]
-            dot_parts.append(_silu(prod))
-            wedge_parts.append(prod - c_ring[i] * hr[i])
-    return dot_parts, wedge_parts
+            wedge_parts.append(h_ring[i] * cr[i] - c_ring[i] * hr[i])
+    return wedge_parts
+
+
+def _shifted_components(h_ring: list[float], c_ring: list[float], shifts: tuple[int, ...]) -> tuple[list[float], list[float]]:
+    """论文 Eq.11 完整稀疏移位分量（供代数不变量验证）。"""
+    d = len(h_ring)
+    dot_parts = [_silu(h_ring[i] * _roll(c_ring, s)[i]) for s in shifts for i in range(d)]
+    return dot_parts, _shifted_wedge(h_ring, c_ring, shifts)
 
 
 def clifford_geometric_product(u: dict[str, float], v: dict[str, float], *, top_k: int = 5, shifts: tuple[int, ...] = (1, 2, 4)) -> dict[str, Any]:
@@ -186,7 +190,7 @@ def clifford_geometric_product(u: dict[str, float], v: dict[str, float], *, top_
         }
 
     u_ring, v_ring = _project_ring(u), _project_ring(v)
-    _, w_uv = _shifted_components(u_ring, v_ring, shifts)
+    w_uv = _shifted_wedge(u_ring, v_ring, shifts)
     wn = math.sqrt(sum(x * x for x in w_uv) / max(1, len(w_uv)))
     u_only = sum(max(0.0, val) ** 2 for _, val in u_perp)
     v_only = sum(max(0.0, val) ** 2 for _, val in v_perp)
@@ -417,7 +421,7 @@ def analyze_tracks_clifford(
     for i, j, s in ring_pairs:
         gp = clifford_geometric_product(vecs[i], vecs[j], top_k=5, shifts=s_dot_eff)
         if s_wedge_eff != s_dot_eff and not inner_only:
-            _, w_dec = _shifted_components(_project_ring(vecs[i]), _project_ring(vecs[j]), tuple(s_wedge_eff))
+            w_dec = _shifted_wedge(_project_ring(vecs[i]), _project_ring(vecs[j]), tuple(s_wedge_eff))
             gp["wedge_norm"] = round(min(1.0, math.sqrt(sum(x * x for x in w_dec) / max(1, len(w_dec))) * 8.0), 4)
         sem_coh = _semantic_pair_coherence(texts[i], texts[j], vecs[i], vecs[j])
         gp["shifted_inner_coherence"] = gp["coherence"]
@@ -476,6 +480,8 @@ def analyze_tracks_clifford(
 
     for i in range(k):
         for j in range(i + 1, k):
+            if i in is_reconcile_idx or j in is_reconcile_idx:
+                continue
             ta, tb = str(valid[i].get("track_id") or f"track-{i + 1}"), str(valid[j].get("track_id") or f"track-{j + 1}")
             gp_t = next((r for r in ring_interactions if r["track_a"] == ta and r["track_b"] == tb), None)
             if gp_t is None:
@@ -486,7 +492,7 @@ def analyze_tracks_clifford(
     dedup_tensions: dict[str, dict[str, Any]] = {}
     for t in raw_tensions:
         vals = sorted([str(t.get("value_a")), str(t.get("value_b"))])
-        dkey = f"{t['kind']}|{t.get('metric') or ''}|{vals[0]}|{vals[1]}" if t["kind"] == "numeric_conflict" else f"{t['kind']}|{t['entity']}"
+        dkey = f"{t['kind']}|{t.get('metric') or ''}|{t.get('period') or ''}|{t.get('basis') or ''}|{vals[0]}|{vals[1]}" if t["kind"] == "numeric_conflict" else f"{t['kind']}|{t['entity']}"
         if dkey not in dedup_tensions:
             dedup_tensions[dkey] = t
     all_active, resolved = _reconcile_tensions(list(dedup_tensions.values()), results or [])

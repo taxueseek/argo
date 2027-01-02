@@ -57,11 +57,14 @@ def _is_city(token: str) -> bool:
 
 
 def _is_city_phrase(pair: str) -> bool:
-    """双词地区判定（New York / Hong Kong）：必须整词在地区索引里，防「AI Engineer」误拼。"""
+    """双词地区判定（New York / Hong Kong）：大小写不敏感匹配地区索引，防「AI Engineer」误拼。"""
     import job
-    index = job._INDEX if job._INDEX is not None else job._build_index()
-    if pair not in index:
-        return False
+    if job._INDEX is None:
+        job._INDEX = job._build_index()
+    if pair not in job._INDEX:
+        low = pair.lower()
+        if not any(k.lower() == low for k in job._INDEX if " " in k):
+            return False
     return len(job.region_words(pair)) > 1
 
 
@@ -213,7 +216,12 @@ def _apply_limit(payload: dict[str, Any], limit: int | None) -> dict[str, Any]:
     out["count"] = len(sliced)
     out["funnel"] = funnel
     out["outcome"], _ = derive_honest_header(out)
-    out["truncated"] = int(out.get("total", len(full))) > len(sliced)
+    total = int(out.get("total", len(full)))
+    out["truncated"] = total > len(sliced)
+    if out["truncated"]:
+        lims = [x for x in (out.get("limitations") or []) if not str(x).startswith("共 ")]
+        lims.append(f"共 {total} 条岗位命中，按 -n {len(sliced)} 截断；加大 -n 或直接 argo job 查看全部")
+        out["limitations"] = lims
     return out
 
 
@@ -235,11 +243,13 @@ def search(query: str, *, n: int = 5, city: str = "", limit: int | None = 5, eng
         engine=engine, platforms=platforms, loose=loose, edu=edu, fetch_n=fetch_n,
         n=n, local_only=local_only,
     )
-    use_cache = cache is not None and not skip_cache
+    from cache_guard import no_cache_enabled
+    use_cache = cache is not None and not no_cache_enabled(skip_cache)
     if use_cache:
         hit = cache.get(cache_query, engine_key, JOB_CACHE_MAX_RESULTS, domain=JOB_DOMAIN, mode=mode, depth=depth)
         if hit:
             out = _apply_limit(hit, limit)
+            out["query"] = query
             out["cached"] = True
             out["cache_level"] = hit.get("_cache_level") or "L1"
             out["elapsed_ms"] = int((time.monotonic() - t0) * 1000)

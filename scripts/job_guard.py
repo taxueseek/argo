@@ -25,7 +25,12 @@ class JobGuard:
     def run(self, name: str, fn, query: str, num: int, *, overseas: bool = False):
         """效果策略检查 → 调用后端 → 记配额；异常按原样冒出。"""
         from effect_policy import EffectDenied
-        self._check_effect(self._effect_of(self._specs.get(name) or {}), op=f"job:{name}")
+        spec = self._specs.get(name)
+        if not spec:
+            import job
+            tier = getattr(job, "_BACKEND_COST_TIER", {}).get(name)
+            spec = {"cost_tier": tier} if tier else {}
+        self._check_effect(self._effect_of(spec), op=f"job:{name}")
         try:
             rows = fn(query, num, overseas=overseas) if (overseas and name in ("exa", "tavily")) else fn(query, num)
         except EffectDenied:
