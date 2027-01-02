@@ -10,7 +10,7 @@ import {
 } from '../dsh/runner.js'
 import { getMcpPoolStats } from '../dsh/diagnostics.js'
 import { quorumBoundedMap } from '../dsh/wide-research-scheduler.js'
-import { apply } from '../dsh/index.js'
+import { apply, getPluginHandle } from '../dsh/index.js'
 
 test('quorumBoundedMap does not count failed tracks toward quorum cutoff', async () => {
   const items = [
@@ -115,13 +115,14 @@ test('index.js ctx.tools.guard enforces childToolAllow and childToolDeny for tra
     effect: () => {},
     get: () => undefined,
   }
-  const handle = apply(ctx, {
+  apply(ctx, {
     searchProviderEnabled: false,
     fetchProviderEnabled: false,
     nativeTools: [],
     childToolAllow: ['argo_search', 'argo_fetch'],
     childToolDeny: ['bash'],
   })
+  const handle = getPluginHandle(ctx)
   assert.ok(guards.length >= 1, '应注册 ctx.tools.guard')
   assert.ok(registeredWide, '应注册 wide_research')
   const guard = guards[0]
@@ -151,7 +152,8 @@ test('guard always lets tracked workers call the host structured_output delivery
       effect: () => {},
       get: () => undefined,
     }
-    const handle = apply(ctx, providedConfig)
+    apply(ctx, providedConfig)
+    const handle = getPluginHandle(ctx)
     handle.childIds.add('w')
     const verdict = guards[0]({ name: 'structured_output', agent: { id: 'w' } })
     assert.equal(verdict, undefined, `structured_output 被 guard 拦截: ${verdict}（config=${JSON.stringify(providedConfig)}）`)

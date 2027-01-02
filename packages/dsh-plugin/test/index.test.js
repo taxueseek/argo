@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../dsh/index.js'
+import { apply, getPluginHandle } from '../dsh/index.js'
 import { installWebSearchRouteDecorator, capWebSearchSources } from '../dsh/route-guard.js'
 import { buildChildToolFilters, resolveArgoEnv } from '../dsh/specs.js'
 import {
@@ -766,6 +766,18 @@ test('makeNativeTool: unknown tool name fails loudly', () => {
   assert.throws(() => makeNativeTool({}, 'argo_nope'), /unknown native tool/)
 })
 
+/**
+ * Cordis 4.3.1-alpha.3（DSH 0.4.1-alpha.2 起）的 effect 契约，照抄 cordis/lib/index.js
+ * 的 Fiber._execute 判定：函数 / null / undefined 合法；对象只有 thenable、同步可迭代
+ * 或异步可迭代合法；其余（含普通对象）抛 TypeError('Invalid effect')。函数插件的
+ * apply 返回值同样走这条校验（外部反馈 #103）。
+ */
+function assertCordisEffect(value) {
+  if (typeof value === 'function' || value === null || value === undefined) return value
+  if (typeof value === 'object' && ('then' in value || Symbol.iterator in value || Symbol.asyncIterator in value)) return value
+  throw new TypeError('Invalid effect')
+}
+
 function makeCtx() {
   const registered = []
   const providers = []
@@ -784,14 +796,27 @@ function makeCtx() {
       guard: (g) => guards.push(g),
     },
     subagents: { getProvider: () => null, list: () => [] },
-    // 与 cordis 一致：effect 回调同步执行并返回 disposer（mock 忽略返回值）。
-    effect: (cb) => cb(),
+    // 与 cordis 一致：effect 回调同步执行，返回值必须满足 effect 契约（见 assertCordisEffect）。
+    effect: (cb) => assertCordisEffect(cb()),
     get: (svc) => svc === 'web' ? {
       registerSearchProvider: (p) => providers.push(p),
       registerFetchProvider: (p) => fetchProviders.push(p),
     } : null,
   }
   return { ctx, registered, providers, fetchProviders, guards }}
+
+test('cordis contract: apply() 的返回值必须是合法 effect（DSH 0.4.1-alpha.2 class-dispatch，issue #103）', () => {
+  // 回退测试：旧实现末尾 return { childIds, syncNativeTools } 必须被校验器判挂，
+  // 否则本门禁没有牙齿。
+  assert.throws(() => assertCordisEffect({ childIds: new Set(), syncNativeTools: () => {} }), /Invalid effect/)
+  for (const config of [{}, { searchProviderEnabled: false, fetchProviderEnabled: false, nativeTools: [] }]) {
+    const { ctx } = makeCtx()
+    assert.doesNotThrow(() => assertCordisEffect(apply(ctx, config)))
+    const handle = getPluginHandle(ctx)
+    assert.ok(handle.childIds instanceof Set)
+    assert.equal(typeof handle.syncNativeTools, 'function')
+  }
+})
 
 test('searchViaArgoMCP: pool path resolves keyRefs from caller credentials (issue #41)', async () => {
   // 回归：search 走 MCP 池，连接 envResolver 只认 options.config/env。web 搜索
@@ -891,7 +916,8 @@ test('startStructured: falls back to legacy start(provider, request)', async () 
 
 test('apply: registers a guard that blocks wide_research inside a tracked worker', () => {
   const { ctx, guards } = makeCtx()
-  const handle = apply(ctx, {})
+  apply(ctx, {})
+  const handle = getPluginHandle(ctx)
   assert.equal(guards.length, 1)
   assert.equal(guards[0]({ name: 'wide_research', agent: { id: 'outside' } }), undefined)
   handle.childIds.add('worker-1')
@@ -1033,7 +1059,8 @@ test('apply: disables the auto-form lazily and never reads ctx.settings directly
 test('apply: nativeTools follows a live settings update without remounting', () => {
   const { ctx, registered } = makeCtx()
   const config = { nativeTools: ['argo_search'] }
-  const handle = apply(ctx, config)
+  apply(ctx, config)
+  const handle = getPluginHandle(ctx)
   assert.deepEqual(registered.map(t => t.name).sort(), ['argo_search', 'wide_research'])
 
   config.nativeTools = ['argo_fetch']

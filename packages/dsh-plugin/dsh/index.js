@@ -165,6 +165,13 @@ function readHostCredentials(ctx) {
   } catch { return undefined }
 }
 function runEffect(ctx, fn) { if (typeof ctx?.effect !== 'function') return undefined; return ctx.effect(fn) }
+/**
+ * 测试观测缝隙：apply() 不得有返回值。Cordis 4.3.1-alpha.3（DSH 0.4.1-alpha.2）起把
+ * 函数插件的返回值当 effect 执行，返回普通对象会抛 TypeError('Invalid effect') 让整个
+ * 插件装不上（外部反馈 #103）。内部状态改存 WeakMap，键就是传给 apply 的 ctx。
+ */
+const pluginHandles = new WeakMap()
+export function getPluginHandle(ctx) { return pluginHandles.get(ctx) }
 /** 宿主自带、承担子代理结果交付的工具名；不受 childToolAllow / childToolDeny 约束。 */
 const HOST_DELIVERY_TOOLS = new Set(['structured_output'])
 const asString = (value, fallback = '') => typeof value === 'string' ? value.trim() : fallback
@@ -329,5 +336,5 @@ export function apply(ctx, providedConfig = {}) {
     })
   } catch {  }
   registerArgoWorkbench(ctx, config, () => readHostCredentials(ctx))
-  return { childIds, syncNativeTools }
+  pluginHandles.set(ctx, { childIds, syncNativeTools })
 }
