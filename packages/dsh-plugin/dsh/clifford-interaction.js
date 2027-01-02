@@ -436,7 +436,8 @@ export function analyzeTracksClifford(outcomes, options = {}) {
   const dedup = new Map()
   for (const t of rawTensions) {
     const vals = [String(t.valueA || ""), String(t.valueB || "")].sort().join("|")
-    const dk = t.kind === "numeric_conflict" ? `${t.kind}|${t.metric || ""}|${t.period || ""}|${t.basis || ""}|${vals}` : `${t.kind}|${t.entity}`
+    const basis = t.kind === "numeric_conflict" && "basis" in t ? (t.basis || "") : ""
+    const dk = t.kind === "numeric_conflict" ? `${t.kind}|${t.metric || ""}|${t.period || ""}|${basis}|${vals}` : `${t.kind}|${t.entity}`
     if (!dedup.has(dk)) dedup.set(dk, t)
   }
   const [allActive, resolved] = reconcileTensions([...dedup.values()], outcomes || [])
