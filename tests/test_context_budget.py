@@ -51,11 +51,12 @@ _FIVE_RESULTS = [
     for i in range(5)
 ]
 
-# 预算阈值：留 ~30% 余量，超了说明输出层在悄悄变胖
-# 2026-12-21 site 命令登记：7600→7800（新增一行路由 + 长尾清单补 site，实测 7676 B 留小余量）
+# 预算阈值：留 ~10–30% 余量，超了说明输出层或常驻文档在悄悄变胖
+# 2027-01-02 gstack 式实证精简：SKILL.md 8415→~5600 B（棘轮 7800→6200），AGENTS.md 10490→~4700 B（新增 5800 B 棘轮）
 BUDGET_SOURCES_BYTES = 400
 BUDGET_CANDIDATES_BYTES = 6500
-BUDGET_SKILL_MD_BYTES = 7800
+BUDGET_SKILL_MD_BYTES = 6200
+BUDGET_AGENTS_MD_BYTES = 5800
 
 # 子技能文档预算（触发即注入的部分）。
 # ego-search 实测 18.8 KB ≈ 6.2k token。2026-09-13 两轮治理：
@@ -118,6 +119,13 @@ class TestSerializedSizeBudget(unittest.TestCase):
         self.assertLessEqual(n, BUDGET_SKILL_MD_BYTES,
                              f"SKILL.md {n} B 超预算 {BUDGET_SKILL_MD_BYTES} B——"
                              "常驻内容请挪到 references/（按需读取）")
+
+    def test_agents_md_within_budget(self):
+        """always-on 路由表预算：每轮会话重读，必须严控字节上限防膨胀。"""
+        n = len((ROOT / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n"))
+        self.assertLessEqual(n, BUDGET_AGENTS_MD_BYTES,
+                             f"AGENTS.md {n} B 超预算 {BUDGET_AGENTS_MD_BYTES} B——"
+                             "AGENTS.md 只写路由与不可回退边界，规则细节放 references/ 或 docs/")
 
     def test_subskill_docs_within_budget(self):
         over = []
